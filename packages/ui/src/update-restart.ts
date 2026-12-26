@@ -145,6 +145,8 @@ export function handoffLocked(state: DesktopUpdateState) {
 function quitLine(attempt: NonNullable<DesktopUpdateSnapshot["lastAttempt"]>) {
   if (attempt.quit === "not-finished")
     return " No finished quit was recorded for this update, and macOS installs it only after the app quits.";
+  if (attempt.quit === "not-read")
+    return " Clawtrate couldn't read whether the app finished quitting for the update.";
   if (attempt.quit !== "finished") return "";
   if (attempt.quitMs === undefined) return " The app quit, but macOS didn't install the update.";
   return ` The app quit for the update after ${Math.max(1, Math.round(attempt.quitMs / 1000))} s, but macOS didn't install it.`;
