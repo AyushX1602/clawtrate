@@ -104,10 +104,6 @@ export function startListener(parts: ListenerParts): Listener {
       }
       heard += 1;
       untaken.set(message.id, { seq: session.seq, session: session.id });
-      for (const [id, { at }] of recent) {
-        if (at + DELETED_MS > now()) break;
-        recent.delete(id);
-      }
       recent.set(message.id, { id: message.id, user, channel, server, at: now() });
       link.hear(message);
     },
@@ -117,9 +113,20 @@ export function startListener(parts: ListenerParts): Listener {
       if ("id" in message && at + DELETED_MS > now()) link.takeBack(message as Deleted);
     },
   });
+  const sweep = setInterval(() => {
+    const at = now();
+    thisMinute.expire(at);
+    today.expire(at);
+    posts.expire(at);
+    for (const [id, message] of recent) if (message.at + DELETED_MS <= at) recent.delete(id);
+  }, MINUTE);
   const linked = link.run();
-  const done = gateway.run().then(async (why) => {
+  const stop = () => {
+    clearInterval(sweep);
     link.stop();
+  };
+  const done = gateway.run().then(async (why) => {
+    stop();
     await linked;
     return refused ? LOGIN_REFUSED : why;
   });
@@ -127,7 +134,7 @@ export function startListener(parts: ListenerParts): Listener {
     done,
     stop() {
       gateway.stop();
-      link.stop();
+      stop();
     },
     session() {
       const { session } = gateway;
