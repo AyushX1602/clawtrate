@@ -406,7 +406,9 @@ describe("The listener and the service", () => {
       expect(at.link.waiting).toBe(2);
       await vi.advanceTimersByTimeAsync(MINUTE);
       expect(at.link.waiting).toBe(1);
-      await vi.advanceTimersByTimeAsync(START + 3 * MINUTE - Date.now());
+      await vi.advanceTimersByTimeAsync(START + 3 * MINUTE - Date.now() - 1);
+      expect(at.link.waiting).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
       expect(at.link.waiting).toBe(0);
       expect(at.said.filter((one) => one.startsWith("late"))).toEqual([]);
     });
