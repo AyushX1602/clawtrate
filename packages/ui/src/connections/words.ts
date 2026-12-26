@@ -61,7 +61,6 @@ export const ACCESS_WORDS = {
     `${bot} will lose access to ${address}. Other bots keep their access.`,
   removeAction: "Remove access",
   removeLine: "Keep this account connected for other bots.",
-  removed: (bot: string) => `${bot}'s access removed`,
   cancel: "Cancel",
   close: "Close",
   disconnected: "Account disconnected",

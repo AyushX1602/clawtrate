@@ -44,7 +44,8 @@ export function ActivityFilter({
     <Select
       label={ACCESS_WORDS.bot}
       labelShown={false}
-      field={{ className: "cx-pick" }}
+      field={{ className: "cx-pick cx-bot-pick" }}
+      whole
       value={value ?? ""}
       choices={[
         { value: "", label: ACCESS_WORDS.allBots },
