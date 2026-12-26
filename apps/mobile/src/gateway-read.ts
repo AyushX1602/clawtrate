@@ -100,7 +100,13 @@ export function useGatewayRead(
     const read = (asked: Task) => {
       if (visit?.key === asked.key && visit.keptUnread.current) return;
       reading.current = true;
-      void send({ type: "markTask", key: asked.key, unread: false, opened: true }).then(
+      void send({
+        type: "markTask",
+        key: asked.key,
+        unread: false,
+        opened: true,
+        ...(asked.unreadMarker != null && { unreadMarker: asked.unreadMarker }),
+      }).then(
         () => {
           reading.current = false;
           opened.current = true;

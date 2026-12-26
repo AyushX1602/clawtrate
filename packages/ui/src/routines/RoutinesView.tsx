@@ -1307,8 +1307,8 @@ export function RoutinesView({
                 connected={state.connection.status === "connected"}
                 reading={{
                   ...reading,
-                  read: (key) => {
-                    reading.read(key);
+                  read: (key, mark) => {
+                    reading.read(key, mark);
                     unread.opened(run.jobId);
                   },
                 }}

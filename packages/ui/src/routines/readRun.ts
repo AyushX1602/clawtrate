@@ -9,7 +9,7 @@ export type Reading = {
   /** The chats marked as unread in this window, which stay so until they are opened again. */
   kept: ReadonlySet<string>;
   /** Reads a chat, where this window may. */
-  read: (key: string) => void;
+  read: (key: string, mark: number | null) => void;
 };
 
 /**
@@ -51,7 +51,7 @@ export function useReadRun(
     if (unseen.current !== read) {
       done.current = true;
       const { chat, reading, stays } = latest.current;
-      if (chat !== null && !stays) reading.read(chat.key);
+      if (chat !== null && !stays) reading.read(chat.key, chat.mark);
       return;
     }
     let live = true;

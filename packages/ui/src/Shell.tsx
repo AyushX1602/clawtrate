@@ -1458,24 +1458,28 @@ export function Shell({
   // A read the gateway refused, or that failed, leaves the task unread here too, as the gateway has it.
   const forgetRead = selection.forgetReadHere;
   const readNow = useCallback(
-    (key: string) => {
+    (key: string, unreadMarker: number | null) => {
       if (
         bridge.getState().botHomeId !== botHomeId ||
         savedRef.current ||
         bridge.getState().connection.onlyReads
       )
         return;
-      void send({ type: "markTask", key, unread: false, opened: true }).catch(() =>
-        forgetRead(key),
-      );
+      void send({
+        type: "markTask",
+        key,
+        unread: false,
+        opened: true,
+        ...(unreadMarker !== null && { unreadMarker }),
+      }).catch(() => forgetRead(key));
     },
     [send, forgetRead, bridge, botHomeId],
   );
   const readTask = useCallback(
     (key: string, explicitToo: boolean) => {
-      if (keptRef.current.has(key) || (!explicitToo && (markersRef.current[key] ?? null) !== null))
-        return;
-      readNow(key);
+      const mark = markersRef.current[key] ?? null;
+      if (keptRef.current.has(key) || (!explicitToo && mark !== null)) return;
+      readNow(key, mark);
     },
     [readNow],
   );

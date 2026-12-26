@@ -2,7 +2,13 @@
 // engine in this process.
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { ActiveRunError, MAX_HISTORY_ITEMS, tasksUnderBot, type Task } from "@clawtrate/core";
+import {
+  ActiveRunError,
+  MAX_HISTORY_ITEMS,
+  parseBridgeCommand,
+  tasksUnderBot,
+  type Task,
+} from "@clawtrate/core";
 import { SEARCH_SCAN_ROWS } from "@clawtrate/engine";
 import { describe, expect, it, vi } from "vitest";
 import type { EngineClient } from "../src/client.ts";
@@ -71,8 +77,41 @@ describe("the task list on the engine", () => {
     const mark = { type: "markTask", key: second, opened: false, stamp: stamp(me.client) } as const;
     await me.apply({ ...mark, unread: true });
     expect(row(me, botId, second)?.unread).toBe(true);
-    await me.apply({ type: "markTask", key: second, unread: false, opened: true });
+    await me.apply({
+      type: "markTask",
+      key: second,
+      unread: false,
+      opened: true,
+      unreadMarker: row(me, botId, second)!.unreadMarker!,
+    });
     expect(row(me, botId, second)?.unread).toBe(false);
+  });
+
+  it("#6366: an automatic read only clears the unread mark seen by the viewer", async () => {
+    const { address, clock } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const key = me.client.state.tasksByBot[botId]![0]!.key;
+    const mark = { type: "markTask", key, opened: false, stamp: stamp(me.client) } as const;
+    const read = { type: "markTask", key, opened: true, unread: false } as const;
+    await me.apply({ ...mark, unread: true });
+    const first = row(me, botId, key)!.unreadMarker;
+    await me.apply({ ...mark, unread: false });
+    clock.advance(1);
+    await me.apply({ ...mark, unread: true });
+    const latest = row(me, botId, key)!.unreadMarker;
+    expect(latest).toBeGreaterThan(first!);
+
+    const writes = () =>
+      me.sockets.flatMap(({ sent }) => sent).filter((f) => f.kind === "task.mark");
+    const before = writes().length;
+    await me.apply(read);
+    await me.apply(parseBridgeCommand({ ...read, unreadMarker: first }));
+    expect(writes()).toHaveLength(before);
+    expect(row(me, botId, key)?.unreadMarker).toBe(latest);
+    await me.apply(parseBridgeCommand({ ...read, unreadMarker: latest }));
+    expect(writes()).toHaveLength(before + 1);
+    expect(row(me, botId, key)?.unread).toBe(false);
   });
 
   it("archives a task out of the list and into Archived, and restores it", async () => {

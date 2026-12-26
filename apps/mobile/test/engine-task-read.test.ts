@@ -106,6 +106,7 @@ async function openChat(me: Peer, key: string, refuseFirst = false) {
 describe("F-022 on the engine: opening a task reads it", () => {
   it("#3801: the open chat asks once even when the list shows the read before its answer", async () => {
     const { me, key, row } = await answered(true);
+    const unreadMarker = row()?.unreadMarker;
     await appGoes("background");
     const asked = await openChat(me, key);
     // Away: nothing is read, and the task stays unread.
@@ -125,7 +126,7 @@ describe("F-022 on the engine: opening a task reads it", () => {
     await act(async () => {
       for (const held of me.hold.frames.splice(0)) held.deliver();
     });
-    expect(asked).toEqual([{ type: "markTask", key, unread: false, opened: true }]);
+    expect(asked).toEqual([{ type: "markTask", key, unread: false, opened: true, unreadMarker }]);
     expect(reads(me)).toEqual([{ taskId: key, unread: false }]);
     // Away and back with nothing new: no second read.
     await appGoes("background");
