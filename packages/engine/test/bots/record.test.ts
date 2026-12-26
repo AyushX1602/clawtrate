@@ -138,7 +138,7 @@ async function engine(extraHandlers: Record<string, EffectHandler> = {}, trash?:
     peer.send(frame);
     for (;;) {
       const next = await peer.next();
-      // Where a purged bot's folder went is told on its own (`purged.test.ts`).
+      // Where a purged bot's folder went is told on its own (`purged.windows.test.ts`).
       if (next.t === "bot.purged") continue;
       if (next.t !== "shell") return next;
       shells.push(next as unknown as Shell);
@@ -2580,6 +2580,33 @@ describe("a copy of a bot", () => {
         .sort(),
     ).toEqual(["bot-1", "clash", "gone", "later", "notes"]);
     expect(readdirSync(w.root).sort()).toEqual([...folders, "later"].sort());
+  });
+
+  it("refuses a source that works on another computer and leaves nothing, and copies it once it is back", async () => {
+    const w = worked();
+    await w.source();
+    const there = {
+      ...{ known: true, name: "studio", runs: true, two: false },
+      ...{ connected: true, reported: true, ready: ["codex"] },
+    };
+    const move = (worksOn: string | null) => {
+      const payload = { botId: "notes", worksOn, subscription: "codex", there };
+      return commit(w.record, "bot.relocate", payload, `move-${worksOn ?? "back"}`);
+    };
+    expect(move("machine-1").receipt.status).toBe("accepted");
+    const bots = () => w.record.shell().bots.map((bot) => bot.id);
+    const before = [bots(), readdirSync(w.root).sort()];
+    expect(w.duplicate({ botId: "notes", name: "Copy" }).receipt).toMatchObject({
+      status: "refused",
+      error: `${NOTES.name} works on another computer, so Clawtrate can't duplicate it yet.`,
+    });
+    await w.worker.drain();
+    expect([bots(), readdirSync(w.root).sort()]).toEqual(before);
+
+    expect(move(null).receipt.status).toBe("accepted");
+    expect(w.duplicate({ botId: "notes", name: "Copy" }).receipt.status).toBe("accepted");
+    await w.worker.drain();
+    expect(w.status("copy")).toEqual(["ready", null]);
   });
 
   it("refuses a source while a turn of its tasks is queued or running", async () => {

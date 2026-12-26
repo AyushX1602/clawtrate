@@ -50,11 +50,25 @@ const RECORD = {
   ],
 } as unknown as TaskRecord;
 
+/** The same two messages, each long enough to fill its lines at phone width. */
+const LONG = {
+  ...RECORD,
+  messages: RECORD.messages.map((each) => ({
+    ...each,
+    text: `${each.text} Downloads and the old phone backups grew too, by a few GB each.`,
+  })),
+} as TaskRecord;
+
 /**
- * Otto's disk task as the engine client folds that record, the chats changed by `more`, on a device
+ * Otto's disk task as the engine client folds `record`, the chats changed by `more`, on a device
  * that is nobody's with `onlyReads`.
  */
-async function shared(page: Page, more: Partial<Task> = {}, onlyReads?: true): Promise<void> {
+async function shared(
+  page: Page,
+  more: Partial<Task> = {},
+  onlyReads?: true,
+  record = RECORD,
+): Promise<void> {
   await openFixture(page, OPEN, "dark");
   await onEngine(page);
   await page.evaluate(
@@ -75,7 +89,7 @@ async function shared(page: Page, more: Partial<Task> = {}, onlyReads?: true): P
         },
       }));
     },
-    { task: TASK, folded: transcriptOf(TASK, RECORD, AT), more, onlyReads },
+    { task: TASK, folded: transcriptOf(TASK, record, AT), more, onlyReads },
   );
 }
 
@@ -169,6 +183,20 @@ test.describe("who reacted, by touch", () => {
     ]);
     await expect(menu.getByRole("menuitem")).toHaveText(["Copy text", "Copy message ID"]);
     await expect(menu).toBeInViewport({ ratio: 1 });
+  });
+
+  test("#6243: More's menu shows whole at phone width, on a short or long message, yours or the bot's", async ({
+    page,
+  }) => {
+    for (const record of [RECORD, LONG]) {
+      await shared(page, {}, undefined, record);
+      for (const id of ["asked", "answer"]) {
+        const menu = await holdMore(page, page.locator(`[data-message="${id}"]`));
+        await expect(menu).toBeInViewport({ ratio: 1 });
+        await page.keyboard.press("Escape");
+        await expect(menu).toHaveCount(0);
+      }
+    }
   });
 
   test("#3617: that menu shows whole where a section of the history ends", async ({ page }) => {

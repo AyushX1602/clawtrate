@@ -40,6 +40,7 @@ export async function createGatewayStandIn() {
   let session = 0;
   let seq = 0;
   let ids = 1_000;
+  /** The listener's: the last one that signed in. Anything can connect to a port of this computer. */
   let socket: Socket | null = null;
   const control = {
     heartbeatMs: 45_000,
@@ -56,7 +57,6 @@ export async function createGatewayStandIn() {
 
   const send = (frame: object) => socket?.send(JSON.stringify(frame));
   server.on("connection", (made, request) => {
-    socket = made;
     made.on("error", () => {});
     made.send(JSON.stringify({ op: 10, d: { heartbeat_interval: control.heartbeatMs } }));
     made.on("message", (data) => {
@@ -68,6 +68,7 @@ export async function createGatewayStandIn() {
       if (code !== undefined) return code === 0 ? made.terminate() : made.close(code);
       const given = frame.d as Record<string, unknown>;
       if (given.token !== LOGIN) return made.close(4004);
+      socket = made;
       if (frame.op === 2) {
         session += 1;
         seq = 1;

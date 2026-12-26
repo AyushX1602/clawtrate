@@ -210,7 +210,7 @@ describe("the model of a bot whose agent runs only on one chosen for its subscri
       const client = {
         bot: () => ({ ...bot("cora", "opencode"), ...chosen, ...more }),
         state: { ...initialState, connection: { ...initialState.connection, ...READ } },
-        command: async (_kind: string, payload: unknown) => void payloads.push(payload),
+        command: async (_kind: string, payload: unknown) => ({ at: payloads.push(payload) }),
       };
       await MODEL_COMMANDS.setTaskModel(
         {
@@ -316,6 +316,17 @@ describe("a turn the agent refused for one model choice", () => {
     expect(ended({ failureKind: "other", failureMessage: "No." }, there)).not.toHaveProperty(
       "worksOn",
     );
+  });
+
+  it("#6186: keeps that a program which ended may have the message, as the engine's line to go by", () => {
+    const line =
+      "Claude Code stopped before Clawtrate could tell whether Ada got this. Check what Ada did before you send it again.";
+    const failed = { failureKind: "process-ended", failureMessage: line };
+    expect(ended({ ...failed, failureDetail: line })).toMatchObject({
+      message: line,
+      detail: line,
+    });
+    expect(ended(failed)).not.toHaveProperty("detail");
   });
 
   it("#4332: keeps the program's own words beside the engine's line for a conversation too long", () => {

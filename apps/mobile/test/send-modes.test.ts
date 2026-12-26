@@ -34,7 +34,7 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { SHELF_WORDS } from "../src/components/Shelf.ts";
 import { linkedOn } from "../src/engine.ts";
-import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
+import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import type { Picked } from "../src/host/pickers.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { COMPOSER_WORDS, waitWords } from "../src/presentation/composer.ts";
@@ -1292,6 +1292,39 @@ describe("F-282: Start as new task", () => {
     expect(one(drawn, "token-chip").props.accessibilityLabel).toContain("/weather");
     expect(native.announced).not.toContain("Started as a new task");
   });
+});
+
+describe("#1282: the line about files that weren't kept, once its message is sent", () => {
+  const unanswered = async () => {
+    throw Object.assign(new Error("No answer"), { unanswered: true });
+  };
+  const refused = async () => {
+    throw new Error("No room");
+  };
+  it.each([
+    ["Send, with no answer,", "Send", { sendMessage: unanswered }, false],
+    ["Send, refused,", "Send", { sendMessage: refused }, true],
+    ["Start as new task", "Start as new task", {}, false],
+    ["Start as new task, with no answer,", "Start as new task", { createTask: unanswered }, false],
+    ["Start as new task, refused,", "Start as new task", { createTask: refused }, true],
+  ] as const)(
+    "#1282: %s leaves the line only with words that came back",
+    async (_, way, answers, back) => {
+      const task = await opened();
+      Object.assign(task.answers, answers);
+      const key = draftKey(task.chat.me.client.state.connection, task.chat.key);
+      const kept = { drafts: { [key]: "Plan Sunday" }, held: [], returned: [], lost: [key] };
+      const drawn = await draw(task, memoryStorage({ [DRAFTS_KEY]: JSON.stringify(kept) }));
+      await settle(() => all(drawn, "composer-files-lost").length === 1);
+      await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
+      await choose(way);
+      const sent = way === "Send" ? "sendMessage" : "createTask";
+      await settle(() => of(drawn, sent).length === 1);
+      await act(() => sleep(50));
+      expect(field(drawn).props.value).toBe(back ? "Plan Sunday" : "");
+      expect(all(drawn, "composer-files-lost")).toHaveLength(back ? 1 : 0);
+    },
+  );
 });
 
 describe("#4175: Send while the engine is away", () => {

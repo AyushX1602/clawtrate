@@ -1,6 +1,6 @@
 // The engine pauses its runs for the app's update (`Engine.pauseRuns`): no run starts while it is on,
 // and what waited starts once it ends, whether it was let go, lapsed or ended with the engine.
-import { ScriptedAgent, type AgentAdapter } from "@clawtrate/agents";
+import { ScriptedAgent, type AgentAdapter, type AgentEvent } from "@clawtrate/agents";
 import { cpSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -8,10 +8,16 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { RUNS_PAUSED_MS, startEngine } from "../src/start.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
-/** A bot's agent that keeps what each run was given, and holds the runs whose text says so. */
+/**
+ * A bot's agent that keeps what each run was given, and holds the runs whose text says so. `end`
+ * ends the programs that run, after which none can be started.
+ */
 function agent() {
   const given: string[] = [];
   let release = () => {};
+  let gone = false;
+  const listeners = new Set<(event: AgentEvent) => void>();
+  const ended = Promise.withResolvers<void>();
   const held = new Promise<void>((resolve) => (release = resolve));
   const scripted = new ScriptedAgent({
     turns: Array.from({ length: 5 }, () => [{ type: "say" as const, pieces: ["Done."] }]),
@@ -20,14 +26,19 @@ function agent() {
     kind: scripted.kind,
     capabilities: () => scripted.capabilities(),
     async openSession(input) {
+      if (gone) throw new Error("It could not be started.");
       const session = await scripted.openSession(input);
       return {
-        subscribe: (listener) => session.subscribe(listener),
+        subscribe(listener) {
+          listeners.add(listener);
+          return session.subscribe(listener);
+        },
         async startTurn(turn) {
           given.push(
             ["Long work", "Hello", "Look around"].find((text) => turn.text.includes(text))!,
           );
-          if (turn.text.includes("Long work")) await held;
+          if (turn.text.includes("Long work")) await Promise.race([held, ended.promise]);
+          if (gone) return;
           return session.startTurn(turn);
         },
         steerTurn: (steer) => session.steerTurn(steer),
@@ -37,7 +48,12 @@ function agent() {
       };
     },
   };
-  return { given, release, agents: new Map([["codex", adapter]]) };
+  const end = () => {
+    gone = true;
+    ended.resolve();
+    for (const listener of listeners) listener({ type: "session", status: "closed" });
+  };
+  return { given, release, end, agents: new Map([["codex", adapter]]) };
 }
 
 const clock = manualClock();
@@ -154,4 +170,26 @@ describe("#6079: the engine's runs paused for an update", () => {
       expect(next.given).toEqual(["Hello"]);
     },
   );
+});
+
+it("#6093: a run whose agent program ends while the runs are paused was stopped by the restart, and what waited behind it goes once", async () => {
+  const first = await withBot();
+  await first.say(first.one, "Long work");
+  await vi.waitFor(() => expect(first.given).toEqual(["Long work"]));
+  await first.say(first.one, "Hello");
+  first.engine.pauseRuns!(true);
+  first.end();
+  await rounds(first.peer);
+  await first.engine.close();
+  const next = await start(first.home);
+  await vi.waitFor(() => expect(next.given).toEqual(["Hello"]));
+  await rounds(next.peer);
+  expect(next.given).toEqual(["Hello"]);
+  next.peer.send({ t: "follow", stream: "task", taskId: first.one });
+  for (;;) {
+    const frame = await next.peer.next();
+    if (frame.t !== "task.snapshot") continue;
+    expect(frame.turns).toMatchObject([{ status: "stopped" }, { status: "finished" }]);
+    break;
+  }
 });

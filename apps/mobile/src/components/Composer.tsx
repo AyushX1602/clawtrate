@@ -1068,7 +1068,7 @@ export function Composer({
         });
         settleQuotes(true);
         settle(true);
-        if (sample) held.release();
+        if (sample) held.went();
         else {
           held.sent(taskKey, messageId);
           const said =
@@ -1115,7 +1115,7 @@ export function Composer({
         const now = client.store.get().connection;
         if (now.engine && now.gatewayId && now.gatewayId === connection.gatewayId)
           drafts.started(now.gatewayId, bot.id);
-        held.release();
+        held.went();
         onCreated?.(key);
       } else {
         say(first);
@@ -1129,7 +1129,7 @@ export function Composer({
           ...linksOf(keys),
         });
         // The engine acknowledges creation directly, without a pending creation in core.
-        if (connection.engine) held.release();
+        if (connection.engine) held.went();
         onCreated?.(key);
       }
     } catch (error) {
@@ -1141,7 +1141,7 @@ export function Composer({
       if (unansweredSend(error) || error instanceof Withdrawn) settleQuotes(true);
       if (unansweredSend(error) && (made !== undefined || !makeThenSend)) {
         settle(true);
-        held.release();
+        held.went();
         for (const chip of taken) attached.remove(where, chip.key);
         if (made !== undefined) {
           madeFor.delete(madeAt);
@@ -1270,7 +1270,7 @@ export function Composer({
         label: null,
         ...linksOf(linked.keys),
       });
-      if (connection.engine) held.release();
+      if (connection.engine) held.went();
       // The new task runs on its own; this viewer stays on this one.
       void send({ type: "closeSession", key }).catch(() => {});
       say(M.started);
@@ -1289,7 +1289,7 @@ export function Composer({
       if (refused) void send({ type: "dismissCreation", creationId: refused.id }).catch(() => {});
       // Sent, and no answer came: the new task may hold it, so it isn't given back to go twice.
       if (unansweredSend(error)) {
-        held.release();
+        held.went();
         const unconfirmed = unconfirmedNewTask(error, bot.name);
         // It ends while the connection is down, and this composer with it.
         onNotice?.(unconfirmed);

@@ -1500,6 +1500,11 @@ export const duplicateBot = (
     if (source === undefined) return { refused: "That bot does not exist." };
     if (source.status === "creating") return { refused: "That bot is still being made." };
     if (source.status !== "ready") return { refused: `That bot is ${source.status}.` };
+    // A copy works on this computer: made of one that doesn't, it would move without a word.
+    if (source.worksOn !== null) {
+      const works = `${source.name} works on another computer`;
+      return { refused: `${works}, so Clawtrate can't duplicate it yet.` };
+    }
     // Its files are read as they are: never while its agent may be writing them.
     if (state.botActiveTurns(source.id).some((id) => id !== ownTurn))
       return { refused: BUSY_SOURCE };
@@ -1557,8 +1562,14 @@ export const duplicateBot = (
 
 /** Where the last look at a bot's files is kept (`lookOutside` in `changes.ts`). */
 export const lastLookOf = (botId: string): string => `bot-look:${botId}`;
-export const forgetLastLook = (db: DatabaseSync, botId: string): void =>
-  void db.prepare("DELETE FROM meta WHERE key = ?").run(lastLookOf(botId));
+export const forgetLastLook = (db: DatabaseSync, botId: string): void => {
+  db.prepare("DELETE FROM meta WHERE key = ?").run(lastLookOf(botId));
+  forgetLateLooks(db, botId);
+};
+/** Where what couldn't be looked at then is kept (`finishLate`). */
+export const lateLooksOf = (botId: string): string => `bot-look-late:${botId}`;
+export const forgetLateLooks = (db: DatabaseSync, botId: string): void =>
+  void db.prepare("DELETE FROM meta WHERE key = ?").run(lateLooksOf(botId));
 
 /** Where what a bot's chat last said it works without is kept, until it no longer asks first. */
 export const saidWithoutOf = (botId: string): string => `asks-without:${botId}`;

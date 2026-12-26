@@ -109,7 +109,10 @@ import {
   type LayoutChangeEvent,
 } from "react-native";
 import { ClockRow, ScreenFrame, useScreenInsets } from "../components/ScreenFrame.tsx";
+import { RoutineEditor } from "../components/RoutineEditor.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
+import { newDraft, type Draft } from "../../../../packages/ui/src/routines/draft.ts";
+import { routineBotOf } from "../../../../packages/ui/src/routines/runnable.ts";
 import {
   actionKey,
   readView,
@@ -1440,6 +1443,9 @@ export function Chat({
   const tightAnswer = previewId && keyboardHeight > 0 && accessibilitySize(fontScale);
   // The answer bar or Answer takes the reply bar's place: a reply would go unseen, or as the answer.
   const replies = !previewId && !(answerMode && !extras && !filesAttached);
+  const routineBot = routineBotOf(state, task);
+  // Make routine's editor, over the chat: what is in the message box stays as it is.
+  const [routine, setRoutine] = useState<Draft | null>(null);
   const actions = useMessageActions({
     taskKey: task.key,
     transcript,
@@ -1450,6 +1456,13 @@ export function Chat({
     covered,
     replies: replies && may.writes,
     composer: may.writes,
+    makeRoutine: routineBot
+      ? (text) => {
+          const { routines } = state;
+          const blank = newDraft(routineBot, routines.routines, Date.now(), routines.omitted === 0);
+          setRoutine({ ...blank, text });
+        }
+      : undefined,
   });
   const targetId = previewId ?? answerMode?.card.id;
   const sendingAnswer = useSyncExternalStore(
@@ -1665,6 +1678,8 @@ export function Chat({
           (state.connection.engine && task.waitingFor === "approval"))) ||
       pendingCard !== null,
   );
+  // The card last brought into view, and the offset that left the chat at.
+  const brought = useRef<{ key: string; offset: number } | null>(null);
   const lateCard = shownRows.find(
     (row) => row.kind === "late-question" && row.card.state === "open",
   );
@@ -2022,7 +2037,11 @@ export function Chat({
     }),
     [quoteStatus, activeMark],
   );
-  /** Once laid out, the card goes under the header band, as far as the content allows; then never again. */
+  /**
+   * Once laid out, the card goes under the header band, as far as the content allows. Rows above it
+   * can still be at the list's estimate then (#6298): it goes there again whenever their real
+   * heights move it out of view, until anything else moves the chat.
+   */
   const bringIntoView = () => {
     const saved = resumeAt.current;
     if (saved && !boxes.current.has(saved.key) && saved.key !== TRANSCRIPT_START) reach(saved.key);
@@ -2031,16 +2050,27 @@ export function Chat({
       if (scrollY.current < EARLIER_AT) askEarlier(false);
     }
     const key = shownCard;
-    if (!bringCard.current || key === null || extent.current.view === 0) return;
+    const again = brought.current?.key === key;
+    if ((!bringCard.current && !again) || key === null || extent.current.view === 0) return;
     if (!boxes.current.has(key)) return reach(key);
     bringCard.current = false;
     const dragged = drags.current;
     requestAnimationFrame(() => {
       const box = boxOf(key);
       if (!box || drags.current !== dragged) return;
-      const { content } = extent.current;
+      const last = brought.current;
       const view = visibleHeight();
+      if (again && (last?.key !== key || Math.abs(scrollY.current - last.offset) >= 1)) {
+        brought.current = null;
+        return;
+      }
+      const top = scrollY.current + readingTop;
+      if (again && rowsOnScreen([{ key, ...box }], top, view - readingTop).length > 0) return;
+      const { content } = extent.current;
       const y = Math.max(0, Math.min(content - view, box.y - readingTop - S["space-2"]));
+      brought.current = { key, offset: y };
+      // The rows can move before the content grows enough to reach them.
+      if (again && Math.abs(y - scrollY.current) < 1) return;
       void scroller.current?.scrollToOffset({ offset: y, animated: false });
       scrollY.current = y;
     });
@@ -2188,7 +2218,10 @@ export function Chat({
     // The list also follows its end by itself, and turning `maintainScrollAtEnd` off doesn't stop
     // that: still following, it would go to the end as the hold ends, when a card closes.
     hold: (held) => {
-      if (held) scroller.current?.cancelScroll();
+      if (held) {
+        scroller.current?.cancelScroll();
+        brought.current = null;
+      }
       setHolding(held);
     },
     keep: (key, held) => keepRow.current(key, held),
@@ -3014,6 +3047,7 @@ export function Chat({
               pin.current = null;
               setHolding(false);
               bringCard.current = false;
+              brought.current = null;
               if (resumeAt.current) endRestore();
               // A message opened from Search that hasn't been brought in yet stays where it is.
               cancelJump();
@@ -3071,6 +3105,17 @@ export function Chat({
               closedEvent.current = false;
               if (showingInfo && grew && height > visibleHeight()) {
                 setUnseenAt(drags.current);
+                following.current = false;
+                setAtEnd(false);
+              }
+              // After a drag the list takes up the end again only by itself. Until then, content that
+              // comes in far below leaves the reader above the end, where Jump to latest shows (#6298).
+              if (
+                grew &&
+                drags.current > 0 &&
+                left > NEAR_END &&
+                !scroller.current?.getState().isFollowingEnd
+              ) {
                 following.current = false;
                 setAtEnd(false);
               }
@@ -3303,6 +3348,19 @@ export function Chat({
         ))}
       {actions.sheet}
       {actions.renderThread(shownRows)}
+      {routine && (
+        <RoutineEditor
+          state={state}
+          target={{ mode: "new", botId: routine.botId, from: routine }}
+          onClose={() => setRoutine(null)}
+          onSaved={() => {
+            setRoutine(null);
+            AccessibilityInfo.announceForAccessibilityWithOptions("Routine created", {
+              queue: true,
+            });
+          }}
+        />
+      )}
     </ScreenFrame>
   );
   const conversation = (
