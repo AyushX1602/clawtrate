@@ -58,12 +58,15 @@ export function rulePreview(
     statuses.writeOnly === "not-enforced"
   )
     return { summary: "Can't preview these rules. This bot's program can't enforce them all." };
+  // Send now can put a queued message from an earlier page into a later run.
+  if (chat.hasMore && !chat.earlierLimit)
+    return { summary: "Load the earlier messages in this chat to check past actions." };
+  const missing = { summary: "Part of this chat is missing. Can't check past actions." };
+  if (chat.earlierLimit || chat.startsInRun || chat.cut?.length) return missing;
   const byYou = new Set<string>();
   const mixed = new Set<string>();
   for (const item of chat.items) {
-    // A gap can hide a different writer steering an otherwise eligible run.
-    if (item.role === "system" && item.id.startsWith("too-large-"))
-      return { summary: "Part of this chat is missing. Can't check past actions." };
+    if (item.role === "system" && item.id.startsWith("too-large-")) return missing;
     if (item.role !== "user") continue;
     if (
       (item.directInstruction || (item.answers && item.from?.you)) &&
@@ -75,9 +78,11 @@ export function rulePreview(
     )
       byYou.add(item.id);
     else if (item.intoRun) mixed.add(item.intoRun);
+    else if (item.answers || item.steered) return missing;
   }
   // A retry can reuse a message and the steering from an earlier attempt.
   for (const run of chat.runs) {
+    if (run.cut?.length) return missing;
     if (run.anchorItemId && (mixed.has(run.id) || run.steers?.some((id) => !byYou.has(id))))
       byYou.delete(run.anchorItemId);
   }
@@ -112,9 +117,7 @@ export function rulePreview(
     }
   }
   const detail = [
-    chat.hasMore || chat.earlierLimit || chat.startsInRun
-      ? "Only verified actions from your requests in the loaded part of this chat."
-      : "Only verified actions from your requests in this chat.",
+    "Only verified actions from your requests in this chat.",
     incomplete && `Skipped ${incomplete} incomplete ${incomplete === 1 ? "record" : "records"}.`,
     unsupported && `Couldn't verify ${unsupported} ${unsupported === 1 ? "action" : "actions"}.`,
     patterns.some((pattern) => statuses.deny[pattern] === "bypassable") &&

@@ -35,7 +35,7 @@ function history(skipped: TaskRecord["skipped"] = []) {
     turns: [],
     items: [],
     requests: [],
-    earlier: true,
+    earlier: false,
     skipped,
     live: {},
   };
@@ -207,6 +207,31 @@ it("#6369: skips the count when missing history could hide who steered a run", (
   const { state, chat } = history([{ below: "mine", from: "unreadable", tooLarge: true }]);
   expect(chat.items.some((item) => item.role === "system")).toBe(true);
   expect(rulePreview(state, bot, task, "claude", send)?.summary).toContain("missing");
+});
+
+it("#6369: refuses partial history that can hide an earlier queued message or a cut action", () => {
+  const { state, chat, mine } = history();
+  const preview = () => rulePreview(state, bot, task, "claude", send)?.summary;
+  expect(preview()).toContain("2 of 6");
+  chat.hasMore = true;
+  expect(preview()).not.toMatch(/\d/);
+  chat.hasMore = false;
+  mine.cut = ["steps"];
+  expect(preview()).not.toMatch(/\d/);
+  delete mine.cut;
+  chat.cut = ["items"];
+  expect(preview()).not.toMatch(/\d/);
+});
+
+it("#6369: an answer or steer with no known run makes authorship uncertain", () => {
+  const { state, chat } = history();
+  const item = { ...chat.items[1]!, id: "other" };
+  const preview = () => rulePreview(state, bot, task, "claude", send)?.summary;
+  chat.items.push({ ...item, answers: { id: "ask", question: "Which report?" } });
+  expect(preview()).not.toMatch(/\d/);
+  chat.items.pop();
+  chat.items.push({ ...item, steered: true });
+  expect(preview()).not.toMatch(/\d/);
 });
 
 it("#6369: reports missing and unsupported actions even when none can be checked", () => {
