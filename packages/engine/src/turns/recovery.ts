@@ -23,16 +23,34 @@ export const waitsUntil = (turn: Turn | undefined): number | undefined =>
     : undefined;
 
 /**
- * Whether `turn`, whose program couldn't be started at `at`, waits to go again rather than fails:
- * its task's run before it ended with its program a short while ago, so what ended that one may
- * still keep any from starting. Only for a turn whose input was never given. A run stopped before
- * it was given anything says nothing of that, so the one before it counts.
+ * When the program of the run before `turn` in its task ended by itself; undefined when it didn't. A
+ * run stopped before it was given anything says nothing of that, so the one before it counts.
  */
-export function startsLater(state: StateView, turn: Pick<Turn, "id">, at: number): boolean {
+function programEndBefore(state: StateView, turn: Pick<Turn, "id">): number | undefined {
   let before = state.turnBefore(turn.id);
   while (before?.status === "stopped" && !before.handed) before = state.turnBefore(before.id);
-  if (before?.failureKind !== "process-ended" || before.endedAt === null) return false;
-  return at - before.endedAt < PROGRAM_STARTS_WITHIN_MS;
+  return before?.failureKind === "process-ended" ? (before.endedAt ?? undefined) : undefined;
+}
+
+/**
+ * Whether `turn`, whose program couldn't be started at `at`, waits to go again rather than fails:
+ * its task's run before it ended with its program a short while ago, so what ended that one may
+ * still keep any from starting. Only for a turn whose input was never given.
+ */
+export function startsLater(state: StateView, turn: Pick<Turn, "id">, at: number): boolean {
+  const ended = programEndBefore(state, turn);
+  return ended !== undefined && at - ended < PROGRAM_STARTS_WITHIN_MS;
+}
+
+/**
+ * Whether `turn`, which `startsLater` lets go no more, was already waiting for a program to start
+ * when that time was over. It then ends as one whose program ended, so that what waits behind it
+ * gets that time as well.
+ */
+export function waitedToStart(state: StateView, turn: Pick<Turn, "id">): boolean {
+  const ended = programEndBefore(state, turn);
+  const sent = state.turn(turn.id)?.createdAt;
+  return ended !== undefined && sent !== undefined && sent - ended < PROGRAM_STARTS_WITHIN_MS;
 }
 
 /**
