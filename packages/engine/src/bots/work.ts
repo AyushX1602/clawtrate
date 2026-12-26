@@ -292,6 +292,9 @@ export function botEffectHandlers(
           ? await copyBot(botsRoot, {
               ...input,
               copyOf,
+              ...(typeof payload.sourceCreatedAt === "number" && {
+                sourceCreatedAt: payload.sourceCreatedAt,
+              }),
               references: () => record.referencesGiven(copyOf),
             }).catch((error: unknown) => {
               const made = madeBefore(botsRoot, payload);

@@ -1539,6 +1539,8 @@ export const duplicateBot = (
     if (worksOn !== (command.payload.worksOn ?? null))
       return { refused: `${source.name} changed computers. Open Duplicate again.` };
     if (worksOn !== null) {
+      if (sourceCreatedAt === undefined)
+        return { refused: "Open Duplicate again to confirm which bot to copy." };
       const there = (command.payload.there ?? {}) as MachineAtPress;
       if (!there.known) return { refused: MACHINE_GONE_LINE };
       if (!there.runs) return { refused: REMOTE_TURNS_OFF };
@@ -1604,7 +1606,12 @@ export const duplicateBot = (
           : []),
         mainTaskCreated(bot.id, newId()),
       ],
-      effects: [{ kind: "bot.create", payload: { ...bot, botId: bot.id, copyOf: source.id } }],
+      effects: [
+        {
+          kind: "bot.create",
+          payload: { ...bot, botId: bot.id, copyOf: source.id, sourceCreatedAt: source.createdAt },
+        },
+      ],
       made: [bot.id],
     };
   });
@@ -1637,8 +1644,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * A new bot from a ready one, named `name`: its label, settings and subscription as they are now, and
-   * its own files (see `createBot`'s `copyOf`) as they are when the folder is made. The work keeps
-   * only the source's id.
+   * its own files (see `createBot`'s `copyOf`) as they are when the folder is made.
    */
   "bot.duplicate": (state, command, newId) => duplicateBot(state, command, newId),
 

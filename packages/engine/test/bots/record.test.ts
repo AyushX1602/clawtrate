@@ -2588,7 +2588,8 @@ describe("a copy of a bot", () => {
     const there = { known: true, runs: true, connected: true, reported: true, ready: ["codex"] };
     const on = { botId: "notes", worksOn: "air", subscription: "codex", there };
     expect(commit(w.record, "bot.relocate", on).receipt.status).toBe("accepted");
-    const copy = { botId: "notes", name: "Copy", worksOn: "air", there };
+    const sourceCreatedAt = w.record.view((state) => state.bot("notes")!.createdAt);
+    const copy = { botId: "notes", name: "Copy", worksOn: "air", there, sourceCreatedAt };
     const first = commit(w.record, "bot.duplicate", copy, "copy-on-air");
     expect(first.receipt.status).toBe("accepted");
     const copied = () => w.record.view((state) => state.bot("copy"));
@@ -2639,12 +2640,39 @@ describe("a copy of a bot", () => {
     );
   });
 
+  it("F-048 refuses a remote copy without the source creation time", async () => {
+    const w = worked();
+    await w.source();
+    const there = { known: true, runs: true, connected: true, reported: true, ready: ["codex"] };
+    const on = { botId: "notes", worksOn: "air", subscription: "codex", there };
+    expect(commit(w.record, "bot.relocate", on).receipt.status).toBe("accepted");
+    expect(w.duplicate({ ...on, name: "Copy" }).receipt.status).toBe("refused");
+    expect(w.status("copy")).toBeUndefined();
+  });
+
+  it("F-048 drops a reserved copy if another bot takes the source folder before the worker reads it", async () => {
+    const w = worked();
+    const from = await w.source();
+    const tasks = w.record.shell().tasks;
+    w.hook.before = () => {
+      renameSync(from, join(w.root, ".original"));
+      createBot(w.root, { name: "Notes", agent: "codex", at: 1001, instructions: "Replacement." });
+    };
+    expect(w.duplicate({ botId: "notes", name: "Copy" }).receipt.status).toBe("accepted");
+    await w.worker.drain();
+    expect(w.failed("copy")).toEqual({ failure: "changed" });
+    expect(w.record.shell().tasks).toEqual(tasks);
+    expect(readdirSync(w.root).sort()).toEqual([".original", "notes"]);
+  });
+
   it("#6247: a different or unavailable computer leaves no copy, task or folder", async () => {
     const w = worked();
     await w.source();
     const there = { known: true, runs: true, connected: true, reported: true, ready: ["codex"] };
     const on = { botId: "notes", worksOn: "air", subscription: "codex", there };
     expect(commit(w.record, "bot.relocate", on).receipt.status).toBe("accepted");
+    const sourceCreatedAt = w.record.view((state) => state.bot("notes")!.createdAt);
+    const copy = { ...on, name: "Copy", sourceCreatedAt };
     const before = w.record.shell();
     const folders = readdirSync(w.root).sort();
     for (const change of [
@@ -2659,7 +2687,7 @@ describe("a copy of a bot", () => {
         { ready: [] },
       ].map((part) => ({ there: { ...there, ...part } })),
     ]) {
-      expect(w.duplicate({ ...on, name: "Copy", ...change }).receipt.status).toBe("refused");
+      expect(w.duplicate({ ...copy, ...change }).receipt.status).toBe("refused");
     }
     await w.worker.drain();
     expect(w.record.shell().tasks).toEqual(before.tasks);
