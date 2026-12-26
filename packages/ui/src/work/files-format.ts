@@ -17,11 +17,17 @@ export function formatSize(bytes: number | null): string {
   return `${shown.replace(/\.0$/, "")} ${units[unit]}`;
 }
 
-/** A name split so a long one is cut in the middle and keeps its end: "disk-report-…-final.md". */
+/**
+ * A name split so a long one is cut in the middle and keeps its end: "disk-report-…-final.md".
+ * Never within a character as a person sees it, such as an emoji.
+ */
 export function nameParts(name: string): { start: string; end: string } {
   if (name.length <= 16) return { start: name, end: "" };
   const keep = Math.min(10, Math.max(name.length - name.lastIndexOf(".") + 3, 8));
-  return { start: name.slice(0, name.length - keep), end: name.slice(name.length - keep) };
+  // Made here, as the iPhone app reads this file and has no such thing.
+  const characters = new Intl.Segmenter("en").segment(name);
+  const at = characters.containing(name.length - keep)!.index;
+  return { start: name.slice(0, at), end: name.slice(at) };
 }
 
 /** The folder a path is in ("" at the root). */

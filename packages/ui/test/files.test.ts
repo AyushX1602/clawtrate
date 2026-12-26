@@ -34,6 +34,15 @@ describe("sizes and names", () => {
     expect(end.endsWith(".md")).toBe(true);
   });
 
+  it("#6306: never cuts a name within an emoji or a letter with its accent", () => {
+    expect(nameParts("plan-for-the-garden-🌱abc.pdf")).toEqual({
+      start: "plan-for-the-garden-",
+      end: "🌱abc.pdf",
+    });
+    expect(nameParts("photo-of-the-family-👩‍🌾abc.pdf").end).toBe("👩‍🌾abc.pdf");
+    expect(nameParts("menu-of-the-week-cafe\u0301abc.pdf").end).toBe("e\u0301abc.pdf");
+  });
+
   it("F-449: names the limit the file met", () => {
     expect(
       limitSentence(
