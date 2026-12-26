@@ -3,9 +3,11 @@
 // folds the rest.
 
 import {
+  listedBots,
   openServiceWaits,
   serviceWaitId,
   type Bot,
+  type BotHome,
   type Task,
   type TaskAsking,
 } from "@clawtrate/core";
@@ -44,6 +46,20 @@ export function needsYouRows(
     }
   return rows.sort((a, b) => a.asking.createdAt - b.asking.createdAt);
 }
+
+/**
+ * What waits on each other computer that is connected and has said what it has. A list kept from
+ * one that is away can name what no longer waits.
+ */
+export const needsYouElsewhere = (
+  homes: readonly BotHome[] | undefined,
+  now = Date.now(),
+): NeedsYouRow[] =>
+  (homes ?? []).flatMap((home) =>
+    home.current || !home.connected || !home.tasksRead
+      ? []
+      : needsYouRows(listedBots(home), home.tasksByBot, now).map((row) => ({ ...row, home })),
+  );
 
 /** Rows shown before the footer, unless there are more open approvals than this. */
 export const NEEDS_YOU_SHOWN = 3;

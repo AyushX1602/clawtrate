@@ -4,13 +4,20 @@
 // any device leaves its row quiet, "No longer waiting", until its task is opened; one still open
 // on the record while its task waits on another, runs or is queued is never drawn as settled.
 
-import type { Bot, Task } from "@clawtrate/core";
+import type { Bot, BotHome, Task } from "@clawtrate/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMinuteClock } from "../cards/context.tsx";
+import { homeInside } from "../computer-title.ts";
 import { ComputerRow, useComputerQuestion } from "../joining/ComputerQuestion.tsx";
 import { useJoinQuestion } from "../joining/JoinQuestion.tsx";
 import { JoinRow } from "../joining/JoinRow.tsx";
-import { foldNeedsYou, needsYouRows, settledAfter, type ListedRow } from "./fold.ts";
+import {
+  foldNeedsYou,
+  needsYouElsewhere,
+  needsYouRows,
+  settledAfter,
+  type ListedRow,
+} from "./fold.ts";
 import { moreLine, NEEDS_YOU, needsYouWords, type NeedsYouRow } from "./words.ts";
 import "./needs-you.css";
 
@@ -20,7 +27,9 @@ export function NeedsYou({
   place,
   on,
   asked,
+  across,
   onOpen,
+  onVisit,
 }: {
   bots: readonly Bot[];
   tasksByBot: Readonly<Record<string, readonly Task[] | undefined>>;
@@ -30,7 +39,11 @@ export function NeedsYou({
   on: string | undefined;
   /** A link asks for the list: all of it shows, with the keyboard on a bot's first request. */
   asked: boolean;
+  /** Each computer, while such a list shows what waits on every one: a row then names its own. */
+  across?: readonly BotHome[] | undefined;
   onOpen: (botId: string, key: string) => void;
+  /** A row of another computer's. */
+  onVisit?: (row: NeedsYouRow) => void;
 }) {
   // A row can say when its channel was linked, with the day once that is another one.
   const now = useMinuteClock();
@@ -67,8 +80,10 @@ export function NeedsYou({
       list?.querySelector<HTMLElement>(".rail-need");
     first?.focus();
   }, [asked]);
+  // Never among those held: another computer's requests can have the same ids.
+  const elsewhere = useMemo(() => needsYouElsewhere(across, now), [across, now]);
   const rows: ListedRow[] = [
-    ...open.map((row) => ({ ...row, settled: false })),
+    ...[...open, ...elsewhere].map((row) => ({ ...row, settled: false })),
     ...held.settled.map((row) => ({ ...row, settled: true })),
   ];
   // The devices that wait to be let in, and a change to the computers, come first and never fold away.
@@ -76,9 +91,11 @@ export function NeedsYou({
   const computer = useComputerQuestion();
   const above = requests.length + (computer.ask === null ? 0 : 1);
   if (rows.length === 0 && above === 0) return null;
-  const waiting = above + open.length;
+  const waiting = above + open.length + elsewhere.length;
+  const here = across?.find((home) => home.current);
   const { shown, hidden, folds } = foldNeedsYou(rows, unfolded);
   const choose = (row: ListedRow) => {
+    if (row.home) return onVisit?.(row);
     if (row.settled)
       setHeld((now) => ({
         ...now,
@@ -102,9 +119,17 @@ export function NeedsYou({
         ))}
         {computer.ask !== null && <ComputerRow ask={computer.ask} onOpen={computer.open} />}
         {shown.map((row) => {
-          const words = needsYouWords(row, row.settled, on);
+          const { home = here } = row;
+          // Another computer says what it may do by its own name, unless that is this one.
+          const its = home?.kind === "here" || home?.thisMac ? undefined : home?.name;
+          const words = needsYouWords(
+            row,
+            row.settled,
+            row.home ? its : on,
+            home && homeInside(home),
+          );
           return (
-            <li key={row.asking.requestId}>
+            <li key={`${row.home?.id ?? ""}\n${row.asking.requestId}`}>
               <button
                 type="button"
                 className="rail-need"

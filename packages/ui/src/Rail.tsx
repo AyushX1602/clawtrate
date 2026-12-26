@@ -196,7 +196,7 @@ import { forgetWords } from "./kept-drafts.ts";
 import { dragThread } from "./thread-links.ts";
 import { useComputerQuestion } from "./joining/ComputerQuestion.tsx";
 import { useJoinQuestion } from "./joining/JoinQuestion.tsx";
-import { needsYouRows } from "./needs-you/fold.ts";
+import { needsYouElsewhere, needsYouRows } from "./needs-you/fold.ts";
 import { NeedsYou } from "./needs-you/NeedsYou.tsx";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { railTaskTitle } from "./rail-task-title.ts";
@@ -1196,9 +1196,9 @@ export const Rail = memo(function Rail({
   onShowList: () => void;
   /**
    * Clears the way to the one request that waits, or with null to the list of them. False, with
-   * nothing changed, where the person would lose something by it.
+   * nothing changed, where the person would lose something by it. `may` only asks for that.
    */
-  onShowWaiting: (only: NeedsYouRow | null) => boolean;
+  onShowWaiting: (only: NeedsYouRow | null, may?: "may") => boolean;
   /** Fold the sidebar to its rail of pictures, or bring back its width, as ⌘B does. */
   onFold?: (() => void) | undefined;
   /** The fold's keys as this platform names them, for the button's tooltip. */
@@ -1989,10 +1989,15 @@ export const Rail = memo(function Rail({
     action?: "create" | "rename" | "settle";
     /** A chat link's words, added to the task's draft once it is open. */
     words?: string;
+    /** The one thing that waits, opened only if it still does. */
+    waits?: NeedsYouRow;
     focus: "row" | "composer" | null;
   };
   const [visit, setVisit] = useState<Visit | null>(null);
-  const request = (bot: Bot, action: Pick<Visit, "task" | "menu" | "action" | "words"> = {}) => {
+  const request = (
+    bot: Bot,
+    action: Pick<Visit, "task" | "menu" | "action" | "words" | "waits"> = {},
+  ) => {
     const home = homes.get(bot);
     if (!home) return false;
     if (!home.connected) return true;
@@ -3051,7 +3056,14 @@ export const Rail = memo(function Rail({
       );
     if (visit.task && !task)
       return runner.tell({ text: `That task is no longer on ${homeInside(home)}.`, tone: "info" });
-    if (visit.menu) {
+    if (visit.waits) {
+      const { requestId } = visit.waits.asking;
+      const row = needsYouRows([bot], tasksByBot).find(
+        (each) => each.taskKey === task?.key && each.asking.requestId === requestId,
+      );
+      // Answered on another device meanwhile, nothing opens in its place.
+      if (row && onShowWaiting(row)) openTask(row.botId, row.taskKey);
+    } else if (visit.menu) {
       const { trigger, x, y } = visit.menu;
       if (trigger.isConnected) {
         if (task) openTaskMenu(task, trigger, x, y);
@@ -3186,37 +3198,74 @@ export const Rail = memo(function Rail({
   // the announcer that says it. It stays while the link is held, or the announcer would move out and
   // back, words and all, as a wait turns into an offer.
   const linkFloats = onePane && !!(linkLine || chatLink);
-  // The one thing that waits opens as a press on its row does. Of several, the list shows, and also
-  // where a device waits to be let in or a change to the computers waits: a link never goes past
-  // that question, nor opens it. With another machine's row pressed just before, that one opens and
-  // this doesn't.
+  // The one thing that waits opens as a press on its row does, on whichever computer it is. Of
+  // several, the list shows, with those of every computer. It shows as well where a computer that is
+  // away may have more, and where a device waits to be let in or a change to the computers waits: a
+  // link never goes past that question, nor opens it. With another machine's row pressed just
+  // before, that one opens and this doesn't.
   const { requests: joins } = useJoinQuestion();
   const { ask: computerAsk } = useComputerQuestion();
   const above = joins.length + (computerAsk === null ? 0 : 1);
   const [needsAsked, setNeedsAsked] = useState(false);
-  const openWaiting = useEffectEvent(() => {
-    const rows = needsYouRows(bots, tasksByBot);
-    const only = rows.length === 1 && above === 0 ? rows[0]! : null;
-    if (rows.length + above === 0 || visit || !onShowWaiting(only)) return;
+  // The list shows them until the person goes somewhere, or another computer is on screen.
+  const at = `${botHomeId ?? ""}\n${selection.task?.key ?? ""}`;
+  const [across, setAcross] = useState<string | null>(null);
+  if (across !== null && across !== at) setAcross(null);
+  const visitWaiting = (row: NeedsYouRow, waits?: NeedsYouRow) => {
+    const bot = [...homes].find(([each, on]) => on.id === row.home?.id && each.id === row.botId);
+    const task = row.home?.tasksByBot[row.botId]?.find((each) => each.key === row.taskKey);
+    if (bot && task) request(bot[0], { task, ...(waits && { waits }) });
+  };
+  // Tasks read before a reconnect can name what no longer waits.
+  const { tasksRead } = discovery;
+  const waitsRead = botsShown !== null && !!tasksRead && sameShown(botsShown, tasksRead);
+  const waitingRows = () => [
+    ...(waitsRead ? needsYouRows(bots, tasksByBot) : []),
+    ...needsYouElsewhere(botHomes),
+  ];
+  const openWaiting = useEffectEvent((all: boolean) => {
+    const rows = waitingRows();
+    const only = all && rows.length === 1 && above === 0 ? rows[0]! : null;
+    if (rows.length + above === 0 || visit) return;
+    if (!onShowWaiting(only, only?.home && "may")) return;
+    if (only?.home) return visitWaiting(only, only);
     if (only) return openTask(only.botId, only.taskKey);
     setMenu(null);
     setQuery(null);
     if (allBots.open) allBots.close();
     setNeedsAsked(true);
+    if (botHomes) setAcross(at);
   });
   // The list took it as it was drawn.
   useEffect(() => {
     if (needsAsked) setNeedsAsked(false);
   }, [needsAsked]);
-  // Tasks read before a reconnect can name what no longer waits.
-  const { tasksRead } = discovery;
-  const waitsRead = botsShown !== null && !!tasksRead && sameShown(botsShown, tasksRead);
+  // Each computer says what waits there. One that still reads it is waited for, no longer than a
+  // press waits for one. One that is away is waited for only while nothing else is known to wait.
+  const waitingLink = heldLink.link?.status === "waiting" ? heldLink.link.id : null;
+  const [waitedOut, setWaitedOut] = useState<number | null>(null);
   useEffect(() => {
-    const delivery = heldLink.link;
-    if (delivery?.status !== "waiting" || !waitsRead) return;
-    heldLink.done(delivery.id);
-    openWaiting();
-  }, [heldLink, waitsRead]);
+    if (waitingLink === null) return;
+    const timer = setTimeout(() => setWaitedOut(waitingLink), IDENTITY_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [waitingLink]);
+  const whoSaid = (): "all" | "some" | null => {
+    const others = (botHomes ?? []).filter((home) => !home.current && !home.ended);
+    if (waitsRead && others.every((home) => home.connected && home.tasksRead)) return "all";
+    if (!botHomes) return null;
+    const over = waitedOut === waitingLink;
+    const reads =
+      (!waitsRead && ["idle", "connecting", "connected"].includes(connection.status)) ||
+      others.some((home) => (home.connected ? !home.tasksRead : home.connecting));
+    if (reads && !over) return null;
+    return above + waitingRows().length > 0 || (over && waitsRead) ? "some" : null;
+  };
+  const said = waitingLink === null ? null : whoSaid();
+  useEffect(() => {
+    if (waitingLink === null || said === null) return;
+    heldLink.done(waitingLink);
+    openWaiting(said === "all");
+  }, [heldLink, waitingLink, said]);
 
   // The state and the command reply can arrive in either order. A superseded press,
   // a different engine on that machine or a replaced task must never receive the action.
@@ -3654,7 +3703,12 @@ export const Rail = memo(function Rail({
               place={`${botHomeId ?? ""}\n${connection.gatewayId ?? ""}`}
               on={allowedOn(connection)}
               asked={needsAsked}
-              onOpen={openTask}
+              across={across !== null && named ? botHomes : undefined}
+              onOpen={(botId, key) => {
+                setAcross(null);
+                openTask(botId, key);
+              }}
+              onVisit={visitWaiting}
             />
           )}
           {!pinnedFirst && botsHead}
