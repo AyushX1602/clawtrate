@@ -1164,6 +1164,9 @@ export function liveScene(
         steps: [],
       };
     case "run-queued":
+    // Files stand on a waiting message only on the engine.
+    case "run-queued-files":
+    case "run-queued-many-files":
       return {
         initial: withRun(
           base,
