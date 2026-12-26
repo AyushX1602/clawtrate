@@ -42,7 +42,10 @@ export const FILES_A_MINUTE = 60;
 export const FILES_A_DAY = 1_000;
 const COOKIE = "__Host-clawtrate-link";
 
-export type Handler = (request: Request, client: string) => Promise<Response>;
+export type Handler = {
+  (request: Request, client: string): Promise<Response>;
+  expire(): void;
+};
 
 /**
  * Pages with a way into Clawtrate, for a button in Slack or Discord, which open only web addresses:
@@ -67,10 +70,17 @@ export const SOCKETS_A_DAY = 500;
 export const networkOf = (client: string): string =>
   client.includes(":") ? client.split("::")[0]!.split(":").slice(0, 4).join(":") : client;
 /** Asked before a socket reaches a room, so an invented engine costs nothing but this. */
-export function createSocketLimit(now: () => number): (network: string) => boolean {
+export function createSocketLimit(now: () => number) {
   const minute = minuteLimit(SOCKETS_A_MINUTE, now);
   const day = minuteLimit(SOCKETS_A_DAY, now, DAY);
-  return (network) => minute(network) && day(network);
+  const sockets = (network: string) => minute(network) && day(network);
+  return Object.assign(sockets, {
+    expire() {
+      const at = now();
+      minute.expire(at);
+      day.expire(at);
+    },
+  });
 }
 
 async function readBody(request: Request): Promise<Uint8Array<ArrayBuffer> | null> {
@@ -370,7 +380,15 @@ export function createHandler(parts: Parts): Handler {
     return Response.json(came);
   };
 
-  return async (request, client) => {
+  const expire = () => {
+    const at = parts.now();
+    pages.expire(at);
+    pagesToday.expire(at);
+    files.expire(at);
+    filesToday.expire(at);
+  };
+  const handle = async (request: Request, client: string) => {
+    expire();
     const url = new URL(request.url);
     const { pathname } = url;
     const { method } = request;
@@ -409,4 +427,5 @@ export function createHandler(parts: Parts): Handler {
       return answer(500);
     }
   };
+  return Object.assign(handle, { expire });
 }
