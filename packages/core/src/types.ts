@@ -367,7 +367,7 @@ export type WaitGaveUp =
   | { why: "host-unknown" }
   | { why: "key-not-kept" }
   | { why: "other-key"; result: MachineResult }
-  | { why: "sign-in-failed" };
+  | { why: "sign-in-failed"; passphrase?: true };
 
 /**
  * How long the host keeps trying an engine whose tries fail before it gives up and says it can't
@@ -528,6 +528,11 @@ export type Bot = {
    */
   askFirst?: string[];
   /**
+   * With `askFirst`, how well asking before each of them holds, in the words of `rules.status`, and
+   * "unknown" while the engine can't tell yet. Absent from an engine that doesn't say.
+   */
+  askStatus?: Record<string, string>;
+  /**
    * What can go on that list now: the engine's own tools (`ConnectionState.askFirst`) but those
    * `without` names, and whether its connected ones, running commands and going online can, or
    * could once its agent's program ("needs-update") or Clawtrate on the computer it works on
@@ -593,6 +598,8 @@ export type Bot = {
    * starts nothing until one is. Present and true only then.
    */
   needsSubscription?: true;
+  /** On the engine, a model must be chosen for this subscription before the bot can run. */
+  needsModel?: true;
   /** On the engine, its move here from another computer hasn't ended. Present and true only then. */
   arriving?: true;
   /** On the engine, with a team, to a Member: it takes no message of theirs. */
@@ -1123,6 +1130,8 @@ export type TranscriptItem = {
   pictures?: ChatPicture[];
   /** The other files the bot's messages of this item hand over, in their order. Absent when none. */
   files?: ChatFile[];
+  /** The engine's message ordinal for a file or picture, also listed as `HandedFileEntry.seq`. */
+  handedOrdinal?: number;
   /** The files a person's message carried, in the order sent. Absent when none. */
   attachments?: SentAttachment[];
   /**
@@ -1258,6 +1267,11 @@ export type TranscriptItem = {
    * now, delete or unlink.
    */
   cantChange?: true;
+  /**
+   * On the engine, to its writer alone: a message an accepted send of theirs made
+   * (`directInstruction`). Make routine can start from its words (#5961).
+   */
+  directInstruction?: true;
   /**
    * On the engine, a system line the screen draws from these fields, in its own words; the item
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
@@ -2381,6 +2395,8 @@ export type BotHome = {
   replaced?: true;
   /** Not `connected`: its engine didn't show its key (`WaitGaveUp`). Its bots stay listed. */
   keyFound?: KeyFound;
+  /** On Windows, SSH couldn't open this computer's key without its passphrase. */
+  passphrase?: true;
   /**
    * Not `connected` yet, and nothing for the person to do: a setup code just made its session, and
    * the host still tries that session's first connection; or its engine is connected, and its bots,

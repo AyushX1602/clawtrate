@@ -46,6 +46,7 @@ import {
   type EngineLine,
   type FeedEntry,
   type InterSessionMessage,
+  type MissedRun,
   type PersonShown,
   type ReadingContext,
   type ChatFile,
@@ -89,11 +90,8 @@ import {
 } from "../../../packages/ui/src/live.ts";
 import { STATE_WORDS } from "./presentation/summary.ts";
 
-import {
-  modelChangeWords,
-  requestedTaskEffort,
-  type ModelChange,
-} from "./presentation/task-model.ts";
+import { changesDue } from "../../../packages/ui/src/task-model.ts";
+import { modelChangeWords, type ModelChange } from "./presentation/task-model.ts";
 
 /** In the transcript a gateway image keeps its description and dimensions for the inline view. */
 export type BotAttachment = ChatFile & { picture?: ChatPicture };
@@ -161,7 +159,7 @@ export type ChatRow =
    */
   | { kind: "received"; id: string; itemId: string; runId: string | null; routine?: true }
   /** A system line, such as the engine's own "Otto scheduled the routine …". */
-  | { kind: "event"; id: string; text: string }
+  | { kind: "event"; id: string; text: string; missedRun?: MissedRun }
   /** A message the engine cut or the gateway truncated, or earlier messages not loaded. */
   | { kind: "note"; id: string; text: string }
   /**
@@ -629,7 +627,13 @@ function rowsOf(
     const texts = item.blocks.map((block) => (block.kind === "text" ? block.text : ""));
     const said = texts.join(" ").trim();
     const text = item.settingChange && aboutItsMac(item.settingChange) ? macAsk(said, mac) : said;
-    if (text) rows.push({ kind: "event", id: item.id, text });
+    if (text)
+      rows.push({
+        kind: "event",
+        id: item.id,
+        text,
+        ...(item.missedRun && { missedRun: item.missedRun }),
+      });
     rows.push(...noteRow(item));
     return rows;
   }
@@ -759,14 +763,9 @@ export function chatRows(
   ends: Ends = {},
 ): ChatRow[] {
   const rows: ChatRow[] = [];
-  const changes = ends.modelChanges ?? [];
-  const effortChanges = changes.filter(
-    ({ patch }) => patch.model !== undefined || patch.thinkingLevel !== undefined,
-  );
-  let changeIndex = 0;
+  const changes = [...(ends.modelChanges ?? [])];
   const changesBefore = (at: number) => {
-    while (changeIndex < changes.length && changes[changeIndex]!.at <= at) {
-      const change = changes[changeIndex++]!;
+    for (const change of changesDue(changes, at)) {
       rows.push({
         kind: "note",
         id: `model-change:${change.id}`,
@@ -777,19 +776,7 @@ export function chatRows(
   const places = endPlaces(transcript);
   const ended = (runs: readonly Run[] | undefined) =>
     (runs ?? []).flatMap((run) =>
-      endingRows(
-        run,
-        transcript,
-        botName,
-        ends.writes ?? false,
-        ends.bots,
-        ends.on,
-        ends.machines,
-      ).map((row) =>
-        row.kind === "run-line" && effortChanges.length > 0
-          ? { ...row, effort: requestedTaskEffort(effortChanges, run.startedAt, task.effort) }
-          : row,
-      ),
+      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots, ends.on, ends.machines),
     );
   // Earlier messages the chat can read come as the reader nears the top: the line is only for those
   // it keeps no more of, or a run whose start wasn't read.

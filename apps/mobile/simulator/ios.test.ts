@@ -229,6 +229,7 @@ import {
   ENGINE_REPLY,
   ENGINE_ROUTE,
   ENGINE_CHOOSER,
+  ENGINE_KEY_ASKER,
   ENGINE_WEEK,
   ENGINE_WEEK_PLANS,
   ENGINE_TALKER,
@@ -4731,7 +4732,12 @@ describe("the iOS app", () => {
           },
           20_000,
         ),
-        see({ id: "engine-update-line", text: `${lit("Updating restarts Clawtrate on ")}.*` }),
+        see({
+          id: "engine-update-line",
+          text: lit(
+            "This usually takes about a minute. With a long chat history it can take longer.",
+          ),
+        }),
         see({ id: "engine-update-start", text: `${lit("Update Clawtrate on ")}.*` }),
         still,
         capture("engine-update-ready", "dark"),
@@ -7175,7 +7181,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-048 F-049 F-265: on iPhone, a held bot's Duplicate… keeps a refused name with its reason and opens the copy, Share… opens the share sheet with the bot's file, and New bot's Import a bot file… opens the import sheet",
+    "on the engine: F-048 F-049 F-265: on iPhone, a held bot's Duplicate… keeps a refused name with its reason and opens the copy, Share… shows what the bot's file holds and its Share opens the share sheet with it, and New bot's Import a bot file… opens the import sheet",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -7231,11 +7237,16 @@ describe("the iOS app", () => {
           waitFor(row, 20_000),
           ...holdUntilShown(row, "Share…", "Hold Vervain to share"),
           tap("Share…"),
+          waitFor({ id: "share-bot-name", text: "Vervain" }, 20_000),
+          see({ id: "share-bot-job-text", text: lit("Vervain looks after the garden.") }),
+          capture("bot-copy-share-preview", "dark"),
+          tap({ id: "share-bot-send" }),
           waitFor("Save to Files", SHARE_SHEET_MS),
           capture("bot-copy-share-sheet", "dark"),
 
-          // Last: on iOS 27 the tap that closes the sheet also reaches Home under it.
-          ...tapUntilGone({ point: "75%,11%" }, "Save to Files", "Tap outside the share sheet"),
+          // Last: on iOS 27 the tap that closes the sheet also reaches the sheet under it, whose
+          // title, centred, does nothing.
+          ...tapUntilGone({ point: "50%,11%" }, "Save to Files", "Tap outside the share sheet"),
         ]);
       } finally {
         await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
@@ -7798,7 +7809,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-063 F-065: on iPhone, a task's chat opens on its title under the navigation bar, puts a stamp before the first message and after a pause, shows your messages as bubbles and the bot's words across the chat with its markdown and tables that scroll sideways, and opens the run's activity to show its action lines",
+    "on the engine: F-063 F-065: on iPhone, a task's chat opens on its title under the navigation bar, puts a stamp before the first message and after a pause, shows your messages as bubbles and the bot's words across the chat with its markdown and tables that scroll sideways, masks a setup code the bot repeats, and opens the run's activity to show its action lines",
     // Ten minutes between its two messages, on a runner four times slower than here.
     { tags: ["engine"], timeout: 60 * 60_000 },
     async ({ annotate }) => {
@@ -7819,6 +7830,9 @@ describe("the iOS app", () => {
       const ASK =
         "The media box says the disk is 94% full. What is eating the space? Read me disk.md.";
       const LATER = `${LATER_NOTE} Read me links.md.`;
+      // Review teaches the app the code. Rue repeats only a sample the engine never issued.
+      const sample = refusedLink(url);
+      const code = new URL(sample).searchParams.get("code")!;
       onTestFinished(() => engineRemoveBots(url, credential, ["Rue"]));
       const [rue] = await engineBots(url, credential, ["Rue"], ENGINE_READER);
       await engineFile(
@@ -7826,7 +7840,11 @@ describe("the iOS app", () => {
         credential,
         rue!,
         "memory/disk.md",
-        "Most of it is the **transcode cache**, old copies of films.\n\n- Films: 1.2 TB\n- Backups: 340 GB",
+        [
+          "Most of it is the **transcode cache**, old copies of films.",
+          "- Films: 1.2 TB\n- Backups: 340 GB",
+          `The setup code was ${code}.`,
+        ].join("\n\n"),
       );
       await engineFile(
         url,
@@ -7870,22 +7888,35 @@ describe("the iOS app", () => {
       const through = new URL(await proxy.start());
       // The joins check counts the devices the engine lets in: this one goes once the check ends.
       onTestFinished(async () => void (await revokeDevices(url, credential)));
+      const checkLog = watchForLogTokens();
       launch({ fresh: true, engine: "joined" });
+      await steps("engine-reading-review", [
+        waitFor({ id: "welcome" }, 120_000),
+        scrollTo({ id: "paste-setup-code" }, "DOWN"),
+        tap({ id: "paste-setup-code" }),
+        typeInto("setup-code-field", sample, { secret: true, from: "setup-code-field" }),
+        { pressKey: "Enter" },
+        waitFor({ id: "setup-code-review" }),
+        scrollTo({ id: "setup-code-back" }, "UP"),
+        tap({ id: "setup-code-back" }),
+        waitFor({ id: "setup-code-field" }),
+      ]);
       const link = await engineLink(url, credential, through.host);
       await withSetupCode("engine-reading-join", link, () =>
-        steps("engine-reading-join", [
-          waitFor({ id: "welcome" }, 120_000),
-          scrollTo({ id: "paste-setup-code" }, "DOWN"),
-          tap({ id: "paste-setup-code" }),
-          typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
-          { pressKey: "Enter" },
-          waitFor({ id: "setup-code-review" }),
-          scrollTo({ id: "connect-setup-code" }, "DOWN"),
-          tap({ id: "connect-setup-code" }),
-          // Joining takes its time: Home first, then the row on it.
-          waitFor({ id: "home" }, 120_000),
-          homeRow({ id: `bot-${rue}` }),
-        ]),
+        steps(
+          "engine-reading-join",
+          [
+            typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+            { pressKey: "Enter" },
+            waitFor({ id: "setup-code-review" }),
+            scrollTo({ id: "connect-setup-code" }, "DOWN"),
+            tap({ id: "connect-setup-code" }),
+            // Joining takes its time: Home first, then the row on it.
+            waitFor({ id: "home" }, 120_000),
+            homeRow({ id: `bot-${rue}` }),
+          ],
+          { discardArtifacts: true },
+        ),
       );
       const openTask = [
         // Home fills in after joining, and after Back: the row is brought on screen as it is now.
@@ -7908,9 +7939,12 @@ describe("the iOS app", () => {
         // Short enough that, opened at its end, its start is in view too.
         see({ id: "stamp", text: stampOf(askedFrom, askedTo), below: { id: "transcript-start" } }),
         see(lit(ASK)),
-        // The markdown is drawn, not shown as marks.
-        notSee(".*\\*\\*.*"),
+        see(said("Most of it is the transcode cache, old copies of films.")),
+        notSee(said("**")),
+        see(said("The setup code was •••.")),
       ]);
+      expect((await screenText()).includes(code)).toBe(false);
+      checkLog(code);
       await shoot("engine-transcript");
       // Your bubble on the right in your colour; the bot's words on the left with no fill behind
       // them (#2874).
@@ -10156,14 +10190,13 @@ describe("the iOS app", () => {
             tap({ id: "message-actions" }),
             waitFor("Reply", 10_000),
             capture(`engine-profile-long-held-${tag}`, "dark"),
-            // At the largest size the menu's last rows are below the screen: the menu scrolls.
-            {
-              repeat: {
-                times: 4,
-                while: { notVisible: "Select Text" },
-                commands: [{ swipe: { start: "50%,92%", end: "50%,72%", duration: 600 } }],
-              },
-            },
+            // At the largest size the menu, from the button under the reply, is taller than the
+            // room above it, and Select Text is cut off at its foot: Maestro counts the row on
+            // screen, but a tap there lands outside the menu and closes it. A drag up from the
+            // menu's middle scrolls it to its end.
+            ...(tag === "ax5"
+              ? [{ swipe: { start: "50%,60%", end: "50%,30%", duration: 600 } }, still]
+              : []),
             tap("Select Text"),
             waitFor({ id: "select-text-field" }, 20_000),
           ]);
@@ -13383,6 +13416,46 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: #5923: on iPhone, words typed for a secret stay out of a message once its question closes, until Clear",
+    { tags: ["engine"], timeout: 30 * 60_000 },
+    async () => {
+      const { url, credential } = ownEngine();
+      onTestFinished(() => engineRemoveBots(url, credential, ["Sorrel"]));
+      const [sorrel] = await engineBots(url, credential, ["Sorrel"], ENGINE_KEY_ASKER);
+      const key = await engineTask(url, credential, sorrel!, "Open the shed", "Shed");
+      onTestFinished(() => engineSkipQuestions(url, credential, key));
+      const typed = { id: "composer-field", text: "shed-code-4417" };
+      launch({ fresh: true, engine: true });
+      await steps("secret-5923-type", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${sorrel}` }),
+        ...openBotTasks(sorrel!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ id: "question-card" }, 180_000),
+        typeInto("composer-field", typed.text),
+      ]);
+      // The question closes elsewhere while what was typed for it is still in the box.
+      await engineSkipQuestions(url, credential, key);
+      await steps("secret-5923-closed", [
+        waitFor({ id: "secret-closed" }, 60_000),
+        see({ text: ".*That question has closed.*" }),
+        notSee({ id: "answer-clear" }),
+        see({ id: "send", enabled: false }),
+        see(typed),
+        still,
+      ]);
+      await shoot("secret-closed");
+      await steps("secret-5923-clear", [
+        tap({ id: "secret-clear" }),
+        waitGone({ id: "secret-closed" }),
+        notSee(typed),
+        notSee({ id: "send" }),
+      ]);
+    },
+  );
+
+  it(
     "on the engine: #3222: on iPhone, every choice of a five-choice question with long options can be read with the keyboard closed and open, and pressed",
     // Each choice is reached twice, a Maestro flow or more each, at about a minute a flow.
     { tags: ["engine"], timeout: 75 * 60_000 },
@@ -14315,7 +14388,12 @@ describe("the iOS app", () => {
         "Read your instructions",
         "Instructions",
       );
-      // F-090: the engine reports no model, so the task's effort is what the run's record names.
+      // #5922: the chat never saw this run in progress. High belongs only to the task now.
+      await until(
+        "Yarrow's first reply",
+        async () => (await engineTaskPlace(url, credential, yarrow!, key)).status === "done",
+        120_000,
+      );
       await engineTaskEffort(url, credential, key, "high");
       // The agent's read of the bot's instructions, as a command, as the card's line starts.
       const read = ".*cat AGENTS\\.md.*";
@@ -14349,8 +14427,10 @@ describe("the iOS app", () => {
         tap({ id: "run-line", text: ".*actions?.*" }),
         scrollTo({ id: "action-line", text: read }, "DOWN", TRANSCRIPT_SCROLL_MS),
         still,
+        see({ id: "action-line", text: read }),
         notSee({ id: "action-readable" }),
-        see({ id: "run-record", text: "requested effort high" }),
+        // F-090: the agent reported no model either, so the open run has no record.
+        notSee({ id: "run-record" }),
       ]);
       await shoot("engine-action-closed");
       const view = (await layout()).get("transcript")![0]!;

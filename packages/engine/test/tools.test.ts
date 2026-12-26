@@ -171,6 +171,9 @@ async function engine(
   const given: string[] = [];
   // Each turn's note, the handoff of a brief included, in the same order.
   const contexts: (string | undefined)[] = [];
+  // What waits for a session to be asked to open, and each turn's session's token, by its turn.
+  const waiting: (() => void)[] = [];
+  const tokenOf = new Map<string, string>();
   // Each session's listeners, in the order they opened, so a test can report for its program.
   const listening: ((event: AgentEvent) => void)[][] = [];
   const adapter: AgentAdapter = {
@@ -181,17 +184,20 @@ async function engine(
     }),
     async openSession(input) {
       opening.push(input);
+      for (const wake of waiting.splice(0)) wake();
       await options.open?.();
       const session = await agent.openSession(input);
       const listeners: ((event: AgentEvent) => void)[] = [];
       listening.push(listeners);
+      const token = input.toolServer?.bearerToken;
       return {
         subscribe: (listener) => (listeners.push(listener), session.subscribe(listener)),
-        startTurn: (turn) => (
-          given.push(turn.text),
-          contexts.push(turn.context),
-          session.startTurn(turn)
-        ),
+        startTurn: (turn) => {
+          if (token !== undefined) tokenOf.set(turn.turnId, token);
+          given.push(turn.text);
+          contexts.push(turn.context);
+          return session.startTurn(turn);
+        },
         steerTurn: (steer) => session.steerTurn(steer),
         interruptTurn: () => session.interruptTurn(),
         respond: (answer) => session.respond(answer),
@@ -255,6 +261,14 @@ async function engine(
   }
   await worker.drain();
 
+  /**
+   * Resolves once more than `count` sessions were asked to open. A turn's session opens after its
+   * turn began, once the bot's skill step before it has ended.
+   */
+  const openedPast = async (count: number) => {
+    while (opening.length <= count) await new Promise<void>((resolve) => waiting.push(resolve));
+  };
+
   /** A task of the bot with a turn running, held, and its session's token. */
   const working = async (botId = "ada") => {
     const taskId = String(commit("task.create", { botId }).events[0]?.taskId);
@@ -262,6 +276,7 @@ async function engine(
     const began = until(record, (event) => event.kind === "turn.began" && event.taskId === taskId);
     commit("message.send", { taskId, text: "Hello" });
     await began;
+    await openedPast(opened);
     const input = opening[opened];
     if (input?.toolServer === undefined) throw new Error("no tool server was given");
     return { taskId, input, token: input.toolServer.bearerToken, url: input.toolServer.url };
@@ -296,10 +311,14 @@ async function engine(
     for (const resolve of held.splice(0)) resolve();
   };
 
-  /** The token of the session the task's first turn opened, once it runs. */
+  /** The token of the session the task's first turn opened, once that session has the turn. */
   const sessionOf = async (taskId: string) => {
-    await vi.waitFor(() => expect(record.snapshot(taskId).turns[0]?.status).toBe("running"));
-    return String(opening.at(-1)?.toolServer?.bearerToken);
+    await vi.waitFor(() => {
+      const turn = record.snapshot(taskId).turns[0];
+      expect(turn?.status).toBe("running");
+      expect(tokenOf.get(String(turn?.id))).toBeDefined();
+    });
+    return String(tokenOf.get(String(record.snapshot(taskId).turns[0]?.id)));
   };
 
   return {
@@ -317,6 +336,7 @@ async function engine(
     worker,
     commit,
     working,
+    openedPast,
     client,
     release,
     closed,
@@ -3311,6 +3331,38 @@ if (process.argv[2] === "serve") {
     },
   );
 
+  it.each([{ took: true }, { took: false, why: "no active turn" }])(
+    "#6093: what the bot's program says late of an earlier message doesn't end a wait for another bot: %o",
+    async (answer) => {
+      const e = await engine({ canSteer: true });
+      const { taskId, token } = await e.working("ada");
+      const { call } = await e.client(token);
+      const extra = () =>
+        e.record.snapshot(taskId).messages.find((message) => message.text === "Extra")!;
+      e.commit("message.send", { taskId, text: "Extra" });
+      await vi.waitFor(() => expect(extra().handed).toBe(true));
+      const { id: messageId, turnId } = extra();
+      e.commit("message.requeue", { messageId, silent: true });
+      expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject({ messageId, status: "failed" });
+      let over = false;
+      const sent = call("message_bot", { bot: "Bo", message: "How many loaves?", wait: true });
+      void sent.then(() => (over = true));
+      await vi.waitFor(() =>
+        expect(
+          e.record.shell().tasks.find((task) => task.botId === "bo" && !task.isMain)?.status,
+        ).toBe("running"),
+      );
+      const said = until(e.record, (event) => event.kind === "message.steered");
+      e.commit("message.answered-late", { messageId, turnId, ...answer });
+      await said;
+      // A wait that ended here would have answered its call by the end of one more call.
+      await call("list_routines", {});
+      expect(over).toBe(false);
+      e.commit("message.send", { taskId, text: "Leave the loaves." });
+      expect((await sent).text).toContain("Its reply did not come in time.");
+    },
+  );
+
   it("#4255: a call given up by an id two calls of the session carry ends neither", async () => {
     const e = await engine();
     const { taskId, token } = await e.working();
@@ -5241,6 +5293,7 @@ if (process.argv[2] === "serve") {
     );
     const read = e.commit("message.send", { taskId, text: "Read me" }).receipt.made[0];
     await began;
+    await e.openedPast(opened);
     const { call } = await e.client(String(e.opening[opened]?.toolServer?.bearerToken));
     const queued = e.commit("message.send", { taskId, text: "Waiting" }).receipt.made[0];
     const shown = async (asker = call) => {
