@@ -29,7 +29,7 @@
 // either is told (`ranUnasked`).
 
 import { existsSync, lstatSync, readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type {
   CanUseTool,
@@ -89,7 +89,7 @@ import {
   type EngineServer,
 } from "../engine-tools.ts";
 import { cronDateWords, cronWords } from "../schedule-words.ts";
-import { cleanText, offerWords, oneLine, plainly, shownPath } from "../text.ts";
+import { cleanText, fromHome, offerWords, oneLine, plainly, shownPath } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 import { onlyLooks, programsOf } from "./looks.ts";
 import type { FolderLook } from "./plain.ts";
@@ -1873,7 +1873,12 @@ function aloneWords(tool: string, input: Record<string, unknown>, cwd: string | 
   const inGit = (name: unknown) => `(git worktree ${plainly(name) ?? ""}`.trimEnd() + ")";
   if (tool === "EnterWorktree") {
     const path = plainly(input.path);
-    if (path !== undefined) return `Work in the ${copy} at ${path}`;
+    if (path !== undefined) {
+      const short = fromHome(String(input.path), homedir());
+      // Only a `~` put there here stands bare: one the call gave stays in quotes, as it is.
+      const at = short === input.path ? path : plainly(short, /^[\p{L}\p{N}_./@~ -]+$/u);
+      return `Work in the ${copy} at ${at}`;
+    }
     return `Make a ${copy} and work in it ${inGit(input.name)}`;
   }
   if (tool === "ExitWorktree") {
