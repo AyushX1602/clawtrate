@@ -17,7 +17,6 @@ import {
  */
 export type SeenMap = Record<string, number>;
 
-/** A task is unread when the gateway says so and nothing newer than this viewer's last read happened. */
 // A second device can mark the task unread without changing the last message.
 const activityAt = (task: Task) => Math.max(task.updatedAt ?? 0, task.unreadMarker ?? 0);
 
