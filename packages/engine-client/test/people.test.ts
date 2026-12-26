@@ -196,11 +196,12 @@ it("#3617: a routine that is nobody's is listed for the owner to take as theirs,
 });
 
 it.each([
-  ["the owner unmarks the device", true],
-  ["the first teammate joins", false],
+  ["the owner unmarks a team device", true, true],
+  ["the first teammate joins", false, true],
+  ["the owner unmarks a device without a team", true, false],
 ] as const)(
-  "#5913: open and cached chats lose account details after reconnecting when %s",
-  async (_, marked) => {
+  "#5913: open and cached chats refresh after reconnecting when %s",
+  async (_, marked, team) => {
     const detail = "Private meeting at noon";
     const input = { query: "planning" };
     const e = await engine([
@@ -230,7 +231,7 @@ it.each([
     const record = openTestRecord(path);
     const db = new DatabaseSync(path);
     const credential = addDevice(record, db, null, ["read", "operate", "manage"], marked);
-    if (marked) addPerson(db);
+    if (marked && team) addPerson(db);
     db.close();
     let line: WebSocket | undefined;
     let blocked = false;
@@ -245,6 +246,7 @@ it.each([
     for (const key of [open, cached]) {
       client.follow(key);
       await until(client, (state) => state.transcripts[key]?.status === "ready");
+      if (marked) expect(client.record(key)!.messages[0]?.directInstruction).toBe(true);
       expect(client.record(key)).toMatchObject({
         items: [{ status: "completed", detail }],
         requests: [],
@@ -272,8 +274,10 @@ it.each([
     await until(client, (state) => state.connection.status === "reconnecting");
     phone.clock.advance(RETRY_FIRST_MS);
     const retried = await read;
-    expect(retried).toMatchObject({ item: { detail: null } });
-    expect(retried).not.toHaveProperty("item.input");
+    if (team) {
+      expect(retried).toMatchObject({ item: { detail: null } });
+      expect(retried).not.toHaveProperty("item.input");
+    } else expect(retried).toMatchObject({ item: { input, detail } });
     client.follow(cached);
     expect.soft(client.state.transcripts[cached]?.status).toBe("loading");
     for (const key of [open, cached]) {
@@ -281,6 +285,9 @@ it.each([
         client,
         ({ transcripts }) => transcripts[key]?.status === "ready" && !transcripts[key].behind,
       );
+      if (marked)
+        expect.soft(client.record(key)!.messages[0]).not.toHaveProperty("directInstruction");
+      if (!team) continue;
       expect
         .soft(client.record(key)!.items[0])
         .toMatchObject({ status: "completed", detail: null });
