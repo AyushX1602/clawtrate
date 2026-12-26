@@ -131,7 +131,7 @@ const until = async (check: () => boolean, ms = 3_000) => {
   }
 };
 
-it("no bridge of a test that is over tries its host's port again", async () => {
+it("#6296: no bridge of a test that is over tries its host's port again", async () => {
   const { base } = await host();
   let tries = 0;
   const bridge = await connectTo(base, {
