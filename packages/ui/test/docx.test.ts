@@ -726,6 +726,39 @@ describe("a Word document's tree, bounded", () => {
     expect((await readDocx(longDocx(MAX_DOCX_BLOCKS, deflate))).cut).toBe(false);
   });
 
+  it("#1558: a Word preview cut partway through a repeated login hides the whole login", async () => {
+    const url = new URL("https://trails.example/map");
+    url.username = "ranger";
+    url.password = "ridge";
+    const type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+    const read = async (label: string, room: number) =>
+      readDocx(
+        zip(
+          docxFiles({
+            body:
+              para(run("x".repeat(MAX_DOCX_CHARS - room))) +
+              para(`<w:hyperlink r:id="map">${run("Map: ", ["b"])}${run(label)}</w:hyperlink>`),
+            rels: [["map", type, url.href, true]],
+            deflate,
+          }),
+        ),
+      );
+    for (const end of [
+      url.href.indexOf("ranger") + 2,
+      url.href.indexOf("ridge") + 2,
+      url.href.indexOf("@"),
+    ]) {
+      const doc = await read(url.href, "Map: ".length + end);
+      expect(doc.cut).toBe(true);
+      expect(textOf(doc.blocks.slice(-1))).toBe("Map: https://…");
+    }
+    const other = await read("https://river.example", "Map: https://riv".length);
+    expect(textOf(other.blocks.slice(-1))).toBe("Map: https://riv");
+    const whole = await read("https://ra", "Map: https://ra".length);
+    expect(whole.cut).toBe(false);
+    expect(textOf(whole.blocks.slice(-1))).toBe("Map: https://ra");
+  });
+
   it("F-650: past its table cells, its pictures, its text or its nesting, it is cut", async () => {
     // Empty cells, so only the cells count: past them the table is cut.
     const columns = 100;

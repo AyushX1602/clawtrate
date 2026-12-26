@@ -306,13 +306,18 @@ export function safeHref(target: string): string | null {
 }
 
 /** A refused address can be its own label, even across styled runs or a page break. */
-function maskLinkLogin(target: string, label: Inline[]) {
+function maskLinkLogin(target: string, label: Inline[], cut: boolean) {
   const match = /^([a-z][a-z\d+.-]*:\/\/)([^/?#]+)@/i.exec(target.trim());
   if (!match) return;
   const runs = label.filter((piece) => piece.kind === "text");
   const words = runs.map((run) => run.text).join("");
   const nextLogin = (from: number) => {
-    const at = words.indexOf(match[0], from);
+    let at = words.indexOf(match[0], from);
+    // The character limit may have cut the last address before its @.
+    if (at < 0 && cut) {
+      const tail = words.lastIndexOf(match[1]!);
+      if (tail >= from && match[0].startsWith(words.slice(tail))) at = tail;
+    }
     return at < 0 ? -1 : at + match[1]!.length;
   };
   let at = nextLogin(0);
@@ -1125,7 +1130,7 @@ class Builder {
           const inner: Inline[][] = [[]];
           this.inlines(each, marks, inner);
           const label = inner.flat();
-          if (!href && rel?.external) maskLinkLogin(rel.target, label);
+          if (!href && rel?.external) maskLinkLogin(rel.target, label, this.cut);
           // Like Markdown, show an email address once, even across runs or pages.
           if (href?.startsWith("mailto:")) {
             const address = href.slice("mailto:".length);
