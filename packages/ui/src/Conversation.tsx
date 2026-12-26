@@ -54,6 +54,7 @@ import { holdFiles } from "./unsent-here.ts";
 import { useMachineChange } from "./machine-change.ts";
 import { macAsk } from "./needs-you/words.ts";
 import {
+  changesDue,
   changesHere,
   recordedRunEffort,
   recordRunEffort,
@@ -144,18 +145,22 @@ import {
   onComposerSent,
   reachable,
   useFieldEmpty,
+  useWhyBack,
   type AddDraft,
   type AttachFiles,
   type NeedsYou,
   type Notice,
   SHORT_WINDOW,
 } from "./Composer.tsx";
+import { endWhy, sayWhy } from "./draft-why.ts";
+import { useWaitingSends, WaitingSends } from "./WaitingSends.tsx";
 import { takeCardArrival, type CardArrival } from "./notify.ts";
 import {
   callsWithoutRow,
   composerFor,
   currentRun,
   folderExplains,
+  folderNotice,
   heldByEngine,
   earlierPlace,
   historyEnding,
@@ -163,6 +168,7 @@ import {
   lifecycleWords,
   outgoingBubbles,
   phraseCallOf,
+  refusalWords,
   resentCopies,
   sendingLineFor,
   shelfMessages,
@@ -226,6 +232,8 @@ import {
   userCut,
 } from "./Messages.tsx";
 import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
+import { routineWords } from "./message-words.ts";
+import { routineBotOf } from "./routines/runnable.ts";
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
@@ -364,6 +372,7 @@ const Turn = memo(function Turn({
                   role: "user",
                   text: itemText(item),
                   cut: userCut(item),
+                  routine: routineWords(item) ?? undefined,
                   from: item.from,
                   via: item.via,
                   writerUnknown: item.writerUnknown,
@@ -722,6 +731,7 @@ const TranscriptView = memo(function TranscriptView({
     shallowEqual,
   );
   const starter = useMemo(() => starterOf(task, bots, tasksByBot), [task, bots, tasksByBot]);
+  const routineBot = useClawtrateSelector((s) => routineBotOf(s, task));
   // The gateway's update notice is drawn as a line only in the main bot's main conversation (F-590).
   const noticeScope = useMemo(
     () =>
@@ -786,6 +796,7 @@ const TranscriptView = memo(function TranscriptView({
       connected: liveOptions.connected,
       openThread,
       announce: onAnnounce,
+      routineBot,
     }),
     [
       task.key,
@@ -796,6 +807,7 @@ const TranscriptView = memo(function TranscriptView({
       liveOptions.connected,
       openThread,
       onAnnounce,
+      routineBot,
     ],
   );
   // Without commands shown, the status line says the kind of work; with thinking shown, what the
@@ -1344,10 +1356,9 @@ const TranscriptView = memo(function TranscriptView({
     const rows: ReactNode[] = [];
     let previous: number | null = null;
     const endingsBefore = live.endingsBefore;
-    let changeAt = 0;
+    const waiting = [...changes];
     const changeLines = (until: number) => {
-      while (changeAt < changes.length && changes[changeAt]!.at <= until) {
-        const change = changes[changeAt++]!;
+      for (const change of changesDue(waiting, until)) {
         rows.push(
           <p
             className="event-line"
@@ -2355,21 +2366,21 @@ function MissingFolder({
   const online = connection.status === "connected";
   const check = async () => {
     setChecking(true);
-    setError(null);
     try {
       await bridge.invoke({ type: "readBotInstructions", botId, stamp: gatewayStamp(connection) });
     } catch (error) {
       const line = error instanceof Error ? error.message : String(error);
-      if (!folderExplains(words, line)) setError(line);
+      setError(folderExplains(words, line) ? null : line);
     } finally {
       setChecking(false);
     }
   };
+  const notice = folderNotice(words, error);
   return (
     <div className="card fr-notice" role="alert" data-testid="missing-folder">
-      <p className="fr-name">{words.title}</p>
-      <p className="fr-line">{words.reason}</p>
-      {error && <p className="fr-line">{error}</p>}
+      <p className="fr-name">{notice.title}</p>
+      <p className="fr-line">{notice.reason}</p>
+      {notice.error && <p className="fr-line">{notice.error}</p>}
       <div className="fr-acts">
         <button
           type="button"
@@ -3045,6 +3056,12 @@ export function Conversation({
   useEffect(() => {
     const gone = lastFocus.current;
     if (!gone || gone.isConnected) return;
+    // Search handles focus in the press. Forget the old chat's control even if
+    // the result opened later, once its history loaded.
+    if (revealing) {
+      lastFocus.current = null;
+      return;
+    }
     const active = document.activeElement;
     if (active && active !== document.body) return;
     lastFocus.current = null;
@@ -3078,15 +3095,22 @@ export function Conversation({
   }, []);
 
   const taskKey = task?.key ?? null;
+  const whyKey = draftHome(`${draftScope ?? ""}|${taskKey ?? ""}`);
+  const whyHere = useWhyBack(whyKey);
+  // The chat's own draft, and its stand-in's: what came back to either may wait for the box.
+  const draftKeys = [whyKey, ...(standIn === null ? [] : [`${draftScope ?? ""}|${standIn}`])];
+  const waitingSends = useWaitingSends(draftKeys);
   const addNotice = useCallback(
-    (notice: Omit<Notice, "id">) => {
+    ({ back, ...notice }: Omit<Notice, "id">) => {
       if (!taskKey) return;
+      // Its words may come back long after the press, with this chat or all of this gone meanwhile.
+      if (back) return sayWhy(draftHome(`${draftScope ?? ""}|${taskKey}`), notice);
       setNotices((current) => [
         ...current,
         { ...notice, task: taskKey, id: `${Date.now()}:${Math.random()}` },
       ]);
     },
-    [taskKey],
+    [taskKey, draftScope],
   );
   const stopNotices: Notice[] =
     transcript && bot
@@ -3099,6 +3123,7 @@ export function Conversation({
   const hasLive =
     !!transcript &&
     (exchanges.length > 0 ||
+      waitingSends.length > 0 ||
       transcript.outbox.length > 0 ||
       transcript.runs.some((run) => run.state !== "queued" && run.state !== "cancelled"));
 
@@ -3166,7 +3191,8 @@ export function Conversation({
   } else if (
     held !== null &&
     (!transcript || (transcript.status === "loading" && itemCount === 0)) &&
-    !hasLive
+    !hasLive &&
+    !(online && !transcript && openError)
   ) {
     // The view kept of a machine, with no words kept for this chat: its bot, and one line, until
     // the chat's own answer; at work while the engine is away.
@@ -3204,7 +3230,12 @@ export function Conversation({
     );
   } else if (!transcript && openError) {
     body = (
-      <EmptyState under bot={bot} title="Could not load this conversation" body={openError}>
+      <EmptyState
+        under
+        bot={bot}
+        title="Could not load this conversation"
+        body={refusalWords(openError)}
+      >
         <button type="button" className="button" onClick={onReload}>
           Try again
         </button>
@@ -3301,6 +3332,8 @@ export function Conversation({
     );
   } else {
     transcriptState = "normal";
+    // The words kept of a chat the host won't open now: why, as nothing newer comes by itself.
+    const notOpened = online && connection.saved?.tasks.includes(task.key) ? openError : null;
     body = (
       <TranscriptView
         exchanges={exchanges}
@@ -3314,9 +3347,9 @@ export function Conversation({
         liveOptions={liveOptions}
         onAnnounce={onAnnounce}
         note={
-          refreshNote && (
+          (notOpened || refreshNote) && (
             <p className="load-note" role="alert">
-              {refreshNoteWords(transcript)}
+              {notOpened ? refusalWords(notOpened) : refreshNoteWords(transcript)}
               <button type="button" className="button" data-size="sm" onClick={onReload}>
                 Try again
               </button>
@@ -3341,8 +3374,19 @@ export function Conversation({
           <ServiceWaitsContext.Provider value={serviceWaits}>
             <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
           </ServiceWaitsContext.Provider>
+          {connection.engine && (
+            <WaitingSends
+              waiting={waitingSends}
+              taskKey={task.key}
+              keys={draftKeys}
+              box={!closed && !othersChat}
+              connected={interactive && online && held === null}
+              onAnnounce={onAnnounce}
+            />
+          )}
           {folder && (
             <MissingFolder
+              key={bot.id}
               botId={bot.id}
               words={folder}
               onRemove={onDeleteBot && connection.canManage ? () => onDeleteBot(bot) : null}
@@ -3598,6 +3642,7 @@ export function Conversation({
                   },
                 })),
                 ...notices.filter((notice) => notice.task === task.key),
+                ...whyHere,
               ]}
               needsYou={needs?.line ?? null}
               onReview={review}
@@ -3605,9 +3650,11 @@ export function Conversation({
               onDismissNotice={(id) => {
                 setNotices((current) => current.filter((notice) => notice.id !== id));
                 setDismissedStops((current) => new Set(current).add(id));
+                endWhy(whyKey, id);
               }}
               onClearNotices={() => {
                 setNotices((current) => current.filter((notice) => notice.task !== task.key));
+                endWhy(whyKey);
                 setDismissedStops((current) => {
                   const next = new Set(current);
                   for (const notice of stopNotices) next.add(notice.id);

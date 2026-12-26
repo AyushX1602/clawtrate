@@ -1436,6 +1436,7 @@ export function createFixtureBridge(
       case "helpReadAgain":
       case "helpCheck":
       case "helpRepair": {
+        if (command.type === "helpReadAgain" && !state.help) return;
         const subject =
           command.type === "helpCheck" ? (command.subject ?? state.help?.subject ?? null) : null;
         set({ ...state, help: engineHelp(state, subject, Date.now()) });
@@ -1812,6 +1813,8 @@ export function createFixtureBridge(
       return other.value as BridgeResultFor<C>;
     }
     switch (command.type) {
+      case "keepAttachments":
+        return command.attachmentIds.filter((id) => !files.has(id)) as BridgeResultFor<C>;
       case "readApprovalText": {
         const whole = wholeApproval(name, now, command.approvalId);
         if (!whole) throw new Error("That approval is no longer open.");
