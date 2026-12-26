@@ -1,6 +1,6 @@
 // The routine editor is a page sheet holding a SwiftUI navigation stack: its own bar with Cancel
 // and Save, a grouped form, and the time zones a page pushed inside the sheet. It lives with the
-// Routines page that opens it, so a save goes straight back to that page.
+// page that opens it: the Routines page, where a save goes straight back, or a chat's Make routine.
 
 import {
   changedFields,
@@ -72,6 +72,7 @@ import {
 import { AccessibilityInfo, Keyboard, Modal } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
+  DAY_NAMES,
   draftOf,
   ENGINE_TARGETS,
   fieldsOfDraft,
@@ -84,6 +85,7 @@ import {
   schedulePreview,
   WEEK_DAYS,
   whenWords,
+  withKind,
   type Draft,
 } from "../../../../packages/ui/src/routines/draft.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
@@ -95,14 +97,16 @@ import {
 import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
 import { allTimeZones, othersRoutine } from "../presentation/routines.ts";
 import { useRuntime } from "../runtime.ts";
+import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { RoutineTime } from "./RoutineTime.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { VerticalBarHost } from "./VerticalBar.tsx";
-import { SHEET_TURNS } from "./ui.tsx";
+import { NATIVE_ACCENT, SHEET_TURNS } from "./ui.tsx";
 
+/** A new routine may start from a filled form: a message's words (#5961). */
 export type RoutineEditorTarget =
-  | { mode: "new"; botId: string }
+  | { mode: "new"; botId: string; from?: Draft }
   | { mode: "edit"; routine: Routine };
 
 const ANSWER_MS = 30_000;
@@ -224,15 +228,17 @@ export function RoutineEditor({
   const [accepted, setAccepted] = useState(initial);
   const complete = store.omitted === 0;
   const [draft, setDraft] = useState<Draft>(() =>
-    openingDraft(
-      initial,
-      (target.mode === "new" && target.botId) ||
-        (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
-        "main",
-      store.routines,
-      now,
-      complete,
-    ),
+    target.mode === "new" && target.from
+      ? target.from
+      : openingDraft(
+          initial,
+          (target.mode === "new" && target.botId) ||
+            (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
+            "main",
+          store.routines,
+          now,
+          complete,
+        ),
   );
   const [opened] = useState(draft);
   // Bumped when the draft's words are replaced, so the text fields show the new ones.
@@ -516,12 +522,32 @@ export function RoutineEditor({
     });
   };
 
+  // What was typed is never dropped by a stray Cancel or swipe: a changed draft asks first, in the
+  // desktop's words (#5864). While a save is on its way nothing closes, as the Cancel it disables.
+  const asks = admin && !deleted && JSON.stringify(draft) !== JSON.stringify(opened);
+  const owner = useRef({});
+  useEffect(() => () => dismissSheet(owner.current), []);
   const close = () => {
-    if (!saving) onClose();
+    if (saving) return;
+    if (!asks) return onClose();
+    showSheet(
+      owner.current,
+      {
+        title: "Discard changes?",
+        message: "Your changes to this routine haven't been saved.",
+        options: ["Discard", "Keep editing"],
+        destructiveButtonIndex: 0,
+        cancelButtonIndex: 1,
+        userInterfaceStyle: scheme,
+      },
+      (choice) => {
+        if (choice === 0) onClose();
+      },
+    );
   };
 
   const rows = [listRowBackground(c["bg-bubble"])];
-  const look = [scrollContentBackground("hidden"), background(c.bg), tint(c.accent)];
+  const look = [scrollContentBackground("hidden"), background(c.bg), tint(NATIVE_ACCENT)];
   const muted = [foregroundStyle(c["text-muted"])];
   const danger = [foregroundStyle(c.danger)];
   const strong = [bold()];
@@ -695,7 +721,7 @@ export function RoutineEditor({
             testID="routine-when"
             label="When"
             selection={draft.when}
-            onSelectionChange={(kind) => set({ when: kind })}
+            onSelectionChange={(kind) => setDraft((each) => withKind(each, kind))}
             modifiers={off}
           >
             {SCHEDULE_KINDS.map(([kind, label]) => (
@@ -704,6 +730,21 @@ export function RoutineEditor({
               </Text>
             ))}
           </Picker>
+          {draft.when === "weekly" && (
+            <Picker
+              testID="routine-day"
+              label="Day"
+              selection={draft.days[0] ?? 1}
+              onSelectionChange={(day) => set({ days: [day] })}
+              modifiers={off}
+            >
+              {WEEK_DAYS.map(([day]) => (
+                <Text key={day} testID={`routine-day-${day}`} modifiers={[tag(day)]}>
+                  {DAY_NAMES[day]}
+                </Text>
+              ))}
+            </Picker>
+          )}
           {draft.when === "days" &&
             WEEK_DAYS.map(([day, label]) => {
               const selected = draft.days.includes(day);
@@ -900,7 +941,7 @@ export function RoutineEditor({
       supportedOrientations={SHEET_TURNS}
       animationType={animation}
       presentationStyle="pageSheet"
-      allowSwipeDismissal={!saving}
+      allowSwipeDismissal={!saving && !asks}
       onRequestClose={close}
     >
       <Host style={{ flex: 1, backgroundColor: c.bg }} colorScheme={scheme}>

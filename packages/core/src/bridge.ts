@@ -39,6 +39,7 @@ import type { SpeechSource } from "./speech.ts";
 import type { CallSpeechSource, VoiceSource } from "./call-speech.ts";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_PENDING_ATTACHMENTS,
   type AttachmentInfo,
   type AttachmentStore,
   validateAttachmentMeta,
@@ -426,7 +427,9 @@ export type BridgeCommand =
   | { type: "machineForget"; homeId?: string }
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
   | { type: "machinePhoneRemove"; deviceId: string }
-  | { type: "machineVerify"; homeId?: string }
+  // A first Add has no home yet. Match its SSH name and the check the window showed.
+  | { type: "machineVerify"; key: number; target: string; homeId?: never }
+  | { type: "machineVerify"; key: number; homeId: string; target?: never }
   // The engine's own update, run on that machine over SSH: for one too old to be asked
   // (`updateEngine`). It goes on as `engineUpdate` shows it. `stops`: the person was told which bots
   // at work it stops; without it, it starts only while none is at work.
@@ -558,9 +561,14 @@ export type BridgeCommand =
       /**
        * The id its command goes under, chosen by the caller: its row in the outbox has it while it
        * goes, and the row or message that takes its place keeps it as `idempotencyKey`. On the
-       * engine, and only for a message with no files.
+       * engine only.
        */
       sendId?: string;
+      /**
+       * The page keeps its words on the disk until this is answered, and asks what became of it at its
+       * next start: cut off by the app's own end, it isn't answered (`sends-going.ts`).
+       */
+      kept?: true;
       /**
        * The keys of the tasks the composer's chips link. A host that lets a message's bot read
        * what it links reads them here, never from the text; a gateway ignores them.
@@ -640,6 +648,11 @@ export type BridgeCommand =
   /** Take a held or queued message back to edit it: its words and files, files held again under new ids. */
   | { type: "takeBackMessage"; key: string; messageId: string; replyQuotes?: true }
   /**
+   * On the engine: what became of the message sent to this task as `sendId`, also by an app that has
+   * ended since. Once it is "not-sent" it can't arrive any more.
+   */
+  | { type: "findSent"; key: string; sendId: string }
+  /**
    * On the engine: end a sent message's link to a thread (`taskId`), held to where the chip was
    * drawn (`stamp`). The message stays; its chip says the thread is no longer linked.
    */
@@ -689,6 +702,7 @@ export type BridgeCommand =
       text: string;
       label: string | null;
       /** As for `sendMessage`. */
+      kept?: true;
       linkKeys?: string[];
       pastWeekLimit?: true;
     }
@@ -744,6 +758,8 @@ export type BridgeCommand =
   | { type: "readRunRaw"; key: string; runId: string }
   /** Files the viewer attached and then removed from its draft: the host lets them go. */
   | { type: "releaseAttachments"; attachmentIds: string[] }
+  /** Files the viewer attached and still shows: the host keeps them, and answers those it lost. */
+  | { type: "keepAttachments"; attachmentIds: string[] }
   /** Ask again, with its own key, for a task creation the gateway refused, or whose outcome is unknown (it may create a second task). */
   | { type: "retryCreation"; creationId: string }
   /** Forget a task creation that failed, settled or cannot be established. */
@@ -2160,6 +2176,15 @@ export type BridgeResultByType = {
   sendQueuedNow: void;
   /** `links`: on the engine, the threads the message linked, by key, to put back as chips. */
   takeBackMessage: { text: string; attachments: AttachmentInfo[]; links?: string[] };
+  /**
+   * "unsure" when the engine can't say, or can't keep it from arriving still. `reason`: why it came
+   * back, when the host that sent it is still there: its page alone was loaded again.
+   */
+  findSent:
+    | { found: "sent" }
+    | { found: "unsure" }
+    | { found: "not-sent"; reason?: string }
+    | { found: "taken-back"; reason: string };
   unlinkThread: void;
   startCall: { callId: string };
   endCall: void;
@@ -2182,6 +2207,7 @@ export type BridgeResultByType = {
   readStepRaw: StepRead | null;
   readRunRaw: RunRawRead | null;
   releaseAttachments: void;
+  keepAttachments: string[];
   retryCreation: { key: string };
   dismissCreation: void;
   listTaskFiles: TaskFileList;
@@ -2586,7 +2612,7 @@ export type ClawtrateBridge = {
   haptic?(kind: HapticKind): void;
   /**
    * Which task's chat is on screen, null for none, for the host to know whether somebody is at it
-   * (#5276). The desktop host on a Mac; absent everywhere else.
+   * (#5276). The desktop host on a Mac or on Windows; absent everywhere else.
    */
   chatOnScreen?(key: string | null): void;
   /**
@@ -3281,8 +3307,10 @@ export type SkillStanding = {
   current: boolean;
   /** It changed the skill for itself; null when the engine doesn't know. */
   changed: boolean | null;
-  /** Why the bot's last run didn't bring it, as the engine says it (#4860). */
+  /** Why the bot's last run couldn't bring it or remove it. */
   left?: string;
+  /** The name on the copy we couldn't remove, if the shared skill has since been renamed. */
+  copyName?: string;
 };
 
 /** A skill several bots follow. `hash` is alike for skills alike in every file. */
@@ -3309,8 +3337,16 @@ export type OwnSkill = {
   hash: string | null;
 };
 
-/** A shared skill deleted while its text is still kept, and the bots it was on for. */
-export type DeletedSkill = { id: string; name: string; wasOn: string[] };
+/** A deleted skill with files to restore or a copy still to remove. */
+export type DeletedSkill = {
+  id: string;
+  name: string;
+  wasOn: string[];
+  /** False once the files to restore are gone. */
+  canRestore?: boolean;
+  /** Only bots whose last run could not remove the copy. */
+  bots?: SkillStanding[];
+};
 
 export type SkillLibrary = { shared: SharedSkill[]; own: OwnSkill[]; deleted: DeletedSkill[] };
 
@@ -5163,11 +5199,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "otherComputerConnect":
       if (typeof command.text !== "string" || command.text.length > MAX_OTHER_COMPUTER_LINK_CHARS)
         throw new Error("That isn't a setup code Clawtrate can use.");
+      if (command.type === "otherComputerRead")
+        return { type: command.type, text: command.text, ...byOf(command.by) };
       return {
         type: command.type,
         text: command.text,
         ...byOf(command.by),
-        ...(command.type === "otherComputerRead" || command.homeId === undefined
+        ...(command.homeId === undefined
           ? {}
           : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
       };
@@ -5384,9 +5422,18 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           ? {}
           : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
       };
+    case "machineVerify": {
+      const key = count(command.key, Number.MAX_SAFE_INTEGER, "check key");
+      if (command.homeId === undefined)
+        return {
+          type: command.type,
+          key,
+          target: shortText(command.target, MAX_SSH_NAME_CHARS, "machine"),
+        };
+      return { type: command.type, key, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
+    }
     case "machineRemove":
     case "machineForget":
-    case "machineVerify":
       if (command.homeId === undefined) return { type: command.type };
       return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "machineUpdateEngine":
@@ -5430,6 +5477,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : {}),
         ...(command.quotes !== undefined && { quotes: replyQuotes(command.quotes) }),
         ...(command.sendId !== undefined && { sendId: id(command.sendId, "send id") }),
+        ...(command.kept === true && { kept: true as const }),
         ...linkKeysOf(command.linkKeys),
         ...(command.handTo !== undefined && { handTo: id(command.handTo, "bot id") }),
         ...pastWeekLimitOf(command.pastWeekLimit),
@@ -5574,6 +5622,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           command.replyQuotes === true && { replyQuotes: true as const }),
         ...(command.type === "sendAgain" && pastWeekLimitOf(command.pastWeekLimit)),
       };
+    case "findSent":
+      return {
+        type: "findSent",
+        key: sessionKey(command.key),
+        sendId: id(command.sendId, "send id"),
+      };
     case "sendAtReset":
       return {
         type: "sendAtReset",
@@ -5654,6 +5708,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: command.botId,
         text: messageText(command.text),
         label: label ?? null,
+        ...(command.kept === true && { kept: true as const }),
         ...linkKeysOf(command.linkKeys),
         ...pastWeekLimitOf(command.pastWeekLimit),
       };
@@ -5741,12 +5796,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stepId: id(command.stepId, "step id"),
         ...(command.runId === undefined ? {} : { runId: id(command.runId, "run id") }),
       };
-    case "releaseAttachments": {
+    case "releaseAttachments":
+    case "keepAttachments": {
       const ids = command.attachmentIds;
-      if (!Array.isArray(ids) || ids.length > MAX_ATTACHMENTS_PER_MESSAGE)
+      if (!Array.isArray(ids) || ids.length > MAX_PENDING_ATTACHMENTS)
         throw new Error("invalid attachments");
       return {
-        type: "releaseAttachments",
+        type: command.type,
         attachmentIds: ids.map((each) => id(each, "attachment id")),
       };
     }
