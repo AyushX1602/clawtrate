@@ -31,7 +31,8 @@ export type LeftReason =
   | "linkedFiles"
   /**
    * Not read this time: messages archived or removed between the reader's two passes over a
-   * chat, or written while it read the chat. The next import reads the chat again and brings them.
+   * chat, written while it read the chat, or written again by Hermes meanwhile. The next import
+   * reads the chat again and brings them.
    */
   | "messagesNotReadYet"
   /** Over the budget: a chat's oldest events past `MAX_CHAT_EVENTS`; the newest are kept. */

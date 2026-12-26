@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { readHermesChats } from "../../src/hermes/chats.ts";
-import type { OpenClawMessage } from "../../src/types.ts";
+import type { OpenClawChat, OpenClawMessage } from "../../src/types.ts";
 import { HERMES_TABLES } from "./hermes-tables.ts";
 
 const COUNT = 1_000;
@@ -104,6 +104,72 @@ describe("a long Hermes chat", () => {
     // Each keeps the number an import knows it by.
     expect(again.at(-1)?.source.seq).toBe(COUNT + 1);
     expect(again[500]?.source.seq).toBe(503);
+  });
+
+  describe.each([
+    ["with no slots", false],
+    ["with slots", true],
+  ])("%s, while Hermes changes the chat", (_, slotted) => {
+    const COPIED = "session_id, role, content, timestamp, display_identity, display_order";
+    const left = (count: number) => ({
+      what: `${count} ${count === 1 ? "message" : "messages"}`,
+      why: "the chat changed in Hermes while it was being read",
+      left: "messagesNotReadYet",
+      count,
+    });
+    /** What a read says it left, and brings, when Hermes runs `sql` once its first page is out. */
+    async function changed(path: string, chat: OpenClawChat, sql: string) {
+      const read: string[] = [];
+      for await (const { text } of chat.messages())
+        if (read.push(text) === 1) hermesWrites(path, sql);
+      return { read, skipped: chat.skipped.map(({ where: _where, ...said }) => said) };
+    }
+
+    it("#6249: messages it wrote again are left for the next import, and said and counted so", async () => {
+      const { path, chat } = longChat(slotted);
+      const { read, skipped } = await changed(
+        path,
+        chat,
+        `CREATE TEMP TABLE kept AS SELECT ${COPIED} FROM messages ORDER BY id;
+         DELETE FROM messages;
+         INSERT INTO messages (id, ${COPIED}) SELECT rowid + 5000, ${COPIED} FROM kept`,
+      );
+      expect(read).toEqual(LINES.slice(0, 200));
+      expect(skipped).toEqual([left(800)]);
+      expect((await allOf(chat.messages())).map(({ text }) => text)).toEqual(LINES);
+    });
+
+    it("#6249: a message whose shown copy it took back, with an older one left, is counted as left for the next import", async () => {
+      const { path, chat } = longChat(slotted);
+      hermesWrites(
+        path,
+        `INSERT INTO messages (${COPIED}) SELECT ${COPIED} FROM messages WHERE id = 700;
+         UPDATE messages SET active = 0, compacted = 1 WHERE id = 700`,
+      );
+      const { read, skipped } = await changed(
+        path,
+        chat,
+        `UPDATE messages SET active = 0, compacted = 0 WHERE id = ${COUNT + 1}`,
+      );
+      expect(read).toEqual(LINES.filter((line) => line !== "line 699"));
+      expect(skipped).toEqual([left(1), { what: "1 message", why: "not shown in Hermes" }]);
+      const again = await allOf(chat.messages());
+      expect(again.map(({ text }) => text)).toEqual(LINES);
+      expect(again[699]?.source.seq).toBe(700);
+    });
+
+    it("#6249: only what Hermes still shows is left for the next import, not what it took back", async () => {
+      const { path, chat } = longChat(slotted);
+      const { skipped } = await changed(
+        path,
+        chat,
+        `INSERT INTO messages (${COPIED}) SELECT ${COPIED} FROM messages WHERE id = 501;
+         UPDATE messages SET active = 0, compacted = 0 WHERE id = 601;
+         DELETE FROM messages WHERE id = 501;
+         INSERT INTO messages (session_id, role, content, timestamp) VALUES ('s-long', 'user', 'new', ${COUNT})`,
+      );
+      expect(skipped).toEqual([left(1), { what: "1 message", why: "not shown in Hermes" }]);
+    });
   });
 
   it.each([

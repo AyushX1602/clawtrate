@@ -191,27 +191,65 @@ function page(reading: Reading, sql: string, params: Record<string, string> = {}
 
 /**
  * The ids of the rows Hermes shows, one per display slot or per run of identical rows, in their
- * order, with the group's first id. A copy Hermes writes later joins its group, so the first id
- * names the message on every read; the id of the row shown can change.
+ * order, with the group's first id, its role and its time. A copy Hermes writes later joins its
+ * group, so the first id names the message on every read; the id of the row shown can change.
  */
 function shownRows(reading: Reading, indexed: boolean): string {
   const { have } = reading;
   const shown = shownSql(have, "m");
   const preferred = `${have.has("active") ? "active DESC, " : ""}id DESC`;
   const picked = (sql: string) =>
-    `SELECT id, first_id FROM (${sql}) WHERE pick = 1 ORDER BY sort_key`;
+    `SELECT id, first_id, role, timestamp FROM (${sql}) WHERE pick = 1 ORDER BY sort_key`;
   if (indexed) {
     const { originals, join: joined, where } = laterToolCopy(have);
-    return `${originals} ${picked(`SELECT id, display_order AS sort_key, MIN(id) OVER slot AS first_id,
+    return `${originals} ${picked(`SELECT id, role, timestamp, display_order AS sort_key, MIN(id) OVER slot AS first_id,
               ROW_NUMBER() OVER (slot ORDER BY ${preferred}) AS pick
          FROM messages m ${joined} WHERE m.session_id = $chat AND ${shown}${where}
        WINDOW slot AS (PARTITION BY display_order)`)}`;
   }
   const identity = ["role", "content", "timestamp", "tool_call_id", "tool_calls", "tool_name"];
-  return picked(`SELECT id, MIN(id) OVER same AS sort_key, MIN(id) OVER same AS first_id,
+  return picked(`SELECT id, role, timestamp, MIN(id) OVER same AS sort_key, MIN(id) OVER same AS first_id,
               ROW_NUMBER() OVER (same ORDER BY ${preferred}) AS pick
        FROM messages m WHERE m.session_id = $chat AND ${shown}
        WINDOW same AS (PARTITION BY ${identity.filter((name) => have.has(name)).join(", ")})`);
+}
+
+/** Hermes orders by display slot only when every row it shows has one (timeline.py). */
+function isIndexed(reading: Reading): boolean {
+  const { have } = reading;
+  if (!have.has("display_order") || !have.has("display_identity")) return false;
+  const unslotted = page(
+    reading,
+    `SELECT 1 FROM messages m WHERE m.session_id = $chat AND ${shownSql(have, "m")}
+        AND (m.display_order IS NULL OR m.display_identity IS NULL) LIMIT 1`,
+  );
+  return unslotted.length === 0;
+}
+
+/** The rows Hermes shows now, one for each message (`shownRows`). */
+const shownNow = (reading: Reading): Row[] => page(reading, shownRows(reading, isIndexed(reading)));
+
+/**
+ * How many of the messages in `gone`, whose row Hermes no longer had when its page was read, it
+ * shows all the same: by an older copy, which keeps the message's first id, or written again under
+ * a new one, with its role and time. `shown` is every message as the read began.
+ */
+function stillShown(reading: Reading, shown: Row[], gone: Row[]): number {
+  if (gone.length === 0) return 0;
+  const alike = (row: Row) => `${row.role} ${row.timestamp}`;
+  const known = new Set(shown.map((row) => row.first_id));
+  const kept = new Set<unknown>();
+  const again = new Map<string, number>();
+  for (const row of shownNow(reading)) {
+    if (known.has(row.first_id)) kept.add(row.first_id);
+    else again.set(alike(row), (again.get(alike(row)) ?? 0) + 1);
+  }
+  return gone.filter((row) => {
+    if (kept.has(row.first_id)) return true;
+    const left = again.get(alike(row)) ?? 0;
+    again.set(alike(row), left - 1);
+    return left > 0;
+  }).length;
 }
 
 /**
@@ -231,19 +269,10 @@ async function* readMessages(reading: Reading): AsyncGenerator<OpenClawMessage> 
 async function* readPages(reading: Reading): AsyncGenerator<OpenClawMessage> {
   const { have } = reading;
   const marked = reading.direct ? markSame() : undefined;
-  // Hermes orders by display slot only when every row it shows has one (timeline.py).
-  let indexed = have.has("display_order") && have.has("display_identity");
-  if (indexed) {
-    const unslotted = page(
-      reading,
-      `SELECT 1 FROM messages m WHERE m.session_id = $chat AND ${shownSql(have, "m")}
-          AND (m.display_order IS NULL OR m.display_identity IS NULL) LIMIT 1`,
-    );
-    indexed = unslotted.length === 0;
-  }
   const total = page(reading, "SELECT count(*) AS n FROM messages WHERE session_id = $chat");
   // Put in order once, for the chat as it is now; what is written meanwhile comes the next time.
-  const shown = page(reading, shownRows(reading, indexed));
+  const shown = shownNow(reading);
+  const gone: Row[] = [];
   let yielded = 0;
   for (let at = 0; at < shown.length; at += PAGE) {
     const part = shown.slice(at, at + PAGE);
@@ -255,10 +284,14 @@ async function* readPages(reading: Reading): AsyncGenerator<OpenClawMessage> {
       { $ids: JSON.stringify(part.map(({ id }) => id)) },
     );
     const byId = new Map(rows.map((row) => [row.id, row]));
-    for (const { id, first_id } of part) {
+    for (const each of part) {
+      const { id, first_id } = each;
       const row = byId.get(id);
-      // Taken back in Hermes since.
-      if (row === undefined) continue;
+      // Taken back in Hermes since, or written again.
+      if (row === undefined) {
+        gone.push(each);
+        continue;
+      }
       yielded += 1;
       const source = { ...reading.owner, session: reading.key, seq: Number(first_id) };
       const message = toMessage(row, source);
@@ -268,13 +301,20 @@ async function* readPages(reading: Reading): AsyncGenerator<OpenClawMessage> {
       yield { ...message, ...(writer && { writer }) };
     }
   }
-  const count = Number(total[0]?.n ?? 0) - yielded;
-  if (count > 0)
+  const where = `${reading.path} (${reading.key})`;
+  const what = (count: number) => `${count} ${count === 1 ? "message" : "messages"}`;
+  // Not taken back in Hermes: the next import reads the chat again and brings them.
+  const later = stillShown(reading, shown, gone);
+  if (later > 0)
     reading.skipped.push({
-      what: `${count} ${count === 1 ? "message" : "messages"}`,
-      where: `${reading.path} (${reading.key})`,
-      why: HERMES_WHY.notShown,
+      what: what(later),
+      where,
+      why: HERMES_WHY.changedWhileRead,
+      left: "messagesNotReadYet",
+      count: later,
     });
+  const count = Number(total[0]?.n ?? 0) - yielded - later;
+  if (count > 0) reading.skipped.push({ what: what(count), where, why: HERMES_WHY.notShown });
 }
 
 /**
