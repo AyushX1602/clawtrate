@@ -130,7 +130,7 @@ import { BotFiles } from "../components/BotFiles.tsx";
 import { ApprovalCard } from "../components/ApprovalCard.tsx";
 import { Composer, type ComposerNotice } from "../components/Composer.tsx";
 import { useKeyboardHeight, useOutside } from "../components/ComposerMenu.tsx";
-import { useReduceMotion } from "../components/motion.ts";
+import { useInFront, useReduceMotion } from "../components/motion.ts";
 import { ChatHeader, TitlePill } from "../components/ChatHeader.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
@@ -1295,19 +1295,20 @@ export function Chat({
   };
   const [infoReveal, setInfoReveal] = useState<BackReveal | null>(null);
   const obscured = covered || showingInfo;
-  // Under Task info or another screen nobody reads the chat: its task is held as nobody reading
-  // it, so a reply that comes meanwhile is left unread on every device (#5925). Followed the other
-  // way first, so the engine never sees it unfollowed.
+  // Under Task info, another screen or Control Center, the engine must leave replies unread.
+  // Follow the other way first so the engine never sees the task unfollowed.
+  const foreground = useInFront(true);
+  const unseen = obscured || !foreground;
   const { work } = runtime;
   useEffect(() => {
-    if (!work || !taskOpen || !obscured) return;
+    if (!work || !taskOpen || !unseen) return;
     work.follow(task.key, true);
     work.unfollow(task.key);
     return () => {
       work.follow(task.key);
       work.unfollow(task.key, true);
     };
-  }, [work, taskOpen, obscured, task.key]);
+  }, [work, taskOpen, unseen, task.key]);
   const visible = useRef(!obscured);
   useLayoutEffect(() => {
     const fits = extent.current.content <= extent.current.view - keyboardInset;
