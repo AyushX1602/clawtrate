@@ -443,7 +443,7 @@ describe("The listener and the service", () => {
       await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([LINES.serverCouldnt()]));
       // One that comes too late from Discord as well, with no second line in the same hour.
       says("is it on now?", 2 * MINUTE);
-      await soon(() => expect(listener.health()).toMatch(/heard=1 .*waiting=0 dropped=2/));
+      await soon(() => expect(listener.health()).toMatch(/heard=2 .*waiting=0 dropped=2/));
       const { seq, seen } = listener.session()!;
       expect(seq).toBe(seen);
       await server.world.restart();
@@ -484,10 +484,10 @@ describe("The listener and the service", () => {
     beforeEach(() => void (folder = mkdtempSync(join(tmpdir(), "listener-"))));
     afterEach(() => rmSync(folder, { recursive: true, force: true }));
     /** A question that waits at the service for its computer, taken by the first listener. */
-    const waits = async () => {
+    const waits = async (given: { behind?: number } = {}) => {
       const engine = await server.engine();
       await server.link(engine, "direct");
-      const listener = server.listen();
+      const listener = server.listen(given);
       await server.ready(listener);
       engine.socket.terminate();
       await engine.closed;
@@ -524,6 +524,12 @@ describe("The listener and the service", () => {
       await soon(() => expect(server.world.waiting()).toEqual([]));
       await soon(() => expect(next.health()).toContain("waiting=0"));
       await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([]));
+    });
+
+    it("#6435: a message is taken back also where the machine's clock is behind", async () => {
+      const { deletes } = await waits({ behind: 5 * MINUTE });
+      deletes();
+      await soon(() => expect(server.world.waiting()).toEqual([]));
     });
 
     it("#6435: a deletion the service hadn't heard of before it is told after it", async () => {
@@ -824,8 +830,10 @@ describe("The listener and the service", () => {
     vi.useFakeTimers();
     try {
       const frames: { t: string; id: string }[] = [];
+      const settings = { origin: "https://chat.example.com", discord: { listenerKey: "key" } };
+      const listener = `key ${CHAT_PROTOCOL} ${settings.origin}`;
       const socket: RoomSocket = {
-        state: { id: "socket", nonce: "", signed: true, at: 0 },
+        state: { id: "socket", nonce: "", signed: true, at: 0, listener },
         send(data) {
           if (typeof data === "string") frames.push(JSON.parse(data));
           // Discord takes each piece at once.
@@ -834,7 +842,11 @@ describe("The listener and the service", () => {
         close: () => {},
       };
       const room = new ListenerRoom(
-        { now: Date.now, installation: () => ({ heardFile: async () => DIRECT }) } as never,
+        {
+          now: Date.now,
+          settings,
+          installation: () => ({ heardFile: async () => DIRECT }),
+        } as never,
         { sockets: () => [socket] } as never,
       );
       const given = {

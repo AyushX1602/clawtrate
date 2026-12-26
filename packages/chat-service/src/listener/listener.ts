@@ -1,6 +1,6 @@
 // The listener whole: Discord's gateway on one side, the service on the other.
 import { Gateway, type Session } from "./gateway.ts";
-import { DAY, HOLD_MS, MINUTE, minuteLimit } from "../room.ts";
+import { DAY, MINUTE, minuteLimit } from "../room.ts";
 import { LINES } from "../words.ts";
 import { heardIn, rolesIn } from "./heard.ts";
 import { DELETED_MS, ServiceLink } from "./link.ts";
@@ -122,18 +122,14 @@ export function startListener(parts: ListenerParts): Listener {
       const message = heardIn(raw, session.me);
       if (!message) return void pickedRole(raw, session.me).catch(() => {});
       const { channel, id, server, user } = message;
-      const at = Math.min(now(), madeAt(id));
-      // The program before this one had it already, so the service may have it.
-      const left = session.id === before.id && session.seq <= before.seen;
-      if (at + HOLD_MS <= now()) {
-        link.dropped += 1;
-        return left ? undefined : couldnt(message);
-      }
       const soon = thisMinute(user);
       if (!soon || !today(user)) {
         const content = soon && server === null ? LINES.today() : LINES.serverCouldnt();
         return void posts.call({ call: "post", channel, content, hourly: user });
       }
+      const at = Math.min(now(), madeAt(id));
+      // The program before this one had it already, so the service may have it.
+      const left = session.id === before.id && session.seq <= before.seen;
       heard += 1;
       untaken.set(id, { seq: session.seq, session: session.id });
       recent.set(id, { id, user, channel, server, at });
@@ -168,10 +164,10 @@ export function startListener(parts: ListenerParts): Listener {
   });
   return {
     // Discord's side may be at rest for hours, and ends by itself then.
-    done: linked.then((replaced) => {
+    done: linked.then(async (replaced) => {
       if (!replaced) return ended;
       stopAll();
-      return "replaced";
+      return "replaced" as const;
     }),
     stop: stopAll,
     session() {
