@@ -292,7 +292,7 @@ export type RunConversation =
        * On the engine: the run has ended, its reply is here in full and its chat holds nothing
        * newer. Whoever is shown it has read that chat.
        */
-      readsChat?: true;
+      readThrough?: number;
       omitted: number;
     }
   | { status: "none"; reason: "no-session" | "not-kept" | "too-long"; error: string | null };

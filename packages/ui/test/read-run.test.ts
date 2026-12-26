@@ -16,7 +16,7 @@ const { create, act } = createRequire(import.meta.url)(
 const LOADING: Read<RunConversation> = { status: "loading" };
 const conversation = (readsChat: boolean, message = "Look."): RunConversation => ({
   ...{ status: "kept", message, messageCut: false, items: [], omitted: 0 },
-  ...(readsChat && { readsChat }),
+  ...(readsChat && { readThrough: 12 }),
 });
 /** The run as it was read: `whole` when it has ended and nothing newer is in its chat. */
 const run = (whole: boolean): Read<RunConversation> => ({
@@ -28,6 +28,7 @@ const run = (whole: boolean): Read<RunConversation> => ({
 async function view(opened: Partial<Shown> = {}) {
   type Again = () => Promise<RunConversation>;
   const said: string[] = [];
+  const through: (number | undefined)[] = [];
   let again: Again = async () => conversation(true);
   let drawn!: Read<RunConversation>;
   let now: Shown = { ...{ read: LOADING, connected: true, shown: true }, mark: null, kept: [] };
@@ -40,7 +41,10 @@ async function view(opened: Partial<Shown> = {}) {
       {
         shown: props.shown,
         kept: new Set(props.kept),
-        read: (key) => void said.push(`reads ${key}`),
+        read: (key, _mark, sequence) => {
+          through.push(sequence);
+          said.push(`reads ${key}`);
+        },
       },
     );
     return null;
@@ -52,7 +56,7 @@ async function view(opened: Partial<Shown> = {}) {
     now = { ...now, ...next };
     await act(async () => tree.update(createElement(View, now)));
   };
-  return { said, show, drawn: () => drawn, answer: (next: Again) => void (again = next) };
+  return { said, through, show, drawn: () => drawn, answer: (next: Again) => void (again = next) };
 }
 type Shown = {
   read: Read<RunConversation>;
@@ -62,6 +66,13 @@ type Shown = {
   mark: number | null;
   kept: string[];
 };
+
+it("#6366: reading a run uses the last event in the conversation shown", async () => {
+  const { show, through } = await view();
+  const shown = { ...conversation(true), readThrough: 41 };
+  await show({ read: { status: "ready", value: shown } });
+  expect(through).toEqual([41]);
+});
 
 it("#5470: a run reads its chat once it is shown in full, and only once", async () => {
   const { said, show } = await view();

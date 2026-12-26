@@ -224,6 +224,33 @@ describe("F-022 on the engine: opening a task reads it", () => {
     expect(reads(me)).toHaveLength(1);
   });
 
+  it("#6366: a marked chat still open reads the newer reply its first read missed", async () => {
+    const { me, row } = await answered(true);
+    const first = Promise.withResolvers<void>();
+    const send = vi.fn(async () => {}).mockReturnValueOnce(first.promise);
+    function Chat({ task }: { task: Task }) {
+      useGatewayRead(me.client.state.connection, task, true, send);
+      return null;
+    }
+    const task = row()!;
+    expect(task.unreadMarker).toBeDefined();
+    const next = { ...task, readThrough: task.readThrough! + 1 };
+    let renderer!: ReturnType<typeof create>;
+    await act(async () => {
+      renderer = create(createElement(Chat, { task }));
+    });
+    onTestFinished(async () => {
+      await act(async () => renderer.unmount());
+    });
+    await act(async () => renderer.update(createElement(Chat, { task: next })));
+    expect(send).toHaveBeenCalledOnce();
+    await act(async () => first.resolve());
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ readThrough: next.readThrough, unreadMarker: task.unreadMarker }),
+    );
+  });
+
   it.each([
     { change: "a newer reply", unreadMarker: null, calls: 2 },
     { change: "Mark as unread", unreadMarker: 2, calls: 1 },

@@ -1458,14 +1458,13 @@ export function Shell({
   // A read the gateway refused, or that failed, leaves the task unread here too, as the gateway has it.
   const forgetRead = selection.forgetReadHere;
   const readNow = useCallback(
-    (key: string, unreadMarker: number | null) => {
+    (key: string, unreadMarker: number | null, readThrough?: number) => {
       if (
         bridge.getState().botHomeId !== botHomeId ||
         savedRef.current ||
         bridge.getState().connection.onlyReads
       )
         return;
-      const readThrough = listedRef.current[key]?.readThrough;
       void send({
         type: "markTask",
         key,
@@ -1481,16 +1480,17 @@ export function Shell({
     (key: string, explicitToo: boolean) => {
       const mark = listedRef.current[key]?.unreadMarker ?? null;
       if (keptRef.current.has(key) || (!explicitToo && mark !== null)) return;
-      readNow(key, mark);
+      readNow(key, mark, listedRef.current[key]?.readThrough);
     },
     [readNow],
   );
   // One effect, so opening a task makes one read however its row changes meanwhile: the
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
-  const openedKey = useRef<string | null>(null);
+  const through = task?.readThrough ?? 0;
+  const opened = useRef<{ key: string; marker: number | null; through: number } | null>(null);
   useEffect(() => {
     // Covered by Routines, it is not open: coming back opens it again.
-    if (!conversationVisible) openedKey.current = null;
+    if (!conversationVisible) opened.current = null;
     if (
       !taskKey ||
       !connectedNow ||
@@ -1499,11 +1499,22 @@ export function Shell({
       conversationFailedRef.current
     )
       return;
-    if (openedKey.current !== taskKey) {
-      openedKey.current = taskKey;
+    // An intervening reply can leave the opening mark in place. A different mark stays unread.
+    const last = opened.current;
+    if (last?.key !== taskKey || (taskUnread && marker === last.marker && through > last.through)) {
+      opened.current = { key: taskKey, marker, through };
       readTask(taskKey, true);
     } else if (taskUnread && marker === null) readTask(taskKey, false);
-  }, [taskKey, taskUnread, marker, connectedNow, savedView, readTask, conversationVisible]);
+  }, [
+    taskKey,
+    taskUnread,
+    marker,
+    through,
+    connectedNow,
+    savedView,
+    readTask,
+    conversationVisible,
+  ]);
   // The engine leaves a task some window holds open as it is read. The chat left for a result is
   // held open unseen, so what arrives there marks it unread; going back reads it. Not another
   // person's chat: what is new there is unread for them alone.
@@ -1544,7 +1555,7 @@ export function Shell({
   useEffect(() => {
     if (!taskKey) return;
     return () => {
-      openedKey.current = null;
+      opened.current = null;
       if (visibleRef.current) readTask(taskKey, false);
     };
   }, [taskKey, readTask]);

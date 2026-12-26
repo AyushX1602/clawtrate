@@ -58,7 +58,7 @@ export function useOpenedOn(
   return opened;
 }
 
-type Opening = { marker: number | null; read: boolean };
+type Opening = { marker: number | null; read: boolean; through?: number | undefined };
 
 // Back uncovers the same route. Opening that task again creates a new one.
 export function useTaskVisit(shown: Route) {
@@ -95,7 +95,7 @@ export function useGatewayRead(
     sameStamp(openedOn, gatewayStamp(connection));
   const may = readingHere && gatewayOwnsUnread(connection);
   const marker = task.unreadMarker ?? null;
-  const local = useRef({ marker, read: false });
+  const local = useRef<Opening>({ marker, read: false });
   // The task list can show the read before the engine answers the request.
   const reading = useRef(false);
   // The task as it is now, and whether it may be read, for a read that lands later.
@@ -111,7 +111,8 @@ export function useGatewayRead(
     if (!readingHere || (marker !== null && marker !== opened.marker)) return;
     onRead?.(task);
     if (!may || reading.current) return;
-    if (opened.read && !(unread && marker === null)) return;
+    if (opened.read && (!unread || (marker !== null && task.readThrough === opened.through)))
+      return;
     const read = (asked: Task) => {
       if (visit?.key === asked.key && visit.keptUnread.current) return;
       reading.current = true;
@@ -126,13 +127,15 @@ export function useGatewayRead(
         () => {
           reading.current = false;
           opened.read = true;
+          opened.through = asked.readThrough;
           const { task: latest, may: still } = now.current;
           if (
             still &&
             latest.key === asked.key &&
-            (latest.updatedAt ?? 0) > (asked.updatedAt ?? 0) &&
             latest.unread &&
-            (latest.unreadMarker ?? null) === null
+            (latest.unreadMarker == null || latest.unreadMarker === asked.unreadMarker) &&
+            ((latest.readThrough ?? 0) > (asked.readThrough ?? 0) ||
+              (latest.updatedAt ?? 0) > (asked.updatedAt ?? 0))
           )
             read(latest);
         },
