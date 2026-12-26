@@ -33,12 +33,14 @@ export interface SlowStart {
 /**
  * Follows a start from now on. `open` makes the window that `showSmallWindow` fills. A first start
  * has no record (`hasRecord`), so no chats to get ready: it shows none, however long it takes.
+ * `inFront`: whether the person is in Clawtrate. Who went on in another app meanwhile stays there.
  */
 export function slowStart(
   open: () => BrowserWindow,
   icon: string,
   ending: () => boolean,
   hasRecord: boolean,
+  inFront: () => boolean,
 ): SlowStart {
   let wanted = false;
   let slow = false;
@@ -53,7 +55,7 @@ export function slowStart(
     try {
       win = open();
       shown = true;
-      up = { win, away: showSmallWindow(win, startingPage, icon, ending) };
+      up = { win, away: showSmallWindow(win, startingPage, icon, ending, inFront) };
     } catch (error) {
       // What only speaks of the start never ends it.
       console.warn(`[start] ${error instanceof Error ? error.message : String(error)}`);

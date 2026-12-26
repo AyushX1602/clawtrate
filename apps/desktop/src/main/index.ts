@@ -1595,6 +1595,8 @@ async function startInterface(): Promise<void> {
         "record.sqlite",
       ),
     ),
+    // On Windows the system decides which app may come to the front.
+    () => process.platform !== "darwin" || app.isActive(),
   );
   const starting = startOnEngine();
   // Opened by macOS at login (#4123), or again by its updater after a quit with no window (#4317):

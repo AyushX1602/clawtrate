@@ -68,6 +68,8 @@ const recorded = vi.hoisted(() => ({
   trayUpdates: 0,
   failTray: false,
   dockVisible: true,
+  /** Whether macOS says the app is in front. */
+  active: true,
   /** The page's storage was written to the disk. */
   flush: vi.fn(),
   popup: vi.fn(),
@@ -239,6 +241,11 @@ vi.mock("electron", () => {
       this.visible = true;
       this.listeners.get("show")?.();
     }
+    showInactive() {
+      calls.push("showInactive");
+      this.visible = true;
+      this.listeners.get("show")?.();
+    }
     focus() {
       calls.push("focus");
     }
@@ -287,6 +294,7 @@ vi.mock("electron", () => {
     },
     // The app coming in front of the one the person was in: the window's own show and focus say it.
     focus() {},
+    isActive: () => recorded.active,
     dock: {
       isVisible: () => recorded.dockVisible,
       hide() {
@@ -512,6 +520,7 @@ beforeEach(() => {
   recorded.engineStop = null;
   recorded.quits = 0;
   recorded.ranBefore = false;
+  recorded.active = true;
   recorded.ask.mockReset().mockReturnValue(0);
   recorded.tasks = {};
   recorded.store = null;
@@ -1583,6 +1592,26 @@ it("#5901: a start that takes long shows the small window until the app's own is
   expect(recorded.quits).toBe(0);
 });
 
+it.each([
+  ["darwin", true, "show"],
+  ["darwin", false, "showInactive"],
+  // On Windows the system decides which app may come to the front.
+  ["win32", false, "show"],
+] as const)(
+  "#5901: on %s, with Clawtrate in front: %s, the small window comes up by %s",
+  async (system, active, how) => {
+    recorded.active = active;
+    const { engineReady, first } = await pageWaits(true, system);
+    vi.advanceTimersByTime(10_000);
+    const small = recorded.windows[1]!;
+    recorded.calls.length = 0;
+    small.listeners.get("ready-to-show")!();
+    expect(recorded.calls).toEqual([how]);
+    engineReady();
+    await first;
+  },
+);
+
 it("#5901: the very first start shows no small window, however long it takes", async () => {
   const { window, first, engineReady } = await pageWaits(false);
   vi.advanceTimersByTime(60_000);
@@ -1593,13 +1622,13 @@ it("#5901: the very first start shows no small window, however long it takes", a
 });
 
 /** The app's page asks for its first state, and the engine isn't there until `engineReady`. */
-async function pageWaits(before = true) {
+async function pageWaits(before = true, system: NodeJS.Platform = "darwin") {
   recorded.ranBefore = before;
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => void vi.useRealTimers());
   let engineReady!: () => void;
   recorded.engineReady = new Promise<void>((resolve) => (engineReady = resolve));
-  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  Object.defineProperty(process, "platform", { ...platform, value: system });
   recorded.packaged = true;
   // The app's own pictures are there for any window it opens meanwhile.
   Object.assign(recorded, { appPath: join(import.meta.dirname, "..") });
