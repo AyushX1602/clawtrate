@@ -253,6 +253,86 @@ describe("quitting while bots also run in the background on this Mac", () => {
     },
   );
 
+  /** This engine, with each of these bots' first task waiting on what it asked. */
+  const asking = (
+    state: Engine,
+    asks: Record<string, "approval" | "question" | "ended">,
+  ): Engine => {
+    for (const [id, kind] of Object.entries(asks))
+      Object.assign(state.tasksByBot[id]![0]!, {
+        asking: {
+          requestId: "r",
+          kind: kind === "ended" ? "question" : kind,
+          prompt: "p",
+          createdAt: 1,
+          ...(kind !== "ended" && { live: true }),
+        },
+      });
+    return state;
+  };
+
+  it.each([
+    [
+      "one bot waiting for approval",
+      asking(engine({ Otto: ["waiting"] }), { Otto: "approval" }),
+      "Otto is waiting for approval. Quit and stop it?",
+    ],
+    [
+      "two waiting for approval",
+      asking(engine({ Otto: ["waiting"], Ada: ["waiting"] }), {
+        Otto: "approval",
+        Ada: "approval",
+      }),
+      "2 bots are waiting for approval. Quit and stop them?",
+    ],
+    [
+      "one waiting for approval and one at work",
+      asking(engine({ Otto: ["waiting"], Ada: ["running"] }), { Otto: "approval" }),
+      "2 bots are still working or waiting for approval. Quit and stop them?",
+    ],
+    [
+      "one bot with a task of each kind",
+      asking(engine({ Otto: ["waiting", "running"] }), { Otto: "approval" }),
+      "Otto is still working. Quit and stop it?",
+    ],
+    [
+      "one waiting for approval and one that only asks a question",
+      asking(engine({ Otto: ["waiting"], Ada: ["waiting"] }), {
+        Otto: "approval",
+        Ada: "question",
+      }),
+      "Otto is waiting for approval. Quit and stop it?",
+    ],
+  ])("#6302: Quit and Restart to Update ask about a run they stop: %s", (_, own, message) => {
+    for (const update of [false, true])
+      expect(quitAsk(own, null, update)?.dialog).toEqual({ message, buttons: WORKING });
+    expect(quitAsk(own, behind())?.dialog).toEqual({ message, detail: ONLY, buttons: WORKING });
+    expect(menuBarOf("darwin", own, behind({}))!.lines.at(-1)).toMatchObject({
+      label: "Quit and stop bots on this Mac",
+    });
+  });
+
+  it("#6302: a run that only asks a question, or has ended, brings no question of the app's", () => {
+    for (const kind of ["question", "ended"] as const) {
+      const own = asking(engine({ Otto: ["waiting"] }), { Otto: kind });
+      for (const update of [false, true]) expect(quitAsk(own, null, update)).toBeNull();
+      expect(menuBarOf("darwin", own, behind({}))!.lines.at(-1)).toMatchObject({
+        label: "Quit Clawtrate",
+      });
+    }
+  });
+
+  it("#6302: a yes given while the app's question is up asks nothing more, and the quit goes ahead", async () => {
+    const own = asking(engine({ Otto: ["waiting"] }), { Otto: "approval" });
+    const now = { own, background: behind() };
+    const during = { 1: () => void (now.own = engine({ Otto: ["running"] })) };
+    const { ask, log, shown } = quits(now, [1], { during });
+    ask();
+    await decided();
+    expect(shown).toHaveLength(1);
+    expect(log).toEqual(["quit: stop"]);
+  });
+
   it("#4760: a quit that stops no bot at work asks nothing, whatever runs in the background", () => {
     for (const own of [null, engine({}), engine({ Otto: ["idle"] })])
       for (const background of [
