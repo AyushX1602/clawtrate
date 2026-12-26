@@ -54,6 +54,7 @@ import { holdFiles } from "./unsent-here.ts";
 import { useMachineChange } from "./machine-change.ts";
 import { macAsk } from "./needs-you/words.ts";
 import {
+  changesDue,
   changesHere,
   recordedRunEffort,
   recordRunEffort,
@@ -231,6 +232,8 @@ import {
   userCut,
 } from "./Messages.tsx";
 import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
+import { routineWords } from "./message-words.ts";
+import { routineBotOf } from "./routines/runnable.ts";
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
@@ -369,6 +372,7 @@ const Turn = memo(function Turn({
                   role: "user",
                   text: itemText(item),
                   cut: userCut(item),
+                  routine: routineWords(item) ?? undefined,
                   from: item.from,
                   via: item.via,
                   writerUnknown: item.writerUnknown,
@@ -727,6 +731,7 @@ const TranscriptView = memo(function TranscriptView({
     shallowEqual,
   );
   const starter = useMemo(() => starterOf(task, bots, tasksByBot), [task, bots, tasksByBot]);
+  const routineBot = useClawtrateSelector((s) => routineBotOf(s, task));
   // The gateway's update notice is drawn as a line only in the main bot's main conversation (F-590).
   const noticeScope = useMemo(
     () =>
@@ -791,6 +796,7 @@ const TranscriptView = memo(function TranscriptView({
       connected: liveOptions.connected,
       openThread,
       announce: onAnnounce,
+      routineBot,
     }),
     [
       task.key,
@@ -801,6 +807,7 @@ const TranscriptView = memo(function TranscriptView({
       liveOptions.connected,
       openThread,
       onAnnounce,
+      routineBot,
     ],
   );
   // Without commands shown, the status line says the kind of work; with thinking shown, what the
@@ -1349,10 +1356,9 @@ const TranscriptView = memo(function TranscriptView({
     const rows: ReactNode[] = [];
     let previous: number | null = null;
     const endingsBefore = live.endingsBefore;
-    let changeAt = 0;
+    const waiting = [...changes];
     const changeLines = (until: number) => {
-      while (changeAt < changes.length && changes[changeAt]!.at <= until) {
-        const change = changes[changeAt++]!;
+      for (const change of changesDue(waiting, until)) {
         rows.push(
           <p
             className="event-line"
