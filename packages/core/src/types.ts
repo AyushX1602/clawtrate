@@ -2357,6 +2357,8 @@ export type WorkMachine = {
    * until it has said, and from an older engine.
    */
   sendsFiles?: boolean;
+  /** This engine can duplicate a bot on its work computer. */
+  canDuplicate?: true;
   /**
    * Each computer joins with a code of its own: two have connected as this one, `connected` or not,
    * so its bots' runs wait until it is removed.

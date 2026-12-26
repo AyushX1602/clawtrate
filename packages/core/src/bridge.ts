@@ -2017,6 +2017,8 @@ export type BridgeCommand =
   | {
       type: "duplicateBot";
       botId: string;
+      /** The computer shown on opening Duplicate. Absent for a bot on the engine itself. */
+      worksOn?: string;
       /** With the connection it was read on: a press after a reconnect sends nothing. */
       stamp: ReadStamp;
       name: string;
@@ -6502,6 +6504,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "duplicateBot",
         botId: botId(command.botId),
+        ...(command.worksOn === undefined ? {} : { worksOn: id(command.worksOn, "machine") }),
         stamp: readStampOf(command.stamp),
         name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
         copy: [...new Set(copy)],

@@ -33,6 +33,51 @@ for (const size of SHOWN) {
   test.describe(size.name, () => {
     test.use(contextFor(size, "dark"));
 
+    test("#6247: the copy names and keeps its computer, and moving the source cancels the offer", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PIP}&access=admin`, "dark");
+      await onEngine(page);
+      const move = (id: string) =>
+        page.evaluate((id) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            botsElsewhere: true,
+            workMachines: [
+              {
+                id,
+                name: id === "air" ? "Air" : "Studio",
+                connected: true,
+                lastSeenAt: 0,
+                canDuplicate: true,
+              },
+            ],
+            bots: state.bots.map((bot) => (bot.id === "pip" ? { ...bot, worksOn: id } : bot)),
+          }));
+        }, id);
+      await move("air");
+      const duplicate = page.getByRole("button", { name: "Duplicate…" });
+      await expect(duplicate).toBeEnabled();
+      await duplicate.click();
+      const dialog = page.getByTestId("duplicate-bot");
+      await expect(dialog.getByText("The copy will also work on Air.")).toBeVisible();
+      await move("studio");
+      await expect(dialog.getByTestId("copy-send")).toBeDisabled();
+      await dialog.getByTestId("copy-name").press("Enter");
+      expect(await sentCopies(page)).toHaveLength(0);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await duplicate.click();
+      await expect(dialog.getByText("The copy will also work on Studio.")).toBeVisible();
+      await dialog.getByTestId("copy-send").click();
+      await expect(dialog).toHaveCount(0);
+      expect(await sentCopies(page)).toEqual([
+        expect.objectContaining({ botId: "pip", worksOn: "studio" }),
+      ]);
+    });
+
     test("F-048: Duplicate asks only for the copy's name", async ({ page }) => {
       const dialog = await openCopy(page, "");
       await expect(dialog.getByTestId("copy-send")).toHaveAttribute("data-variant", "primary");

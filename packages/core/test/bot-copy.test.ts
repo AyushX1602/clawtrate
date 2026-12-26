@@ -11,6 +11,20 @@ const STAMP = { gatewayId: "gateway-a", target: 1, connectedAt: 5 };
 const JOB = "Plans the garden and keeps its notes.";
 
 describe("F-048 the bridge's commands", () => {
+  it("#6247: Duplicate carries the computer the person saw and rejects a malformed id", () => {
+    const copy = {
+      type: "duplicateBot",
+      botId: "pip",
+      stamp: STAMP,
+      name: "Pip copy",
+      copy: [],
+      job: "",
+      worksOn: "air",
+    };
+    expect(parseBridgeCommand(copy)).toEqual(copy);
+    expect(() => parseBridgeCommand({ ...copy, worksOn: "" })).toThrow("invalid machine");
+  });
+
   it("F-048 a copy names only what can be ticked, and a plan only the rows there are", () => {
     expect(() =>
       parseBridgeCommand({

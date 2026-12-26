@@ -7,6 +7,7 @@ import {
   MAX_BOTS,
   NOT_OPEN_IN_VIEW,
   waitsForMark,
+  type Bot,
   type BridgeCommand,
   type ClawtrateState,
   type HostInfo,
@@ -997,7 +998,7 @@ export function Shell({
     themeNotice.tell({ text: UNDO_DELETE.deleted(name), tone: "info", action, ...on, still });
   };
   // Duplicate <Bot>: the bot as it was when chosen.
-  const [duplicating, setDuplicating] = useState<{ id: string; name: string } | null>(null);
+  const [duplicating, setDuplicating] = useState<Bot | null>(null);
   // Export <Bot> and Import a bot.
   const [exporting, setExporting] = useState<{ id: string; name: string } | null>(null);
   const [importing, setImporting] = useState(false);
@@ -2736,13 +2737,11 @@ export function Shell({
           engineRestarting={state.engineUpdate?.phase === "restarting"}
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={canOpenNewBot ? openNewBot : null}
-          onDuplicateBot={
-            makesHere ? (each) => setDuplicating({ id: each.id, name: each.name }) : null
-          }
+          onDuplicateBot={makesHere ? setDuplicating : null}
           onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
           onImportBot={makesHere ? () => setImporting(true) : null}
           importReason={importUnavailable(copyOffer(state.connection), state.connection)}
-          duplicateReason={(each) => duplicateReason(each, state.connection)}
+          duplicateReason={(each) => duplicateReason(each, state.connection, state.workMachines)}
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
           routinesOpen={routinesOpen}
@@ -2982,11 +2981,7 @@ export function Shell({
                   connection={state.connection}
                   interactive={interactive}
                   onDeleteBot={askDelete}
-                  onDuplicateBot={
-                    makesHere
-                      ? (each) => setDuplicating({ id: each.id, name: each.name })
-                      : undefined
-                  }
+                  onDuplicateBot={makesHere ? setDuplicating : undefined}
                   onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
                   onMessageBot={messageFromPane}
                   onRoutines={(botId) => openRoutines({ ...ROUTINES_HOME, bot: botId })}
@@ -3178,7 +3173,7 @@ export function Shell({
             bot={duplicating}
             bots={state.bots}
             connection={state.connection}
-            accounts={state.accounts.accounts}
+            machines={state.workMachines}
             onClose={(open, said) => {
               setDuplicating(null);
               if (open) {

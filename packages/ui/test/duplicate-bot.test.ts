@@ -61,6 +61,28 @@ describe("who can be duplicated", () => {
     expect(duplicateReason({ name: "Ben" }, connection)).toBeNull();
   });
 
+  it("#6247: only offers a copy on the source computer when that computer can run it", () => {
+    const machine = {
+      id: "machine-1",
+      name: "Air",
+      connected: true,
+      lastSeenAt: 0,
+      canDuplicate: true as const,
+    };
+    expect(duplicateReason(away, connection, [machine])).toBeNull();
+    expect(duplicateReason(away, { ...connection, cantRunComputer: true }, [machine])).toContain(
+      "owner",
+    );
+    expect(duplicateReason(away, connection, [{ ...machine, id: "elsewhere" }])).toContain(
+      "can't duplicate",
+    );
+    expect(duplicateReason(away, connection, [{ ...machine, connected: false }])).toContain("Air");
+    expect(duplicateReason(away, connection, [{ ...machine, twoConnected: true }])).toBeTruthy();
+    expect(duplicateReason(away, { ...connection, canManage: false }, [machine])).toContain(
+      "admin",
+    );
+  });
+
   it("the connection's own reason comes before the bot's", () => {
     expect(duplicateReason(away, { ...connection, canManage: false })).toBe(
       "Duplicating Ben needs admin access.",

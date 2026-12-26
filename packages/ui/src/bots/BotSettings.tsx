@@ -629,7 +629,7 @@ export function BotSettings({
       onDelete={onDeleteBot}
       onDuplicate={onDuplicateBot}
       onExport={onExportBot}
-      duplicateReason={duplicateReason(bot, connection)}
+      duplicateReason={duplicateReason(bot, connection, workMachines)}
     />
   );
 

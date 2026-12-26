@@ -14,7 +14,7 @@ import {
   type BotCopyOutcome,
   type BotCopySource,
   type ConnectionState,
-  type GatewayAccount,
+  type WorkMachine,
   type ReadStamp,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -22,9 +22,9 @@ import { useBridge } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
 import {
   elsewhereLine,
-  copyOffer,
   copyUnavailable,
   defaultCopyName,
+  duplicateReason,
   NAME_LABEL,
 } from "./copy-words.ts";
 import { newestOnly } from "./delete-words.ts";
@@ -32,7 +32,6 @@ import { Dialog } from "./Dialog.tsx";
 import { HalfWay, pressedOn, type Press } from "./HalfWay.tsx";
 import { leftAt, leftBy, madeWords, onNow, readStampOf, type HalfWayAt } from "./half-way-words.ts";
 import { Note, Wait } from "./parts.tsx";
-import { machineName } from "../format.ts";
 
 type Phase =
   | { at: "reading" }
@@ -47,15 +46,15 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 export function DuplicateBot({
   bot,
   bots,
+  machines,
   connection,
   onClose,
 }: {
-  bot: { id: string; name: string };
+  bot: Pick<Bot, "id" | "name" | "worksOn">;
   /** The bots the app holds: whether the engine's refusal is of the name. */
-  bots: readonly Pick<Bot, "id" | "name">[];
+  bots: readonly Pick<Bot, "id" | "name" | "worksOn">[];
   connection: ConnectionState;
-  /** Unused: the copy's account was the gateway's to choose. */
-  accounts?: GatewayAccount[];
+  machines: readonly WorkMachine[] | undefined;
   /** `open`: the copy to open, once it is made. `said`: as for Import a bot. */
   onClose: (open: string | null, said?: string) => void;
 }) {
@@ -119,8 +118,6 @@ export function DuplicateBot({
   useEffect(load, [load]);
 
   const sourceName = "source" in phase ? phase.source.name : bot.name;
-  const offer = copyOffer(connection);
-  const on = machineName(connection);
   const busy = phase.at === "making";
 
   const halfWay = (source: BotCopySource, press: Press, why: HalfWayAt) => {
@@ -172,6 +169,7 @@ export function DuplicateBot({
       .invoke({
         type: "duplicateBot",
         botId: bot.id,
+        ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
         stamp: press.stamp,
         name: press.name,
         copy: [],
@@ -249,10 +247,16 @@ export function DuplicateBot({
     const making = phase.at === "making";
     const named = copyName(name);
     const nameRefused = phase.at === "form" && refused !== null;
+    const here = bots.find((each) => each.id === bot.id);
+    const machine = machines?.find((each) => each.id === bot.worksOn);
+    const why =
+      !here || here.worksOn !== bot.worksOn
+        ? `${bot.name} changed. Close this dialog and open Duplicate again.`
+        : duplicateReason(bot, connection, machines);
     const canSend =
       !making &&
+      !why &&
       !nameRefused &&
-      offer === "ready" &&
       named !== null &&
       sameStamp(gatewayStamp(connection), source.stamp) &&
       connection.connectedAt === source.stamp.connectedAt;
@@ -285,6 +289,7 @@ export function DuplicateBot({
             }}
           />
         </label>
+        {machine && !why && <p>The copy will also work on {machine.name}.</p>}
         {nameRefused && (
           <p className="b-field-error" id="b-copy-name-error" role="alert">
             {refused}
@@ -294,11 +299,9 @@ export function DuplicateBot({
     );
     foot = (
       <>
-        {!making && offer === "offline" && (
+        {!making && why && (
           <Note tone="warn">
-            <p>
-              Not connected to {on}. Duplicating {source.name} needs the connection.
-            </p>
+            <p>{why}</p>
           </Note>
         )}
         {/* What kept the copy from being made, above the press that asked. */}

@@ -131,6 +131,65 @@ describe("#4240: the models of a computer that runs bots", () => {
     return socket;
   }
 
+  it("#6247: Duplicate keeps the source computer, including on a retry, or makes nothing if the source moved", async () => {
+    const { address } = await engine([], {
+      remoteTurns: true,
+      look: async () => ({ found: true, signedIn: true }),
+    });
+    const me = await peer(address);
+    const botId = await bot(me);
+    await linked(me, address, { models: [] });
+    const machine = await until(me.client, (state) =>
+      state.workMachines?.find((each) => each.agents?.length),
+    );
+    await me.client.command("bot.relocate", { botId, worksOn: machine.id, subscription: "codex" });
+    await until(me.client, (state) => state.bots[0]?.worksOn === machine.id);
+    const { stamp } = await me.apply({ type: "readBotCopy", botId });
+    const press = {
+      type: "duplicateBot" as const,
+      botId,
+      stamp,
+      name: "Ada copy",
+      copy: [],
+      job: "",
+      worksOn: machine.id,
+      commandId: "first-copy",
+    };
+    const made = await me.apply(press);
+    expect(made.kind).toBe("made");
+    if (made.kind !== "made") throw new Error(JSON.stringify(made));
+    expect(me.client.bot(made.plan.botId)?.worksOn).toBe(machine.id);
+    expect(machine.canDuplicate).toBe(true);
+    await me.client.command("bot.relocate", { botId, worksOn: null, subscription: "codex" });
+    await until(me.client, () => !me.client.bot(botId)?.worksOn);
+    expect(await me.apply(press)).toMatchObject({ kind: "made", plan: { botId: made.plan.botId } });
+    expect(
+      await me.apply({ ...press, name: "Another copy", commandId: "second-copy" }),
+    ).toMatchObject({ kind: "not-sent" });
+    expect(me.client.state.bots).toHaveLength(2);
+  });
+
+  it("#6247: an engine that no longer understands the computer never gets a remote retry", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { stamp } = await me.apply({ type: "readBotCopy", botId });
+    const sent = vi.spyOn(me.client, "commandOnce");
+    const result = await me.apply({
+      type: "duplicateBot",
+      botId,
+      stamp,
+      name: "Ada copy",
+      copy: [],
+      job: "",
+      worksOn: "old-computer",
+      commandId: "retry-copy",
+    });
+    expect(sent).not.toHaveBeenCalled();
+    expect(result.kind).toBe("not-sent");
+    expect(me.client.state.bots).toHaveLength(1);
+  });
+
   it("#4240: a bot on another computer goes by that computer's models, and Refresh asks it", async () => {
     const { address } = await engine([], {
       remoteTurns: true,

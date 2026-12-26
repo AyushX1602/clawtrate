@@ -423,7 +423,14 @@ export const BOT_COPY_COMMANDS = {
     };
   },
   async duplicateBot(command, { client }) {
-    if (!sameRead(client, command.stamp))
+    // On a retry the engine may have changed. An older one ignores worksOn altogether.
+    if (
+      !sameRead(client, command.stamp) ||
+      (command.worksOn !== undefined &&
+        !client.state.workMachines?.some(
+          (each) => each.id === command.worksOn && each.canDuplicate,
+        ))
+    )
       return { kind: "not-sent", message: CHANGED_WHILE_CHOOSING, why: "unsent" };
     const name = copyName(command.name);
     if (name === null)
@@ -442,7 +449,7 @@ export const BOT_COPY_COMMANDS = {
       return await sent(
         client,
         "bot.duplicate",
-        { botId, name },
+        { botId, name, ...(command.worksOn !== undefined && { worksOn: command.worksOn }) },
         plan,
         command.commandId,
         (copyId) => {
