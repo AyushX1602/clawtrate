@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import type * as fs from "node:fs";
 import {
   chmodSync,
@@ -1046,9 +1047,10 @@ describe("a skill the agent wrote where its program looks", () => {
  * one atomic call: `renamex_np` with its swap flag on macOS, `renameat2` with its exchange flag on
  * Linux. On Windows, which has no such call, or with no Python, each swap is three renames in a
  * tight loop, and `a` back where a swap stopped half way. Either swaps back after an odd count.
- * Stopped by its handle.
+ * Stopped by a file at `swapperStop`. It also ends by itself once the folder that holds `a` or the
+ * process `parent`, which started it, is gone, so a test run cut off leaves nothing swapping.
  */
-function startSwapper(a: string, b: string): { stop: () => Promise<number>; atomic: boolean } {
+function swapperCommand(python: boolean, a: string, b: string, parent: number): [string, string[]] {
   const script = `
 import ctypes, sys, os
 a, b = sys.argv[1].encode(), sys.argv[2].encode()
@@ -1057,34 +1059,53 @@ if sys.platform == "darwin":
     swap = lambda: libc.renamex_np(a, b, 2)
 else:
     swap = lambda: libc.renameat2(-100, a, -100, b, 2)
-n = 0
+def over():
+    try:
+        os.kill(int(sys.argv[4]), 0)
+    except OSError:
+        return True
+    return os.path.exists(sys.argv[3]) or not os.path.exists(os.path.dirname(a))
+n = tries = 0
 while True:
     if swap() == 0:
         n += 1
-    if n % 1000 == 0 and os.path.exists(sys.argv[3]):
+    tries += 1
+    if tries % 1000 == 0 and over():
         break
 if n % 2 == 1:
     swap()
 print(n)
 `;
-  const stopFile = `${a}.stop-swapper`;
-  const python =
-    process.platform !== "win32" &&
-    spawnSync("python3", ["-c", "import ctypes"], { stdio: "ignore" }).status === 0;
-  const child = python
-    ? spawn("python3", ["-c", script, a, b, stopFile])
-    : spawn(process.execPath, [
-        "-e",
-        `const fs = require("node:fs"); const [a, b, stop] = process.argv.slice(1); let n = 0;
+  const args = [a, b, swapperStop(a), String(parent)];
+  return python
+    ? ["python3", ["-c", script, ...args]]
+    : [
+        process.execPath,
+        [
+          "-e",
+          `const fs = require("node:fs"); const [a, b, stop, parent] = process.argv.slice(1); let n = 0;
+         const folder = require("node:path").dirname(a);
+         const gone = () => { try { process.kill(Number(parent), 0); return !fs.existsSync(folder); } catch { return true; } };
          const again = (from, to) => { for (let tries = 1; ; tries++) { try { return fs.renameSync(from, to); } catch (error) { if (tries === 1000) throw error; } } };
          const swap = () => { fs.renameSync(a, a + ".x"); try { fs.renameSync(b, a); } catch (error) { again(a + ".x", a); throw error; } again(a + ".x", b); };
-         while (!fs.existsSync(stop)) { try { swap(); n += 1; } catch {} }
+         for (let tries = 1; !fs.existsSync(stop) && (tries % 100 !== 0 || !gone()); tries += 1) { try { swap(); n += 1; } catch {} }
          if (n % 2 === 1) { try { swap(); } catch {} }
          console.log(n);`,
-        a,
-        b,
-        stopFile,
-      ]);
+          ...args,
+        ],
+      ];
+}
+
+const swapperStop = (a: string) => `${a}.stop-swapper`;
+
+const hasPython = () =>
+  process.platform !== "win32" &&
+  spawnSync("python3", ["-c", "import ctypes"], { stdio: "ignore" }).status === 0;
+
+/** Starts the swapper. Stopped by its handle. */
+function startSwapper(a: string, b: string): { stop: () => Promise<number>; atomic: boolean } {
+  const python = hasPython();
+  const child = spawn(...swapperCommand(python, a, b, process.pid));
   let out = "";
   child.stdout?.on("data", (data) => (out += String(data)));
   const ended = new Promise<number>((resolve) =>
@@ -1093,13 +1114,55 @@ print(n)
   return {
     atomic: python,
     stop: async () => {
-      writeFileSync(stopFile, "");
+      writeFileSync(swapperStop(a), "");
       const swaps = await ended;
-      rmSync(stopFile);
+      rmSync(swapperStop(a));
       return swaps;
     },
   };
 }
+
+describe("the process that swaps a folder and a link", () => {
+  const kinds = () => (hasPython() ? [true, false] : [false]);
+
+  it("#6279: ends by itself once the folder it works in is gone", async () => {
+    for (const python of kinds()) {
+      const a = join(tempDir("swapper-"), "gone", "a");
+      const child = spawn(...swapperCommand(python, a, `${a}-link`, process.pid));
+      onTestFinished(() => void child.kill("SIGKILL"));
+      await once(child, "exit");
+    }
+  });
+
+  it("#6279: ends by itself once the run that started it is gone", async () => {
+    for (const python of kinds()) {
+      const a = join(tempDir("swapper-"), "a");
+      mkdirSync(a);
+      mkdirSync(`${a}-link`);
+      const [command, args] = swapperCommand(python, a, `${a}-link`, 0);
+      // A stand-in for the run: it starts the swapper with its own id and stays.
+      const run = spawn(process.execPath, [
+        "-e",
+        `const [command, ...args] = process.argv.slice(1);
+         args[args.length - 1] = String(process.pid);
+         require("node:child_process").spawn(command, args, { stdio: "inherit" }).on("spawn", () => console.log("started"));
+         setInterval(() => {}, 1000);`,
+        "--",
+        command,
+        ...args,
+      ]);
+      onTestFinished(() => {
+        run.kill("SIGKILL");
+        writeFileSync(swapperStop(a), "");
+      });
+      await once(run.stdout, "data");
+      // The swapper holds the run's output too: it closes when both are gone.
+      const closed = once(run, "close");
+      run.kill("SIGKILL");
+      await closed;
+    }
+  });
+});
 
 const ROUNDS = 300;
 
