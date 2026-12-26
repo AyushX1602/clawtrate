@@ -1,5 +1,5 @@
 // The engine's home: its record and its bots' folders. The record, open, is the home's lock.
-import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, type Stats } from "node:fs";
+import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, rmSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { openDatabase } from "./schema.ts";
@@ -40,6 +40,20 @@ export function prepareHome(home: string): EngineHome {
   const botsRoot = join(home, "bots");
   ownFolder(botsRoot);
   return { recordPath: join(home, "record.sqlite"), botsRoot };
+}
+
+/**
+ * The folder for what an agent program is given for one start (`OpenSessionInput.startsFolder`),
+ * without what an earlier process left there. Call it once the home is held.
+ */
+export function startsFolder(home: string): string {
+  const folder = join(home, "program-starts");
+  try {
+    rmSync(folder, { recursive: true, force: true });
+  } catch {
+    // Tried again at the next start: each start has a folder of its own in it.
+  }
+  return folder;
 }
 
 /**

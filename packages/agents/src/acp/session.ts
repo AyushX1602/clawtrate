@@ -80,8 +80,8 @@ export interface StartedProgram {
   readonly process: AgentProcess;
   /** What only this start of it was given, never to be shown. */
   readonly secret?: string;
-  /** Puts the start's own file back when it is gone: called as each turn starts. */
-  readonly keepsFile?: () => void;
+  /** Whether the start's own file is as it was written, put back when gone: asked before each turn. */
+  readonly keepsFile?: () => boolean;
   /** Told the version it reports as it starts, before anything else is sent: a throw refuses it. */
   readonly reports?: (version: string) => void;
   /** Whether the agent's own free models are used up for the conversation `id`, as it says now. */
@@ -668,7 +668,11 @@ export class AcpSession implements AgentSession {
       this.#end(turn, { failure: { kind: "other", message: may } });
       return void (await this.close());
     }
-    this.#keepsFile?.();
+    if (this.#keepsFile?.() === false) {
+      const message = `A file ${this.#agent.name} needs to run this bot's commands isn't as Clawtrate wrote it. Nothing was sent. Send your message again.`;
+      this.#end(turn, { failure: { kind: "other", message } });
+      return void (await this.close());
+    }
     // From here to the prompt's write nothing is awaited, so no update can come between them.
     const refused = this.#confirmed(plan.wanted);
     const mode = plan.wanted.find(([name]) => name === "mode")?.[1];

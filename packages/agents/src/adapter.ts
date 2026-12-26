@@ -152,6 +152,11 @@ export interface OpenSessionInput {
    * every mode: a plain file below it, reached with no link on the way. Nothing wider.
    */
   readonly filesFolder?: string;
+  /**
+   * A folder for what an adapter writes for one start of its program, on this computer and only
+   * this account's; made when missing. Without it nothing is written.
+   */
+  readonly startsFolder?: string;
   /** Values no event may show, as the caller names them; a tool server's token is always one. */
   readonly secrets?: readonly string[];
   /**

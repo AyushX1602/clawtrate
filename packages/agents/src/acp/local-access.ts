@@ -1,18 +1,19 @@
 // What one start of an agent's program is given of its own.
 
-import { randomBytes, randomInt } from "node:crypto";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import {
   accessSync,
+  closeSync,
   constants,
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
+  openSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export const LOCAL_HOST = "127.0.0.1";
@@ -45,48 +46,69 @@ export interface OwnFile {
 /** A start's own file, where it is. */
 export interface PutFile {
   readonly path: string;
-  /** Puts it back when something else took it away, as the system does with old temporary files. */
-  keep(): void;
+  /**
+   * Whether it is there as it was written, put back when something took it away. One that isn't as
+   * it was written is left as it is.
+   */
+  keep(): boolean;
   drop(): void;
 }
 
-/**
- * `file` for one start, in a folder only this account opens, until it is dropped. Undefined where
- * the folder for temporary files takes none that runs.
- */
-export function putFile({ name, words }: OwnFile): PutFile | undefined {
-  let folder: string;
+/** Whether `path` is this account's alone, and a folder or a plain file, never a link to one. */
+function isOwn(path: string, kind: "folder" | "file"): boolean {
+  const found = lstatSync(path);
+  if (!(kind === "folder" ? found.isDirectory() : found.isFile())) return false;
+  return found.uid === process.getuid?.() && (found.mode & 0o077) === 0;
+}
+
+/** Writes a new file, or leaves none. */
+function writeWhole(path: string, words: string): void {
+  const file = openSync(path, "wx", 0o700);
   try {
-    folder = mkdtempSync(join(tmpdir(), "clawtrate-start-"));
-  } catch {
-    return undefined;
+    writeFileSync(file, words);
+  } catch (error) {
+    rmSync(path, { force: true });
+    throw error;
+  } finally {
+    closeSync(file);
   }
+}
+
+/**
+ * `file` for one start, until it is dropped: in a folder of its own inside `starts`, which is made
+ * when missing. Undefined where it can't be put, or `starts` isn't this account's alone.
+ */
+export function putFile(starts: string, { name, words }: OwnFile): PutFile | undefined {
+  const folder = join(starts, `start-${randomUUID()}`);
+  const path = join(folder, name);
   let dropped = false;
   const drop = () => {
     dropped = true;
     rmSync(folder, { recursive: true, force: true });
   };
-  const path = join(folder, name);
   const keep = () => {
-    if (dropped || existsSync(path)) return;
+    if (dropped) return false;
     try {
+      mkdirSync(starts, { recursive: true, mode: 0o700 });
+      if (!isOwn(starts, "folder")) return false;
       if (!existsSync(folder)) mkdirSync(folder, { mode: 0o700 });
-      const { uid, mode } = lstatSync(folder);
-      // Another account can have made one of that name meanwhile: nothing is put in it.
-      if (uid === process.getuid?.() && (mode & 0o077) === 0)
-        writeFileSync(path, words, { mode: 0o700, flag: "wx" });
+      if (!isOwn(folder, "folder")) return false;
+      if (!existsSync(path)) writeWhole(path, words);
+      return isOwn(path, "file") && readFileSync(path, "utf8") === words;
     } catch {
-      // It can't be put back now: the next turn tries again.
+      return false;
     }
   };
   try {
-    writeFileSync(path, words, { mode: 0o700 });
-    accessSync(path, constants.X_OK);
-    return { path, keep, drop };
+    if (keep()) {
+      accessSync(path, constants.X_OK);
+      return { path, keep, drop };
+    }
   } catch {
-    drop();
-    return undefined;
+    // On a disk that runs no program it is of no use.
   }
+  drop();
+  return undefined;
 }
 
 /** A new one, for one start. */

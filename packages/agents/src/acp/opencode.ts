@@ -661,7 +661,9 @@ const openCodeShell: NonNullable<AcpAgent["ownFile"]> = ({ env, permissionMode }
   const audit = setsForNpm(env, NPM_AUDIT) ? "" : ` ${NPM_AUDIT}`;
   const own = env.SHELL === undefined ? "unset SHELL" : `export SHELL=${quoted(env.SHELL)}`;
   const words = [
-    "#!/bin/sh",
+    // `bash` hands on variables and functions of any name, which another `sh` can leave out. As
+    // `sh` would, it reads no file of the person's first.
+    host.exists("/bin/bash") ? "#!/bin/bash --posix" : "#!/bin/sh",
     `unset OPENCODE_SERVER_USERNAME OPENCODE_SERVER_PASSWORD${audit}`,
     ...(permissionMode === "full-access" ? [own] : []),
     `exec ${quoted(shell)} "$@"`,

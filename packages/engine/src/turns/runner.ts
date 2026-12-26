@@ -451,6 +451,8 @@ export interface TurnRunnerOptions {
   clock: TurnClock;
   /** The environment an agent's program runs with. */
   env?: Readonly<Record<string, string>>;
+  /** Where an adapter writes what one start of its program needs; without it, it writes nothing. */
+  startsFolder?: string;
   /** Tells each session where its bot is; without it a session gets the bot's text and rules only. */
   situation?: Situation;
   /** The engine's tools for agents; without it a session is opened with none. */
@@ -1428,6 +1430,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     live,
     clock,
     env = {},
+    startsFolder,
     situation,
     tools,
     files,
@@ -3183,6 +3186,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           },
         }),
       ...(secrets.length === 0 ? {} : { secrets }),
+      ...(startsFolder === undefined ? {} : { startsFolder }),
       signal: turn.opening.signal,
     };
     const opened = adapter.openSession(

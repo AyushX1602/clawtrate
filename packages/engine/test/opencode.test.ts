@@ -3,6 +3,7 @@
 // bot on it runs on the model the person chose, given no permission mode, its session opened anew
 // on the same conversation when the model changes. No program is started: the adapter here is a
 // stand-in with OpenCode's capabilities, and the look's answer is the test's.
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ProgramNeedsError,
@@ -14,13 +15,14 @@ import {
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { withContext } from "../../agents/src/context.ts";
 import { OPENCODE_LINES, signInNeededLine } from "../src/agents/installers.ts";
 import { onceChosen } from "../src/bots/record.ts";
 import { IMPORT_DECIDERS } from "../src/import/record.ts";
 import { startEngine, type ShellAgent } from "../src/index.ts";
+import { startWork } from "../src/work.ts";
 import { ASKS_FIRST_TEXT, NOTE_OPEN } from "../src/situation.ts";
 import {
   AGENTS,
@@ -707,5 +709,57 @@ describe("OpenCode, offered", () => {
     const refused = await send(peer, "command", "message.send", { taskId, text: "Hello" });
     expect(refused).toMatchObject({ ok: false, reason: CHOICE_NEEDED_LINE });
     expect(opened).toEqual([]);
+  });
+});
+
+describe("the folder for a program's start", () => {
+  /** Another bot's start, as a home whose engine stopped at once still has it. */
+  const left = (home: string) => {
+    const start = join(home, "program-starts", "start-1");
+    mkdirSync(start, { recursive: true });
+    writeFileSync(join(start, "zsh"), "");
+    return start;
+  };
+
+  it("#5591: is in the engine's home, without what an earlier engine left there", async () => {
+    const home = join(tempDir("engine-opencode-"), "home");
+    const start = left(home);
+    const { adapter, opened } = openCode({ found: true, models: MODELS }, [
+      [{ type: "say", pieces: ["Done."] }],
+    ]);
+    const { peer } = await engineWith(adapter, home);
+    expect(existsSync(start)).toBe(false);
+    await shellWith(peer, settled);
+    const made = await send(peer, "command", "bot.create", {
+      ...{ name: "Otto", job: "Helps.", agent: "opencode", model: "bravo/large" },
+    });
+    const [botId] = made.made as [string];
+    await shellWith(peer, ({ bots }) =>
+      (bots as Frame[]).some(({ id, status }) => id === botId && status === "ready"),
+    );
+    const task = await send(peer, "command", "task.create", { botId, title: "Report" });
+    const [taskId] = task.made as [string];
+    await send(peer, "command", "message.send", { taskId, text: "Hello" });
+    await vi.waitFor(() => expect(opened).toHaveLength(1));
+    expect(opened[0]!.startsFolder).toBe(join(home, "program-starts"));
+  });
+
+  it("#5591: is emptied by a computer that works for another engine, and a link there is not followed", async () => {
+    const other = left(tempDir("engine-opencode-"));
+    for (const linked of [false, true]) {
+      const home = join(tempDir("engine-work-"), "work");
+      mkdirSync(home);
+      const start = left(home);
+      if (linked) {
+        rmSync(join(home, "program-starts"), { recursive: true });
+        symlinkSync(join(other, ".."), join(home, "program-starts"), "junction");
+      }
+      const stop = new AbortController();
+      const work = startWork({ home, agents: new Map(), env: {}, signal: stop.signal });
+      expect(existsSync(start)).toBe(false);
+      stop.abort();
+      await work.done;
+    }
+    expect(readdirSync(other)).toEqual(["zsh"]);
   });
 });

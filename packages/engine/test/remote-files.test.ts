@@ -432,6 +432,17 @@ describe("files with a message to a bot moved to another computer", { timeout: 6
     expect(at.agent.started).toEqual([]);
   });
 
+  it("#5591: a bot there is given the folder for its program's start on that computer", async () => {
+    const sent: string[] = [];
+    const at = await movedBot();
+    at.relay.toMachine = (body) => (sent.push(JSON.stringify(body)), body);
+    await at.send("Hello.");
+    await at.ends({ status: "finished" });
+    expect(at.agent.opened[0]!.startsFolder).toBe(join(at.work, "program-starts"));
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.join("\n")).not.toContain("program-starts");
+  });
+
   it("#2531: nor is a link in place of the folder files come into there", async () => {
     const outside = tempDir("files-outside-");
     const at = await movedBot();

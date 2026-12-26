@@ -4,12 +4,14 @@
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
   rmSync,
   statSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -23,7 +25,13 @@ import { OPENCODE } from "../../src/acp/opencode.ts";
 import type { ProgramCall } from "../../src/name.ts";
 import { flush, Heard, ManualClock, OPENCODE_CAPABILITIES, ScriptedAcp } from "./scripted.ts";
 
-const INPUT = { cwd: "/work", instructions: "", env: { PATH: "/usr/bin" }, model: "local/large" };
+const INPUT = {
+  cwd: "/work",
+  instructions: "",
+  env: { PATH: "/usr/bin" },
+  model: "local/large",
+  startsFolder: join(tempDir("own-start-"), "it's a home", "starts"),
+};
 const SET = "session/set_config_option";
 const ANSWER_WAIT_MS = 30_000;
 
@@ -78,6 +86,7 @@ const reporting = (version: string) => (acp: ScriptedAcp) =>
   );
 
 const ASKS = { ...INPUT, permissionMode: "ask" as const };
+const ASKS_NOTHING = { ...INPUT, permissionMode: "full-access" as const };
 /** The shell a start's commands run in, when it was given one of its own. */
 const shellOf = (launch: ProgramLaunch | undefined) =>
   (JSON.parse(launch!.env!.OPENCODE_CONFIG_CONTENT!) as { shell?: string }).shell;
@@ -265,78 +274,201 @@ describe("#5467: each OpenCode run", () => {
       expect(OPENCODE.ownFile!({ env: {}, permissionMode }, host)).toBeUndefined();
   });
 
-  it("#5467: starts without that file where none can be put", async () => {
-    const none = join(tempDir("own-start-"), "none");
-    vi.stubEnv("TMPDIR", none);
-    vi.stubEnv("TEMP", none);
-    try {
+  /** Where no folder can be made: a file stands in the way. */
+  const nowhere = () => {
+    const file = join(tempDir("own-start-"), "file");
+    writeFileSync(file, "");
+    return join(file, "starts");
+  };
+
+  it.each([nowhere, () => undefined])(
+    "#5467: starts without that file where none can be put (%#)",
+    async (starting) => {
       const { adapter, launches } = starts();
-      await adapter.openSession(ASKS);
+      const { startsFolder: _, ...input } = ASKS;
+      const startsFolder = starting();
+      await adapter.openSession({ ...input, ...(startsFolder && { startsFolder }) });
       expect(shellOf(launches[0])).toBeUndefined();
       expect(secretOf(launches[0])).toBeDefined();
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
+    },
+  );
 
   it.each([{}, { SHELL: "/bin/bash" }])(
     "#5591: a bot with full access whose file can't be put starts with the shell the person has: %o",
     async (own) => {
-      const none = join(tempDir("own-start-"), "none");
-      vi.stubEnv("TMPDIR", none);
-      vi.stubEnv("TEMP", none);
-      try {
-        const { adapter, launches } = starts();
-        const env = { ...INPUT.env, ...own };
-        await adapter.openSession({ ...INPUT, permissionMode: "full-access", env });
-        expect(fullShellOf(launches[0])).toBe(env.SHELL);
-        expect(shellOf(launches[0])).toBeUndefined();
-      } finally {
-        vi.unstubAllEnvs();
-      }
+      const { adapter, launches } = starts();
+      const env = { ...INPUT.env, ...own };
+      await adapter.openSession({
+        ...INPUT,
+        permissionMode: "full-access",
+        env,
+        startsFolder: nowhere(),
+      });
+      expect(fullShellOf(launches[0])).toBe(env.SHELL);
+      expect(shellOf(launches[0])).toBeUndefined();
     },
   );
 
-  it.runIf(onUnix).each([
-    ["OpenCode's own rules", undefined, shellOf],
-    ["full access", "full-access", fullShellOf],
+  it.runIf(onUnix && existsSync("/bin/bash")).each([
+    ["that asks", "ask", shellOf],
+    ["with full access", "full-access", fullShellOf],
   ] as const)(
-    "#5591: with %s, only this account can open the file, and one that is gone is back with the next message",
+    "#5591: the commands of a bot %s have every variable and function the person has, whatever its name",
     async (_, permissionMode, of) => {
-      const { adapter, launches } = starts(OPENCODE, (acp) =>
-        acp.on("session/prompt", (call) => call.answer({ stopReason: "end_turn" })),
-      );
-      const session = await adapter.openSession({
-        ...INPUT,
-        ...(permissionMode && { permissionMode }),
-      });
-      const heard = new Heard(session);
-      const file = of(launches[0])!;
+      const { adapter, launches } = starts();
+      const name = "npm_config_//r.example/:_authToken";
+      const env = { PATH: "/usr/bin:/bin", SHELL: "/bin/bash", [name]: "made up" };
+      await adapter.openSession({ ...INPUT, permissionMode, env });
+      const shell = of(launches[0])!;
+      const run = (file: string, args: string[]) =>
+        execFileSync(file, args, {
+          env: launches[0]!.env as Record<string, string>,
+          encoding: "utf8",
+        });
+      const theirs = run("/bin/bash", ["-c", "env"]);
+      expect(theirs).toContain(`${name}=made up\n`);
+      expect(run(shell, ["-c", "env"])).toContain(`${name}=made up\n`);
+      const exported = 'hi() { echo hello; }; export -f hi; exec "$0" -c hi';
+      expect(run("/bin/bash", ["-c", exported, shell])).toBe("hello\n");
+    },
+  );
+
+  it.each([
+    ["with bash", (path: string) => path === "/bin/bash", "#!/bin/bash --posix"],
+    ["without it", () => false, "#!/bin/sh"],
+  ])("#5591: on a computer %s, the file starts with %3$s", (_, exists, line) => {
+    const host = { platform: "linux" as const, exists };
+    for (const permissionMode of ["ask", "full-access"] as const) {
+      const { words } = OPENCODE.ownFile!({ env: {}, permissionMode }, host)!;
+      expect(words.split("\n")[0]).toBe(line);
+    }
+  });
+
+  it.each(["ask", undefined] as const)(
+    "#5591: only a bot with full access has the person's SHELL set in its file, not one on %s",
+    (permissionMode) => {
+      const host = { platform: "linux" as const, exists: () => true };
+      const env = { SHELL: "/bin/bash" };
+      const wordsOf = (mode: PermissionMode | undefined) =>
+        OPENCODE.ownFile!({ env, ...(mode && { permissionMode: mode }) }, host)!.words;
+      expect(wordsOf("full-access")).toContain("export SHELL='/bin/bash'\n");
+      expect(wordsOf(permissionMode)).not.toMatch(/\bSHELL\b/u);
+    },
+  );
+
+  /** A bot's session whose turns end by themselves, and the file its start has. */
+  const running = async (permissionMode: PermissionMode | undefined, startsFolder: string) => {
+    const { adapter, launches, programs } = starts(OPENCODE, (acp) =>
+      acp.on("session/prompt", (call) => call.answer({ stopReason: "end_turn" })),
+    );
+    const input = { ...INPUT, startsFolder, ...(permissionMode && { permissionMode }) };
+    const session = await adapter.openSession(input);
+    const heard = new Heard(session);
+    const file = (permissionMode === "full-access" ? fullShellOf : shellOf)(launches.at(-1))!;
+    const turn = async (turnId: string) => {
+      await session.startTurn({ turnId, text: "hi", files: [] });
+      return heard.ended(turnId);
+    };
+    const prompts = () =>
+      programs[0]!.sent.filter(({ method }) => method === "session/prompt").length;
+    return { session, turn, file, prompts, program: programs[0]!, again: input, adapter, launches };
+  };
+
+  const MODES = [
+    ["OpenCode's own rules", undefined],
+    ["full access", "full-access"],
+  ] as const;
+
+  it.runIf(onUnix).each(MODES)(
+    "#5591: with %s, only this account can open the file, and one that is gone is back with the next message",
+    async (_, permissionMode) => {
+      const root = join(tempDir("own-start-"), "starts");
+      const { session, turn, file } = await running(permissionMode, root);
       const words = readFileSync(file, "utf8");
       const closed = () => {
-        for (const each of [file, dirname(file)]) {
+        for (const each of [file, dirname(file), root]) {
           const { mode, uid } = statSync(each);
           expect([uid, mode & 0o077]).toEqual([process.getuid!(), 0]);
         }
       };
+      expect(dirname(dirname(file))).toBe(root);
       closed();
-      rmSync(dirname(file), { recursive: true });
-      await session.startTurn({ turnId: "t1", text: "hi", files: [] });
-      await heard.ended("t1");
-      expect(readFileSync(file, "utf8")).toBe(words);
-      closed();
-
-      // One of that name others can write to is not ours: nothing is put in it.
-      rmSync(dirname(file), { recursive: true });
-      mkdirSync(dirname(file));
-      chmodSync(dirname(file), 0o777);
-      await session.startTurn({ turnId: "t2", text: "hi", files: [] });
-      await heard.ended("t2");
-      expect(existsSync(file)).toBe(false);
+      for (const [at, gone] of [file, dirname(file), root].entries()) {
+        rmSync(gone, { recursive: true });
+        expect(await turn(`t${at}`)).toMatchObject({ outcome: "finished" });
+        expect(readFileSync(file, "utf8")).toBe(words);
+        closed();
+      }
       await session.close();
       expect(existsSync(dirname(file))).toBe(false);
     },
   );
+
+  const elsewhere = (path: string) => {
+    const other = join(tempDir("own-start-"), "other");
+    cpSync(path, other, { recursive: true });
+    rmSync(path, { recursive: true });
+    symlinkSync(other, path);
+  };
+  it.runIf(onUnix).each([
+    ["its words were changed", (file: string) => writeFileSync(file, "#!/bin/sh\n")],
+    ["others can open it", (file: string) => chmodSync(file, 0o755)],
+    ["it is a link", elsewhere],
+    ["others can open its folder", (file: string) => chmodSync(dirname(file), 0o777)],
+    ["its folder is a link", (file: string) => elsewhere(dirname(file))],
+    [
+      "others can open the folder around",
+      (file: string) => chmodSync(dirname(dirname(file)), 0o755),
+    ],
+    [
+      "another account has it",
+      () => {
+        const own = process.getuid!();
+        const asked = vi.spyOn(process, "getuid").mockReturnValue(own + 1);
+        onTestFinished(() => asked.mockRestore());
+      },
+    ],
+  ])("#5591: a message is not sent when %s, and OpenCode is started anew", async (_, change) => {
+    for (const [, permissionMode] of MODES) {
+      const root = join(tempDir("own-start-"), "starts");
+      const at = await running(permissionMode, root);
+      expect(await at.turn("t1")).toMatchObject({ outcome: "finished" });
+      change(at.file);
+      expect(await at.turn("t2")).toMatchObject({
+        outcome: "failed",
+        failure: { kind: "other", message: expect.stringContaining("Nothing was sent.") },
+      });
+      expect(at.prompts()).toBe(1);
+      expect(at.program.stops).toBe(1);
+      vi.restoreAllMocks();
+      chmodSync(root, 0o700);
+      await at.adapter.openSession(at.again);
+      const next = (permissionMode ? fullShellOf : shellOf)(at.launches.at(-1))!;
+      expect(dirname(next)).not.toBe(dirname(at.file));
+      expect(readFileSync(next, "utf8")).toContain("exec ");
+    }
+  });
+
+  it.runIf(onUnix)("#5591: is kept for a program that was started again, too", async () => {
+    const { adapter, launches, programs, clock } = starts(OPENCODE, (acp, index) => {
+      if (index === 0) acp.on(SET, undefined);
+      acp.on("session/prompt", (call) => call.answer({ stopReason: "end_turn" }));
+    });
+    const session = await adapter.openSession(ASKS_NOTHING);
+    const heard = new Heard(session);
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await programs[0]!.next(SET);
+    clock.pass(ANSWER_WAIT_MS);
+    await first;
+    await vi.waitFor(() => expect(programs).toHaveLength(2));
+    const [before, now] = launches.map((launch) => fullShellOf(launch)!);
+    expect(existsSync(before!)).toBe(false);
+    rmSync(now!);
+    await session.startTurn({ turnId: "t2", text: "again", files: [] });
+    await heard.ended("t2");
+    expect(existsSync(now!)).toBe(true);
+    expect(existsSync(before!)).toBe(false);
+  });
 
   it.runIf(onUnix)("#5467: keeps that file only while it runs", async () => {
     const { adapter, launches, programs } = starts();

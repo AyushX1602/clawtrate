@@ -70,7 +70,7 @@ import {
   writeFailed,
 } from "./carry.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "./devices/roles.ts";
-import { HomeInUseError, prepareHome } from "./home.ts";
+import { HomeInUseError, prepareHome, startsFolder } from "./home.ts";
 import { keyedSocket, keyUrl, pinnedSocket, showsKey } from "./key-check.ts";
 import { PIN_PATTERN } from "./lan/key.ts";
 import {
@@ -1234,6 +1234,7 @@ export function startWork(options: WorkOptions): Work {
     ].map((name) => join(home, name)),
   ];
   const holding = holdLink(home, signal);
+  const starts = startsFolder(home);
   try {
     // What an earlier process was sent and didn't finish: the home sends it again from the start.
     rmSync(join(home, INCOMING_FOLDER), { recursive: true, force: true });
@@ -2141,6 +2142,7 @@ export function startWork(options: WorkOptions): Work {
           ...(askFirst !== undefined && { askFirst }),
           ...own,
           workSettings,
+          startsFolder: starts,
           beforeActing: () => {
             if (timedOut) throw new Said(COULD_NOT_START);
             const why = refused();

@@ -52,7 +52,7 @@ import type { WaitForYes } from "./devices/devices.ts";
 import type { TerminalWay } from "./devices/mark.ts";
 import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
 import { startControlSocket, type ControlOptions, type ControlSocket } from "./control.ts";
-import { prepareHome } from "./home.ts";
+import { prepareHome, startsFolder } from "./home.ts";
 import { createServer as createNetServer, type Server as NetServer } from "node:net";
 
 import {
@@ -1276,6 +1276,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         loading,
         clock,
         env: { ...env },
+        startsFolder: startsFolder(folder),
         situation,
         tools,
         files: (taskFiles = createTaskFiles(folder, record, files, botsRoot)),

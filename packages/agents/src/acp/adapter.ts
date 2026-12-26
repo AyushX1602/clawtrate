@@ -313,7 +313,7 @@ export class AcpAdapter implements AgentAdapter {
       const asks = takes !== "none" && typeof heldTo === "string" && limit?.of(heldTo) === true;
       const run = (): StartedProgram => {
         const own = takes === "none" ? undefined : agent.ownFile?.(input, host);
-        const file = own && putFile(own);
+        const file = own && input.startsFolder ? putFile(input.startsFolder, own) : undefined;
         let held: ProgramLaunch;
         let process: CodexProcess;
         const bound = theirs;
