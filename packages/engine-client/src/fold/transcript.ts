@@ -292,11 +292,15 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     }
     case "bot-moved": {
       const { kind, botId, from, permissions, decides, rules, routines } = line;
+      const { notYet, limited, others } = line;
       return {
         ...{ kind, botId, permissions, routines },
         ...(from !== undefined && { from }),
         ...(decides !== undefined && { decides }),
         ...(rules && { rules }),
+        ...(notYet !== undefined && { notYet }),
+        ...(limited && { limited }),
+        ...(others && { others }),
       };
     }
     case "run-setting-changed": {
