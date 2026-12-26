@@ -1517,7 +1517,8 @@ export function Shell({
   // One effect, so opening a task makes one read however its row changes meanwhile: the
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
   const through = task?.readThrough ?? 0;
-  const openedChat = useRef<{ visit: typeof visit; through: number } | null>(null);
+  const { hello } = state.connection;
+  const openedChat = useRef<{ visit: typeof visit; through: number; hello: number } | null>(null);
   useEffect(() => {
     if (
       !taskKey ||
@@ -1530,11 +1531,22 @@ export function Shell({
       return;
     // A new reply can leave the opening mark in place. A different mark stays unread.
     const last = openedChat.current;
-    if (last?.visit !== visit || (taskUnread && through > last.through)) {
-      openedChat.current = { visit, through };
+    if (last?.visit !== visit || (taskUnread && (through > last.through || last.hello !== hello))) {
+      openedChat.current = { visit, through, hello };
       readTask(taskKey, marker === visit.marker);
     } else if (taskUnread && marker === null) readTask(taskKey, false);
-  }, [taskKey, visit, taskUnread, marker, through, connectedNow, savedView, readTask, readingChat]);
+  }, [
+    taskKey,
+    visit,
+    taskUnread,
+    marker,
+    through,
+    hello,
+    connectedNow,
+    savedView,
+    readTask,
+    readingChat,
+  ]);
   // Only the engine knows whether another window is still reading the chat we left.
   const leftChat =
     leftKey === null || state.connection.engine ? undefined : state.transcripts[leftKey];
