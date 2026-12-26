@@ -107,6 +107,7 @@ import {
   restartSummary,
   showsRestart,
   whyNotResumed,
+  cameBack,
   waitsUntil,
 } from "./recovery.ts";
 import type {
@@ -889,6 +890,103 @@ export function stopTurn(turn: Turn, reason?: StopReason): Decided {
   };
 }
 
+/** Ends a turn at `at` as `status` and `payload` say, with all that its end tells. */
+function endTurn(
+  state: StateView,
+  turn: Turn,
+  status: "finished" | "stopped" | "failed",
+  payload: Command["payload"],
+  at: number,
+  newId: () => string,
+): Decided {
+  const { failureKind, failureMessage, failureDetail, failureChoice, resetsAt } = payload;
+  const { usage, ranModel } = payload;
+  if (payload.delegated && status === "finished") {
+    // Its program was ended as the task it started took over, so its last call may be cut.
+    const events = finishedDelegation(state, turn, runUsed(state, turn, usage, false, ranModel));
+    if (events) return { events, effects: [] };
+  }
+  const detail =
+    (failureKind === "model-refused" ||
+      failureKind === "busy" ||
+      failureKind === "process-ended" ||
+      failureKind === "other") &&
+    typeof failureDetail === "string"
+      ? { failureDetail }
+      : {};
+  // The choice an authentication was asked for, or the model refused, on those failures alone;
+  // the bot's rules, on a failure their agent couldn't be held to; the agent's free models, on
+  // their own limit.
+  const choice =
+    ((failureKind === "auth-required" || failureKind === "model-refused") &&
+      typeof failureChoice === "string" &&
+      failureChoice !== "") ||
+    (failureKind === "other" && failureChoice === RULES_CHOICE) ||
+    (failureKind === "usage-limit" && failureChoice === FREE_MODELS_CHOICE)
+      ? { failureChoice }
+      : {};
+  const failure =
+    status === "failed" ? { failureKind, failureMessage, ...detail, ...choice, resetsAt } : {};
+  // A stop the engine asked for says why on the turn's end.
+  const why =
+    status === "stopped" && turn.stopReason !== null ? { stopReason: turn.stopReason } : {};
+  const { answerIds } = payload;
+  const back = repliedBack(state, turn, status, newId, answerIds, failureKind);
+  // A handed message's run that failed on a plan's limit whose retry can still come: told as
+  // ended once none can, at the latest when that limit resets (`handedRetryOver`).
+  const ended: Turn = {
+    ...turn,
+    status: "failed",
+    failureKind: failureKind as Turn["failureKind"],
+    resetsAt: typeof resetsAt === "number" ? resetsAt : null,
+  };
+  const retryable =
+    status === "failed" &&
+    handedAttempt(state, turn) !== undefined &&
+    retryMayCome(state, ended, at);
+  const over: NewEffect[] = retryable
+    ? [{ kind: "turn.retry.over", payload: { turnId: turn.id }, availableAt: ended.resetsAt! }]
+    : [];
+  return {
+    events: [
+      ...(status === "failed" ? cutOffRequests(state, turn) : []),
+      ...t3LeftCalls(state, turn),
+      ...leftUnanswered(state, turn),
+      {
+        kind: "turn.ended",
+        taskId: turn.taskId,
+        payload: {
+          turnId: turn.id,
+          status,
+          ...failure,
+          ...why,
+          ...ranOn(turn),
+          handed: turn.handed,
+          ...runUsed(state, turn, usage, status === "finished", ranModel),
+        },
+      },
+      ...(status === "finished" ? [] : waitsLeft(state, turn)),
+      ...settledHandoff(state, turn, status),
+      ...endedTarget(state, turn, status, retryable),
+      ...back.events,
+    ],
+    effects: [...back.effects, ...over],
+  };
+}
+
+/**
+ * A person's Stop of a turn, at `at`. One that had begun and waits again (`cameBack`) ends stopped, as
+ * it would have while it ran: its message stays in the chat, and is never given.
+ */
+export function stopRun(state: StateView, turn: Turn, at: number, newId: () => string): Decided {
+  if (turn.retryOf !== undefined || !cameBack(state, turn)) return stopTurn(turn);
+  const payload = { turnId: turn.id, handed: turn.handed };
+  const stopping: NewEvent = { kind: "turn.stopping", taskId: turn.taskId, payload };
+  const asked: Turn = { ...turn, stopRequested: true };
+  const ended = endTurn(state, asked, "stopped", {}, at, newId);
+  return { ...ended, events: [stopping, ...ended.events] };
+}
+
 /**
  * What a person's Stop of a running turn does to the runs its `message_bot` calls started: each
  * one's first turn, exactly as bound when its task was made, and nothing else. Queued, it is
@@ -1580,7 +1678,7 @@ const PERSON: Record<string, Decider> = {
   "turn.stop"(state, command, newId) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn === undefined) return { refused: "That turn does not exist." };
-    const stopped = stopTurn(turn);
+    const stopped = stopRun(state, turn, command.at, newId);
     // A Stop of a failed turn whose retry has not run: that retry is not run.
     const retry = state.retryOf(turn.id);
     if (
@@ -1597,7 +1695,10 @@ const PERSON: Record<string, Decider> = {
         effects: [],
       };
     }
-    if (turn.status !== "running" || stopped.events.length === 0) return stopped;
+    // A retry's run that waits is only taken off: nothing of it ran for anyone to stop.
+    const atWork =
+      turn.status === "running" || (turn.retryOf === undefined && cameBack(state, turn));
+    if (!atWork || stopped.events.length === 0) return stopped;
     // Only a person's Stop of a turn nothing was stopping yet reaches what it started.
     const reached = turn.stopRequested ? NOTHING : stopHandoffs(state, turn);
     const by = stoppedBy(state, turn.id, command.from);
@@ -2124,83 +2225,11 @@ const RUNNER: Record<string, Decider> = {
     if (turn === undefined || (turn.status !== "queued" && turn.status !== "running")) {
       return NOTHING;
     }
-    const { status, failureKind, failureMessage, failureDetail, failureChoice, resetsAt } =
-      command.payload;
+    const { status } = command.payload;
     if (status !== "finished" && status !== "stopped" && status !== "failed") {
       return { refused: "A turn ends finished, stopped or failed." };
     }
-    const { usage, ranModel } = command.payload;
-    if (command.payload.delegated && status === "finished") {
-      // Its program was ended as the task it started took over, so its last call may be cut.
-      const events = finishedDelegation(state, turn, runUsed(state, turn, usage, false, ranModel));
-      if (events) return { events, effects: [] };
-    }
-    const detail =
-      (failureKind === "model-refused" ||
-        failureKind === "busy" ||
-        failureKind === "process-ended" ||
-        failureKind === "other") &&
-      typeof failureDetail === "string"
-        ? { failureDetail }
-        : {};
-    // The choice an authentication was asked for, or the model refused, on those failures alone;
-    // the bot's rules, on a failure their agent couldn't be held to; the agent's free models, on
-    // their own limit.
-    const choice =
-      ((failureKind === "auth-required" || failureKind === "model-refused") &&
-        typeof failureChoice === "string" &&
-        failureChoice !== "") ||
-      (failureKind === "other" && failureChoice === RULES_CHOICE) ||
-      (failureKind === "usage-limit" && failureChoice === FREE_MODELS_CHOICE)
-        ? { failureChoice }
-        : {};
-    const failure =
-      status === "failed" ? { failureKind, failureMessage, ...detail, ...choice, resetsAt } : {};
-    // A stop the engine asked for says why on the turn's end.
-    const why =
-      status === "stopped" && turn.stopReason !== null ? { stopReason: turn.stopReason } : {};
-    const { answerIds } = command.payload;
-    const back = repliedBack(state, turn, status, newId, answerIds, failureKind);
-    // A handed message's run that failed on a plan's limit whose retry can still come: told as
-    // ended once none can, at the latest when that limit resets (`handedRetryOver`).
-    const ended: Turn = {
-      ...turn,
-      status: "failed",
-      failureKind: failureKind as Turn["failureKind"],
-      resetsAt: typeof resetsAt === "number" ? resetsAt : null,
-    };
-    const retryable =
-      status === "failed" &&
-      handedAttempt(state, turn) !== undefined &&
-      retryMayCome(state, ended, command.at);
-    const over: NewEffect[] = retryable
-      ? [{ kind: "turn.retry.over", payload: { turnId: turn.id }, availableAt: ended.resetsAt! }]
-      : [];
-    return {
-      events: [
-        ...(status === "failed" ? cutOffRequests(state, turn) : []),
-        ...t3LeftCalls(state, turn),
-        ...leftUnanswered(state, turn),
-        {
-          kind: "turn.ended",
-          taskId: turn.taskId,
-          payload: {
-            turnId: turn.id,
-            status,
-            ...failure,
-            ...why,
-            ...ranOn(turn),
-            handed: turn.handed,
-            ...runUsed(state, turn, usage, status === "finished", ranModel),
-          },
-        },
-        ...(status === "finished" ? [] : waitsLeft(state, turn)),
-        ...settledHandoff(state, turn, status),
-        ...endedTarget(state, turn, status, retryable),
-        ...back.events,
-      ],
-      effects: [...back.effects, ...over],
-    };
+    return endTurn(state, turn, status, command.payload, command.at, newId);
   },
 
   "turn.message"(state, command) {

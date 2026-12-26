@@ -8,6 +8,7 @@ import { takenBack } from "../bots/team-stop.ts";
 import { waitsFor } from "../tools/put.ts";
 import type { StateView, StoredEvent } from "../types.ts";
 import { routineMark, type ShownCheckIn } from "../checkins/state.ts";
+import { cameBack } from "../turns/recovery.ts";
 import { wordsPutBack } from "../checkins/bot-changes.ts";
 import type { UnreadRoutine } from "../checkins/unread.ts";
 import { reworded } from "../checkins/words.ts";
@@ -155,7 +156,7 @@ const isOwn = (state: StateView, messageId: string, person: string | null): bool
   person !== null && state.writersOf([messageId]).get(messageId)?.person === person;
 
 /**
- * The message a request would change: a Stop of a turn that waits takes its message back, and a
+ * The message a request would change: a Stop of a turn that never began takes its message back, and a
  * retry that waits is of its message too.
  */
 function messageOf(state: StateView, kind: string, payload: Payload): string | undefined {
@@ -165,7 +166,8 @@ function messageOf(state: StateView, kind: string, payload: Payload): string | u
   const turn = state.turn(String(payload.turnId));
   if (turn === undefined) return undefined;
   if (kind === "message.at-reset") return turn.messageId;
-  if (kind === "turn.stop" && turn.status === "queued") return turn.messageId;
+  if (kind === "turn.stop" && turn.status === "queued" && !cameBack(state, turn))
+    return turn.messageId;
   // Or of a failed turn whose retry waits, for its time or its turn to begin.
   const waits = state.pendingRetries({ messageId: turn.messageId });
   return waits.some((retry) => retry.turnId === turn.id) ? turn.messageId : undefined;

@@ -763,8 +763,8 @@ function turnsRecord(path = recordPath()) {
   const taskId = taskIdOf(createTask(record));
   const other = taskIdOf(createTask(record, "create-2"));
   /** A person's message: its id and its turn's. */
-  const send = (text: string, inTask = taskId) => {
-    const sent = commit("message.send", { taskId: inTask, text });
+  const send = (text: string, inTask = taskId, carries: Frame = {}) => {
+    const sent = commit("message.send", { taskId: inTask, text, ...carries });
     return {
       messageId: String(sent.receipt.made[0]),
       turnId: String(sent.events[0]?.payload.startsTurn),
@@ -777,6 +777,88 @@ function turnsRecord(path = recordPath()) {
       .map((event) => event.payload.handed);
   return { record, commit, taskId, other, send, turnEvents };
 }
+
+describe("#6218: Stop of a run whose program ended before it was given its message", () => {
+  /** A message with a file and a chat linked, its run begun; `back` puts it back to wait. */
+  const begun = () => {
+    const e = turnsRecord();
+    const payload = {
+      taskId: e.taskId,
+      name: "notes.txt",
+      type: "text/plain",
+      size: 3,
+      hash: HASH,
+    };
+    const file = (e.commit("file.put", payload).events[0]?.payload.file as { id: string }).id;
+    const { messageId, turnId } = e.send("Print this", e.taskId, {
+      files: [file],
+      links: [e.other],
+    });
+    e.commit("turn.begin", { turnId });
+    const back = () => e.commit("turn.requeue", { turnId, after: 90_000 });
+    const stop = () => e.commit("turn.stop", { turnId });
+    const shown = () => e.record.snapshot(e.taskId);
+    /** The message as it was sent, and its run stopped with nothing given. */
+    const isKept = () => {
+      expect(shown().turns).toMatchObject([
+        { id: turnId, status: "stopped", stopRequested: true, stopReason: null, handed: false },
+      ]);
+      expect(shown().messages).toMatchObject([
+        { id: messageId, text: "Print this", files: [{ id: file }], links: [{ taskId: e.other }] },
+      ]);
+    };
+    return { ...e, messageId, turnId, file, back, stop, shown, isKept };
+  };
+
+  it("#6218: keeps the message with its files and chats when the program ended first", () => {
+    const e = begun();
+    e.back();
+    expect(e.shown().turns).toMatchObject([{ status: "queued" }]);
+    expect(refusal(e.stop())).toBe("accepted");
+    e.isKept();
+    // It never begins again, and can be deleted as any message that never ran.
+    expect(e.commit("turn.begin", { turnId: e.turnId }).events).toEqual([]);
+    e.isKept();
+    expect(refusal(e.commit("message.delete", { messageId: e.messageId }))).toBe("accepted");
+    expect(e.shown().messages).toEqual([]);
+  });
+
+  it("#6218: keeps it as well when Stop came first", () => {
+    const e = begun();
+    e.stop();
+    expect(e.back().events).toEqual([]);
+    e.commit("turn.end", { turnId: e.turnId, status: "stopped" });
+    e.isKept();
+  });
+
+  it("#6218: keeps it when two devices press Stop, before and after the program ended", () => {
+    for (const order of [
+      ["back", "stop", "stop"],
+      ["stop", "back", "stop"],
+    ] as const) {
+      const e = begun();
+      for (const step of order) e[step]();
+      e.commit("turn.end", { turnId: e.turnId, status: "stopped" });
+      e.isKept();
+      expect(e.turnEvents("turn.stopping")).toEqual([false]);
+      expect(e.turnEvents("turn.ended")).toEqual([false]);
+    }
+  });
+
+  it("#6218: a Cancel after that Stop finds nothing waiting, and one before it takes the message back", () => {
+    const e = begun();
+    e.back();
+    e.stop();
+    expect(refusal(e.commit("queued.cancel", { messageId: e.messageId }))).toBe(NOT_WAITING);
+    e.isKept();
+
+    const first = begun();
+    first.back();
+    expect(refusal(first.commit("queued.cancel", { messageId: first.messageId }))).toBe("accepted");
+    expect(refusal(first.stop())).toBe("That turn does not exist.");
+    expect(first.shown().messages).toEqual([]);
+  });
+});
 
 describe("whether a turn reached the agent's program", () => {
   it("is false for a turn whose program is not found, everywhere a turn is given, and its message goes", async () => {

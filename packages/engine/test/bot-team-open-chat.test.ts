@@ -1048,6 +1048,30 @@ describe("#4322: botTeam.asked", () => {
     expect(e.given(e.hands(chat, "june", "Again"))).not.toContain("was stopped");
   });
 
+  it("#6218: a Stop ends the runs that began and wait again, and keeps their messages", () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat, "Print the flyers");
+    const otto = e.asks(lead, "otto", "Print 80");
+    e.begin("otto", otto.taskId);
+    for (const { turnId } of [lead, otto]) e.commit("turn.requeue", { turnId });
+    expect(e.turns(chat)).toMatchObject([{ status: "queued" }]);
+    e.commit("botTeam.stop", { taskId: chat });
+    for (const [taskId, words] of [
+      [chat, "Print the flyers"],
+      [otto.taskId, "Print 80"],
+    ] as const) {
+      expect(e.turns(taskId)).toMatchObject([{ status: "stopped", handed: false }]);
+      expect(e.messages(taskId)[0]).toMatchObject({ text: words });
+    }
+    const { runs } = e.messages(chat).findLast(({ chatStopped }) => chatStopped)!.chatStopped!;
+    expect(runs.map(({ botId, was }) => [botId, was])).toEqual([
+      ["pip", "working"],
+      ["otto", "working"],
+    ]);
+    expect(states(e, chat)).toEqual([["otto", "stopped"]]);
+  });
+
   it("#4322: a Stop's line has the answers of the lead's round when a person asked a bot in the middle of it", () => {
     const e = homes();
     const chat = e.chat();

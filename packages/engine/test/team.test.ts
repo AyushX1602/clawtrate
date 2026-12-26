@@ -827,6 +827,24 @@ describe("#3617: what each role may ask for", () => {
     expect(await sent(change("Two"))).toEqual(all.filter((who) => who !== "manager"));
   });
 
+  it("#6218: a Member may stop a run that began and waits again, and its message stays", async () => {
+    const e = engine();
+    const { sam } = await apps(e);
+    const taskId = e.chat(e.ada, OWNERS);
+    const messageId = e.commit("message.send", { taskId, text: "Print this" }, OWNERS).receipt
+      .made[0]!;
+    const { id: turnId } = e.record.view((state) => state.turnOfMessage(messageId))!;
+    e.commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: false });
+    e.commit("turn.requeue", { turnId });
+    expect(await request(sam, "command", "turn.stop", { turnId })).toMatchObject({ ok: true });
+    const { turns, messages } = await snapshotOf(sam, taskId);
+    expect(turns).toMatchObject([{ id: turnId, status: "stopped" }]);
+    expect(messages).toMatchObject([
+      { id: messageId, text: "Print this" },
+      { line: { kind: "run-stopped", you: true } },
+    ]);
+  });
+
   it("#3617: a Member changes only their own message, in any chat, and each other is marked for them", async () => {
     const e = engine();
     const { sam, kit } = await apps(e);
