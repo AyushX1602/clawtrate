@@ -1533,6 +1533,8 @@ export type EngineAgent = {
   homebrewAhead?: true;
   /** Only the person can update it, the way they installed it: the version it needs. */
   updateTo?: string;
+  /** The same, where any later one will do too. */
+  updateFrom?: string;
   /** The first number of the program's version, when that is a later one no bot runs on yet. */
   programUntried?: number;
   signingIn: boolean;
@@ -1705,11 +1707,16 @@ export type ImportResult = {
 export type ImportLeftItem = { code: string; where: string; count?: number };
 
 /** How `installAgent` or `updateAgent` ended: the engine's own answer. */
-export type AgentInstallEnd =
+export type AgentInstallEnd = (
   | { result: "already" | "installed" }
   | {
       result: "failed";
+      /** The first four come only from an engine on Windows. */
       reason:
+        | "blocked-by-policy"
+        | "as-administrator"
+        | "path-refused"
+        | "too-long"
         | "timed-out"
         | "installer-failed"
         | "still-not-found"
@@ -1718,7 +1725,11 @@ export type AgentInstallEnd =
         | "not-supported"
         | "download-failed"
         | "cannot-start";
-    };
+    }
+) & {
+  /** On Windows: while it ran, something but the engine changed the person's PATH. That was left. */
+  pathChanged?: true;
+};
 
 /** The longest question `askAgent` takes, as the engine bounds it. */
 export const ASK_AGENT_PROMPT_MAX_CHARS = 32_000;
