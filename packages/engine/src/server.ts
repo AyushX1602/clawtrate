@@ -240,8 +240,9 @@ import { settingKey } from "./setting-written.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
 /**
- * A socket with more than this waiting behind the frame it is sending is closed; its client
- * follows again from its cursor. One frame, however large, never closes it by itself.
+ * A socket with more than this waiting is closed; its client follows again from its cursor. The
+ * frame it is sending isn't counted, nor is a snapshot of each chat it follows: it would only ask
+ * for the same ones again (#5913).
  */
 export const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 /**
@@ -629,8 +630,13 @@ interface Connection {
   present: { taskId: string; until: number } | undefined;
   /** It said it joins the pieces of a long frame (`connection.understands` with `parts`). */
   parts: boolean;
-  /** The size of the last frame sent while nothing was waiting: it may still be going out. */
+  /**
+   * The size of the last frame sent while nothing was waiting, and of the first snapshot of each
+   * chat in `snapshots` sent since: they may still be going out.
+   */
   inFlight: number;
+  /** One snapshot a chat, so an app that asks again and again and reads nothing is still closed. */
+  snapshots: Set<string>;
   /** A shell is on its way out, and whether something changed since: then the newest goes next. */
   shellOut: "no" | "out" | "out, changed since";
   /** Aborts when the socket closes: a call still running for it is ended. */
@@ -1095,14 +1101,25 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   let lastError: unknown;
 
-  const sendText = (connection: Connection, text: string, out?: () => void): void => {
+  /** `snapshotOf`: the chat `text` is a snapshot of, never one that isn't there. */
+  const sendText = (
+    connection: Connection,
+    text: string,
+    out?: () => void,
+    snapshotOf?: string,
+  ): void => {
     const { socket } = connection;
     if (socket.readyState !== WebSocket.OPEN) return;
     const pieces = connection.parts && text.length > PART_CHARS ? inParts(text) : [text];
     const waiting = bufferedAmount(socket);
-    if (waiting === 0)
-      connection.inFlight = pieces.reduce((sum, piece) => sum + Buffer.byteLength(piece), 0);
-    else if (waiting - connection.inFlight > MAX_BUFFERED_BYTES) return void socket.terminate();
+    if (waiting === 0) {
+      connection.inFlight = 0;
+      connection.snapshots.clear();
+    } else if (waiting - connection.inFlight > MAX_BUFFERED_BYTES) return void socket.terminate();
+    const first = snapshotOf !== undefined && !connection.snapshots.has(snapshotOf);
+    if (first) connection.snapshots.add(snapshotOf);
+    if (waiting === 0 || first)
+      connection.inFlight += pieces.reduce((sum, piece) => sum + Buffer.byteLength(piece), 0);
     const last = pieces.pop()!;
     for (const piece of pieces) socket.send(piece);
     socket.send(last, out);
@@ -3181,14 +3198,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.tasks.set(taskId, sequence);
     const held = heldFor(rest, connection);
     const shown = task && chatsFor([task], viewerOf(connection))[0];
-    send(connection, {
+    const frame: ServerFrame = {
       t: "task.snapshot",
       taskId,
       sequence,
       task: shown ?? null,
       ...held,
       ...(upToDate && { upToDate }),
-    });
+    };
+    sendText(connection, JSON.stringify(frame), undefined, task && taskId);
     if (task === undefined) unfollowTask(connection, taskId);
   };
 
@@ -3979,6 +3997,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       present: undefined,
       parts: false,
       inFlight: 0,
+      snapshots: new Set(),
       shellOut: "no",
       gone: new AbortController(),
       answered: true,
