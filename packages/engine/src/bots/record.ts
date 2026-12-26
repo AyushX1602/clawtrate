@@ -31,7 +31,7 @@ import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
 import { leaveBotTeams } from "./teams.ts";
-import { asksNotYetLine, type CantAskYet, notYetLine, tooOldToAskLine } from "./ask-words.ts";
+import { type CantAskYet, notYetLine, tooOldToAskLine } from "./ask-words.ts";
 import { askRefused, type AskingBot } from "./can-ask.ts";
 import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
@@ -1462,12 +1462,17 @@ export const heldWhereItAsks =
     const decided = decider(state, command, newId);
     if ("refused" in decided) return decided;
     const of = (kind: string) => decided.events.find((event) => event.kind === kind)?.payload;
-    const made = of("bot.reserved")?.bot as Bot | undefined;
-    if (made !== undefined)
-      return made.permissions === "ask" && cantAsk(made.agent, null)
-        ? { refused: asksNotYetLine(AGENT_NAMES[made.agent], nameInLine(made.name)) }
-        : decided;
     const [written, moved] = [of("bot.set"), of("bot.relocated")];
+    const made = of("bot.reserved")?.bot as Bot | undefined;
+    if (made !== undefined) {
+      // A copy of a bot on another computer is made there (`duplicateBot`), and comes there as a
+      // bot moved there does. This engine's own computer never says "limited".
+      const there = cantAsk(made.agent, (moved?.worksOn ?? null) as string | null);
+      const cant = there === "limited" || made.permissions === "ask" ? there : false;
+      return cant === false
+        ? decided
+        : { refused: notYetLine(cant, AGENT_NAMES[made.agent], nameInLine(made.name)) };
+    }
     const row = state.bot(String((written ?? moved)?.botId));
     if (row === undefined) return decided;
     const set = (written?.set ?? {}) as Payload;

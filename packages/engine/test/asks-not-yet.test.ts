@@ -48,14 +48,17 @@ const capabilitiesOn = (platform: NodeJS.Platform) =>
     host: { platform, exists: () => false },
   }).capabilities();
 
-/** A record of an engine on Windows, with Ada on Codex, or as `ada` says, and a Windows machine. */
+/**
+ * A record of an engine on Windows, or on `here`, with Ada on Codex, or as `ada` says, and a
+ * Windows machine.
+ */
 function onWindows(
   ada: { agent?: string; permissions?: "ask" | "full"; worksOn?: string | null } = {},
+  here: "windows" | "linux" = "windows",
 ) {
   const path = recordPath();
   const cant: CantAskYet = (agent, worksOn) =>
-    agent === "opencode" &&
-    (worksOn === "limited" ? "limited" : worksOn === null || worksOn === "windows");
+    agent === "opencode" && (worksOn === "limited" ? "limited" : (worksOn ?? here) === "windows");
   const held = heldWhereItAsks(cant);
   const own: Record<string, Decider> = { "bot.setting.change": settingChange(() => true) };
   const record = testRecord(path, {
@@ -139,6 +142,33 @@ describe("a bot that asks before changes, on OpenCode on Windows", () => {
     expect(free.commit("bot.copy", { ...free.asked(), sourceId: "bot-1", name: "Ada 3" })).toBe(
       "accepted",
     );
+  });
+
+  it("#6247: a copy of a bot on another computer where it can ask is made there, though it can't ask here", () => {
+    const { commit, bots } = onWindows({ agent: "opencode", worksOn: "linux" });
+    const there = { runs: true, connected: true };
+    expect(commit("bot.duplicate", { name: "Ada two", there })).toBe("accepted");
+    expect(bots().find(({ name }) => name === "Ada two")).toMatchObject({
+      worksOn: "linux",
+      permissions: "ask",
+    });
+  });
+
+  it("#6247: a copy of a bot on a Windows computer isn't made there, though it can ask here, as a bot moved there isn't", () => {
+    const there = { runs: true, connected: true };
+    const windows = onWindows({ agent: "opencode", worksOn: "windows" }, "linux");
+    expect(windows.commit("bot.duplicate", { name: "Ada two", there })).toBe(line("Ada two"));
+    expect(windows.bots()).toHaveLength(1);
+    // Nor with full access, where that computer doesn't allow it.
+    const full = { agent: "opencode", permissions: "full", worksOn: "limited" } as const;
+    const limited = onWindows(full, "linux");
+    expect(limited.commit("bot.duplicate", { name: "Ada two", there })).toBe(
+      LIMITED.replace("for Ada.", "for Ada two."),
+    );
+    expect(limited.bots()).toHaveLength(1);
+    expect(
+      onWindows({ agent: "opencode" }, "linux").commit("bot.duplicate", { name: "Ada two" }),
+    ).toBe("accepted");
   });
 
   it("doesn't come from moving a bot to a Windows computer, and one can go to another", () => {
