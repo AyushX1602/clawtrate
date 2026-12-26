@@ -775,6 +775,12 @@ export function stateView(
     },
     askingFrom: (taskId, takes) => askingFrom(db, taskId, takes),
     unreadOf: (person) => unreadOf(db, person),
+    newsAfter: (taskId, sequence) =>
+      stmt(
+        db,
+        `SELECT 1 FROM events WHERE task_id = ? AND sequence > ?
+           AND kind IN ('bot.message', 'message.sent', 'file.sent', 'request.changed') LIMIT 1`,
+      ).get(taskId, sequence) !== undefined,
     atRest: (taskIds, now) => atRest(db, taskIds, now),
     reactionsOn: (messageIds) =>
       new Map(

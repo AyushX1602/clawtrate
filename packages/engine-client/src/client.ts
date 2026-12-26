@@ -346,6 +346,8 @@ export type EngineClientOptions = {
 
 export interface EngineClient extends HostClient {
   readonly store: Store<ClawtrateState>;
+  /** The last event reflected in the task list, even when the chat is not followed. */
+  readonly shellSequence: number;
   /**
    * Whether the state published now is news as it happens, which may notify, rather than what a
    * read on connecting, on connecting again or to catch up brought.
@@ -1838,6 +1840,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     store,
     get state() {
       return store.get();
+    },
+    get shellSequence() {
+      return shellSequence;
     },
     handlingEvent: () => live,
     get engineKey() {
