@@ -281,6 +281,9 @@ export const SERVICE_WORDS = {
   place: "Place",
   openIn: (service: ChatServiceName) => `Open in ${SERVICE_NAMES[service]}`,
   laterIgnored: "A later mention was ignored.",
+  elsewhere:
+    "This conversation is linked on another of your computers. If you link it here, the bot there stops answering.",
+  linkHere: "Link here instead",
   linkedTitle: (bot: string) => `${bot} is linked`,
   linkedDirect: (bot: string, service: ChatServiceName) =>
     `Send Clawtrate a message in ${SERVICE_NAMES[service]} to ask ${bot}.`,

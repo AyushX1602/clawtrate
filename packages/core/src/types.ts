@@ -3134,6 +3134,8 @@ export type ServiceLinking =
       chosenAt: number | null;
       /** The person mentioned the app somewhere else since: the place stays the first. */
       laterIgnored: boolean;
+      /** A bot on another of their computers answers there, and stops once it is linked here. */
+      elsewhere?: true;
     } & ServiceLinkPlace)
   /** Confirmed: the engine is making the link. */
   | { step: "linking"; service: ChatServiceName; botId: string }

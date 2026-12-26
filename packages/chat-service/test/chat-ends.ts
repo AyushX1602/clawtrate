@@ -266,11 +266,13 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
     },
     async link(person: Person, where: Where, botId = "maple", replaces: string | null = null) {
       const { request, placeId } = await person.allows(where);
+      const was = engine.links()?.links.find(({ id }) => id === replaces)?.botId ?? null;
       const { linkId } = await engine.call<{ linkId: string }>("confirm", {
         request,
         placeId,
         botId,
         replaces,
+        was,
       });
       await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "linked", linkId }));
       // Nobody asks within a blink of that, and each look moves the service's clock on a little.

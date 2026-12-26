@@ -169,14 +169,15 @@ export async function createWorld({
       expect(finished.ok).toBe(true);
       return { request, finished: (finished as { value: ChatFinished }).value };
     },
+    /** Links a person's own conversation, with their yes to it where another engine has it. */
     async link(
       engine: StandInEngine,
       { user = ANA, team = TEAM, linkId = "link-1", face = FACE } = {},
     ) {
       const { request, finished } = await world.signIn(engine, user, team);
       const { placeId } = finished.places[0]!.place;
-      const answer = await engine.call({ kind: "link", linkId, request, placeId, face });
-      expect(answer).toMatchObject({ ok: true });
+      const given = { kind: "link", linkId, request, placeId, face, instead: true };
+      expect(await engine.call(given)).toMatchObject({ ok: true });
       return linkId;
     },
     /** A person at Discord and their bot, in their own messages or, with `channel`, in a server. */
@@ -197,7 +198,7 @@ export async function createWorld({
         await world.discordCommand(person, data, { channel_id: channel, guild_id: "5000000001" });
         await engine.seen("place");
       }
-      const link = { kind: "link", linkId: "link-1", request, face: FACE };
+      const link = { kind: "link", linkId: "link-1", request, face: FACE, instead: true };
       expect(await engine.call({ ...link, placeId: channel ?? person })).toMatchObject({
         ok: true,
       });
