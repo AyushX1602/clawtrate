@@ -1721,6 +1721,7 @@ describe("the shell and the connection", () => {
       connectedAt: 9,
       hello: 1,
       pushKinds: false,
+      pushBotCode: false,
       routineRestore: false,
       macComputer: false,
     });
