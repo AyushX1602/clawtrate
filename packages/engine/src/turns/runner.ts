@@ -2322,13 +2322,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /**
    * Leaves the time the computer slept since the last look out of the turn's time limit. The clock
    * tells it on every system: whether a timer counts time asleep or not, the check after it comes
-   * late. A wait on a person leaves all its time out already. The record keeps it for a restart.
+   * late. A clock set forward looks the same, so one set back is taken back too. A wait on a person
+   * leaves all its time out already. The record keeps it for a restart.
    */
   const leaveOutSleep = (turn: Running): void => {
     const now = clock.now();
     const gap = now - turn.looked;
     turn.looked = now;
-    if (turn.waitingSince !== undefined || gap < 2 * TURN_LIMIT_CHECK_MS) return;
+    if (turn.waitingSince !== undefined || (gap >= 0 && gap < 2 * TURN_LIMIT_CHECK_MS)) return;
     const ms = gap - TURN_LIMIT_CHECK_MS;
     turn.waited += ms;
     report(turn, "turn.slept", { ms });

@@ -2105,7 +2105,10 @@ const RUNNER: Record<string, Decider> = {
     return { events: [{ kind: "turn.afresh", taskId: turn.taskId, payload }], effects: [] };
   },
 
-  /** The computer slept for `ms` while the turn ran: its time limit doesn't count that. */
+  /**
+   * The clock moved by `ms` while the turn ran, with the computer asleep or the clock set, which is
+   * less than nothing when it was set back: the turn's time limit doesn't count that.
+   */
   "turn.slept"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
     const { ms } = command.payload;

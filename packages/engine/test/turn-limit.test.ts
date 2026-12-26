@@ -350,6 +350,29 @@ describe("the turn limit", () => {
     expect(turns(e.record, e.taskId)[0]).toMatchObject({ status: "running", stopRequested: false });
   });
 
+  it.each([
+    ["back", [-30]],
+    ["forward and back, three times", [60, -60, 60, -60, 60, -60]],
+  ])("#6208: a clock set %s changes nothing of how long the turn may work", async (_, steps) => {
+    const e = engine([WORKS]);
+    e.command("message.send", { taskId: e.taskId, text: "Hello" });
+    await atWork(e);
+    for (const minutes of steps) {
+      e.clock.advance(5 * MINUTE);
+      // As in a sleep, the time moves and no timer does.
+      e.clock.sleep(minutes * MINUTE);
+    }
+    e.clock.advance((50 - 5 * steps.length) * MINUTE - 2 * TURN_LIMIT_CHECK_MS);
+    expect(turns(e.record, e.taskId)[0]).toMatchObject({ status: "running", stopRequested: false });
+    e.clock.advance(4 * TURN_LIMIT_CHECK_MS);
+    await vi.waitFor(() =>
+      expect(turns(e.record, e.taskId)[0]).toMatchObject({
+        status: "stopped",
+        stopReason: "limit",
+      }),
+    );
+  });
+
   it("#6208: a sleep that began while it waited on a person is left out once", async () => {
     const e = engine([[...ASKS, ...WORKS]]);
     e.command("message.send", { taskId: e.taskId, text: "Hello" });
