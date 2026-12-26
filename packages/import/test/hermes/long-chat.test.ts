@@ -160,6 +160,12 @@ describe("a long Hermes chat", () => {
 
     it("#6249: only what Hermes still shows is left for the next import, not what it took back", async () => {
       const { path, chat } = longChat(slotted);
+      // Both have one role and time: one message written again stands for one of them, not for both.
+      hermesWrites(
+        path,
+        `UPDATE messages SET (role, timestamp) = (SELECT role, timestamp FROM messages WHERE id = 501)
+          WHERE id = 601`,
+      );
       const { skipped } = await changed(
         path,
         chat,
