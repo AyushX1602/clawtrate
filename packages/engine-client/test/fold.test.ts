@@ -993,6 +993,8 @@ it("#2531: the line of a bot that moved here is drawn from its fields, with no c
   const from = { from: "MacBook", rules: true };
   expect(said({ ...from, later: "field" })).toEqual([[[], { ...line, ...from }]]);
   expect(said({ decides: "Kiro" })).toEqual([[[], { ...line, decides: "Kiro" }]]);
+  const waits = { notYet: "OpenCode", limited: true, others: true };
+  expect(said(waits)).toEqual([[[], { ...line, ...waits }]]);
   expect(said({})).toEqual([[[], line]]);
 });
 
