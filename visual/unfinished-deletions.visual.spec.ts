@@ -3,7 +3,7 @@
 // open, one that can't be checked, the question before each that needs one, and the notice that says
 // so as the app opens. What the engine answers is made up here.
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState, UnfinishedDeletion } from "../packages/core/src/index.ts";
+import type { UnfinishedDeletion } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -35,32 +35,31 @@ const LEFT: UnfinishedDeletion[] = [
   },
 ];
 
-type Scene = {
-  clawtrateFixture: {
-    invoke(command: { type: string; id?: string }): Promise<unknown>;
-    setState(change: (state: ClawtrateState) => ClawtrateState): void;
-  };
-};
+type Fixture = { invoke(command: { type: string; id?: string }): Promise<unknown> };
 
-/** What the engine has left, read as the app reaches it; a file it holds stays held. */
+/** What the engine has left, from the app's first read on; a file it holds stays held. */
 const unfinished = (page: Page, given: UnfinishedDeletion[]) =>
-  page.evaluate((first) => {
-    const { clawtrateFixture: fixture } = window as unknown as Scene;
-    const invoke = fixture.invoke.bind(fixture);
+  page.addInitScript((first) => {
     let left = first;
-    fixture.invoke = async (command) => {
-      if (command.type === "listUnfinishedDeletions") return left;
-      const held = left.find(({ id }) => id === command.id)?.filesLeft;
-      if (command.type === "finishDeletion" && held !== undefined) return { filesLeft: held };
-      if (command.type !== "finishDeletion" && command.type !== "dismissDeletion")
-        return invoke(command);
-      left = left.filter(({ id }) => id !== command.id);
-      return {};
-    };
-    fixture.setState((state) => ({
-      ...state,
-      connection: { ...state.connection, hello: state.connection.hello + 1 },
-    }));
+    let fixture: Fixture | undefined;
+    Object.defineProperty(window, "clawtrateFixture", {
+      configurable: true,
+      enumerable: true,
+      get: () => fixture,
+      set(value: Fixture) {
+        const invoke = value.invoke.bind(value);
+        value.invoke = async (command) => {
+          if (command.type === "listUnfinishedDeletions") return left;
+          const held = left.find(({ id }) => id === command.id)?.filesLeft;
+          if (command.type === "finishDeletion" && held !== undefined) return { filesLeft: held };
+          if (command.type !== "finishDeletion" && command.type !== "dismissDeletion")
+            return invoke(command);
+          left = left.filter(({ id }) => id !== command.id);
+          return {};
+        };
+        fixture = value;
+      },
+    });
   }, given);
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.name === "phone"))
@@ -72,12 +71,12 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.name === 
       test("#6133: a notice says a deletion didn't finish and leads to its row, where Delete asks before the chats go", async ({
         page,
       }) => {
+        await unfinished(page, LEFT.slice(0, 1));
         await openFixture(
           page,
           `scene=main&${OTTO_DISK}&access=admin&panel=closed&engine=on`,
           theme,
         );
-        await unfinished(page, LEFT.slice(0, 1));
         const notice = page.getByTestId("rail-notice");
         await expect(notice).toContainText("Clawtrate couldn't finish deleting Ada.");
         await picture(page, name("notice"));
@@ -98,12 +97,12 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.name === 
       test("#6133: each unfinished deletion says what is still there, why, and where its folder is", async ({
         page,
       }) => {
+        await unfinished(page, LEFT);
         await openFixture(
           page,
           `scene=main&${OTTO_DISK}&access=admin&panel=closed&engine=on`,
           theme,
         );
-        await unfinished(page, LEFT);
         await page.keyboard.press("ControlOrMeta+,");
         await settingsPage(page).getByRole("button", { name: "General", exact: true }).click();
         const group = page.getByRole("group", { name: "Unfinished deletions" });

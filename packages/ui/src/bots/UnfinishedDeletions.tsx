@@ -2,7 +2,7 @@
 // delete a bot, nothing at all while there are none; and the notice that says so as the app opens.
 // Delete tries once, with the engine's own checks. Nothing here deletes anything by itself.
 import type { UnfinishedDeletion } from "@clawtrate/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
 import { machineName } from "../format.ts";
@@ -88,24 +88,16 @@ export function UnfinishedDeletions({ announce }: { announce: (text: string) => 
   return (
     <div className="b-deleted-bots" data-testid="unfinished-deletions">
       <SettingsPage>
-        <SettingsGroup
-          heading={W.heading}
-          headingRef={heading}
-          foot={
-            left !== "failed" &&
-            left.some(({ filesLeft }) => filesLeft !== undefined && filesLeft !== "changed") &&
-            W.again
-          }
-        >
+        <SettingsGroup heading={W.heading} headingRef={heading}>
           <SettingsCard>
             {left === "failed" ? (
               <SettingsRow title={W.readFailed} />
             ) : (
               left.map((each) => {
-                const info = each.path !== undefined && `unfinished-${each.id}`;
                 const retries = each.filesLeft !== undefined && each.filesLeft !== "changed";
+                const info = (each.path !== undefined || retries) && `unfinished-${each.id}`;
                 return (
-                  <div key={each.id}>
+                  <Fragment key={each.id}>
                     <SettingsRow
                       title={W.title(each)}
                       line={
@@ -150,13 +142,18 @@ export function UnfinishedDeletions({ announce }: { announce: (text: string) => 
                     />
                     {info && (
                       <InfoCard id={info} block>
-                        <p className="b-unfinished-path">{`${W.place}: ${each.path}`}</p>
-                        {each.triedAt !== undefined && (
-                          <p>{`${W.tried}: ${triedLine(each.triedAt, now)}`}</p>
+                        {each.path !== undefined && (
+                          <p className="b-unfinished-fact">{`${W.place}: ${each.path}`}</p>
                         )}
+                        {each.triedAt !== undefined && (
+                          <p className="b-unfinished-fact">
+                            {`${W.tried}: ${triedLine(each.triedAt, now)}`}
+                          </p>
+                        )}
+                        {retries && <p className="b-unfinished-fact">{W.again}</p>}
                       </InfoCard>
                     )}
-                  </div>
+                  </Fragment>
                 );
               })
             )}

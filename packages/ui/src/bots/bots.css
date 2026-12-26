@@ -3875,6 +3875,11 @@ pre.instructions-text {
   gap: 9px;
 }
 
-.b-unfinished-path {
+.b-unfinished-fact {
+  margin: 0;
   overflow-wrap: anywhere;
+}
+
+.b-unfinished-fact + .b-unfinished-fact {
+  margin-top: var(--space-2);
 }
