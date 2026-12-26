@@ -9,7 +9,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DiscordRoom } from "../src/discord-room.ts";
 import { toDiscordText } from "../src/discord.ts";
-import { EngineRoom } from "../src/engine-room.ts";
+import { EngineRoom, SAY_MS } from "../src/engine-room.ts";
 import { MINUTE } from "../src/room.ts";
 import { LINES } from "../src/words.ts";
 import { HIDING } from "./links.ts";
@@ -918,6 +918,32 @@ describe("Discord", () => {
     expect(answers()).toHaveLength(1);
     expect([...other.deliveries, ...(await world.engine({}, own)).deliveries]).toEqual([]);
   });
+
+  it.each(["as it is said again", "though its engine came back before"])(
+    "#6381: a command that waits where another engine took the place over has its end there %s",
+    async (when) => {
+      const engine = await world.engine({}, own);
+      await link(engine);
+      engine.socket.close();
+      await engine.closed;
+      await world.post(ask("anyone?"));
+      await later(SAY_MS);
+      world.host.lost.add("ended");
+      const other = await world.engine();
+      await link(other, "link-2");
+      await world.host.settled();
+      world.host.lost.clear();
+      const back = when.startsWith("though") ? await world.engine({}, own) : undefined;
+      expect(answers().map(({ body }) => body.content)).toEqual([LINES.held("Otto")]);
+      await later(MINUTE);
+      const said = [LINES.held("Otto"), LINES.pressEnded()];
+      expect(answers().map(({ body }) => body.content)).toEqual(said);
+      await later(5 * MINUTE);
+      expect(answers()).toHaveLength(2);
+      expect([...other.deliveries, ...(back?.deliveries ?? [])]).toEqual([]);
+      expect(await other.call({ kind: "start", service: "discord" })).toMatchObject({ ok: true });
+    },
+  );
 
   it("#4187: a question too long for a bot is told so, and doesn't reach it", async () => {
     const engine = await world.engine({}, own);

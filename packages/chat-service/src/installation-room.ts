@@ -106,6 +106,8 @@ export abstract class InstallationRoom implements InstallationPort {
   readonly #names = new Map<string, string>();
   /** The address each message is answered at, for an engine that stopped and lost its own. */
   readonly #addresses = new Map<string, { token: string; until: number }>();
+  /** Links that moved, until their engine's room has that and says what still waited there. */
+  readonly #moved = new Map<string, Link>();
 
   constructor(id: string, parts: Parts, host: RoomHost) {
     this.id = id;
@@ -320,6 +322,7 @@ export abstract class InstallationRoom implements InstallationPort {
   protected tellEnded(link: Link, why: ChatEnded): void {
     const at = this.parts.now();
     const name = goneKey(link.engineId, link.linkId);
+    if (why === "moved") this.#moved.set(name, link);
     this.host.background(
       this.#tellGone(
         name,
@@ -334,17 +337,7 @@ export abstract class InstallationRoom implements InstallationPort {
           kind: "removed",
           why,
         },
-      )
-        .then((held) => {
-          // What waited for its computer has an end there too, though another bot is there now.
-          if (why !== "moved" || held.length === 0) return;
-          this.unlinked(
-            link,
-            held.flatMap((run) => this.#signOf(run) ?? []),
-            true,
-          );
-        })
-        .finally(() => this.#forgetLink(link)),
+      ).finally(() => this.#forgetLink(link)),
     );
   }
   /**
@@ -355,25 +348,36 @@ export abstract class InstallationRoom implements InstallationPort {
     name: string,
     { at, tries, why }: Omit<Gone, "next">,
     removed?: ChatRemoved,
-  ): Promise<HeldRun[]> {
+  ): Promise<void> {
     const { kept } = this.host;
     const next = Math.min(this.parts.now() + (tries + 1) * MINUTE, at + KEEP_MS);
     kept.put(name, { why, at, tries: tries + 1, next } satisfies Gone);
     this.plan(next);
     const [, engineId, linkId] = name.split(":") as [string, string, string];
+    let held: HeldRun[];
     try {
-      const held = await this.parts.engine(engineId).ended(removed ?? { linkId, why });
-      kept.delete(name);
-      return held;
+      held = await this.parts.engine(engineId).ended(removed ?? { linkId, why });
     } catch {
-      return [];
+      return;
     }
+    kept.delete(name);
+    const moved = this.#moved.get(name);
+    this.#moved.delete(name);
+    // What waited for its computer has an end there too, though another bot is there now.
+    if (moved && held.length > 0)
+      this.unlinked(
+        moved,
+        held.flatMap((run) => this.#signOf(run) ?? []),
+        true,
+      );
   }
   #tellGoneAgain(now: number): void {
     const { kept } = this.host;
     for (const [name, gone] of kept.list<Gone>("gone:"))
-      if (gone.at + KEEP_MS <= now) kept.delete(name);
-      else if (gone.next > now) this.plan(gone.next);
+      if (gone.at + KEEP_MS <= now) {
+        kept.delete(name);
+        this.#moved.delete(name);
+      } else if (gone.next > now) this.plan(gone.next);
       else this.host.background(this.#tellGone(name, gone));
   }
 

@@ -12,6 +12,7 @@ import { sign } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CALLS_A_DAY,
+  CLOSED,
   HELD_A_DAY,
   HOLD_MS,
   MAX_HELD,
@@ -72,6 +73,7 @@ function createRoom(kept = new Map<string, unknown>(), more: Partial<Installatio
   const connects = async (got: (one: ChatDelivery) => string | null = () => "running") => {
     const events: string[] = [];
     const frames: ChatFromService[] = [];
+    const closed: number[] = [];
     const say = (frame: object) => room.message(socket, JSON.stringify(frame));
     const socket: RoomSocket = {
       state: null,
@@ -85,7 +87,7 @@ function createRoom(kept = new Map<string, unknown>(), more: Partial<Installatio
         const result = got(frame);
         if (result) void Promise.resolve().then(() => say({ t: "got", linkId, eventId, result }));
       },
-      close: () => cut(),
+      close: (code) => (closed.push(code), cut()),
     };
     const cut = () => {
       const at = sockets.indexOf(socket);
@@ -104,7 +106,7 @@ function createRoom(kept = new Map<string, unknown>(), more: Partial<Installatio
       signature: signature.toString("base64url"),
     });
     await passes(0);
-    return { cut, events, frames, say };
+    return { closed, cut, events, frames, say };
   };
   /** Time passes, and the host wakes the room when it asked to be. */
   const passes = async (ms: number) => {
@@ -844,6 +846,45 @@ describe("a link that is over at its installation, whose word of that never came
     expect(asked.slice(3)).toEqual(["link-1", "link-2"]);
     waits[1]!({ why: "place-gone" });
     expect((await third).events).toEqual(["e3"]);
+  });
+
+  it("#6381: is over only with the connection that hears it, whatever an earlier one was told", async () => {
+    const { promise, resolve } = Promise.withResolvers<Gone>();
+    const { asked, connects, kept, room } = asking(() => promise);
+    await room.deliver(question("e1"));
+    const first = connects();
+    await vi.waitFor(() => expect(asked).toEqual(["link-1"]));
+    // Its question is deleted, so the next connection has nothing to ask about.
+    await room.takeBack("link-1", { eventId: "e1" });
+    const second = await connects();
+    expect(second.frames[1]).toMatchObject({ t: "ready" });
+    resolve({ why: "app-removed" });
+    expect((await first).frames.map(({ t }) => t)).toEqual(["hello"]);
+    expect(kept.has("link:link-1")).toBe(true);
+    await room.ended({ linkId: "link-1", why: "app-removed" });
+    expect(second.closed).toEqual([CLOSED.replaced]);
+    expect((await connects()).frames[1]).toMatchObject({
+      t: "ready",
+      ended: [{ linkId: "link-1", why: "app-removed" }],
+    });
+  });
+
+  it("#6381: is over only once every installation could say, and the engine that is there hears it", async () => {
+    const { asked, connects, kept, passes, room } = asking((linkId) => {
+      if (linkId === "link-2") throw new Error("The room can't be reached.");
+      return { why: "app-removed" };
+    });
+    const first = await connects(() => null);
+    void room.deliver(question("e1"));
+    void room.deliver(question("e2", { linkId: "link-2" }));
+    await passes(0);
+    expect(first.events).toEqual(["e1", "e2"]);
+    expect((await connects()).closed).toEqual([CLOSED.busy]);
+    expect(asked).toEqual(["link-1", "link-2"]);
+    expect(first.closed).toEqual([]);
+    expect(kept.has("link:link-1")).toBe(true);
+    await room.ended({ linkId: "link-1", why: "app-removed" });
+    expect(first.closed).toEqual([CLOSED.replaced]);
   });
 
   it("#6381: hands nothing to a connection that closed before the answer came", async () => {
