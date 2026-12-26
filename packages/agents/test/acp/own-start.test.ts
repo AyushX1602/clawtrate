@@ -316,9 +316,32 @@ describe("#5467: each OpenCode run", () => {
 
   const onBash = onUnix && existsSync("/bin/bash");
   /** The bash 3.2 of macOS says more, and imports less, in POSIX mode than a later one. */
-  const oldBash =
-    onBash &&
-    /^3/u.test(execFileSync("/bin/bash", ["-c", "echo $BASH_VERSION"], { encoding: "utf8" }));
+  const isOld = (version: string) => version.startsWith("3.");
+  const bashVersion = onBash
+    ? execFileSync("/bin/bash", ["-c", "echo $BASH_VERSION"], { encoding: "utf8" }).trim()
+    : "";
+  const oldBash = isOld(bashVersion);
+  /**
+   * How many times bash `version` says that `SHELLOPTS` is read-only, at least and at most: the
+   * person's own shell, and a bot's, where the file and that shell each start one. An old bash says
+   * it where the person exports it and POSIX mode is turned on.
+   */
+  const saysReadOnly = (version: string, more: Record<string, string>, reads: boolean) => {
+    const none = { theirs: [0, 0], bots: [0, 0] } as const;
+    if (!isOld(version) || more.SHELLOPTS === undefined) return none;
+    if (more.POSIXLY_CORRECT === undefined)
+      return reads ? ({ theirs: [0, 0], bots: [1, 2] } as const) : none;
+    return reads
+      ? ({ theirs: [0, 1], bots: [0, 2] } as const)
+      : ({ theirs: [1, 1], bots: [2, 2] } as const);
+  };
+  /** That `stderr` has that line so many times, and nothing else. */
+  const hasOnly = (stderr: string, [least, most]: readonly [number, number]) => {
+    const lines = stderr.split("\n").filter((line) => line !== "");
+    expect(lines.filter((line) => !line.endsWith(": SHELLOPTS: readonly variable"))).toEqual([]);
+    expect(lines.length).toBeGreaterThanOrEqual(least);
+    expect(lines.length).toBeLessThanOrEqual(most);
+  };
   /** A file that says so each time a shell reads it first, as `BASH_ENV` has bash do. */
   const readFirst = () => {
     const file = join(tempDir("own-start-"), "first");
@@ -376,13 +399,12 @@ describe("#5467: each OpenCode run", () => {
         // Read once, by the person's own shell, and never in POSIX mode.
         const times = reads && posix === "posix off" ? 1 : 0;
         expect(theirs.stdout.split("READ FIRST")).toHaveLength(times + 1);
-        expect(theirs.stderr).toBe("");
+        const says = saysReadOnly(bashVersion, more, reads);
+        hasOnly(theirs.stderr, says.theirs);
         for (const bot of bots) {
           expect(bot.first).toBe(reads ? "#!/bin/bash --posix" : "#!/bin/bash");
           expect(bot.stdout).toBe(theirs.stdout);
-          if (oldBash && reads && "SHELLOPTS" in more)
-            expect(bot.stderr).toContain("SHELLOPTS: readonly variable");
-          else expect(bot.stderr).toBe("");
+          hasOnly(bot.stderr, says.bots);
         }
       }
     },
