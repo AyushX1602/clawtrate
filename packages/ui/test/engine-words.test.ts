@@ -145,6 +145,8 @@ describe("F-102: a failed turn's card on the engine words what its record says",
     message: string,
     /** Null: on a gateway. */
     connection: { engine: true; computer: string } | null = MAC,
+    /** The program's own words, where the message is the engine's line. */
+    detail?: string,
   ) => {
     const run: Run = {
       ...newRun("run-1", { state: "running", origin: "local", bound: true }, NOW),
@@ -152,7 +154,7 @@ describe("F-102: a failed turn's card on the engine words what its record says",
       outcomeKnown: true,
       reportedStartAt: NOW,
       endedAt: NOW + 300,
-      error: { message, kind },
+      error: { message, kind, ...(detail && { detail }) },
     };
     const on = connection ?? undefined;
     const ending = endingOf(run, transcript, on)!;
@@ -216,6 +218,11 @@ describe("F-102: a failed turn's card on the engine words what its record says",
       });
     },
   );
+
+  it("#6185: a program that ended and may have the message says the engine's line", () => {
+    const line = "Claude Code stopped before Clawtrate could tell whether Otto got everything.";
+    expect(reason("process-ended", line, MAC, "claude exited with code 1")).toBe(line);
+  });
 
   it("keeps a gateway's words", () => {
     expect(reason("process-ended", "claude exited with code 1", null)).toBe(
