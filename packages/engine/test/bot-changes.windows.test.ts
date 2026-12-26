@@ -1,14 +1,61 @@
 // What is found changed in the folder of a bot several people share (#3617), as a run ends and
 // between its runs: its instructions, what it is allowed, its files and its links. On Windows too,
 // where a path has `\` in it and a link to a folder is a junction.
-import { mkdirSync, rmSync, symlinkSync } from "node:fs";
+import type * as fs from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { keepBefore, keepChanges, keepCutOff, lookAt, lookKept } from "../src/bots/changes.ts";
 import { linkBotSkills } from "../src/bots/index.ts";
 import { engine, instructs, KITS, ME, OWNERS, skill } from "./changed-bots.ts";
 import type { Frame } from "./socket.ts";
+
+/**
+ * Files another program has open, so they can't be opened: a stand-in for Windows' refusal. Each is
+ * named as the engine opens it, with this system's separators, and `refused` says that it was.
+ */
+const { open, refused } = vi.hoisted(() => ({
+  open: new Set<string>(),
+  refused: new Set<string>(),
+}));
+/** The path, let go again after the test. */
+const holds = (path: string): string => {
+  onTestFinished(() => void open.delete(path));
+  refused.delete(path);
+  return path;
+};
+/** Waits until what is written now is given a later time than the file's: a disk's clock has steps. */
+const later = async (file: string): Promise<void> => {
+  const probe = join(tempDir("clock-"), "probe");
+  await vi.waitFor(
+    () => {
+      writeFileSync(probe, "");
+      expect(statSync(probe).ctimeMs).toBeGreaterThan(statSync(file).ctimeMs);
+    },
+    { interval: 2 },
+  );
+};
+vi.mock("node:fs", async (importOriginal) => {
+  const original = await importOriginal<typeof fs>();
+  const openSync: typeof fs.openSync = (path, ...rest) => {
+    if (open.has(String(path))) {
+      refused.add(String(path));
+      throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    }
+    return original.openSync(path, ...rest);
+  };
+  return { ...original, openSync, default: { ...original, openSync } };
+});
 
 it("#3617: what an agent changed before a restart in the middle of its turn is kept, once", async () => {
   const e = await engine();
@@ -278,4 +325,144 @@ it("#3617: a link in a bot's folder is told apart by where it leads, and the eng
     symlinkSync(elsewhere, e.file("skills/invoices"), "junction");
   });
   expect((await e.changes(e.me))[0]).toMatchObject({ what: "skill", run: { by: { name: "kit" } } });
+});
+
+it("#6170: a file that can't be read for a moment, and is as it was, is no change of a run", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  for (const folder of ["site", "notes", "tools"]) mkdirSync(e.file(folder));
+  e.write("AGENTS.md", "Be kind.\n");
+  e.write("CLAUDE.local.md", "@notes/house.md\n");
+  e.write("notes/house.md", "Be brief.\n");
+  e.write("site/AGENTS.md", "Be quick.\n");
+  e.write("tools/check.sh", "One.\n");
+  const servers = { tides: { command: "node", args: ["tools/check.sh"] } };
+  e.write(".mcp.json", JSON.stringify({ mcpServers: servers }));
+  const { turnId } = e.begins(KITS);
+  const before = await e.changes(e.me);
+  for (const path of [
+    "skills/invoices/SKILL.md",
+    "AGENTS.md",
+    // As the engine wrote it, which is none of the bot's.
+    "CLAUDE.md",
+    "notes/house.md",
+    "site/AGENTS.md",
+    "tools/check.sh",
+  ]) {
+    const file = holds(e.file(path));
+    e.itself(turnId, () => open.add(file));
+    expect(refused, path).toContain(file);
+    expect(await e.changes(e.me), `${path} is held`).toEqual(before);
+    e.itself(turnId, () => open.delete(file));
+    expect(await e.changes(e.me), `${path} is let go`).toEqual(before);
+  }
+});
+
+it("#6170: a change to a file that can't be read is told, also with its size and times as they were", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  const { turnId } = e.begins(KITS);
+  const at = async (what: string) => (await e.changes(e.me)).find((each) => each.what === what)?.at;
+  for (const [path, what] of [
+    ["AGENTS.md", "instructions"],
+    ["CLAUDE.md", "instructions"],
+    ["skills/invoices/SKILL.md", "skill"],
+  ] as const) {
+    const file = holds(e.file(path));
+    const others = readFileSync(file, "utf8").replaceAll(/[a-z]/g, "x");
+    for (const [how, change] of [
+      ["its size", () => writeFileSync(file, `${others}More.\n`)],
+      [
+        "its text alone",
+        () => writeFileSync(file, readFileSync(file, "utf8").replaceAll("x", "y")),
+      ],
+      // Windows keeps no such mode.
+      ...(process.platform === "win32"
+        ? []
+        : [["who may run it", () => chmodSync(file, 0o755)] as const]),
+    ] as const) {
+      await later(file);
+      const { atime, mtime } = statSync(file);
+      const before = await at(what);
+      e.itself(turnId, () => {
+        change();
+        utimesSync(file, atime, mtime);
+        open.add(file);
+      });
+      expect(refused, path).toContain(file);
+      expect(await at(what), `${path}: ${how}`).not.toBe(before);
+      open.delete(file);
+    }
+  }
+});
+
+it("#6170: outside a bot's runs, a file that can't be read for a moment is no change, and what it holds is compared once it can be read", async () => {
+  const e = await engine();
+  e.write("AGENTS.md", "Be kind.\n");
+  e.looks();
+  const last = (path: string) => new Map(JSON.parse(e.record.lastLook(e.otto)!).files).get(path);
+  // A look an earlier version kept has less of each file, and nothing of the engine's own text.
+  const { files, ...kept } = JSON.parse(e.record.lastLook(e.otto)!) as {
+    files: [string, { part: string; state: string }][];
+  };
+  const older = files
+    .filter(([path]) => path !== "CLAUDE.md")
+    .map(([path, { part, state }]) => [path, { part, state }]);
+  expect(older).toHaveLength(files.length - 1);
+  e.record.keepLastLook(e.otto, JSON.stringify({ ...kept, files: older }));
+  e.looks();
+  expect(await e.changes(e.me)).toEqual([]);
+  for (const path of ["AGENTS.md", "CLAUDE.md"]) {
+    const file = holds(e.file(path));
+    const read = last(path);
+    open.add(file);
+    e.looks();
+    expect(refused, path).toContain(file);
+    expect(last(path), path).toEqual(read);
+    // A run that ends while it is held keeps what was read of it too.
+    const { turnId } = e.begins(KITS);
+    const before = keepBefore(e.record, turnId, e.looks());
+    expect(before!.files.files.get(path)).toEqual(read);
+    open.delete(file);
+    e.itself(turnId, () => open.add(file));
+    expect(last(path), path).toEqual(read);
+    e.record.keepLook(turnId, null);
+    open.delete(file);
+    e.looks();
+    expect(await e.changes(e.me), path).toEqual([]);
+  }
+  // Changed while it was held, so it is told once, not again as it can be read.
+  const file = e.file("AGENTS.md");
+  await later(file);
+  const { atime, mtime } = statSync(file);
+  open.add(file);
+  e.write("AGENTS.md", "Be calm.\n");
+  utimesSync(file, atime, mtime);
+  e.looks();
+  const told = await e.changes(e.me);
+  expect(told).toMatchObject([{ what: "instructions", outside: true }]);
+  open.delete(file);
+  e.looks();
+  expect(await e.changes(e.me)).toEqual(told);
+});
+
+it("#6170: instructions deleted down to the engine's own CLAUDE.md show as removed, whether in a run or outside one", async () => {
+  const e = await engine();
+  const { turnId } = e.begins(KITS);
+  e.itself(turnId, () => rmSync(e.file("AGENTS.md")));
+  const at = expect.any(Number);
+  const removed = { what: "instructions", at, removed: true };
+  const run = { by: { name: "kit" } };
+  expect(await e.changes(e.me)).toEqual([{ ...removed, run }]);
+  e.write("AGENTS.md", "Be kind.\n");
+  e.looks();
+  rmSync(e.file("AGENTS.md"));
+  e.looks();
+  const told = await e.changes(e.me);
+  expect(told[0]).toEqual({ ...removed, outside: true });
+  // A folder with nothing else in it tells nothing: all of the bot may be on its way elsewhere.
+  for (const file of ["SOUL.md", "MEMORY.md"]) rmSync(e.file(file));
+  e.looks();
+  expect(readFileSync(e.file("CLAUDE.md"), "utf8")).not.toBe("");
+  expect(await e.changes(e.me)).toEqual(told);
 });
