@@ -316,9 +316,11 @@ export interface Engine {
    */
   own?: OwnBots;
   /**
-   * With `true`, starts no run until `false` or for `RUNS_PAUSED_MS`: for the update about to end
-   * this engine. A run going on goes on, and what would start one waits in the record, as the next
-   * start finds it. The pause itself is this engine's alone. None while it holds its record closed.
+   * With `true`, starts no run until `false` or for `RUNS_PAUSED_MS`: for what is about to end this
+   * engine, an update or the end of the Windows session. A run going on goes on, one whose agent
+   * program ends first is left for the next start to say so (`TurnRunner.leaveEnded`), and what
+   * would start one waits in the record, as the next start finds it. The pause itself is this
+   * engine's alone. None while it holds its record closed.
    */
   pauseRuns?(on: boolean): void;
   /** Stops everything it started, the agents' sessions included. Safe to call again. */
@@ -1446,9 +1448,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     engineId: record.engineId,
     ...(own && { own }),
     pauseRuns(on) {
+      const pause = (now: boolean) => {
+        worker?.pause(now ? ["turn.start"] : []);
+        runner?.leaveEnded(now);
+      };
       runsGoOn();
-      worker?.pause(on ? ["turn.start"] : []);
-      runsGoOn = on ? clock.after(RUNS_PAUSED_MS, () => worker?.pause([])) : () => {};
+      pause(on);
+      runsGoOn = on ? clock.after(RUNS_PAUSED_MS, () => pause(false)) : () => {};
     },
     close: () => (closing ??= shutDown()),
   };
