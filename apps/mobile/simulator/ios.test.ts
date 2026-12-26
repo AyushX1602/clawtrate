@@ -4995,7 +4995,14 @@ describe("the iOS app", () => {
         ]);
         await everywhere("page-app", computers, fullName);
         // Forget asks first, and says which engine. Cancel keeps it: its bot's chat opens below.
-        await steps(step("forget-row"), [scrollTo(forget, "DOWN", SETTINGS_SCROLL_MS), still]);
+        // The page can end with the button half under the screen's bottom edge, where Maestro counts it
+        // as wholly on screen but a tap misses it. One more swipe brings it up.
+        await steps(step("forget-row"), [
+          scrollTo(forget, "DOWN", SETTINGS_SCROLL_MS),
+          still,
+          { swipe: { start: "50%,70%", end: "50%,40%", duration: 500 } },
+          still,
+        ]);
         await shoot(step("forget-row"), "dark");
         await steps(step("forget"), [
           tap(forget),
