@@ -494,6 +494,8 @@ export interface SteerInput {
   readonly text: string;
   readonly files?: readonly TurnFile[];
   readonly links?: readonly TurnLink[];
+  /** Called once the program has the words, which it may take only later. */
+  readonly written?: () => void;
 }
 
 export interface TurnInput {
@@ -551,8 +553,10 @@ export interface AgentSession {
   started?(): Promise<void>;
   startTurn(input: TurnInput): Promise<void>;
   /**
-   * Rejects when the adapter's capabilities say it cannot steer. An `UnansweredError` says that the
-   * agent may have the input all the same; any other rejection, that it hasn't taken it.
+   * Resolves once the agent took the input, which can be long after it was `written`: a program takes
+   * it as it next asks its model. One that never says so took it when its turn finishes. Rejects
+   * when the adapter's capabilities say it cannot steer. An `UnansweredError` says that the agent may
+   * have the input all the same; any other rejection, that it hasn't taken it and won't.
    */
   steerTurn(input: SteerInput): Promise<void>;
   interruptTurn(): Promise<void>;

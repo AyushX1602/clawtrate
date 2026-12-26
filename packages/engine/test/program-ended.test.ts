@@ -72,7 +72,7 @@ function agent() {
             emit({ type: "session", status: "closed" });
           };
           if (at.program === "works") emit({ type: "turn_ended", turnId, outcome: "finished" });
-          else if (at.program === "dies") at.end();
+          else if (at.program !== "stays") at.end();
         },
         async steerTurn() {},
         async interruptTurn() {},
