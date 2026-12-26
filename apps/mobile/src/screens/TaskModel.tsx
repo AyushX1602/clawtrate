@@ -75,6 +75,7 @@ import {
   modelChangeFailed,
   modelChangeWords,
   rowAfter,
+  shows,
   unconfirmed,
 } from "../../../../packages/ui/src/task-model.ts";
 import { refusalWords } from "../presentation/composer.ts";
@@ -124,9 +125,12 @@ export function TaskModel({ open, ...props }: TaskModelProps & { open: boolean }
       page.current = false;
     };
   }, []);
+  // The engine can have taken a change whose answer was lost: nothing failed once the row has it.
+  const { key, botId, sessionId } = props.task;
+  if (failure && shows(props.task, failure.patch, { key, botId, sessionId })) setFailure(null);
   if (open) {
-    const key = String(props.connection.connectedAt);
-    return <TaskChoices key={key} {...props} {...{ failure, setFailure, page }} />;
+    const connection = String(props.connection.connectedAt);
+    return <TaskChoices key={connection} {...props} {...{ failure, setFailure, page }} />;
   }
   return (
     failure && (
