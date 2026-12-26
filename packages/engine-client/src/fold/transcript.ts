@@ -740,7 +740,9 @@ function itemOf(
     messageId: message.id,
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
-    ...(message.status === "steered" && message.handed === false ? { steerWaiting: true } : {}),
+    ...(message.status === "steered" && (message.handed === false || message.taken === false)
+      ? { steerWaiting: true }
+      : {}),
     ...(message.turnId !== null && (message.status === "steered" || message.answers !== undefined)
       ? { intoRun: message.turnId }
       : {}),
