@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { CHAT_GOT_MS, CHAT_PROTOCOL } from "@clawtrate/core";
 import type { ScriptStep } from "../../agents/src/index.ts";
 import { soon, type Said } from "../../engine/test/chat-service-stand-in.ts";
+import { declined } from "./world.ts";
 import { countAwake } from "./awake.ts";
 import { atDiscord, atSlack, bothEnds, type Ends, type Person, type Where } from "./chat-ends.ts";
 
@@ -211,6 +212,30 @@ export function talks(way: Way): void {
       };
       return { ends, person, sees, looks };
     };
+
+    if (way !== WRITTEN) {
+      it("#5896: declining in the browser ends linking and the person can start again at once", async () => {
+        const {
+          ends: { engine, world },
+          person,
+        } = await begins();
+        const { service } = person;
+        const { url, request } = await engine.call<{ url: string; request: string }>("start", {
+          service,
+        });
+        const { there, cookie } = await world.open(url);
+        const state = there!.searchParams.get("state")!;
+        const query = new URLSearchParams({ error: "access_denied", state });
+        const finish = await declined(await world.get(`/${service}/return?${query}`, { cookie }));
+        expect(finish.request).toBe(request);
+        await expect(engine.call("finish", finish)).rejects.toThrow("Nothing was linked.");
+        await soon(() =>
+          expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "refused" }),
+        );
+        expect(engine.links()?.links).toEqual([]);
+        await person.allows("own");
+      });
+    }
 
     it("#4187: a linked private conversation gets its answer, and the next message goes on with it", async () => {
       const { ends, person, sees } = await begins();

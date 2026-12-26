@@ -1476,10 +1476,6 @@ export class EngineRoom implements EnginePort {
     )
       return null;
     const admin = sealed === false && given.admin === true;
-    if (sealed === false && !admin) {
-      this.#host.kept.delete(`request:${secret}`);
-      return "refused";
-    }
     const code = randomToken();
     this.#host.kept.put(`request:${secret}`, {
       service: request.service,
