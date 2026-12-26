@@ -35,7 +35,6 @@ import { digest, engineSigned, randomToken } from "./crypto.ts";
 import { createDiscord } from "./discord.ts";
 import { begins, DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, settles, sweep } from "./room.ts";
 import type {
-  ChatRemoved,
   Delivered,
   EnginePort,
   HeldRun,
@@ -53,6 +52,8 @@ export interface SocketState {
   nonce: string;
   signed: boolean;
   at: number;
+  /** The version its engine signed in with. */
+  protocol?: number;
   /** How many frames came on it since its engine signed in. */
   frames?: number;
   /** What its engine is at work on: kept here it costs no row. */
@@ -146,7 +147,7 @@ export const CLOSED = {
  * What becomes of an engine of this version, which it has signed for. A service that goes on
  * speaking an older one takes it here.
  */
-const takes = (protocol: number, own: number): "in" | "outdated" | "refused" =>
+export const takes = (protocol: number, own: number): "in" | "outdated" | "refused" =>
   protocol === own ? "in" : protocol < own ? "outdated" : "refused";
 
 interface Link {
@@ -350,8 +351,10 @@ export class EngineRoom implements EnginePort {
   readonly #framesToday: () => boolean;
   /** Called with every frame, while an engine is asked whether it is there. */
   #heard = (): void => {};
-  /** What closes each socket that doesn't sign in. */
+  /** What closes each socket that doesn't sign in. One that isn't here is no longer waited for. */
   readonly #late = new Map<string, () => void>();
+  /** How many sign-ins began. A newer one takes the place of one that isn't done. */
+  #signIns = 0;
 
   constructor(id: string, parts: Parts, host: RoomHost & { sockets(): RoomSocket[] }) {
     this.#id = id;
@@ -372,7 +375,7 @@ export class EngineRoom implements EnginePort {
       .sort((a, b) => a.state!.at - b.state!.at);
     // The oldest ones make room: sockets that never sign in can't keep the engine out.
     for (const one of unsigned.slice(0, Math.max(0, unsigned.length + 1 - MAX_UNSIGNED)))
-      one.close(CLOSED.busy, "busy");
+      this.#dismiss(one, CLOSED.busy, "busy");
     const nonce = randomToken();
     socket.state = { id: randomToken(12), nonce, signed: false, at: now };
     this.#frame(socket, {
@@ -393,6 +396,7 @@ export class EngineRoom implements EnginePort {
   async message(socket: RoomSocket, data: unknown): Promise<void> {
     const { state } = socket;
     if (state?.signed) {
+      if (!this.#speaks(socket)) return;
       const { stops, ...rest } = state;
       const frames = (state.frames ?? 0) + 1;
       const busy =
@@ -440,7 +444,7 @@ export class EngineRoom implements EnginePort {
   async #signIn(socket: RoomSocket, frame: Record<string, unknown>): Promise<void> {
     const { state } = socket;
     // One try for each nonce, whatever comes of it.
-    if (!state?.nonce) return socket.close(CLOSED.refused, "sign-in");
+    if (!state?.nonce) return this.#dismiss(socket, CLOSED.refused, "sign-in");
     socket.state = { ...state, nonce: "" };
     const { key, protocol, signature } = frame;
     const known =
@@ -456,14 +460,22 @@ export class EngineRoom implements EnginePort {
       ));
     const now = known ? takes(protocol, this.#protocol) : "refused";
     if (now === "refused") return socket.close(CLOSED.refused, "sign-in");
-    // Left alone it would keep the room awake for the rest of its time, after each connection.
-    this.#late.get(state.id)?.();
-    this.#late.delete(state.id);
     if (now === "outdated") {
       this.#tooOld();
-      return socket.close(CLOSED.outdated, "outdated");
+      return this.#dismiss(socket, CLOSED.outdated, "outdated");
     }
-    if (this.#idled()) return socket.close(CLOSED.busy, "busy");
+    if (this.#idled()) return this.#dismiss(socket, CLOSED.busy, "busy");
+    const signIn = (this.#signIns += 1);
+    const asked = new Set<string>();
+    // Looked at anew after each wait: nothing else runs from the last look until all is handed over.
+    for (let ask = this.#toAsk(asked); ask.length > 0; ask = this.#toAsk(asked)) {
+      const known = await this.#ask(ask);
+      if (!this.#late.has(state.id)) return;
+      if (signIn !== this.#signIns) return this.#dismiss(socket, CLOSED.replaced, "replaced");
+      if (!known) return this.#dismiss(socket, CLOSED.busy, "busy");
+      for (const linkId of ask) asked.add(linkId);
+    }
+    this.#stopLate(state.id);
     const { kept } = this.#host;
     if (this.#isOutdated()) kept.delete("outdated");
     const away = kept.get<Away>("away");
@@ -478,7 +490,9 @@ export class EngineRoom implements EnginePort {
     this.#giveUp(this.#waiting().filter((one) => this.#isOver(one)));
     const stopped = kept.list<Stopped>("stop:");
     const stops = stopped.length > 0 && { stops: true as const };
-    socket.state = { id: state.id, nonce: "", signed: true, at: this.#parts.now(), ...stops };
+    const at = this.#parts.now();
+    const signed = { signed: true as const, protocol: protocol as number };
+    socket.state = { id: state.id, nonce: "", at, ...signed, ...stops };
     if (runs.length > 0) this.#change(() => runs);
     this.#tidy();
     const ended = kept.list<{ why: ChatEnded }>("ended:");
@@ -523,8 +537,55 @@ export class EngineRoom implements EnginePort {
     }
   }
 
+  /** The links of what waits to be handed over, except those already asked about. */
+  #toAsk(asked: ReadonlySet<string>): string[] {
+    const again = [...this.#open.values()].filter((one) => !one.over && (one.again ?? one.press));
+    const links = [...this.#held.values(), ...again].map(({ delivery }) => delivery.linkId);
+    return [...new Set(links)].filter((linkId) => !asked.has(linkId));
+  }
+  /**
+   * Asks each link's installation whether it is still there, as the word that it isn't may not have
+   * come yet. One that isn't is over here too. False when one of them can't be asked: then nothing
+   * is handed over, and what waits goes on waiting for as long as it may.
+   */
+  async #ask(linkIds: string[]): Promise<boolean> {
+    const { kept } = this.#host;
+    const answers = await Promise.allSettled(
+      linkIds.map(async (linkId) => {
+        const link = kept.get<Link>(`link:${linkId}`);
+        const gone = link
+          ? await this.#parts.installation(link.installationId).gone(this.#id, linkId)
+          : {};
+        if (gone) this.#over(linkId, gone.why);
+      }),
+    );
+    return answers.every(({ status }) => status === "fulfilled");
+  }
+  /** Closes one that hasn't signed in, and waits for it no longer. */
+  #dismiss(socket: RoomSocket, code: number, reason: string): void {
+    if (socket.state) this.#stopLate(socket.state.id);
+    socket.close(code, reason);
+  }
+  /** Left alone it would keep the room awake for the rest of its time, after each connection. */
+  #stopLate(id: string): void {
+    this.#late.get(id)?.();
+    this.#late.delete(id);
+  }
+
   get #protocol(): number {
     return this.#parts.protocol ?? CHAT_PROTOCOL;
+  }
+  /**
+   * Whether this service takes the version that an open socket's engine signed in with. The host may
+   * hand sockets on to another version of the service, and then one that isn't taken is closed.
+   */
+  #speaks(socket: RoomSocket): boolean {
+    const { protocol } = socket.state!;
+    const now = protocol === undefined ? "refused" : takes(protocol, this.#protocol);
+    if (now === "in") return true;
+    this.#shut(socket, CLOSED[now], now);
+    if (now === "outdated") this.#tooOld();
+    return false;
   }
   /** The engine is there, and can't be let in before it is updated. So nothing waits for it. */
   #tooOld(): void {
@@ -562,6 +623,7 @@ export class EngineRoom implements EnginePort {
   }
   /** An engine went, whichever end closed it. What it was at work on stays, to be told of. */
   closed(socket: RoomSocket, goneFor = 0): void {
+    if (socket.state) this.#stopLate(socket.state.id);
     if (!socket.state?.signed) return;
     const runs = this.#off(socket);
     if (runs.length === 0) return;
@@ -891,9 +953,10 @@ export class EngineRoom implements EnginePort {
   #today(): Today {
     const now = this.#parts.now();
     const before = this.#host.kept.get<Today>("today");
-    return before && now - before.since < DAY
-      ? before
-      : { since: now, calls: 0, starts: 0, idle: 0, held: 0 };
+    if (!before || now - before.since >= DAY)
+      return { since: now, calls: 0, starts: 0, idle: 0, held: 0 };
+    // A room of an older version may have kept no count of these.
+    return Number.isFinite(before.held) ? before : { ...before, held: 0 };
   }
   /**
    * Whether an engine that nobody has linked has said all it may today, with `more` that it said
@@ -917,7 +980,8 @@ export class EngineRoom implements EnginePort {
     }
   }
   #socket(): RoomSocket | undefined {
-    return this.#host.sockets().find((one) => one.state?.signed);
+    const socket = this.#host.sockets().find((one) => one.state?.signed);
+    return socket && this.#speaks(socket) ? socket : undefined;
   }
 
   // --- In ------------------------------------------------------------------------------------
@@ -1150,18 +1214,29 @@ export class EngineRoom implements EnginePort {
     if (socket && now !== "revoking") this.#frame(socket, { t: now, service, workspaceId });
   }
 
-  async ended(removed: ChatRemoved): Promise<HeldRun[]> {
-    const { kept } = this.#host;
+  async ended(...[removed]: Parameters<EnginePort["ended"]>): Promise<HeldRun[]> {
     const { linkId, why } = removed;
-    if (!kept.get(`link:${linkId}`)) return [];
+    if (!this.#host.kept.get(`link:${linkId}`)) return [];
+    const held = this.#over(linkId, why);
+    const socket = this.#socket();
+    if (socket && "t" in removed) this.#frame(socket, removed);
+    // Told again it names no place, so the engine hears it with its next `ready`.
+    else if (socket) this.#shut(socket, CLOSED.replaced, "replaced");
+    return held;
+  }
+  /** Nothing of this link is handed over from now on. What still waited for its computer. */
+  #over(linkId: string, why: ChatEnded | undefined): HeldRun[] {
     this.#unlink(linkId);
+    for (const open of this.#open.values())
+      if (open.linkId === linkId && open.press) open.over = "ended";
     const held = this.#letGo((one) => one.linkId === linkId, "ended");
     this.#change((runs) => runs.filter((run) => run.linkId !== linkId));
-    // Until the engine says it has it: `ready` tells one that is away now.
-    kept.put(`ended:${linkId}`, { why, at: this.#parts.now() });
-    this.#wake(this.#parts.now() + KEEP_MS);
-    const socket = this.#socket();
-    if (socket) this.#frame(socket, removed);
+    // Until the engine says it has it: `ready` tells one that is away now. With no reason that is
+    // said by the links it names.
+    if (why !== undefined) {
+      this.#host.kept.put(`ended:${linkId}`, { why, at: this.#parts.now() });
+      this.#wake(this.#parts.now() + KEEP_MS);
+    }
     return held;
   }
 
@@ -1883,7 +1958,7 @@ export class EngineRoom implements EnginePort {
     this.#tidy();
     for (const socket of this.#host.sockets())
       if (!socket.state?.signed && now - (socket.state?.at ?? 0) >= SIGN_IN_MS)
-        socket.close(CLOSED.refused, "no sign-in");
+        this.#dismiss(socket, CLOSED.refused, "no sign-in");
     let next = sweep(kept, KEEPS, now);
     const today = kept.get<{ since: number }>("today");
     if (today && today.since + DAY <= now) kept.delete("today");
