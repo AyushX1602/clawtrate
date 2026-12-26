@@ -9,6 +9,7 @@ import {
   DIRECT,
   soon,
   type ChatStandIn,
+  type Said,
 } from "./chat-service-stand-in.ts";
 import { standInSender } from "./push-sender.ts";
 
@@ -367,6 +368,47 @@ it("#4187: an answer that waits is told to its person's own closed phone, and to
       taskId: task!.id,
       botName: "",
     },
+  ]);
+});
+
+it("#6418: its person's closed phone is told when a reply may not have arrived, never of one that did or of a run without words", async () => {
+  const sender = await standInSender();
+  const service = await chatService();
+  let said: Said = "The light is on.";
+  const engine = await chatEngine(service, { pushUrl: sender.url, answer: () => said });
+  const phone = await engine.device();
+  await phone.marked();
+  expect(
+    await phone.ask("call", "device.push.set", { address: "address-of-theirs" }),
+  ).toMatchObject({ ok: true });
+  phone.leave();
+  await soon(async () => {
+    const { value } = await engine.ask("read", "devices.list");
+    expect(value).toMatchObject([{ connected: false }]);
+  });
+  const linkId = await engine.link(DIRECT.placeId);
+  const ask = () => service.deliver(linkId, { threadId: "100.1" });
+  ask();
+  await soon(() => expect(service.texts()).toHaveLength(1));
+
+  service.sending = ({ what }) =>
+    what.as === "post" ? { outcome: "failed", why: "away" } : { outcome: "posted" };
+  ask();
+  await sender.received(1);
+  said = [{ type: "end", outcome: "finished" }];
+  ask();
+  await sender.received(2);
+  const sent = {
+    address: "address-of-theirs",
+    kind: "finished",
+    engineId: expect.any(String),
+    botId: "maple",
+    taskId: engine.tasks()[0]!.id,
+    botName: "",
+  };
+  expect(sender.bodies.map((body) => JSON.parse(body) as object)).toEqual([
+    { ...sent, unconfirmed: true },
+    sent,
   ]);
 });
 

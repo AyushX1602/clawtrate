@@ -1,5 +1,7 @@
 import { graphemes } from "@clawtrate/agents";
+import { SETTLE_AFTER } from "@clawtrate/core";
 import { BotError } from "../bots/files.ts";
+import type { ChatDecision } from "../chat/tables.ts";
 import { chatPerson, writesIn } from "../devices/writes.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
 import { googleChoiceRefused } from "../connections/google-models.ts";
@@ -154,6 +156,18 @@ const restoredNow = (state: StateView, taskId: string): NewEvent[] => [
   ...notifySender(state, taskId, "open"),
 ];
 
+/** Why a task that waits for a yes or no isn't settled. What waits is told only to whom it is shown. */
+function decideFirst(
+  state: StateView,
+  { from }: Command,
+  { person, stands }: ChatDecision,
+): string {
+  const asks = from?.owner ? state.ownerPerson() : from?.person;
+  return asks === person && from?.allowed !== "operate"
+    ? SETTLE_AFTER[stands]
+    : "This task can't be settled yet.";
+}
+
 /** The tasks a command names, each once; undefined for anything but a list of at most the most. */
 function tasksOf({ taskIds }: Command["payload"]): string[] | undefined {
   if (!Array.isArray(taskIds) || taskIds.length > MAX_TASKS_AT_ONCE) return undefined;
@@ -252,6 +266,9 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
     if (task.archivedAt !== null) return NOTHING;
+    // Whatever was said about stopping: a restore brings back no question from Slack or Discord.
+    const waits = state.chatDecision(task.id);
+    if (waits !== undefined) return { refused: decideFirst(state, command, waits) };
     const open = state.openRequests(task.id);
     if (flag(command, "stop") !== true) {
       if (state.activeTurns(task.id).length > 0)

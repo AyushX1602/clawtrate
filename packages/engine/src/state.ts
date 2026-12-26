@@ -28,7 +28,13 @@ import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { passGoogleRead, passNamedReads } from "./connections/google-models.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
-import { broughtIn, HEARD_SERVICE, othersFiles, type Outside } from "./chat/tables.ts";
+import {
+  broughtIn,
+  chatDecision,
+  HEARD_SERVICE,
+  othersFiles,
+  type Outside,
+} from "./chat/tables.ts";
 import { ownerName, PEOPLE_PROJECTORS } from "./devices/people.ts";
 import type { Role } from "./devices/roles.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
@@ -806,6 +812,7 @@ export function stateView(
     askingFrom: (taskId, takes) => askingFrom(db, taskId, takes),
     unreadOf: (person) => unreadOf(db, person),
     atRest: (taskIds, now) => atRest(db, taskIds, now),
+    chatDecision: (taskId) => chatDecision(db, taskId),
     reactionsOn: (messageIds) =>
       new Map(
         stmt(db, SQL_REACTIONS)

@@ -1404,8 +1404,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           bytes: fileBytes,
           // What waits for a yes, or an answer that is in Clawtrate alone.
           notify: ({ taskId, what }, personId) => {
-            if (personId !== undefined)
-              server?.notifyPerson(personId, taskId, what === "here" ? "finished" : "approval");
+            if (personId === undefined) return;
+            const kind = what === "here" || what === "done" ? "finished" : "approval";
+            server?.notifyPerson(personId, taskId, kind, what === "here");
           },
           changed: () => {
             for (const changed of chatsChanged) changed();

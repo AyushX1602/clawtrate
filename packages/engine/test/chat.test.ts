@@ -870,8 +870,7 @@ it("#4187: a chat in which a person did anything stays when they say no to its l
 it("#4187: a late message that ends without its person's no leaves its chat", async () => {
   const f = await open();
   const link = f.link();
-  const ends: ((taskId: string) => void)[] = [
-    (taskId) => void f.commit("task.archive", { taskId }, APP),
+  const ends = [
     () => void f.chat.move(SAM, link.id, "cedar"),
     () => void f.chat.unlink(SAM, link.id),
   ];
@@ -879,12 +878,11 @@ it("#4187: a late message that ends without its person's no leaves its chat", as
   for (const [n, end] of ends.entries()) {
     const seq = await f.take(f.undated(link, { threadId: `30${n}.5` }));
     left.push(f.taskOf(link));
-    end(left[n]!);
+    end();
     expect(f.chat.waiting(SAM), String(seq)).toEqual([]);
   }
-  f.commit("task.restore", { taskId: left[0]! }, APP);
   expect(left.map((taskId) => f.record.view((state) => state.task(taskId)?.id))).toEqual(left);
-  expect(left.map((taskId) => f.words(taskId))).toEqual([[], [], []]);
+  expect(left.map((taskId) => f.words(taskId))).toEqual([[], []]);
 });
 
 it("#4187: a link takes at most sixty messages in an hour, however soon each is over", async () => {
@@ -1112,23 +1110,110 @@ it("#4187: another person can't end a link", async () => {
   expect(f.links()).toEqual([link.id]);
 });
 
-it("#4187: an archived or deleted task ends what waits in it, and the next message has a new one", async () => {
+it("#4187: a deleted task ends what waits in it, and the next message has a new one", async () => {
   const f = await open();
   const link = f.link(CHANNEL);
-  const tasks: string[] = [];
-  for (const kind of ["task.archive", "task.delete"]) {
-    const asked = await f.take(f.message(link));
-    const late = await f.take(f.undated(link));
-    const taskId = f.taskOf(link);
-    tasks.push(taskId);
-    f.commit(kind, { taskId }, APP);
-    await f.idle();
-    expect([f.chat.outcome(asked), f.chat.outcome(late)], kind).toEqual(["ended", "ended"]);
-    expect(f.chat.waiting(SAM)).toEqual([]);
-  }
+  const asked = await f.take(f.message(link));
+  const late = await f.take(f.undated(link));
+  const taskId = f.taskOf(link);
+  f.commit("task.delete", { taskId }, APP);
+  await f.idle();
+  expect([f.chat.outcome(asked), f.chat.outcome(late)]).toEqual(["ended", "ended"]);
+  expect(f.chat.waiting(SAM)).toEqual([]);
   await f.take(f.message(link));
-  expect(new Set([...tasks, f.taskOf(link)]).size).toBe(3);
+  expect(f.taskOf(link)).not.toBe(taskId);
   expect(f.posts).toEqual([]);
+});
+
+let presses = 0;
+/** What the engine says to Settle; null once the task is settled. */
+const settling = (f: Engine, taskId: string, from?: From, stop = true) =>
+  f.record.commit({
+    id: `settle-${++presses}`,
+    kind: "task.archive",
+    payload: { taskId, stop },
+    at: f.clock.now(),
+    ...(from && { from }),
+  }).receipt.error;
+const POST_FIRST = "An answer is waiting. Choose Post or Don’t post first.";
+const ANSWER_FIRST = "A message is waiting. Choose Answer or Don’t answer first.";
+
+it("#6418: a task isn't settled while an answer or a late message waits in it, whatever is said about stopping", async () => {
+  const f = await open();
+  const link = f.link(CHANNEL);
+  const thread = { threadId: "100.5" };
+  const late = await f.take(f.undated(link, thread));
+  const taskId = f.taskOf(link);
+  expect(settling(f, taskId, SAM)).toBe(ANSWER_FIRST);
+  const asked = await f.take(f.message(link, thread));
+  expect(f.taskOf(link)).toBe(taskId);
+  // The answer first, where both wait.
+  for (const stop of [true, false]) expect(settling(f, taskId, SAM, stop)).toBe(POST_FIRST);
+
+  const again = await restart(f);
+  const waits = () => again.chat.waiting(SAM).map(({ seq, stands }) => [seq, stands]);
+  expect(settling(again, taskId, SAM)).toBe(POST_FIRST);
+  expect(waits()).toEqual([
+    [late, "start"],
+    [asked, "post"],
+  ]);
+  again.chat.dismiss(SAM, asked);
+  expect(settling(again, taskId, SAM)).toBe(ANSWER_FIRST);
+  again.chat.dismiss(SAM, late);
+  expect(settling(again, taskId, SAM)).toBeNull();
+  // Reopened, it asks for nothing any more.
+  again.commit("task.restore", { taskId }, SAM);
+  expect(waits()).toEqual([]);
+  expect(again.posts).toEqual([]);
+});
+
+it("#6418: only who is shown what waits is told of it as they settle its task, and nobody else can lose it", async () => {
+  const f = await open();
+  const link = f.link(CHANNEL);
+  const seq = await f.take(f.message(link));
+  const taskId = f.taskOf(link);
+  const others: (From | undefined)[] = [
+    KIM,
+    APP,
+    OWNER,
+    NOBODY,
+    { ...SAM, allowed: "operate" },
+    undefined,
+  ];
+  for (const from of others)
+    expect(settling(f, taskId, from), JSON.stringify(from)).toBe("This task can't be settled yet.");
+  expect(f.chat.waiting(SAM).map((each) => each.seq)).toEqual([seq]);
+
+  // The original owner's own, with nobody else on the engine.
+  const alone = await open({ team: false });
+  const own = alone.link(CHANNEL, "maple", APP);
+  await alone.take(alone.message(own));
+  for (const from of [APP, OWNER])
+    expect(settling(alone, alone.taskOf(own), from)).toBe(POST_FIRST);
+  expect(settling(alone, alone.taskOf(own), NOBODY)).toBe("This task can't be settled yet.");
+});
+
+it("#6418: what no longer waits for a yes or no holds no task open: an answer on its way, one the link's end let go, a run", async () => {
+  const f = await open();
+  const link = f.link(CHANNEL);
+  const one = await f.take(f.message(link, { threadId: "1.5" }));
+  const posting = f.taskOf(link);
+  f.posting = () => new Promise(() => {});
+  void f.chat.approve(SAM, one, f.chat.waiting(SAM)[0]!.reply!.digest);
+  await vi.waitFor(() => expect(f.posts.length).toBe(1));
+  expect(settling(f, posting, SAM)).toBeNull();
+
+  f.steps = [HOLD];
+  f.chat.receive(f.message(link, { threadId: "2.5" }));
+  await vi.waitFor(() => expect(f.given.length).toBe(2));
+  expect(settling(f, f.taskOf(link), SAM)).toBeNull();
+
+  f.steps = undefined;
+  await f.take(f.message(link, { threadId: "3.5" }));
+  const left = f.taskOf(link);
+  expect(settling(f, left, SAM)).toBe(POST_FIRST);
+  f.chat.unlink(SAM, link.id);
+  expect(settling(f, left, SAM)).toBeNull();
 });
 
 it("#4187: a task deleted while its session opens leaves no session and no folder", async () => {
@@ -1966,6 +2051,27 @@ it("#4187: a Discord reply past its time is never posted, stays in its task, and
   expect(f.notices.map(({ what }) => what).slice(3)).toEqual(["approval"]);
 });
 
+it("#6418: an answer Discord stopped waiting for before its person was asked is told as that in its chat, to them alone, and never goes", async () => {
+  const f = await open();
+  const link = f.link(DISCORD);
+  const { replyUntil, ...endless } = f.message(link);
+  f.opening = async () => f.clock.advance(replyUntil! - f.now);
+  const seq = await f.take({ ...endless, replyUntil: replyUntil! });
+  const taskId = f.taskOf(link);
+  const told = f.chat.waiting(SAM, taskId);
+  expect(told).toMatchObject([{ seq, stands: "expired", reply: { text: "The light is on." } }]);
+  expect(told[0]!.reply).not.toHaveProperty("again");
+  expect([f.chat.waiting(SAM), f.chat.waits(), f.chat.waiting(KIM, taskId)]).toEqual([[], [], []]);
+  expect(await f.chat.approve(SAM, seq, told[0]!.reply!.digest)).toBeUndefined();
+  expect(await f.chat.again(SAM, seq)).toBeUndefined();
+  expect(f.posts).toEqual([]);
+  // One that got there says nothing of itself.
+  f.opening = async () => {};
+  await f.take(f.message(link));
+  expect(f.taskOf(link)).toBe(taskId);
+  expect([f.posts.length, f.chat.waiting(SAM, taskId).length]).toEqual([1, 1]);
+});
+
 it("#4187: a Discord reply whose time runs out just before its post is over at once, and its person is told", async () => {
   const f = await open();
   const link = f.link(DISCORD);
@@ -2111,7 +2217,8 @@ it("#4187: a run that finishes without words posts nothing, and its person is to
   const seq = await f.take(f.message(link));
   expect(f.turns(f.taskOf(link))).toEqual(["finished"]);
   expect([f.chat.outcome(seq), f.posts]).toEqual(["ended", []]);
-  expect(f.notices).toMatchObject([{ what: "here", taskId: f.taskOf(link) }]);
+  // Not as of a reply that may not have arrived: there is none.
+  expect(f.notices).toMatchObject([{ what: "done", taskId: f.taskOf(link) }]);
   // One stopped by a person is over because they said so.
   f.steps = [HOLD];
   f.chat.receive(f.message(link));

@@ -11,9 +11,11 @@ import {
   DIRECT,
   discord,
   DISCORD_CHANNEL,
+  DISCORD_DIRECT,
   soon,
 } from "../../engine/test/chat-service-stand-in.ts";
 import { SECRET } from "../../engine/test/socket.ts";
+import { NOT_TO_RETRY } from "../src/commands/retry.ts";
 import { serviceWaitCardOf } from "../src/fold/service-links.ts";
 import { peer, until, type Peer } from "./engine.ts";
 
@@ -32,6 +34,11 @@ const decide = (
   decision: ServiceWaitDecision,
   digest: string | null = null,
 ) => each.apply({ type: "decideServiceWait", seq, decision, digest, stamp: stampOf(each) });
+
+const frames = (each: Peer, kind: string) =>
+  each.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === kind);
+const settle = (each: Peer, key: string, stop = false) =>
+  each.apply({ type: "archiveTask", key, stop, stamp: stampOf(each) });
 
 type Options = NonNullable<Parameters<typeof peer>[1]>;
 
@@ -329,7 +336,8 @@ it("#4187: once its link ends or goes to another bot the reply no longer waits i
   }
 });
 
-it("#4187: a late message waits in a chat of its own, and Answer starts it", async () => {
+/** A window of the person whose message, written after their link was made, came a quarter late. */
+async function late() {
   const service = await chatService();
   const engine = await chatEngine(service);
   const linkId = await engine.link(DIRECT.placeId);
@@ -343,7 +351,11 @@ it("#4187: a late message waits in a chat of its own, and Answer starts it", asy
   await soon(() => expect(engine.links()?.reachable).toBe(true));
   const sentAt = engine.clock.now() - 15 * 60_000;
   await service.got(service.deliver(linkId, { sentAt, threadId: "100.1" }));
-  const { key, serviceWaits } = await until(me.client, () => waiting(me));
+  return { service, me, sentAt, ...(await until(me.client, () => waiting(me))) };
+}
+
+it("#4187: a late message waits in a chat of its own, and Answer starts it", async () => {
+  const { key, me, sentAt, service, serviceWaits } = await late();
   expect(serviceWaits).toMatchObject([{ stands: "start", service: "slack", place: null }]);
   const [card] = await read(me, key);
   expect(card).toMatchObject({ stands: "start", turnId: null, sentAt, direct: true });
@@ -413,3 +425,78 @@ it("#4187: someone else's device hears of nothing that waits and can answer none
   expect(waiting(me)).toBeDefined();
   expect(service.texts()).toEqual([]);
 });
+
+it("#6418: a chat with a reply that waits is settled only after its person chose, and the app says so before it asks the engine", async () => {
+  const { service, window } = await asked();
+  const me = await window();
+  const phone = await window({ showsServiceWaits: false });
+  const { key, seq } = await shown(me);
+  const first = "An answer is waiting. Choose Post or Don’t post first.";
+  for (const stop of [false, true]) await expect(settle(me, key, stop)).rejects.toThrow(first);
+  expect(frames(me, "task.archive")).toEqual([]);
+  // One that shows none of it hears the same from the engine.
+  await until(phone.client, () => tasksOf(phone).some((task) => task.key === key));
+  await expect(settle(phone, key, true)).rejects.toThrow(first);
+  expect(frames(phone, "task.archive")).toHaveLength(1);
+  expect(waiting(me)).toBeDefined();
+  await decide(me, seq, "dismiss");
+  await until(me.client, () => waiting(me) === undefined);
+  expect(await settle(me, key)).toEqual({ stoppedRun: false });
+  await until(me.client, () => !tasksOf(me).some((task) => task.key === key));
+  expect(service.texts()).toEqual([]);
+});
+
+it("#6418: a late message holds its chat open too, in words of its own", async () => {
+  const { key, me, service, serviceWaits } = await late();
+  await expect(settle(me, key)).rejects.toThrow(
+    "A message is waiting. Choose Answer or Don’t answer first.",
+  );
+  await decide(me, serviceWaits![0]!.seq, "dismiss");
+  await until(me.client, () => waiting(me) === undefined);
+  await settle(me, key);
+  expect(service.texts()).toEqual([]);
+});
+
+it.each(["slack", "discord"] as const)(
+  "#6418: a question from %s that failed is never sent again from the app, and one asked in its chat is",
+  async (name) => {
+    const service = await chatService();
+    const signed = discord();
+    const engine = await chatEngine(service, {
+      config: { origin: service.origin, discordKey: signed.key },
+      answer: () => [
+        { type: "end", outcome: "failed", failure: { kind: "other", message: "It broke." } },
+      ],
+    });
+    const linkId = await engine.link((name === "slack" ? DIRECT : DISCORD_DIRECT).placeId);
+    const me = await peer(`ws://127.0.0.1:${engine.engine.port}/ws`, {
+      credential: SECRET,
+      showsServiceWaits: true,
+    });
+    service.deliver(linkId, name === "slack" ? { threadId: "100.1" } : signed.interaction());
+    const { key } = await until(me.client, () =>
+      tasksOf(me).find((task) => task.status === "failed"),
+    );
+    await me.apply({ type: "openSession", key });
+    const ended = () => me.client.record(key)?.turns.filter((turn) => turn.status === "failed");
+    const [theirs] = await until(me.client, () => (ended()?.length === 1 ? ended() : undefined));
+    const { id: runId, messageId } = theirs!;
+    for (const command of [
+      { type: "sendAgain", key, messageId },
+      { type: "retryMessage", key, messageId },
+      { type: "retryNotRun", key, runId, stamp: stampOf(me) },
+    ] as const)
+      await expect(me.apply(command), command.type).rejects.toThrow(NOT_TO_RETRY);
+    expect(frames(me, "message.send")).toEqual([]);
+    expect(frames(me, "message.delete")).toEqual([]);
+    // The person's own message there goes again as anywhere.
+    const own = { type: "sendMessage", key, text: "And the lamp?" } as const;
+    const mine = await me.apply({ ...own, mode: "auto", attachmentIds: [] });
+    await until(me.client, () => ended()?.some((turn) => turn.messageId === mine.messageId));
+    await me.apply({ type: "sendAgain", key, messageId: mine.messageId });
+    expect(frames(me, "message.send").map(({ payload }) => payload)).toMatchObject([
+      { text: "And the lamp?" },
+      { text: "And the lamp?" },
+    ]);
+  },
+);
