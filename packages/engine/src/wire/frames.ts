@@ -2752,6 +2752,8 @@ export type MemorySource =
 export interface MemoryEntry {
   /** The same while its file and text stay the same: what `bot.memory.item` names. */
   id: string;
+  /** This item in this version of its file: what `bot.memory.source` and `.edit` name with `id`. */
+  revision?: string;
   scope: MemoryScope;
   /** The task whose notes hold it, for scope `task`. */
   taskId?: string;
