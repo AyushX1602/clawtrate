@@ -159,12 +159,16 @@ export const TASK_LIST_COMMANDS = {
       if (!client.state.connection.canOperate) return;
       const task = listed(client, command.key);
       if (!task?.unread || (task.unreadMarker ?? undefined) !== command.unreadMarker) return;
-    } else heldTo(client, command.stamp);
-    await client.command("task.mark", {
-      taskId: command.key,
-      unread: command.unread,
-      ...(command.opened && { ifMarkedAt: command.unreadMarker ?? null }),
-    });
+      // A reply can arrive after this device leaves. Never replay the old read on reconnect.
+      await client.commandOnce(
+        "task.mark",
+        { taskId: command.key, unread: command.unread, ifMarkedAt: command.unreadMarker ?? null },
+        `read:${randomHex()}`,
+      );
+      return;
+    }
+    heldTo(client, command.stamp);
+    await client.command("task.mark", { taskId: command.key, unread: command.unread });
   },
   async archiveTask(command, { client }) {
     heldTo(client, command.stamp);
