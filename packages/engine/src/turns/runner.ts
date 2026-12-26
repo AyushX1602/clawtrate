@@ -1112,6 +1112,8 @@ export function conversationGoesOn(named: boolean, made: string | null, now: str
 /** A task's open agent session, kept for its later turns. */
 interface Held {
   readonly session: AgentSession;
+  /** Its program ended by itself. */
+  over?: true;
   /** The model the program said this session runs on, once it said one. */
   ranModel?: string;
   /**
@@ -2476,7 +2478,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   const onSession = (taskId: string, held: Held, event: SessionEvent): void => {
     if (event.status === "closed") {
-      if (sessions.get(taskId) === held) void closeSession(taskId, held);
+      if (sessions.get(taskId) === held) {
+        held.over = true;
+        void closeSession(taskId, held);
+      }
       const turn = active.get(taskId);
       if (turn?.session === held && turn.delegated) return handedOff(turn);
       if (turn?.session !== held) return;
@@ -3650,6 +3655,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const held = (turn.session = opened);
       const work = record.view((state) => state.workOf(message.id));
       if (calledOff(turn, task.id) || work?.holds === false) return finish(turn, "stopped");
+      // Its program ended as it opened, before this turn held it: it was given nothing.
+      if (held.over === true && held.machine === undefined) {
+        const now = clock.now();
+        if (record.view((state) => startsLater(state, turn, now)))
+          return waitsAgain(turn, "", now + PROGRAM_ENDED_WAIT_MS);
+        return finish(turn, "failed", { kind: "process_ended" });
+      }
       // Its machine went as the session opened, before this turn held it, or linked again.
       if (machines?.dropped(held.session) === true || machines?.cut(held.session) === true) {
         return waitsAgain(turn);
