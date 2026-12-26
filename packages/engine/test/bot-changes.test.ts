@@ -20,6 +20,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   keepBefore,
+  keepRun,
   keepChanges,
   keepCutOff,
   lookAt,
@@ -37,7 +38,7 @@ import type { DeletedBots, Scope } from "../src/wire/frames.ts";
 import { addDevice, addPerson, recordPath, testConnection, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
 
-/** Files another program has open, so they can't be opened: a stand-in for Windows' refusal. */
+/** Files and folders another program has open, so they can't be opened: a stand-in for Windows' refusal. */
 const open = vi.hoisted(() => new Set<string>());
 /** The path, let go again after the test. */
 const holds = (path: string): string => {
@@ -50,7 +51,12 @@ vi.mock("node:fs", async (importOriginal) => {
     if (open.has(String(path))) throw Object.assign(new Error("busy"), { code: "EBUSY" });
     return original.openSync(path, ...rest);
   };
-  return { ...original, openSync, default: { ...original, openSync } };
+  const opendirSync: typeof fs.opendirSync = (path, ...rest) => {
+    if (open.has(String(path))) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    return original.opendirSync(path, ...rest);
+  };
+  const calls = { ...original, openSync, opendirSync };
+  return { ...calls, default: calls };
 });
 
 const OWNERS: From = { allowed: "owner", owner: true };
@@ -133,6 +139,31 @@ async function engine({ team = true, account = true } = {}) {
     work();
     keepChanges(record, botsRoot, before, { turnId, beside, found: true }, ++at);
   };
+  /** A run of the bot, as the engine has one: what it changed is looked at once it ends. */
+  const runs = (from: From) => {
+    const { turnId } = begins(from);
+    const before = keepBefore(record, turnId, lookOutside(record, botsRoot, otto, ++at));
+    return {
+      turnId,
+      ends: (beside: string[] = []) => {
+        keepRun(record, botsRoot, before, { turnId, beside }, ++at);
+        end(turnId);
+      },
+    };
+  };
+  /** `from` saves something in Settings: `work`, with `held` shut from the moment it is done. */
+  const saves = (
+    from: From,
+    work: () => void,
+    held?: string,
+    { added, wrote }: { added?: string; wrote?: string } = {},
+  ) => {
+    const before = lookOutside(record, botsRoot, otto, ++at);
+    work();
+    if (held !== undefined) open.add(held);
+    const sure = added === undefined ? undefined : { name: added, removed: false };
+    keepChanges(record, botsRoot, before, { from }, ++at, sure, wrote);
+  };
   const file = (name: string) => join(botsRoot, otto, name);
   const write = (name: string, text: string) => writeFileSync(file(name), text);
   /** Time goes by for what is committed next. */
@@ -187,6 +218,8 @@ async function engine({ team = true, account = true } = {}) {
     begins,
     end,
     itself,
+    runs,
+    saves,
     file,
     write,
     later,
@@ -1389,3 +1422,215 @@ it("#6170: outside a bot's runs, a file that can't be read for a moment is no ch
   e.looks();
   expect(await e.changes(e.me)).toEqual(told);
 });
+
+it.each([
+  ["as the run ends", false],
+  ["right after the save", true],
+])(
+  "#6174: what someone saves during another person's run is theirs alone when it can't be read %s",
+  async (_when, atSave) => {
+    const e = await engine();
+    e.write("AGENTS.md", "Be brief.\n");
+    e.looks();
+    const file = holds(e.file("AGENTS.md"));
+    const run = e.runs(THEOS);
+    e.saves(KITS, () => e.write("AGENTS.md", "Be kind.\n"), atSave ? file : undefined);
+    if (atSave) open.delete(file);
+    else open.add(file);
+    run.ends();
+    const told = await e.changes(e.me);
+    expect(told).toEqual([{ what: "instructions", by: { name: "kit" }, at: expect.any(Number) }]);
+    // Nor once it can be read, as another run begins and ends.
+    open.delete(file);
+    e.runs(THEOS).ends();
+    expect(await e.changes(e.me)).toEqual(told);
+    // What a run changes after a save is still found in it.
+    const next = e.runs(THEOS);
+    e.saves(KITS, () => e.write("AGENTS.md", "Be calm.\n"));
+    e.write("AGENTS.md", "Be loud.\n");
+    next.ends();
+    expect((await e.changes(e.me))[0]).toMatchObject({ run: { by: { name: "theo" } } });
+  },
+);
+
+it("#6174: what CLAUDE.md or a settings file names is no change while that file can't be read, and a change of it is told once it can", async () => {
+  const e = await engine();
+  for (const folder of ["notes", "tools"]) mkdirSync(e.file(folder));
+  e.write("CLAUDE.md", "@notes/house.md\n");
+  e.write("notes/house.md", "Be brief.\n");
+  e.write("tools/check.sh", "One.\n");
+  const servers = { tides: { command: "node", args: ["tools/check.sh"] } };
+  e.write(".mcp.json", JSON.stringify({ mcpServers: servers }));
+  e.looks();
+  for (const [names, named, what] of [
+    ["CLAUDE.md", "notes/house.md", "instructions"],
+    [".mcp.json", "tools/check.sh", "allowed"],
+  ] as const) {
+    const file = holds(e.file(names));
+    const before = await e.changes(e.me);
+    // As a run ends, as one begins, and outside them.
+    const run = e.runs(KITS);
+    open.add(file);
+    run.ends();
+    e.runs(KITS).ends();
+    e.looks();
+    expect(await e.changes(e.me), `${names} is held`).toEqual(before);
+    open.delete(file);
+    e.looks();
+    expect(await e.changes(e.me), `${names} is let go`).toEqual(before);
+
+    const changing = e.runs(KITS);
+    e.write(named, "Other.\n");
+    open.add(file);
+    changing.ends();
+    open.delete(file);
+    e.looks();
+    const told = await e.changes(e.me);
+    expect(told, named).toHaveLength(before.length + 1);
+    expect(told[0], named).toMatchObject({ what, run: { by: { name: "kit" } } });
+    e.runs(THEOS).ends();
+    expect(await e.changes(e.me), named).toEqual(told);
+  }
+});
+
+it("#6174: a folder that can't be opened for a moment is no change, and what a run changed in it is told once it can be, as that run's", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  for (const folder of ["memory", "references", ".claude/commands", "site"])
+    mkdirSync(e.file(folder), { recursive: true });
+  e.write("memory/tides.md", "High at noon.\n");
+  e.write("references/map.txt", "North.\n");
+  e.write(".claude/commands/go.md", "Go.\n");
+  e.write("site/AGENTS.md", "Be quick.\n");
+  e.looks();
+  const all = [
+    ["skills", "skills/invoices/SKILL.md", "skill"],
+    ["skills/invoices", "skills/invoices/SKILL.md", "skill"],
+    ["memory", "memory/tides.md", "memory"],
+    ["references", "references/map.txt", "file"],
+    [".claude", ".claude/commands/go.md", "instructions"],
+    ["site", "site/AGENTS.md", "instructions"],
+  ] as const;
+  const before = await e.changes(e.me);
+  for (const [name] of all) {
+    const folder = holds(e.file(name));
+    const run = e.runs(KITS);
+    open.add(folder);
+    run.ends();
+    // One that begins while it is held, and ends once it isn't.
+    const next = e.runs(THEOS);
+    open.delete(folder);
+    next.ends();
+    e.looks();
+    expect(await e.changes(e.me), name).toEqual(before);
+  }
+  for (const [name, inside, what] of all) {
+    const folder = holds(e.file(name));
+    const run = e.runs(KITS);
+    writeFileSync(e.file(inside), `Changed under ${name}.\n`);
+    open.add(folder);
+    run.ends();
+    open.delete(folder);
+    e.looks();
+    const told = (await e.changes(e.me)).filter((each) => each.what === what);
+    expect(told[0], name).toMatchObject({ what, run: { by: { name: "kit" } } });
+    const at = (await e.changes(e.me)).map((each) => each.at);
+    e.runs(THEOS).ends();
+    e.looks();
+    expect(
+      (await e.changes(e.me)).map((each) => each.at),
+      name,
+    ).toEqual(at);
+  }
+  // Changed by a run that began while it couldn't be opened.
+  const folder = holds(e.file("skills"));
+  open.add(folder);
+  const run = e.runs(THEOS);
+  open.delete(folder);
+  e.write("skills/invoices/SKILL.md", "By Theo's run.\n");
+  run.ends();
+  expect((await e.changes(e.me))[0]).toMatchObject({
+    what: "skill",
+    run: { by: { name: "theo" } },
+  });
+});
+
+it("#6174: a skill saved while the skills can't be opened is its saver's, once, and none of a run that goes on", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  const run = e.runs(THEOS);
+  const before = await e.changes(e.me);
+  const folder = holds(e.file("skills"));
+  const add = () => {
+    mkdirSync(e.file("skills/tides"));
+    e.write("skills/tides/SKILL.md", "When to sail.\n");
+  };
+  e.saves(KITS, add, folder, { added: "tides" });
+  run.ends();
+  const told = await e.changes(e.me);
+  expect(told).toHaveLength(before.length + 1);
+  expect(told[0]).toMatchObject({ what: "skill", name: "tides", by: { name: "kit" } });
+  open.delete(folder);
+  e.runs(THEOS).ends();
+  e.looks();
+  expect(await e.changes(e.me)).toEqual(told);
+});
+
+it("#6174: what a run changes in a folder that can't be opened isn't taken for someone's save of something else", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  e.write("AGENTS.md", "Be brief.\n");
+  mkdirSync(e.file("references"));
+  e.looks();
+  const [skills, given] = [holds(e.file("skills")), holds(e.file("references"))];
+  const run = e.runs(THEOS);
+  e.saves(KITS, () => e.write("AGENTS.md", "Be kind.\n"), skills);
+  // A file Kit gives it is Kit's, though it is seen only once the folder opens.
+  const map = "references/map.txt";
+  e.saves(KITS, () => e.write(map, "North.\n"), given, { wrote: map });
+  writeFileSync(e.file("skills/invoices/SKILL.md"), "By the run.\n");
+  run.ends();
+  open.clear();
+  e.looks();
+  const told = await e.changes(e.me);
+  const of = (what: string) => told.filter((each) => each.what === what);
+  expect(of("instructions")).toMatchObject([{ by: { name: "kit" } }]);
+  expect(of("file")).toMatchObject([{ name: "map.txt", by: { name: "kit" } }]);
+  expect(of("skill")[0]).toMatchObject({ name: "invoices", run: { by: { name: "theo" } } });
+  expect(told.some((each) => each.what === "skill" && (each.by as Frame)?.name === "kit")).toBe(
+    false,
+  );
+});
+
+it.each([
+  ["skills/invoices", { what: "skill", name: "invoices" }],
+  [".claude/commands", { what: "instructions" }],
+])(
+  "#6174: a folder that stays shut for more than a minute (%s) is told as a change once, if it isn't as it was",
+  async (name, part) => {
+    const e = await engine();
+    await skill(e, e.me, "invoices");
+    mkdirSync(e.file(".claude/commands"), { recursive: true });
+    e.write(".claude/commands/go.md", "Go.\n");
+    e.looks();
+    const before = await e.changes(e.me);
+    const folder = holds(e.file(name));
+    const run = e.runs(KITS);
+    chmodSync(folder, 0o700);
+    open.add(folder);
+    run.ends();
+    e.looks();
+    expect(await e.changes(e.me)).toEqual(before);
+    e.later(61_000);
+    e.looks();
+    const told = await e.changes(e.me);
+    expect(told[0]).toMatchObject({ ...part, run: { by: { name: "kit" } } });
+    expect(told[0]).not.toHaveProperty("removed");
+    e.later(61_000);
+    e.looks();
+    open.delete(folder);
+    e.looks();
+    e.runs(THEOS).ends();
+    expect(await e.changes(e.me)).toEqual(told);
+  },
+);
