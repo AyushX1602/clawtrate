@@ -32,6 +32,7 @@ import {
   type PersonShown,
   type RoutineBrief,
   type Run,
+  sendAgainPrefix,
   type SentThreadLink,
   storedRunPrefix,
   type TaskCall,
@@ -67,6 +68,9 @@ import { type Messaged, recoveryReplies, type ReplyInfo, runOf } from "./runs.ts
 
 /** The words a transcript has for a task the engine does not have. */
 export const NO_SUCH_TASK = "This task no longer exists.";
+
+/** How long what `sendAgainPrefix` gives is, the same for every message. */
+const SEND_AGAIN_PREFIX_CHARS = sendAgainPrefix("").length;
 
 const ROLES: Record<string, TranscriptItem["role"]> = {
   person: "user",
@@ -1331,8 +1335,9 @@ function foldTurn(
   gave: boolean,
   messaged: (item: WorkItem) => Messaged | null,
   started: (item: WorkItem) => string | null,
+  sentAgain = false,
 ): Run {
-  const from = [work, requests, reply, messagedList, startedList, limit, gave];
+  const from = [work, requests, reply, messagedList, startedList, limit, gave, sentAgain];
   const prev = folded.get(turn);
   if (prev !== undefined && alike(prev.from, from)) return prev.run;
   const made = runOf(turn, work, requests, reply, messaged, started);
@@ -1340,6 +1345,7 @@ function foldTurn(
     ...made,
     ...(limit === undefined ? {} : { turnLimit: limit }),
     ...(gave ? { gaveBack: true as const } : {}),
+    ...(sentAgain ? { sentAgain: true as const } : {}),
   };
   folded.set(turn, { from, run });
   return run;
@@ -1406,12 +1412,16 @@ function staticFoldOf(
   const repliesByTurn = new Map<string, { id: string; ordinal: number }[]>();
   const lastSteerByTurn = new Map<string, Message>();
   const messageFirstIndex = new Map<string, number>();
+  // What the ids the messages here were sent under begin with: of one that is another sent again,
+  // what that one's are known by (`sendAgainPrefix`).
+  const sentUnder = new Set<string>();
 
   const brief = briefOf(record);
   const handed = handedAnswers(record.messages);
   for (let i = 0; i < record.messages.length; i += 1) {
     const message = record.messages[i]!;
     if (!messageFirstIndex.has(message.id)) messageFirstIndex.set(message.id, i);
+    if (message.commandId) sentUnder.add(message.commandId.slice(0, SEND_AGAIN_PREFIX_CHARS));
     const passed = passedOver.get(message.id);
     const run = stepless.get(message.turnId ?? "") ?? stepless.get(message.id);
     if (passed !== undefined) shown.push(tooLargeHere("messages", passed));
@@ -1495,6 +1505,9 @@ function staticFoldOf(
       turn.stepsLeftOut === true || gaveBack(record, lastSteerByTurn.get(turn.id), work, reqs);
     const messagedList = work.map(messaged);
     const startedList = work.map(started);
+    const sentAgain =
+      (turn.status === "failed" || turn.status === "stopped") &&
+      sentUnder.has(sendAgainPrefix(turn.messageId));
     gaveBackByTurn.push(gave);
     messagedByTurn.push(messagedList);
     startedByTurn.push(startedList);
@@ -1511,6 +1524,7 @@ function staticFoldOf(
           gave,
           messaged,
           started,
+          sentAgain,
         ),
         turn,
         repliesByTurn.get(turn.id) ?? [],
