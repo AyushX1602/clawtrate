@@ -2608,6 +2608,37 @@ describe("a copy of a bot", () => {
     expect(w.record.view((state) => state.bot("late"))).toBeUndefined();
   });
 
+  it("F-048 refuses a copy after another bot takes the same id on the same computer", async () => {
+    const w = worked();
+    await w.source();
+    const there = { known: true, runs: true, connected: true, reported: true, ready: ["codex"] };
+    const on = { botId: "notes", worksOn: "air", subscription: "codex", there };
+    expect(commit(w.record, "bot.relocate", on).receipt.status).toBe("accepted");
+    const sourceCreatedAt = w.record.view((state) => state.bot("notes")!.createdAt);
+    for (const kind of ["bot.remove", "bot.purge"]) {
+      expect(commit(w.record, kind, { botId: "notes" }).receipt.status).toBe("accepted");
+      await w.worker.drain();
+    }
+    w.record.commit({
+      id: "replacement",
+      kind: "bot.create",
+      payload: { ...NOTES, instructions: "Replacement bot instructions." },
+      at: sourceCreatedAt + 1,
+    });
+    await w.worker.drain();
+    expect(commit(w.record, "bot.relocate", on, "again").receipt.status).toBe("accepted");
+    const copy = { botId: "notes", name: "Copy", worksOn: "air", there, sourceCreatedAt };
+    expect(w.duplicate(copy).receipt.status).toBe("refused");
+    expect(w.status("copy")).toBeUndefined();
+    expect(w.duplicate({ ...copy, sourceCreatedAt: sourceCreatedAt + 1 }).receipt.status).toBe(
+      "accepted",
+    );
+    await w.worker.drain();
+    expect(readFileSync(join(w.root, "copy", "AGENTS.md"), "utf8")).toBe(
+      "Replacement bot instructions.",
+    );
+  });
+
   it("#6247: a different or unavailable computer leaves no copy, task or folder", async () => {
     const w = worked();
     await w.source();
