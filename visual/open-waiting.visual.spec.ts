@@ -3,7 +3,7 @@
 // would lose something the app stays as it was. At 1440 and at phone width. The requests are the
 // fixture's (apps/desktop/src/fixture/service-waits.ts), and nothing here is a picture.
 import { test, type Locator, type Page } from "@playwright/test";
-import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
+import type { BotHome, BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
 import { holdFrames, releaseFrames } from "./bots-helpers.ts";
 import {
   contextFor,
@@ -22,9 +22,12 @@ type Host = {
     getState(): ClawtrateState;
     setState(change: (state: ClawtrateState) => ClawtrateState): void;
     openLink(raw: string): void;
+    invoke(command: BridgeCommand): Promise<unknown>;
     sent: BridgeCommand[];
   };
   listRead?: ClawtrateState["discovery"]["tasksRead"];
+  /** Lets the window go to the computer it was asked for. */
+  arrive?: () => void;
 };
 
 const ENGINE = `scene=main&${OTTO_DISK}&access=admin&panel=closed&engine=on`;
@@ -106,6 +109,78 @@ const listRead = (page: Page, read: boolean) =>
       };
     });
   }, read);
+
+/**
+ * Two computers with the same bots: this Mac, on screen, where nothing waits, and Studio, with what
+ * the fixture has waiting. The window goes to Studio once `arrive` lets it.
+ */
+const twoComputers = (page: Page) =>
+  page.evaluate((STUDIO) => {
+    const host = window as unknown as Host;
+    const fixture = host.clawtrateFixture;
+    const { bots, tasksByBot, connection } = fixture.getState();
+    const quiet = Object.fromEntries(
+      Object.entries(tasksByBot).map(([botId, tasks]) => [
+        botId,
+        tasks.map(({ serviceWaits: _, ...task }) => task),
+      ]),
+    );
+    const here: BotHome = {
+      id: "here",
+      name: "This Mac",
+      kind: "here",
+      current: true,
+      connected: true,
+      tasksRead: true,
+      gatewayId: connection.gatewayId,
+      bots,
+      tasksByBot: quiet,
+    };
+    const studio: BotHome = {
+      ...here,
+      id: "studio",
+      name: "Studio",
+      kind: "code",
+      current: false,
+      gatewayId: STUDIO,
+      tasksByBot,
+    };
+    fixture.setState((now) => ({
+      ...now,
+      tasksByBot: quiet,
+      botHomeId: here.id,
+      botHomes: [here, studio],
+      connection: { ...now.connection, computer: here.name },
+    }));
+    const arrived = new Promise<void>((resolve) => (host.arrive = resolve));
+    const { invoke } = fixture;
+    fixture.invoke = async (command) => {
+      if (command.type !== "useBotHome") return invoke(command);
+      fixture.sent.push(command);
+      await arrived;
+      fixture.setState((now) => {
+        const at = { ...now.connection, gatewayId: STUDIO, computer: studio.name };
+        const read = { gatewayId: STUDIO, target: at.target, connectedAt: at.connectedAt };
+        return {
+          ...now,
+          connection: at,
+          discovery: { ...now.discovery, botsRead: read, tasksRead: read },
+          botHomes: now.botHomes!.map((home) => ({ ...home, current: home.id === studio.id })),
+          botHomeId: studio.id,
+          tasksByBot,
+        };
+      });
+      return true;
+    };
+  }, "22222222-2222-4222-8222-222222222222");
+const arrive = (page: Page) => page.evaluate(() => (window as unknown as Host).arrive!());
+/** The computers the window was asked to go to. */
+const wentTo = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as Host).clawtrateFixture.sent.flatMap((command) =>
+      command.type === "useBotHome" ? [command.homeId] : [],
+    ),
+  );
 
 const card = (page: Page) => page.getByTestId("transcript").getByTestId("service-card");
 const needs = (page: Page) => page.getByTestId("rail-needs-you").getByTestId("rail-need");
@@ -273,6 +348,62 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(needs(page)).toHaveCount(0);
       await openLink(page);
       await atList(page, 5);
+    });
+
+    test("#6432: one request on another computer opens there at its card, and Settings stays until that computer is on screen", async ({
+      page,
+    }) => {
+      await openFixture(page, `${ENGINE}&waits=reply`);
+      await openPip(page);
+      await twoComputers(page);
+      await settingsOpen(page);
+      await openLink(page);
+      await expect.poll(() => wentTo(page)).toEqual(["studio"]);
+      await expect(settingsPage(page).first()).toBeVisible();
+      await arrive(page);
+      await expect(settingsPage(page)).toHaveCount(0);
+      await expect(chatOf(page)).toHaveText("Otto");
+      await atCard(page);
+      expect(await wentTo(page)).toEqual(["studio"]);
+    });
+
+    test("#6432: under an open dialog, a request on another computer changes nothing", async ({
+      page,
+    }) => {
+      await openFixture(page, `${ENGINE}&waits=reply`);
+      await openPip(page);
+      await twoComputers(page);
+      await page.keyboard.press("ControlOrMeta+k");
+      await expect(page.locator("dialog[open]")).toHaveCount(1);
+      await openLink(page);
+      await settle(page);
+      await expect(page.locator("dialog[open]")).toHaveCount(1);
+      await expect(chatOf(page)).toHaveText("Pip");
+      expect(await wentTo(page)).toEqual([]);
+    });
+
+    test("#6432: with a request on each computer both are listed with theirs, and a press on the other's opens it there", async ({
+      page,
+    }) => {
+      await openFixture(page, `${ENGINE}&waits=reply`);
+      await openPip(page);
+      await twoComputers(page);
+      expect(await ask(page, 1)).toBe(1);
+      await openLink(page);
+      await atList(page, 2);
+      await expect(needs(page).filter({ hasText: " on this Mac · " })).toHaveCount(1);
+      const there = needs(page).filter({ hasText: "Otto on Studio · " });
+      await expect(there).toHaveCount(1);
+      expect(await wentTo(page)).toEqual([]);
+      await arrive(page);
+      await there.click();
+      await expect(chatOf(page)).toHaveText("Otto");
+      await expect(card(page)).toBeInViewport();
+      expect(await wentTo(page)).toEqual(["studio"]);
+      // The list is that computer's own again.
+      if (size.phone) await showList(page);
+      await expect(needs(page)).toHaveCount(1);
+      await expect(needs(page)).not.toContainText(" on Studio");
     });
 
     test("#4187: with nothing waiting, Settings stays as it was", async ({ page }) => {

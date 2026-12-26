@@ -1717,8 +1717,10 @@ export function Shell({
 
   // "Open Clawtrate" in Slack or Discord: Settings, Routines and an open drawer give way to what
   // waits, unless the person would lose something by it. The sidebar opens the rest (`openWaiting`).
-  const showWaiting = (only: NeedsYouRow | null): boolean => {
+  const showWaiting = (only: NeedsYouRow | null, may?: "may"): boolean => {
     if (inert || shellDialogOpen || leavingLoses(document)) return false;
+    // It waits on another computer: nothing here gives way before that one is on screen.
+    if (may) return true;
     // Of several, a folded sidebar unfolds for the list, and the main pane narrows with it.
     const unfolds = !only && railWidth === RAIL_PICTURES;
     const railNext = unfolds
