@@ -1053,6 +1053,94 @@ describe("a post", () => {
     return { engine, linkId, send, threadId };
   };
 
+  const busy = { status: 429, headers: { "retry-after": "15" } };
+  const kept = { what: { as: "status", status: "failed", why: "kept" } };
+  const advance = async (ms: number) => {
+    world.pass(ms);
+    await vi.advanceTimersByTimeAsync(ms);
+    await world.host.settled();
+  };
+
+  it("#5895: only the whole-answer notice waits for Slack after the first part is posted", async () => {
+    const { send, threadId } = await ready();
+    await send("first", "Part one.");
+    world.slack.next("chat.postMessage", busy, busy, busy);
+    await send("second", "Part two.");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      expect(await send("last", "", kept)).toMatchObject({
+        value: { outcome: "failed", why: "slow-down" },
+      });
+      expect(world.slack.refused).toHaveLength(2);
+      await advance(10_000);
+      expect(world.slack.refused).toHaveLength(2);
+      await advance(6_000);
+      expect(world.slack.refused).toHaveLength(3);
+      expect(texts("chat.postMessage")).toEqual(["Part one."]);
+      await advance(16_000);
+      await advance(MINUTE);
+      expect(texts("chat.postMessage")).toEqual([
+        "Part one.",
+        "Otto's whole answer is in Clawtrate.",
+      ]);
+      expect(world.slack.of("chat.postMessage").at(-1)!.body).toMatchObject({
+        channel: "D0ANA",
+        thread_ts: threadId,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["unlink", "a name change", "a picture change", "five minutes"])(
+    "#5895: Slack drops the pending whole-answer notice after %s",
+    async (change) => {
+      const { engine, linkId, send } = await ready();
+      await world.link(await world.engine(), { user: "U0BEN", linkId: "link-2" });
+      world.slack.next("chat.postMessage", busy);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        await send("last", "", kept);
+        if (change === "unlink") await engine.call({ kind: "end", linkId });
+        else if (change === "five minutes") world.pass(5 * MINUTE);
+        else {
+          const face = {
+            ...FACE,
+            ...(change === "a name change" ? { name: "Maple" } : { picture: null }),
+          };
+          expect(await engine.call({ kind: "face", linkId, face })).toMatchObject({ ok: true });
+        }
+        await advance(16_000);
+        expect(texts("chat.postMessage")).toEqual(change === "unlink" ? [LINES.unlinked()] : []);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("#5895: Slack retries only a timed refusal of the whole-answer notice within five minutes", async () => {
+    const { send } = await ready();
+    world.slack.next(
+      "chat.postMessage",
+      { drop: true },
+      { status: 500 },
+      { status: 429 },
+      { status: 429, headers: { "retry-after": "301" } },
+      busy,
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      for (const id of ["lost", "unknown", "untimed", "late"]) await send(id, "", kept);
+      await send("other", "", { what: { as: "status", status: "failed", why: "again" } });
+      await advance(16_000);
+      await advance(6 * MINUTE);
+      expect(world.slack.refused).toHaveLength(4);
+      expect(texts("chat.postMessage")).toEqual([FAILED.kept("Otto")]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("#4187: is made once for each id, whatever became of the first try", async () => {
     const { send } = await ready();
     world.slack.next("chat.postMessage", { drop: true });

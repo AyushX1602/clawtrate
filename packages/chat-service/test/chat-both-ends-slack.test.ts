@@ -1,6 +1,7 @@
 // Slack, from what a person types to what they see: `chat-both-ends.ts`.
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { soon } from "../../engine/test/chat-service-stand-in.ts";
+import { Awake } from "../src/day.ts";
 import { InstallationRoom } from "../src/installation-room.ts";
 import { ANSWER, MINUTE, SLACK, talks } from "./chat-both-ends.ts";
 import { atSlack, bothEnds, chosen } from "./chat-ends.ts";
@@ -101,6 +102,51 @@ it("#5895: Stop removes the working message when Slack declines its own status",
   await ends.quiet();
   expect(ends.world.slack.of("chat.delete")).toHaveLength(1);
 });
+
+it.each(["kept", "ended"])(
+  "#5895: Slack gets the whole-answer notice only on a live link after two timed refusals (link %s)",
+  async (link) => {
+    const ends = await bothEnds();
+    const person = atSlack(ends);
+    const { slack } = ends.world;
+    const linkId = await ends.link(person, "own");
+    const first = "A".repeat(2_000);
+    ends.answer = () => `${first}\n\n${"B".repeat(2_000)}`;
+    const busy = { status: 429, headers: { "retry-after": "15" } };
+    slack.next(
+      "chat.postMessage",
+      { answer: { ok: true, channel: "D0ANA", ts: "1800000001.000100" } },
+      busy,
+      busy,
+    );
+    // The service clock advances independently of the timer that keeps its room awake.
+    const timer = vi.spyOn(Awake.prototype, "after").mockImplementation(() => () => {});
+    onTestFinished(() => timer.mockRestore());
+    await person.types("Say it all.");
+    await soon(() => expect(slack.refused).toEqual(["chat.postMessage", "chat.postMessage"]));
+    await ends.quiet();
+    expect(person.sees()).toEqual([first]);
+    await ends.passes(10_000);
+    expect(person.sees()).toEqual([first]);
+    const notice = "Maple's whole answer is in Clawtrate.";
+    if (link === "ended") {
+      await ends.engine.call("unlink", { linkId });
+      await soon(() => expect(slack.of("auth.revoke")).toHaveLength(1));
+    }
+    await ends.passes(6_000);
+    expect(timer).toHaveBeenCalledWith(15_000, expect.any(Function));
+    timer.mock.calls.find(([ms]) => ms === 15_000)![1]();
+    await ends.world.host.settled();
+    await ends.passes(MINUTE);
+    const posts = slack.of("chat.postMessage").map(({ body }) => body.text);
+    expect(posts).toEqual(
+      link === "kept"
+        ? [first, notice]
+        : [first, "No bot is linked here anymore. Link one in Clawtrate › Settings › Connections."],
+    );
+    expect(timer.mock.calls.filter(([ms]) => ms === 15_000)).toHaveLength(1);
+  },
+);
 
 it("#4187: at Slack an answer full of signs fits in its posts, in the words its card showed", async () => {
   const ends = await bothEnds();

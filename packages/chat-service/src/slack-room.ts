@@ -52,7 +52,7 @@ import {
   type Slack,
   type SlackMethod,
 } from "./slack.ts";
-import { failedLine, LINES, waitingLine } from "./words.ts";
+import { FAILED, failedLine, LINES, waitingLine } from "./words.ts";
 
 /** The status call's share of the time a visible sign has. */
 const STATUS_MS = 1_200;
@@ -327,11 +327,13 @@ export class SlackRoom extends InstallationRoom {
     method: SlackMethod,
     body: Record<string, unknown>,
     timeoutMs?: number,
+    still?: () => boolean,
   ): Promise<CallAnswer> {
     const signIn = this.host.kept.get<SignIn>("sign-in");
     const token = signIn && (await this.parts.seal.open(signIn.sealed, this.id));
     // One that can't be opened any more may well live on at Slack.
     if (!token) return { ok: false, why: method === "auth.revoke" ? "refused" : "sign-in-ended" };
+    if (still && !still()) return { ok: false, why: "not-linked" };
     const answer = await this.#slack(method, body, {
       token,
       ...(timeoutMs !== undefined && { timeoutMs }),
@@ -898,6 +900,38 @@ export class SlackRoom extends InstallationRoom {
     if (what.status === "restarted") return LINES.restarted(bot);
     return what.status === "failed" ? failedLine(bot, what, this.parts.now(), this.#time) : null;
   }
+  /** Only the notice waits in memory. Each timed refusal shares the first one's deadline. */
+  #retryKept(
+    link: Link,
+    thread: string,
+    answer: CallAnswer,
+    until = this.parts.now() + 5 * MINUTE,
+  ): void {
+    if (answer.ok !== false || answer.why !== "slow-down") return;
+    const delay = answer.retryAfterMs;
+    if (delay === undefined || this.parts.now() + delay >= until) return;
+    const { engineId, linkId, face } = link;
+    const still = () => {
+      const now = this.at(link.placeId, link.senderId);
+      return (
+        this.parts.now() < until &&
+        now?.engineId === engineId &&
+        now.linkId === linkId &&
+        now.at === link.at &&
+        channelOf(now) === channelOf(link) &&
+        now.face.name === face.name &&
+        now.face.picture === face.picture
+      );
+    };
+    const retry = async () => {
+      if (!still() || (await this.parts.engine(engineId).fileOf(linkId, null)) !== this.id) return;
+      const spot = this.#spot(link, thread);
+      const [method, body] = textAt(spot, FAILED.kept(plain(face.name)), link);
+      const next = await this.#call(method, body, undefined, still);
+      this.#retryKept(link, thread, next, until);
+    };
+    this.host.after(delay, () => this.host.background(retry()));
+  }
   /** A time in the reader's own zone, or how long until then where Slack can't show that. */
   readonly #time = (until: number): string => {
     const minutes = Math.ceil((until - this.parts.now()) / MINUTE);
@@ -969,7 +1003,10 @@ export class SlackRoom extends InstallationRoom {
         if (what.status === "waiting")
           await this.#showWaiting(link, spot, thread, send.eventId, what.why);
         const text = this.#ended(link, what);
-        return outcome(text === null ? answer : await this.#call(...textAt(spot, text, link)));
+        if (text === null) return outcome(answer);
+        const posted = await this.#call(...textAt(spot, text, link));
+        if (what.status === "failed" && what.why === "kept") this.#retryKept(link, thread, posted);
+        return outcome(posted);
       }
       case "post": {
         if (typeof what.text !== "string" || what.text.trim() === "")
