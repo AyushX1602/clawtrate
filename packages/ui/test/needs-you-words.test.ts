@@ -4,6 +4,7 @@
 import {
   initialState,
   type ApprovalAction,
+  type BotHome,
   type LimitWindow,
   type TaskAsking,
   type WorkCounts,
@@ -16,7 +17,12 @@ import type { AgentRequest } from "../../engine/src/wire/frames.ts";
 import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { allowedOn } from "../src/format.ts";
-import { foldNeedsYou, settledAfter, type ListedRow } from "../src/needs-you/fold.ts";
+import {
+  foldNeedsYou,
+  needsYouElsewhere,
+  settledAfter,
+  type ListedRow,
+} from "../src/needs-you/fold.ts";
 import { needsYouWords, NO_LONGER_WAITING, type NeedsYouRow } from "../src/needs-you/words.ts";
 import { groupRuns, LIMIT_STALE_MS, planState, readWhen, RUNS_NOTE } from "../src/usage/words.ts";
 
@@ -41,6 +47,46 @@ describe("#3783: a row of what needs you", () => {
       label:
         "Question: Which bed should I water? Your answer lets Fern go on. From Fern · Water the beds. Opens the task to answer.",
     });
+  });
+
+  it("#6432: in a list of more than one computer's it names its own, beside the bot", () => {
+    const words = needsYouWords(
+      row(asking("q1", "question", "Water?")),
+      false,
+      undefined,
+      "Studio",
+    );
+    expect(words.from).toBe("Fern on Studio · Water the beds");
+    expect(words.label).toBe(
+      "Question: Water? Your answer lets Fern go on. From Fern on Studio · Water the beds. Opens the task to answer.",
+    );
+  });
+
+  it("#6432: what waits elsewhere is what each other connected computer has said, never a list kept from one that is away", () => {
+    const home = (id: string, more: object) =>
+      ({
+        ...{ id, name: id, kind: "code", current: false, connected: true, tasksRead: true },
+        bots: [{ id: "fern", name: "Fern" }],
+        tasksByBot: {
+          fern: [
+            {
+              ...{ key: "beds", botId: "fern", title: "Water the beds", status: "waiting" },
+              asking: asking("q1", "question", "Water?"),
+            },
+          ],
+        },
+        ...more,
+      }) as unknown as BotHome;
+    const homes = [
+      home("here", { current: true }),
+      home("Studio", {}),
+      home("Lab", {}),
+      home("Attic", { connected: false }),
+      home("Shed", { tasksRead: undefined }),
+      home("Barn", { bots: [] }),
+    ];
+    expect(needsYouElsewhere(homes).map((each) => each.home?.id)).toEqual(["Studio", "Lab"]);
+    expect(needsYouElsewhere(undefined)).toEqual([]);
   });
 
   it("#4731: a question's link is its words, also cut by an older engine; an approval stays as written", () => {

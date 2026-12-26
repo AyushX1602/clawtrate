@@ -640,7 +640,7 @@ test("#103: a notification chosen while a link waits keeps its chat on screen, a
   expect(await asked(page)).toEqual([]);
 });
 
-test("#103: a link to what waits that comes while a chat link waits opens what waits, and the chat link never opens", async ({
+test("#103: a link to what waits that comes while a chat link waits shows what waits, and the chat link never opens", async ({
   page,
 }) => {
   await cold(page, false, "&waits=reply");
@@ -650,9 +650,9 @@ test("#103: a link to what waits that comes while a chat link waits opens what w
     (window as unknown as Window).clawtrateFixture.openLink("clawtrate://open"),
   );
   await expect(notice(page)).toHaveCount(0);
-  const card = page.getByTestId("transcript").getByTestId("service-card");
-  await expect(card).toBeInViewport();
-  await expect(card.locator(":focus")).toHaveCount(1);
+  // Studio and Lab are away and more may wait there: it is listed, and nothing opens by itself.
+  await expect(page.getByTestId("rail-need")).toHaveCount(1);
+  await expect(page.getByTestId("rail-need")).toBeFocused();
   await connects(page, "studio");
   await expect(row(page, "Otto", "Studio")).toBeEnabled();
   await settle(page);
