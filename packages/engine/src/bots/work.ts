@@ -999,7 +999,7 @@ export function botReaders(options: {
         files: files.map((file) => {
           const taken = notes?.get(file.name);
           // Changed since, it is no copy.
-          return taken && taken.hash === file.hash ? { ...file, copiedAt: taken.at } : file;
+          return taken ? { ...file, copiedAt: taken.at } : file;
         }),
       };
     }),
