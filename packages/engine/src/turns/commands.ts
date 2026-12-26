@@ -2104,6 +2104,15 @@ const RUNNER: Record<string, Decider> = {
     return { events: [{ kind: "turn.afresh", taskId: turn.taskId, payload }], effects: [] };
   },
 
+  /** The computer slept for `ms` while the turn ran: its time limit doesn't count that. */
+  "turn.slept"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    const { ms } = command.payload;
+    if (turn?.status !== "running" || typeof ms !== "number") return NOTHING;
+    const payload = { turnId: turn.id, ms };
+    return { events: [{ kind: "turn.slept", taskId: turn.taskId, payload }], effects: [] };
+  },
+
   /** A steered message is being given to the agent's program. */
   "message.hand"(state, command) {
     const message = state.message(text(command, "messageId") ?? "");

@@ -175,8 +175,8 @@ export const SESSION_IDLE_MS = 10 * 60_000;
  */
 export const SESSION_OPEN_WAIT_MS = 10_000;
 /**
- * While a turn runs, its age by the clock is checked against the engine's limit this often: a
- * timer does not count time the computer slept, the clock does.
+ * While a turn runs, its age by the clock is checked against the engine's limit this often. A gap
+ * between two checks of twice as long or more is time the computer slept.
  */
 export const TURN_LIMIT_CHECK_MS = 5000;
 /** While a reply or a thought streams, the record is written at most this often. */
@@ -1288,8 +1288,10 @@ interface Running {
   readonly waits: Map<string, AskedCall>;
   /** Since when it has waited on a person, by the runner's clock, while it does. */
   waitingSince?: number | undefined;
-  /** How long it waited on a person before that: its time limit doesn't count it. */
+  /** How long it waited on a person before that, or the computer slept: its limit counts neither. */
   waited: number;
+  /** Until when the clock was looked at for time the computer slept (`leaveOutSleep`). */
+  looked: number;
   /** Tells the worker its lane waits on a person, or no longer does. */
   rest?: ((resting: boolean) => void) | undefined;
   /** The lines about the bot's skills said so far this turn. */
@@ -1378,6 +1380,7 @@ function newRunning(id: string, taskId: string): Running {
     stirred: false,
     waits: new Map(),
     waited: 0,
+    looked: 0,
     skillLines: 0,
     beside: new Set(),
     warnings: { said: 0, more: 0 },
@@ -2273,6 +2276,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const waits = asks && !turn.stirred && others <= unknown.length;
     const since = turn.waitingSince;
     if (waits !== (since !== undefined)) {
+      leaveOutSleep(turn);
       if (since === undefined) turn.waitingSince = clock.now();
       else {
         turn.waited += clock.now() - since;
@@ -2284,23 +2288,38 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   /**
+   * Leaves the time the computer slept since the last look out of the turn's time limit. The clock
+   * tells it on every system: whether a timer counts time asleep or not, the check after it comes
+   * late. A wait on a person leaves all its time out already. The record keeps it for a restart.
+   */
+  const leaveOutSleep = (turn: Running): void => {
+    const now = clock.now();
+    const gap = now - turn.looked;
+    turn.looked = now;
+    if (turn.waitingSince !== undefined || gap < 2 * TURN_LIMIT_CHECK_MS) return;
+    const ms = gap - TURN_LIMIT_CHECK_MS;
+    turn.waited += ms;
+    report(turn, "turn.slept", { ms });
+  };
+
+  /**
    * Stops each running turn whose age by the clock is past the engine's limit as it is now: the
-   * whole run from when it began, time the computer slept included, but for the time it waited on
-   * a person's answer.
+   * whole run from when it began, but for the time it waited on a person's answer and the time the
+   * computer slept.
    */
   const checkLimits = (): void => {
     const limit = record.view((state) => state.settings().turnLimitMinutes) * 60_000;
     for (const turn of [...active.values()]) {
       if (turn.ended || turn.limitReached || turn.startedAt === undefined) continue;
+      leaveOutSleep(turn);
       if ((turn.waitingSince ?? clock.now()) - turn.startedAt - turn.waited < limit) continue;
       turn.limitReached = true;
       commitAs(turn.taskId, `${turn.prefix}:limit`, "turn.limit", { turnId: turn.id });
     }
   };
   /**
-   * The check, every `TURN_LIMIT_CHECK_MS` while a turn runs, as the check-in scheduler ticks: a
-   * timer does not count time asleep, so the clock is read each time. It stops with the last
-   * turn and lives only in this process.
+   * The check, every `TURN_LIMIT_CHECK_MS` while a turn runs, as the check-in scheduler ticks. It
+   * stops with the last turn and lives only in this process.
    */
   let cancelLimitCheck: (() => void) | undefined;
   const watchLimits = (): void => {
@@ -3536,6 +3555,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     active.set(turn.taskId, turn);
     // Its time limit counts from when it first began, whatever restarts came between.
     turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
+    turn.looked = clock.now();
     watchLimits();
     // A brief routine's run: what it may read is frozen as its turn begins, before its session
     // opens, so nothing that happens while it opens can widen it.
@@ -3620,6 +3640,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Check after linking and again once open. A restart keeps its original limits and
       // settings. An ordinary turn can wait again for the new settings.
       const canStart = () => {
+        leaveOutSleep(turn);
         if (resuming && !record.view((state) => stillGoes(state, turn, clock.now()))) {
           checkLimits();
           finish(turn, "stopped");

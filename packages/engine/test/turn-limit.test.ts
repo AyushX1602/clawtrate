@@ -38,7 +38,7 @@ const WORKS: ScriptStep[] = [
 
 /**
  * A clock the test moves, as a computer's: `advance` is time awake, which moves the time and the
- * timers; `sleep` is time asleep, which moves the time alone, as a timer does not count it.
+ * timers; `sleep` is time asleep, which moves the time alone, as most timers do not count it.
  */
 function sleepingClock() {
   let time = 0;
@@ -52,16 +52,22 @@ function sleepingClock() {
       return () => void timers.delete(timer);
     },
     advance(ms: number) {
-      time += ms;
-      awake += ms;
-      for (const timer of [...timers]) {
-        if (timer.at > awake) continue;
-        timers.delete(timer);
-        timer.fn();
+      const end = awake + ms;
+      // Each timer at its own moment, one set meanwhile too.
+      for (;;) {
+        const due = [...timers].sort((a, b) => a.at - b.at)[0];
+        const at = due === undefined ? end : Math.min(end, Math.max(due.at, awake));
+        time += at - awake;
+        awake = at;
+        if (due === undefined || due.at > end) return;
+        timers.delete(due);
+        due.fn();
       }
     },
-    sleep(ms: number) {
+    /** With `counted`, as on a system whose timers count it: one due meanwhile comes at the wake. */
+    sleep(ms: number, counted = false) {
       time += ms;
+      if (counted) awake += ms;
     },
     /** The timers waiting of this many milliseconds. */
     waiting: (ms: number) => [...timers].filter((timer) => timer.ms === ms).length,
@@ -70,17 +76,18 @@ function sleepingClock() {
 
 /**
  * A record, a turn runner on a clock the test moves, and its worker, the bot on `other` when it is
- * given. Pauses last until `paused` ends them.
+ * given and the clock at `at`. Pauses last until `paused` ends them.
  */
 function engine(
   turns: ScriptStep[][],
   path = recordPath(),
   canSteer = false,
   other?: AgentAdapter,
+  at = 10_000,
 ) {
   const record = testRecord(path, { newId: randomUUID });
   const clock = sleepingClock();
-  clock.advance(10_000);
+  clock.advance(at);
   const paused: (() => void)[] = [];
   const sleep = () => new Promise<void>((resolve) => paused.push(resolve));
   const agent = new ScriptedAgent({ turns, clock: { sleep }, capabilities: { canSteer } });
@@ -309,15 +316,20 @@ describe("the turn limit", () => {
     expect(e.record.eventsAfter(0).filter((event) => event.payload.reason === "limit")).toEqual([]);
   });
 
-  it("stops a turn that slept past its limit soon after it wakes, and leaves no check behind", async () => {
+  it("#NNNN: leaves out of the limit the time the computer slept, and stops the turn once it has worked that long", async () => {
     const e = engine([WORKS]);
     e.command("message.send", { taskId: e.taskId, text: "Hello" });
     await atWork(e);
     e.clock.advance(10 * MINUTE);
-    // Two hours asleep: no timer counts them.
-    e.clock.sleep(120 * MINUTE);
-    expect(turns(e.record, e.taskId)[0]?.status).toBe("running");
-    e.clock.advance(TURN_LIMIT_CHECK_MS);
+    // Asleep twice: no timer counts it.
+    for (const minutes of [120, 60]) {
+      e.clock.sleep(minutes * MINUTE);
+      e.clock.advance(10 * MINUTE);
+      expect(turns(e.record, e.taskId)[0]).toMatchObject({ status: "running" });
+    }
+    e.clock.advance(20 * MINUTE - 2 * TURN_LIMIT_CHECK_MS);
+    expect(turns(e.record, e.taskId)[0]).toMatchObject({ status: "running", stopRequested: false });
+    e.clock.advance(4 * TURN_LIMIT_CHECK_MS);
     await vi.waitFor(() =>
       expect(turns(e.record, e.taskId)[0]).toMatchObject({
         status: "stopped",
@@ -326,6 +338,73 @@ describe("the turn limit", () => {
     );
     await e.worker.drain();
     expect(e.clock.waiting(TURN_LIMIT_CHECK_MS)).toBe(0);
+  });
+
+  it("#NNNN: leaves it out where a timer counts time asleep too, so the check comes the moment it wakes", async () => {
+    const e = engine([WORKS]);
+    e.command("message.send", { taskId: e.taskId, text: "Hello" });
+    await atWork(e);
+    e.clock.sleep(120 * MINUTE, true);
+    e.clock.advance(40 * MINUTE);
+    expect(turns(e.record, e.taskId)[0]).toMatchObject({ status: "running", stopRequested: false });
+  });
+
+  it("#NNNN: a sleep that began while it waited on a person is left out once", async () => {
+    const e = engine([[...ASKS, ...WORKS]]);
+    e.command("message.send", { taskId: e.taskId, text: "Hello" });
+    await vi.waitFor(() => expect(e.record.snapshot(e.taskId).requests).toHaveLength(1));
+    e.clock.sleep(120 * MINUTE);
+    // Answered as it wakes, before any check.
+    const [request] = e.record.snapshot(e.taskId).requests;
+    const answer = { text: "That one" };
+    e.command("request.answer", { turnId: request?.turnId, requestId: request?.id, answer });
+    await atWork(e);
+    e.clock.advance(50 * MINUTE + TURN_LIMIT_CHECK_MS);
+    await vi.waitFor(() =>
+      expect(turns(e.record, e.taskId)[0]).toMatchObject({
+        status: "stopped",
+        stopReason: "limit",
+      }),
+    );
+  });
+
+  it("#NNNN: a restart after a sleep doesn't name the limit either", async () => {
+    const path = recordPath();
+    const first = engine([WORKS], path);
+    first.command("message.send", { taskId: first.taskId, text: "Hello" });
+    await atWork(first);
+    first.clock.sleep(120 * MINUTE);
+    first.clock.advance(TURN_LIMIT_CHECK_MS);
+    const at = first.clock.now();
+    first.record.close();
+    const again = engine([], path, false, undefined, at);
+    const [turn] = turns(again.record, first.taskId);
+    expect(turn).toMatchObject({ status: "stopped", failureKind: "engine-restarted" });
+    expect(turn?.recovery).toBeDefined();
+    expect(turn?.recovery?.reasons ?? []).not.toContain("time-limit");
+  });
+
+  it("#NNNN: a run whose program lost its connection in the sleep ends with what the program says", async () => {
+    const lost = "stream disconnected before completion";
+    const e = engine([
+      [
+        { type: "work", id: "w-1", kind: "command", title: "make", status: "running" },
+        { type: "pause", ms: 1 },
+        { type: "end", outcome: "failed", failure: { kind: "other", message: lost } },
+      ],
+    ]);
+    e.command("message.send", { taskId: e.taskId, text: "Hello" });
+    await atWork(e);
+    e.clock.sleep(120 * MINUTE);
+    e.clock.advance(MINUTE);
+    for (const goOn of e.paused.splice(0)) goOn();
+    await vi.waitFor(() =>
+      expect(turns(e.record, e.taskId)[0]).toMatchObject({
+        status: "failed",
+        stopReason: null,
+        failureMessage: lost,
+      }),
+    );
   });
 
   it("#4259: a turn waiting on a person holds none of the places for runs, so eight open questions keep no other run from starting", async () => {

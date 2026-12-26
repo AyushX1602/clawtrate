@@ -1079,6 +1079,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
        WHERE turn_id = ? ORDER BY generation DESC LIMIT 1`,
     ).run(Number(event.payload.generation), event.occurredAt, event.occurredAt, turnId);
   },
+  /** Its time limit counts from its first attempt, which so began that much later. */
+  "turn.slept"(db, event) {
+    db.prepare(
+      "UPDATE turn_attempts SET started_at = started_at + ? WHERE turn_id = ? AND started_at IS NOT NULL",
+    ).run(Number(event.payload.ms), value(event, "turnId"));
+  },
   /** The turn's message given to the agent's program. */
   "turn.handed"(db, event) {
     // A named subscription's turn is kept with the folder its input is given in, which its retry
