@@ -3632,6 +3632,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         }),
       replyQuotes: true,
       pushKinds: true,
+      pushBotCode: true,
       routineRestore: true,
       sendsAtReset: true,
       ...(callsOn && { calls: true as const }),
