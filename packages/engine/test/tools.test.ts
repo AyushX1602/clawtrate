@@ -142,6 +142,8 @@ async function engine(
     open?: () => Promise<void>;
     /** A picture's file work waits on this before it runs. */
     picture?: () => Promise<void>;
+    /** A Stop waits on this before it reaches the agent's program. */
+    stop?: () => Promise<void>;
     /** The agent takes the engine's receipts on its calls (`engineReceipts`). */
     receipts?: boolean;
     canSteer?: boolean;
@@ -199,7 +201,10 @@ async function engine(
           return session.startTurn(turn);
         },
         steerTurn: (steer) => session.steerTurn(steer),
-        interruptTurn: () => session.interruptTurn(),
+        interruptTurn: () =>
+          options.stop === undefined
+            ? session.interruptTurn()
+            : options.stop().then(() => session.interruptTurn()),
         respond: (answer) => session.respond(answer),
         close: () => session.close(),
       };
@@ -3301,6 +3306,48 @@ if (process.argv[2] === "serve") {
     );
     expect(turns.map((turn) => turn.status)).toEqual(["stopped", "finished"]);
   });
+
+  it.each([
+    {
+      when: "asked after the Stop",
+      says: "This run was stopped before the question was asked, so the person never saw it. No answer will come.",
+      left: [],
+    },
+    {
+      when: "open when its task is archived",
+      says: "The question was closed without an answer. No answer will come.",
+      left: ["closed"],
+    },
+    {
+      when: "open at the Stop",
+      says: "You stopped waiting. The question stays open; its answer will come as a new message.",
+      left: ["open"],
+    },
+  ])(
+    "#6144: a stopped run is told what became of its question, one $when",
+    async ({ when, says, left }) => {
+      const stopped = Promise.withResolvers<void>();
+      const e = await engine({ stop: () => stopped.promise });
+      onTestFinished(() => stopped.resolve());
+      const { taskId, token } = await e.working();
+      const { call } = await e.client(token);
+      const turnId = String(e.record.snapshot(taskId).turns[0]?.id);
+      const ask = () => call("ask_question", { question: "Which day?" });
+      let reply: ReturnType<typeof ask>;
+      if (when.includes("after")) {
+        e.commit("turn.stop", { turnId });
+        reply = ask();
+      } else {
+        const asked = until(e.record, (event) => event.kind === "request.changed");
+        reply = ask();
+        await asked;
+        if (when.includes("archived")) e.commit("task.archive", { taskId, stop: true });
+        else e.commit("turn.stop", { turnId });
+      }
+      expect(await reply).toEqual({ text: says, error: false });
+      expect(e.record.snapshot(taskId).requests.map(({ status }) => status)).toEqual(left);
+    },
+  );
 
   it.each([true, false])(
     "#4255: the person's message ends a wait for another bot, which works on (into the running turn: %s)",

@@ -11,6 +11,14 @@ const NEXT_RUN_DUE =
   "Nobody answered before this routine's next run, which is starting now. Don't wait or ask " +
   "again. Finish what you can, then say what's missing and what you need to know.";
 
+/** What the bot is told when its question never reached the person. */
+const NOT_ASKED =
+  "This run was stopped before the question was asked, so the person never saw it. No answer " +
+  "will come.";
+
+/** What it is told when the question closed with no answer. */
+const CLOSED = "The question was closed without an answer. No answer will come.";
+
 export const askQuestion = defineTool({
   name: "ask_question",
   description:
@@ -44,6 +52,10 @@ export const askQuestion = defineTool({
       return opened.events.length > 0;
     });
     if (answer === undefined) {
+      // A run asked to stop puts up no new question, and the archive of its task closes an open one.
+      const status = context.record.view((state) => state.request(turnId, requestId)?.status);
+      if (status === undefined) return NOT_ASKED;
+      if (status === "closed") return CLOSED;
       if (context.gaveWay?.(turnId))
         return `${NEXT_RUN_DUE} The question stays open; its answer will come as a new message.`;
       return "You stopped waiting. The question stays open; its answer will come as a new message.";
