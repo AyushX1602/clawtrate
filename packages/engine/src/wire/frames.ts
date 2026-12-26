@@ -428,13 +428,17 @@ export type ServiceLinking =
   | { step: "browser"; service: ChatService }
   /** Allowed there, and waiting for the person to use the app in the place they choose. */
   | { step: "command"; service: ChatService; person: string | null }
-  /** `laterIgnored`: the person used the app somewhere else since, and the place stays the first. */
+  /**
+   * `laterIgnored`: the person used the app somewhere else since, and the place stays the first.
+   * `elsewhere`: another engine has that place of theirs. A confirm with `instead` ends it there.
+   */
   | ({
       step: "confirm";
       request: string;
       person?: string;
       chosenAt: number | null;
       laterIgnored: boolean;
+      elsewhere?: true;
     } & ServiceLinkPlace)
   | { step: "linking"; service: ChatService; botId: string }
   /** `appId`: the app's own id at the service, when the person signed in there for this link. */

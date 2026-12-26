@@ -274,6 +274,22 @@ it("#6401: Cancel names the linking it stands beside, and closes that one alone"
   expect(invoke.mock.calls.at(-1)).toMatchObject([{ linkingId: "l2" }]);
 });
 
+it("#6414: a place on another computer says so, and Link here instead is the yes to that", async () => {
+  const at = await shows({ linking: asks(DIRECT), linkingId: "l1" });
+  const pressed = () => at.invoke.mock.calls.at(-1)![0];
+  expect(alerts()).toEqual([]);
+  await press({ "data-link": "" });
+  expect(pressed()).toMatchObject({ type: "confirmServiceLink" });
+  expect(pressed()).not.toHaveProperty("instead");
+  await at.says({ linking: { ...asks(DIRECT), elsewhere: true }, linkingId: "l1" });
+  expect(alerts()).toEqual([
+    "This conversation is linked on another of your computers. If you link it here, the bot there stops answering.",
+  ]);
+  expect(button("Link")).toBeUndefined();
+  await act(() => (button("Link here instead")!.props.onClick as () => void)());
+  expect(pressed()).toMatchObject({ type: "confirmServiceLink", request: "r1", instead: true });
+});
+
 it("#6401: once Link is pressed, Cancel and Escape do nothing until its answer is there", async () => {
   const at = await shows({ linking: asks(DIRECT), linkingId: "l1" });
   const { promise, reject } = Promise.withResolvers<never>();

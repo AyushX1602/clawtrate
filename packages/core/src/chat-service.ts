@@ -294,7 +294,11 @@ export type ChatCall =
   | { t: "call"; id: string; kind: "finish"; request: string; code: string }
   /**
    * The person confirmed one bot for one place. From now on it is delivered. Answered with
-   * `ChatLinked` where a server's name is known, else with null.
+   * `ChatLinked` where a server's name is known, else with null. `keeps`: this engine has that
+   * place of theirs already, as `linkId`. It stays that link's, and only `request` is over: which
+   * bot answers there is for the engine to change. A place they have on another engine is answered
+   * `elsewhere`, and nothing has changed. With `instead`, once they said yes to that, the link
+   * there ends.
    */
   | {
       t: "call";
@@ -304,6 +308,8 @@ export type ChatCall =
       request: string;
       placeId: string;
       face: ChatFace;
+      keeps?: true;
+      instead?: true;
     }
   | { t: "call"; id: string; kind: "face"; linkId: string; face: ChatFace }
   /**
@@ -682,8 +688,11 @@ export type ChatAnswer =
       t: "answer";
       id: string;
       ok: false;
-      /** `admin`, for `finish` alone: someone who runs that Slack workspace has to allow the app first. */
-      why: "expired" | "used" | "not-yours" | "full" | "refused" | "admin";
+      /**
+       * `admin`, for `finish` alone: someone who runs that Slack workspace has to allow the app
+       * first. `elsewhere`, for `link` alone: another engine has that place of theirs.
+       */
+      why: "expired" | "used" | "not-yours" | "full" | "refused" | "admin" | "elsewhere";
     };
 
 export type ChatFromService =

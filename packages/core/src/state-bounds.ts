@@ -2681,6 +2681,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         person: NAME,
         chosenAt: NUMBER,
         laterIgnored: FLAG,
+        elsewhere: FLAG,
       }),
       linking: object<Extract<ServiceLinking, { step: "linking" }>>()({
         step: ENUM,

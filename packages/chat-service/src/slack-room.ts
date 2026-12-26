@@ -182,12 +182,15 @@ export class SlackRoom extends InstallationRoom {
   }
 
   /** The sign-in is someone's again. */
-  override async link(given: Parameters<InstallationPort["link"]>[0]): Promise<boolean> {
+  override async link(
+    given: Parameters<InstallationPort["link"]>[0],
+  ): ReturnType<InstallationPort["link"]> {
     const linked = await super.link(given);
+    if (linked !== true) return linked;
     // That was of the sign-in before this one.
     const old = `tell:${given.engineId}`;
-    if (linked && this.host.kept.get<Tell>(old)?.word === "unrevoked") this.host.kept.delete(old);
-    const signIn = linked && this.host.kept.get<SignIn>("sign-in");
+    if (this.host.kept.get<Tell>(old)?.word === "unrevoked") this.host.kept.delete(old);
+    const signIn = this.host.kept.get<SignIn>("sign-in");
     if (signIn && signIn.waits !== undefined) {
       const { waits: _, ...theirs } = signIn;
       this.host.kept.put("sign-in", theirs satisfies SignIn);
