@@ -1,4 +1,5 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
+import { endWork } from "./chat/chat.ts";
 import { limitedInput } from "./chat/limited.ts";
 import type { ChatServiceConfig } from "./chat/service-config.ts";
 import { chatCallers, ChatServices } from "./chat/service.ts";
@@ -18,12 +19,13 @@ import {
   type AgentSetUp,
   type AgentWork,
 } from "./agents/setup.ts";
-import { diskNames, linkBotSkills, removeHalfMade } from "./bots/index.ts";
+import { diskNames, linkBotSkills, removeHalfMade, skillLinksEnded } from "./bots/index.ts";
+import { prepareFolderReads } from "./bots/hold-windows.ts";
 import { keepBefore, keepChanges, keepCutOff, lookAt, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
-import { canAsk } from "./bots/can-ask.ts";
+import { type AskingBot, askStatus, canAsk } from "./bots/can-ask.ts";
 import {
   botCreate,
   botUpdate,
@@ -35,6 +37,7 @@ import {
 import { settingChangeBot } from "./setting-changes.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
+  BOT_WORK_POOLS,
   botCallers,
   botEffectHandlers,
   botReaders,
@@ -67,7 +70,7 @@ import {
 } from "./record-switch.ts";
 import { ENGINE_ID, readMeta, SCHEMA_VERSION } from "./schema.ts";
 import { ENGINE_VERSION } from "./version.ts";
-import { EXPIRED_LOOK_MS, freeBytes, removeExpired } from "./record-copy.ts";
+import { EXPIRED_LOOK_MS, freeBytes, isFull, noSpaceOr, removeExpired } from "./record-copy.ts";
 import { lowOnSpace } from "./help.ts";
 import {
   ACTIVATION_LOOK_MS,
@@ -312,9 +315,23 @@ export interface Engine {
    * the link there (`startWork`'s `own`); none while it holds its record closed.
    */
   own?: OwnBots;
+  /**
+   * With `true`, starts no run until `false` or for `RUNS_PAUSED_MS`: for what is about to end this
+   * engine, an update or the end of the Windows session. A run going on goes on, one whose agent
+   * program ends first is left for the next start to say so (`TurnRunner.leaveEnded`), and what
+   * would start one waits in the record, as the next start finds it. The pause itself is this
+   * engine's alone. None while it holds its record closed.
+   */
+  pauseRuns?(on: boolean): void;
   /** Stops everything it started, the agents' sessions included. Safe to call again. */
   close(): Promise<void>;
 }
+
+/**
+ * The longest a pause of the runs lasts (`Engine.pauseRuns`): more than an update takes to start its
+ * installer and quit the app. An app that stays open after that has its messages answered again.
+ */
+export const RUNS_PAUSED_MS = 2 * 60_000;
 
 export const SYSTEM_CLOCK: TurnClock = {
   now: Date.now,
@@ -593,12 +610,19 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let homeLock: HomeLock | undefined;
   /** A port only suggested, given way to a free one when a closed start found it taken. */
   let suggested = options.port;
+  const folderReads = new Map<AbortSignal, Promise<unknown>>();
+  let closeFolderReads: Awaited<ReturnType<typeof prepareFolderReads>> | undefined;
 
+  const folderChecks = new AbortController();
   const shutDown = async (): Promise<void> => {
+    folderChecks.abort();
     running = false;
     stopLooking();
     stopWaiting();
     asked?.close();
+    // From here no folder read waits for a helper to start.
+    const rest = Promise.withResolvers<void>();
+    const folderReadsClosed = closeFolderReads?.(rest.promise);
     try {
       // No check-in fires once the close has begun.
       scheduler?.stop();
@@ -634,6 +658,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       });
       await accountsClosed;
       await serverClosed;
+      // On Windows a pending folder read can hold an open handle after disconnect.
+      if (process.platform === "win32") await Promise.allSettled(folderReads.values());
       await lanClosed;
       await workClosed;
       await controlClosed;
@@ -643,6 +669,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       await Promise.race([stopped, giveUp]);
       cancel();
     } finally {
+      rest.resolve();
+      await folderReadsClosed;
       record?.close();
       homeLock?.release();
     }
@@ -650,18 +678,26 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   try {
     const { botsRoot } = prepareHome(folder);
+    if (process.platform === "win32") closeFolderReads = await prepareFolderReads();
+    const checkFolders = (record: EngineRecord) => {
+      const checks = checkBots({ record, botsRoot, at: clock.now(), signal: folderChecks.signal });
+      void checks?.catch(() => log?.("Some bot folders could not be checked at startup."));
+    };
     const says = (agent: string) => agents.get(agent)?.capabilities?.();
     const reachesT3 = options.t3Code !== undefined || options.setUp !== undefined;
     /** Whether a bot that works there can send a file from there, as that computer last said. */
     const sendsFiles = (machine: string | null | undefined): boolean | undefined =>
       machine == null ? undefined : (machines || undefined)?.sendsFiles(machine);
-    // What `bot.update` takes and the shell offers.
-    const canAskOf = canAsk({
+    const asking = {
       here: says,
-      there: (worksOn, { id, agent }) =>
+      there: (worksOn: string, { id, agent }: AskingBot) =>
         (machines || undefined)
           ?.adapter(worksOn, { botId: id, agent, subscription: agent })
           ?.capabilities(),
+    };
+    // What `bot.update` takes and the shell offers.
+    const canAskOf = canAsk({
+      ...asking,
       notGiven: ({ agent, rules, worksOn }, here) =>
         // One that hasn't said counts as one that can, as an agent there does (`there`).
         notGivenTo(here, reachesT3)(agent, rules, worksOn != null, sendsFiles(worksOn) !== false),
@@ -723,7 +759,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       let probe: NetServer | undefined;
       try {
         // Its start checks first, which change only the record.
-        checkBots({ record, botsRoot, at: clock.now() });
+        checkFolders(record);
         checkMainTasks(record, clock.now());
         checkImports({ record, at: clock.now() });
         // Its port bound, refusing every connection: a port another program holds fails here.
@@ -756,23 +792,27 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         markOpened(opened.db, SCHEMA_VERSION);
         options.committed?.();
       } catch (error) {
+        folderChecks.abort();
         await closedControl?.close();
         await closeServer(probe);
         record.close();
         record = undefined;
+        let failure = noSpaceOr(error);
         // Never opened to apps: the record goes back to as it was before this version migrated it.
         try {
           restoreOwn(folder, attempt, SCHEMA_VERSION, clock.now());
-        } catch {
-          // Put back by the version it came from, or held at a later start.
+        } catch (notBack) {
+          // Put back by the version it came from, or held at a later start. For want of room, that
+          // is what the person has to know first.
+          if (isFull(notBack)) failure = noSpaceOr(notBack);
         }
         // Put back or not: a later start that holds says it.
         try {
-          writeAttempt(folder, { ...attempt, reason: reasonOf(error) });
+          writeAttempt(folder, { ...attempt, reason: reasonOf(failure) });
         } catch {
           // Its note stays as it was, without the reason.
         }
-        throw error;
+        throw failure;
       }
       await closedControl?.close();
       await closeServer(probe);
@@ -1040,6 +1080,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...botReaders({
           record,
           botsRoot,
+          folderReads,
           profile,
           preview: async (taskId, title, profile) => runner?.preview(taskId, title, profile),
           unusedSkills: (folder) => unusedSkills(folder, env),
@@ -1120,6 +1161,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       programs,
       canAskEveryTime: (agent) => knownToAskEveryTime(agents, agent),
       canAsk: canAskOf,
+      askStatus: askStatus(asking),
       canAskEveryTimeNow: (agent, botId) =>
         canAskEveryTimeNow(agents, agent, { env, cwd: join(botsRoot, botId) }),
       runsOnItsOwn: options.runsOnItsOwn === true,
@@ -1187,7 +1229,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       // First, before anything here writes to a bot's folder.
       keepCutOff(record, botsRoot);
       removeHalfMade(botsRoot);
-      if (!checked) checkBots({ record, botsRoot, at: clock.now() });
+      if (!checked) checkFolders(record);
       retireGatewayGuides(record, botsRoot, clock.now());
       // Nothing it meets stops a start: what it left, the next one tries again.
       try {
@@ -1249,7 +1291,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           sweep: () => sweepUnused(held, files),
         }),
         skills: {
-          link: (botId) => linkBotSkills(botsRoot, botId),
+          link: (botId, signal, incomplete) =>
+            linkBotSkills(botsRoot, botId, { incomplete }, signal, () => shared.waiting(botId)),
+          ended: (botId, signal) => skillLinksEnded(botsRoot, botId, signal),
           read: (botId) => readSkills(botsRoot, botId),
           place: shared.place,
         },
@@ -1275,6 +1319,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       } catch {
         log?.(ANEW_LEFT_LINE);
       }
+      if (!options.chat?.work) endWork(opened.db, clock.now());
       worker = record.startWorker({
         wakes: runner.wakes,
         handlers: {
@@ -1298,14 +1343,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         },
         now: clock.now,
         wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
-        pools: namer.pools,
+        pools: { ...namer.pools, ...BOT_WORK_POOLS },
       });
       // The check-ins that come due from now on.
       const scheduledFrom = clock.now();
       scheduler = createCheckInScheduler({
         record,
         clock,
-        recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
+        recheckBot: (botId, signal) => recheckFolder(record, botsRoot, botId, signal),
         // A bot asks before a step on this Mac's screen: a later answer would find another screen.
         mayEnd: (turnId) => turns.onlyAsks(turnId) && tools?.usedMac(turnId) !== true,
         ...(machines && {
@@ -1338,10 +1383,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           db: opened.db,
           clock,
           onlyAnswers: (agent) => agents.get(agent)?.capabilities().answersOnly === true,
-          works: (agent) => {
-            const can = agents.get(agent)?.capabilities();
-            return can?.ownFolderOnly === true && (can.asksEveryTime ?? false);
-          },
+          ...(chat.work && {
+            works: (agent) => {
+              const can = agents.get(agent)?.capabilities();
+              return can?.ownFolderOnly === true && (can.asksEveryTime ?? false);
+            },
+          }),
           uploads: uploads!,
           bytes: fileBytes,
           // What waits for a yes, or an answer that is in Clawtrate alone.
@@ -1395,10 +1442,20 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   }
 
   let closing: Promise<void> | undefined;
+  let runsGoOn = () => {};
   return {
     port: server.port,
     engineId: record.engineId,
     ...(own && { own }),
+    pauseRuns(on) {
+      const pause = (now: boolean) => {
+        worker?.pause(now ? ["turn.start"] : []);
+        runner?.leaveEnded(now);
+      };
+      runsGoOn();
+      pause(on);
+      runsGoOn = on ? clock.after(RUNS_PAUSED_MS, () => pause(false)) : () => {};
+    },
     close: () => (closing ??= shutDown()),
   };
 }

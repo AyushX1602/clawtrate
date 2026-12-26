@@ -7,7 +7,15 @@
 // engine's id and what it is: that is kept in the browser's storage beside the draft's words, and
 // outlives the window.
 
-import { attachmentInfoOf, type AttachmentInfo } from "@clawtrate/core";
+import {
+  ATTACHMENT_TTL_MS,
+  attachmentInfoOf,
+  MAX_PENDING_ATTACHMENTS,
+  type AttachmentInfo,
+  type ClawtrateBridge,
+} from "@clawtrate/core";
+import { onDropped } from "./kept-drafts.ts";
+import { holdFiles, reachable } from "./unsent-here.ts";
 
 export type Attached = {
   /** Local key for the chip. */
@@ -53,7 +61,42 @@ export const attachedAs = (info: AttachmentInfo): Attached => ({
   picture: null,
 });
 
+/** A file that lives in this window alone: a restart loses it. */
+export const isOnlyHere = (file: Attached) => !file.onEngine;
+/** One a quit would lose: only here, and still there. */
+export const isLostOnQuit = (file: Attached) => isOnlyHere(file) && !file.missing;
+/** The ids of those the host holds for this window. */
+export const heldIds = (files: readonly Attached[]): string[] =>
+  files.flatMap((file) => (file.info && isLostOnQuit(file) ? [file.info.id] : []));
+
 const kept = new Map<string, readonly Attached[]>();
+
+// Across all drafts in this window, keep at most the engine host's 128 MiB for
+// opening pictures. Count a File once while drawing it, and allow two bytes
+// per character for the thumbnail and reduced copy. The upload is separate.
+const PREVIEW_BYTES = 128 * 1024 * 1024;
+
+const previewBytes = (file: Attached) =>
+  ((file.drawing ?? file.picture)?.size ?? 0) +
+  2 * ((file.preview?.length ?? 0) + (file.opened?.length ?? 0));
+
+export function limitPreviews(
+  scope: string | null | undefined,
+  taskKey: string,
+  files: readonly Attached[],
+): Attached[] {
+  const key = `${scope ?? ""}|${taskKey}`;
+  let room = PREVIEW_BYTES;
+  for (const [other, draft] of kept) {
+    if (other !== key) for (const file of draft) room -= previewBytes(file);
+  }
+  return files.map((file) => {
+    const bytes = previewBytes(file);
+    if (bytes > room) return { ...file, preview: null, opened: null, drawing: null, picture: null };
+    room -= bytes;
+    return file;
+  });
+}
 
 /** Whether a draft scope keeps its files while the composer is away: `engine:<id>` only. */
 export const keepsFilesAway = (scope: string | null | undefined): boolean =>
@@ -100,7 +143,8 @@ export function keepFiles(
 ): void {
   const key = `${scope ?? ""}|${taskKey}`;
   const was = onEngine(kept.get(key));
-  if (keepsFilesAway(scope) && files.length > 0) kept.set(key, files);
+  if (keepsFilesAway(scope) && files.length > 0)
+    kept.set(key, limitPreviews(scope, taskKey, files));
   else kept.delete(key);
   const now = keepsFilesAway(scope) ? onEngine(files) : [];
   if (was.length === 0 && now.length === 0) return;
@@ -112,4 +156,83 @@ export function keepFiles(
   } catch {
     // Storage may be unavailable; the draft still lives for this page.
   }
+}
+
+type Change = (files: Attached[]) => Attached[];
+const readers = new Set<(key: string, change: Change) => void>();
+/** Tells a composer what happened to its draft's files while they waited, by the draft's key. */
+export function onFilesChanged(reader: (key: string, change: Change) => void): () => void {
+  readers.add(reader);
+  return () => void readers.delete(reader);
+}
+function changeKept(key: string, change: Change) {
+  const files = change([...(kept.get(key) ?? [])]);
+  if (files.length > 0) kept.set(key, files);
+  else kept.delete(key);
+  holdFiles(key, files.filter(isLostOnQuit).length);
+  for (const tell of [...readers]) tell(key, change);
+}
+/** Those files are gone: each one's chip says so. */
+const lose =
+  (ids: readonly string[]): Change =>
+  (files) =>
+    files.map((file): Attached =>
+      heldIds([file]).some((id) => ids.includes(id)) ? { ...file, missing: "gone" } : file,
+    );
+
+type Host = Pick<ClawtrateBridge, "invoke" | "send">;
+let host: Host | null = null;
+/** The host lets go of what it holds of `files`: nothing here sends them any more. */
+export function letGoFiles(files: readonly Attached[], from: Pick<Host, "send"> | null = host) {
+  const attachmentIds = heldIds(files);
+  if (attachmentIds.length > 0) void from?.send({ type: "releaseAttachments", attachmentIds });
+}
+// A draft's files go with it: with its chat, its bot or its computer.
+onDropped((which) => {
+  for (const [key, files] of [...kept]) {
+    if (!which(key)) continue;
+    letGoFiles(files);
+    changeKept(key, () => []);
+  }
+});
+
+/** Since when the chat of a draft with files is gone, though Undo may still bring it back. */
+const goneSince = new Map<string, number>();
+function letGoOfGoneChats(now: number) {
+  for (const key of goneSince.keys()) if (!kept.has(key) || reachable(key)) goneSince.delete(key);
+  for (const [key, files] of [...kept]) {
+    if (reachable(key) || heldIds(files).length === 0) continue;
+    const since = goneSince.get(key) ?? now;
+    goneSince.set(key, since);
+    if (now - since < ATTACHMENT_TTL_MS) continue;
+    letGoFiles(files);
+    changeKept(key, lose(heldIds(files)));
+  }
+}
+
+const LOOK_MS = 60_000;
+/**
+ * While the app is drawn, the host hears each minute which files still wait here, in every chat.
+ * One it doesn't have any more says so on its chip then, not only at Send.
+ */
+export function followHeldFiles(bridge: Host): () => void {
+  host = bridge;
+  const look = async () => {
+    letGoOfGoneChats(Date.now());
+    // Past what a host holds at most, the first are ones it lost: the next look asks for the rest.
+    const attachmentIds = [...kept.values()].flatMap(heldIds).slice(0, MAX_PENDING_ATTACHMENTS);
+    if (attachmentIds.length === 0) return;
+    const lost = await bridge.invoke({ type: "keepAttachments", attachmentIds });
+    if (lost.length === 0) return;
+    for (const [key, files] of [...kept])
+      if (heldIds(files).some((id) => lost.includes(id))) changeKept(key, lose(lost));
+  };
+  // No answer says nothing of the files: they are asked for again.
+  const ask = () => void look().catch(() => {});
+  ask();
+  const timer = setInterval(ask, LOOK_MS);
+  return () => {
+    clearInterval(timer);
+    if (host === bridge) host = null;
+  };
 }

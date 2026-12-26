@@ -144,6 +144,10 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "apps/desktop/src/main/sends-going.ts:SENDS":
     "static, the commands that carry a person's words to a bot",
+  "apps/desktop/src/main/sends-going.ts:createSendsGoing>going":
+    "one per send the windows wait on, gone with its answer",
+  "apps/desktop/src/main/sends-going.ts:createSendsGoing>untold":
+    "one per send cut off as the app quits, gone with the app",
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",
   "apps/desktop/src/main/own-mark-commands.ts:KINDS":
@@ -231,7 +235,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/notifications.ts:createNotifier>told":
     "at most `MAX_REQUESTS_TOLD` requests told of, each with its engine and task, the oldest let go first; cleared on stop",
   "packages/core/src/notifications.ts:createNotifier>held":
-    "at most `MAX_NOTICES_HELD` task keys with a timer and their notice each, until the timer fires or the task's status changes",
+    "at most one task key for each task the state lists, with a timer and its notice, until the timer fires, the task's status changes or the task goes",
   "apps/desktop/src/main/call-listen.ts:listenCall>answers":
     "the pauses and resumes a call's helper has not answered yet: one it doesn't answer within `QUIET_MS` ends the listening, and all go with it",
   "apps/desktop/src/main/dictate-record.ts:record>recording.samples":
@@ -251,7 +255,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast; one whose request no longer waits is dropped",
   "apps/desktop/src/main/notifications.ts:startNotifications>ending":
-    "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, the oldest let go first; each goes when made and closed, failed or closed, a home's when that home goes; kept through stop",
+    "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, oldest released first. Each leaves when made and closed, failed or chosen. Kept through stop on both platforms and through computer removal on Windows",
   "apps/desktop/src/main/notifications.ts:startNotifications>late":
     "on macOS, the ids of questions' and approvals' notifications closed lately, each dropped after its `LATE_LOOKS` looks, one every `LATE_LOOK_MS`",
   "apps/desktop/src/main/notifications.ts:startNotifications>several":
@@ -323,6 +327,8 @@ const ALLOWED: Record<string, string> = {
     "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
   "apps/desktop/src/main/index.ts:startInterface>sessions":
     "one bridge session per open window, removed when it closes",
+  "apps/desktop/src/main/save.ts:replacing":
+    "one tail per destination comparing and renaming a save, removed when its last turn ends",
   "apps/desktop/src/main/index.ts:startInterface>handedSaves":
     "the handed files being saved, one alone or several into a folder, keyed by task and file, removed when their save ends",
   "apps/desktop/src/web-host/server.ts:<anonymous>>chunks":
@@ -384,6 +390,12 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/google.ts:OUTCOMES.disconnect":
     "static, the four outcomes of a disconnect",
   "apps/desktop/src/host/google.ts:OUTCOMES.forget": "static, the two outcomes of a forget",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>held":
+    "up to 100 pairings or unsaved removals across all computers, released on connection, a pairing that makes no device, removal or a sealed write",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>writes":
+    "one per file being sealed or deleted, dropped as soon as that operation settles",
+  "apps/desktop/src/host/machines.ts:withMachines>endings":
+    "one per engine still ending a cancelled pairing, dropped when the wait, removal and forward close finish",
   "apps/desktop/src/host/machines.ts:STARTS_NEXT":
     "static, the four failures Connect again answers by starting Clawtrate there first",
   "apps/desktop/src/host/machines.ts:withMachines>dials":

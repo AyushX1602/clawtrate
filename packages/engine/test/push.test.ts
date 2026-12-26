@@ -485,6 +485,19 @@ describe("pushKindOf", () => {
   });
 });
 
+it("#6093: a message that had failed already isn't told of again when its program refuses it late", () => {
+  const ended = (more: Record<string, unknown>) =>
+    pushKindOf(
+      {
+        kind: "turn.ended",
+        payload: { turnId: "turn", status: "failed", failureKind: "other", ...more },
+      } as unknown as StoredEvent,
+      {} as StateView,
+    );
+  expect(ended({})).toBe("failed");
+  expect(ended({ late: true })).toBeUndefined();
+});
+
 describe("sealBrief", () => {
   it("F-709: seals RFC 8291's example to the RFC's own bytes", () => {
     // RFC 8291, section 5: the example's keys, salt and words, published for this check.
@@ -1390,11 +1403,14 @@ describe("notifications to a closed device", () => {
       const { commit, chat, runs, told, end, ask } = await people();
       const turns = [FROM.me, FROM.kit, FROM.sam].map((from) => runs(chat(from), from));
       for (const personId of ["noor", "kit", "sam"]) commit("person.remove", { personId });
-      for (const turnId of turns) {
-        for (const kind of ["question", "approval"] as const)
-          expect(await told(1, () => ask(turnId, kind))).toEqual([`${kind} marked`]);
-        expect(await told(1, () => end(turnId))).toEqual(["finished marked"]);
+      const [mine, ...theirs] = turns;
+      for (const kind of ["question", "approval"] as const) {
+        expect(await told(1, () => ask(mine!, kind))).toEqual([`${kind} marked`]);
+        // Their runs were asked to stop as they were removed, so these ask nothing new (#6144).
+        for (const turnId of theirs) expect(await told(0, () => ask(turnId, kind))).toEqual([]);
       }
+      for (const turnId of turns)
+        expect(await told(1, () => end(turnId))).toEqual(["finished marked"]);
     });
 
     it("#3617: with one person on the engine every device is told of all of it", async () => {
@@ -1564,6 +1580,43 @@ describe("notifications to a closed device", () => {
     await sender.received(2);
     await settle();
     expect(parsed(sender).map((body) => body.address)).toEqual(["kept-address", "paired-again"]);
+  });
+
+  it("#6091: a routine's reply in the chat somebody is at isn't sent to their phone, and is once they leave", async () => {
+    const sender = await standInSender();
+    const { engine, me } = await engineWith([[say("One"), say("Two"), say("Three")]], {
+      pushUrl: sender.url,
+    });
+    const { botId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    const { made } = await command(me, "checkin.create", {
+      botId,
+      name: "Inbox",
+      text: "Check the inbox.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+      target: "one-task",
+    });
+    const checkInId = (made as string[])[0]!;
+    const run = () => command(me, "checkin.run", { checkInId });
+    await run();
+    await sender.received(1);
+    const runs = await ask(me, "read", "checkin.runs", { checkInId });
+    const { taskId } = (runs as { value: { runs: { taskId: string }[] } }).value.runs[0]!;
+    me.send({ t: "follow", stream: "task", taskId });
+    await until(me, (frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+
+    expect(await ask(me, "call", "task.present", { taskId })).toEqual({ value: null });
+    await run();
+    await eventOf(me, taskId, "turn.ended");
+    await settle();
+    expect(sender.bodies).toHaveLength(1);
+    await ask(me, "call", "task.present", { taskId: null });
+    await run();
+    await sender.received(2);
+    expect(parsed(sender).map((body) => [body.kind, body.taskId])).toEqual([
+      ["routine", taskId],
+      ["routine", taskId],
+    ]);
   });
 
   it("#5276: sends nothing for a routine's runs skipped while its bot's plan is used up", async () => {

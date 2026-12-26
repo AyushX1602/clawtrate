@@ -34,7 +34,7 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { SHELF_WORDS } from "../src/components/Shelf.ts";
 import { linkedOn } from "../src/engine.ts";
-import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
+import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import type { Picked } from "../src/host/pickers.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { COMPOSER_WORDS, waitWords } from "../src/presentation/composer.ts";
@@ -215,6 +215,14 @@ function fakePickers() {
     },
     remove: (uri: string) => void pickers.removed.push(uri),
     sweep: () => {},
+    // Kept where they are, for the app's own folder.
+    keep: (uri: string) => uri,
+    swept: [] as Array<[string, readonly string[]]>,
+    kept: (folder: string, names: readonly string[]) => {
+      pickers.swept.push([folder, names]);
+      return names.map((name) => `file:///cache/DocumentPicker/${name}`);
+    },
+    keptFolders: () => {},
   };
   return pickers;
 }
@@ -253,7 +261,12 @@ async function draw(opened: Opened, storage = memoryStorage(), dark = false): Pr
     drafts,
     questions: createQuestionDrafts(chat.me.client.store),
     pickers,
-    attached: createAttached(chat.files, pickers),
+    attached: createAttached(chat.files, pickers, {
+      drafts,
+      pickers,
+      folder: "f",
+      device: "iPhone",
+    }),
   });
   const renderer = await drawOver(chat, chatScreen(chat), { runtime, createNodeMock, dark });
   return { renderer, commands: chat.commands, drafts, pickers, runtime };
@@ -1281,6 +1294,39 @@ describe("F-282: Start as new task", () => {
   });
 });
 
+describe("#1282: the line about files that weren't kept, once its message is sent", () => {
+  const unanswered = async () => {
+    throw Object.assign(new Error("No answer"), { unanswered: true });
+  };
+  const refused = async () => {
+    throw new Error("No room");
+  };
+  it.each([
+    ["Send, with no answer,", "Send", { sendMessage: unanswered }, false],
+    ["Send, refused,", "Send", { sendMessage: refused }, true],
+    ["Start as new task", "Start as new task", {}, false],
+    ["Start as new task, with no answer,", "Start as new task", { createTask: unanswered }, false],
+    ["Start as new task, refused,", "Start as new task", { createTask: refused }, true],
+  ] as const)(
+    "#1282: %s leaves the line only with words that came back",
+    async (_, way, answers, back) => {
+      const task = await opened();
+      Object.assign(task.answers, answers);
+      const key = draftKey(task.chat.me.client.state.connection, task.chat.key);
+      const kept = { drafts: { [key]: "Plan Sunday" }, held: [], returned: [], lost: [key] };
+      const drawn = await draw(task, memoryStorage({ [DRAFTS_KEY]: JSON.stringify(kept) }));
+      await settle(() => all(drawn, "composer-files-lost").length === 1);
+      await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
+      await choose(way);
+      const sent = way === "Send" ? "sendMessage" : "createTask";
+      await settle(() => of(drawn, sent).length === 1);
+      await act(() => sleep(50));
+      expect(field(drawn).props.value).toBe(back ? "Plan Sunday" : "");
+      expect(all(drawn, "composer-files-lost")).toHaveLength(back ? 1 : 0);
+    },
+  );
+});
+
 describe("#4175: Send while the engine is away", () => {
   it("#4175: a writable engine connection that dropped turns Send off with why; a press sends nothing and the words stay", async () => {
     const { client, commands, renderer } = await waitingOnEngine();
@@ -1509,7 +1555,7 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
 });
 
 describe("after a relaunch", () => {
-  it("a queued message's words come back with their chip, and its files, kept in memory only, are said to be gone", async () => {
+  it("#6052: a queued message's words come back with their chip, and its files, which the engine has, are no longer kept here and said to be gone", async () => {
     const storage = memoryStorage();
     const task = await opened();
     const drawn = await draw(task, storage);
@@ -1522,9 +1568,18 @@ describe("after a relaunch", () => {
     await settle(() => queued(task).length === 1);
     await act(() => sleep(20));
     const again = createDrafts(storage);
+    const pickers = fakePickers();
+    const files = createAttached(task.chat.files, pickers, {
+      drafts: again,
+      pickers,
+      folder: "f",
+      device: "iPhone",
+    });
     await again.ready;
     expect(again.get(key)).toBe("Then the forecast");
     expect(again.chip(key)).toMatchObject({ insert: "/weather" });
+    expect(files.get(key)).toEqual([]);
+    expect(pickers.swept).toEqual([["f", []]]);
     expect(again.lostFiles(key)).toBe(true);
     expect(again.returned(key)).toBe(true);
   });
