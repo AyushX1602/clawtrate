@@ -1,9 +1,9 @@
 // Settings › Connections › Activity: today's attempts on every account, newest first, for all
 // bots or one, sending email among them, without anything a bot read or wrote. Each account is
 // read as the page opens and every half minute while it is; one that can't be read is named, and
-// what was read of it before still shows. A bot's try on an
-// account that isn't connected is listed too, without what the bot called it. Someone's refused press
-// on an email's Send is theirs, never the bot's.
+// what was read of it before still shows. A bot's try on an account that isn't connected is listed
+// too, without what the bot called it. Someone's refused press on an email's Send is theirs, never
+// the bot's.
 
 import type { Bot, GoogleAccount, GoogleActivity, GoogleSendActivity } from "@clawtrate/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -181,7 +181,9 @@ export function ActivityPage({
 
   // Today as it is now on this device: an attempt from before midnight goes as the day turns.
   const now = useMinuteClock();
-  useEffect(() => look.current(false), [now]);
+  useEffect(() => {
+    look.current(false);
+  }, [now]);
   const today = startOfDay(now);
   const failed = places?.filter((each) => reads[each.id]?.failed) ?? [];
   // Before the accounts are listed nothing can be said yet, nor of a day none was read for.

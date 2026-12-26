@@ -25,6 +25,7 @@ import { ACCESS_WORDS, accountState, googleOff, googleOffWords, listed } from ".
 export function BotPage({
   bot,
   accounts,
+  none,
   busy,
   answerOn,
   notRemoved,
@@ -41,6 +42,8 @@ export function BotPage({
   bot: Bot;
   /** None while no engine has said which there are. */
   accounts: readonly GoogleAccount[] | undefined;
+  /** Why there is none, for a bot that answers nowhere either. */
+  none: string;
   busy: boolean;
   /** What a change for this bot on the account last answered, when it went wrong. */
   answerOn: (account: GoogleAccount) => string | null;
@@ -125,9 +128,7 @@ export function BotPage({
             </SettingsCard>
           </SettingsGroup>
         )}
-        {accounts?.length === 0 && places.length === 0 && (
-          <p className="cx-line">{BY_WORDS.noAccounts}</p>
-        )}
+        {!accounts?.length && places.length === 0 && <p className="cx-line">{none}</p>}
       </div>
     </SettingsPage>
   );

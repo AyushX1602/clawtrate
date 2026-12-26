@@ -228,6 +228,68 @@ test("#4249: a switch on the bot's page and the one on the account's page are th
   await expect(page.getByRole("switch", { name: "Read calendar" })).toBeChecked();
 });
 
+test("#6358: on a bot's page each control and result names its account", async ({ page }) => {
+  await byBot(page, "mixed");
+  const shown = await bot(page, "Pip");
+  const calendar = (address: string) =>
+    shown.getByRole("switch", { name: `Read calendar, Pip, ${address}`, exact: true });
+  await expect(calendar("club@example.com")).toBeChecked();
+  await expect(calendar("desk@example.com")).not.toBeChecked();
+  await calendar("desk@example.com").click();
+  await expect(page.getByTestId("b-announcer")).toHaveText(
+    "Read calendar allowed for Pip on desk@example.com.",
+  );
+  await expect(calendar("desk@example.com")).toBeChecked();
+  await calendar("club@example.com").click();
+  await expect(page.getByTestId("b-announcer")).toHaveText(
+    "Read calendar off for Pip on club@example.com.",
+  );
+  await expect(calendar("desk@example.com")).toBeChecked();
+  await expect(
+    shown.getByRole("button", { name: "Remove Pip's access, desk@example.com", exact: true }),
+  ).toBeVisible();
+});
+
+test("#6358: a bot's page opens the account that needs its sign-in again, and Back lands on that account", async ({
+  page,
+}) => {
+  await byBot(page, "reconnect", "dark", "&google=mail,calendar");
+  await bot(page, "Otto");
+  const desk = card(page, "desk@example.com");
+  const open = desk.getByRole("button", { name: "Google, desk@example.com", exact: true });
+  await expect(open).toHaveAccessibleDescription("");
+  await expect(card(page, "club@example.com").getByRole("button", { name: /^Google/ })).toHaveCount(
+    0,
+  );
+  await open.focus();
+  await page.keyboard.press("Enter");
+  const shown = page.getByTestId("connections-account");
+  await expect(title(page)).toHaveText("Google");
+  await expect(title(page)).toBeFocused();
+  await expect(shown.getByTestId("access-address")).toHaveText("desk@example.com");
+  await expect(shown.getByRole("button", { name: "Sign in again" })).toBeVisible();
+  // Nothing was signed in by opening it.
+  expect(
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { sent: BridgeCommand[] } }
+      ).clawtrateFixture.sent.filter(({ type }) => type === "googleSignIn"),
+    ),
+  ).toEqual([]);
+  await page.getByRole("button", { name: "Back to Connections" }).click();
+  await expect(choice(page, "By app")).toBeChecked();
+  await expect(
+    page.getByTestId("connections").getByRole("button").filter({ hasText: "desk@example.com" }),
+  ).toBeFocused();
+});
+
+test("#6358: with no sign-in offered, a bot's page leads to no account", async ({ page }) => {
+  await byBot(page, "reconnect");
+  await bot(page, "Otto");
+  await expect(card(page, "desk@example.com")).toBeVisible();
+  await expect(card(page, "desk@example.com").getByRole("button")).toHaveCount(0);
+});
+
 test("#4249: Remove on the bot's page asks about that account, and leaves the other", async ({
   page,
 }) => {
