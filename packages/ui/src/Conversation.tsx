@@ -3689,7 +3689,7 @@ export function Conversation({
         (operates || saved || reconnecting !== null || awayFromOwn) &&
         // Where both hold, only why the bot can't be used: a new chat with it couldn't be either.
         (closed ? (
-          <ClosedChat key={task.key} {...inPlace} />
+          <ClosedChat key={task.key} why={bot.cantChatWhy} {...inPlace} />
         ) : (
           <OthersChat
             key={task.key}
