@@ -497,6 +497,16 @@ export function useSelection(
       return next;
     });
   }, [task, keptUnread, readingChat, setSeen, seenKey, openingHome, home]);
+  // Search can cover the chat before the next selection, when it is too late to record a read.
+  useEffect(() => {
+    if (
+      !gatewayOwnsUnread &&
+      task?.unread &&
+      connection.status === "connected" &&
+      !connection.saved
+    )
+      markRead();
+  }, [gatewayOwnsUnread, task?.unread, connection.status, connection.saved, markRead]);
 
   /**
    * A read the gateway refused or that failed: this viewer forgets having read

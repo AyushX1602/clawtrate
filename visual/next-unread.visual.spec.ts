@@ -249,6 +249,43 @@ test("#6366: Enter never follows a replacement, and typing leaves Unread for Sea
   ).toEqual([]);
 });
 
+test("#6366: on a read-only connection a reply seen before opening Search stays read here", async ({
+  page,
+}) => {
+  await openFixture(
+    page,
+    "scene=rail-write&bot=quartermaster&task=agent:quartermaster:school-supplies&panel=closed",
+  );
+  await page.evaluate(() => {
+    const host = (window as unknown as Fixture).clawtrateFixture;
+    host.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, onlyReads: true, canOperate: false },
+    }));
+    host.sent.length = 0;
+  });
+  const unread = async () => {
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByRole("button", { name: "Unread", exact: true }).click();
+  };
+  const week = page.getByRole("option", { name: /Plan the week, Pip/ });
+  await unread();
+  await week.click();
+  await expect(page.getByTestId("transcript")).toContainText(
+    "Here is the week, with Thursday kept clear.",
+  );
+  await unread();
+  await page.getByRole("option", { name: /Weekly backup check/ }).click();
+  await expect(page.locator(".title-pill-task")).toHaveText("Weekly backup check");
+  await unread();
+  await expect(week).toHaveCount(0);
+  expect(
+    await page.evaluate(() =>
+      (window as unknown as Fixture).clawtrateFixture.sent.filter((cmd) => cmd.type === "markTask"),
+    ),
+  ).toEqual([]);
+});
+
 test("#6366: a manually marked empty task can be read", async ({ page }) => {
   await openFixture(
     page,
