@@ -1604,3 +1604,65 @@ describe("A line whose message Discord never told of", () => {
     expect(server.gateway.texts(thread)).toEqual([LINES.ready(PERSON)]);
   });
 });
+
+it.each(["direct", "channel"] as const)(
+  "#5897: a bare mention gets one prompt an hour and a file alone reaches the bot (%s)",
+  async (where) => {
+    const engine = await server.engine();
+    await server.link(engine, where);
+    const listener = server.listen();
+    await server.ready(listener);
+    const { gateway } = server;
+    const channel = where === "direct" ? DIRECT : CHANNEL;
+    const content = `  <@${ME}>  <@!${ME}>  `;
+    const write = (attachments: object[] = []) =>
+      gateway.happen(
+        "MESSAGE_CREATE",
+        where === "direct"
+          ? server.direct(content, { attachments })
+          : server.message({ content, attachments }),
+      );
+    const prompt = "Write your question after @Clawtrate.";
+    const first = write();
+    await soon(() => expect(gateway.texts(channel)).toEqual([prompt]));
+    gateway.repeat(first);
+    write([{ id: "711", filename: "notes.txt", size: 9, url: "https://example.com/notes.txt" }]);
+    await soon(() => expect(listener.health()).toMatch(/heard=3 .*waiting=0/));
+    await server.world.host.settled();
+    expect(engine.deliveries).toEqual([]);
+    expect(gateway.asked.filter(({ call }) => call.startsWith("POST"))).toMatchObject([
+      { body: { content: prompt, components: [], allowed_mentions: { parse: [] } } },
+    ]);
+    server.world.pass(60 * MINUTE + 1);
+    write();
+    await soon(() => expect(gateway.texts(channel)).toEqual([prompt, prompt]));
+    write([
+      {
+        id: "712",
+        filename: "notes.txt",
+        size: 9,
+        url: "https://cdn.discordapp.com/attachments/1/2/notes.txt",
+      },
+    ]);
+    expect(await engine.seen("event")).toMatchObject({
+      kind: "message",
+      text: "",
+      files: [{ id: "712" }],
+    });
+    expect(engine.deliveries).toHaveLength(1);
+  },
+);
+
+it("#5897: a prompt in a thread leaves its working line in place", async () => {
+  const { engine, message } = await mentioned();
+  const { gateway } = server;
+  await soon(() => expect(gateway.texts(message.id)).toEqual([LINES.serverWorking()]));
+  gateway.happen(
+    "MESSAGE_CREATE",
+    server.message({ channel_id: message.id, channel_type: 11, content: `<@${ME}>` }),
+  );
+  await soon(() =>
+    expect(gateway.texts(message.id)).toEqual([LINES.serverWorking(), LINES.askQuestion()]),
+  );
+  expect(engine.deliveries).toHaveLength(1);
+});
