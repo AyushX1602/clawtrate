@@ -382,6 +382,21 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(line!.x + line!.width + 3).toBeCloseTo(bubble!.x + bubble!.width, 0);
     });
 
+    test("#6374: over a picture, the Context line stands in the middle, as the date under it does", async ({
+      page,
+    }) => {
+      await onScene(page, "answered", "dark");
+      await expect(page.locator(".conversation > .chat-landscape > canvas")).toBeVisible();
+      const middle = (node: Element) => {
+        const { left, width } = node.getBoundingClientRect();
+        return Math.round(left + width / 2);
+      };
+      const context = transcript(page).getByTestId("task-context");
+      await expect(context).toContainText("Context:");
+      const date = await transcript(page).locator(".stamp").first().evaluate(middle);
+      expect(await context.evaluate(middle)).toBeCloseTo(date, -1);
+    });
+
     test("F-113 F-303: answered: no card, each answer the person's message under its question, which opens whole", async ({
       page,
     }) => {

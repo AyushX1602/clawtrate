@@ -208,7 +208,7 @@
   box-shadow: 0 0 0 3px var(--bg-pane);
 }
 .conversation:has(> .chat-landscape > canvas)
-  :is(.stamp, .task-line, .event-line[data-side="center"]) {
+  :is(.stamp, .task-context, .task-line, .event-line[data-side="center"]) {
   margin-inline: auto;
 }
 .conversation:has(> .chat-landscape > canvas) .turn[data-role="user"] .msg-caption {
