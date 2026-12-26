@@ -156,7 +156,7 @@ export function teamAsks(
     const known = asks.get(taskKey);
     asks.set(taskKey, { text: null, ...known, taskKey, botId, ...stand.asked, stand });
   }
-  return new Map([...asks].toSorted(([, a], [, b]) => a.at - b.at));
+  return new Map([...asks].sort(([, a], [, b]) => a.at - b.at));
 }
 
 /** A call that messages a bot of the chat, drawn by the line of what was asked; not one refused. */
@@ -405,7 +405,7 @@ function withPlaced(items: readonly TeamItem[], placed: readonly Placed[]): Team
   for (const each of placed) at.set(each.before, [...(at.get(each.before) ?? []), each]);
   const out: TeamItem[] = [];
   for (let i = 0; i <= items.length; i += 1) {
-    for (const { item } of (at.get(i) ?? []).toSorted((a, b) => a.at - b.at)) {
+    for (const { item } of [...(at.get(i) ?? [])].sort((a, b) => a.at - b.at)) {
       const last = out.at(-1)?.team;
       const next = item.team!;
       if (

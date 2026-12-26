@@ -15,6 +15,7 @@ import {
   type HelpCheck,
 } from "@clawtrate/core";
 import { canStartOn, providerName, untilWords } from "./bots/runs-on-words.ts";
+import { listed } from "./format.ts";
 
 /** A bot's name in the person's own words: on one line, in quotes it can't end itself. */
 const quoted = (name: string): string =>
@@ -126,10 +127,6 @@ export function limitNote(
     ...(out.until === null ? [] : [HELP_ASK_WORDS.limitUntil(untilWords(out.until, now))]),
     others.length === 0
       ? HELP_ASK_WORDS.noOther(bot.name)
-      : HELP_ASK_WORDS.couldUse(
-          bot.name,
-          // Made here, not as the file loads: the iPhone imports `helpAsk`, and Hermes may lack it.
-          new Intl.ListFormat("en-US", { type: "disjunction" }).format(others),
-        ),
+      : HELP_ASK_WORDS.couldUse(bot.name, listed(others, "or")),
   ].join(" ");
 }

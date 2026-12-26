@@ -1,0 +1,72 @@
+{
+  "hermes": "260318099.0.5",
+  "lacks": [
+    ".toSorted",
+    "Array.fromAsync",
+    ".getOrInsert",
+    ".getOrInsertComputed",
+    "Iterator.concat",
+    ".toBase64",
+    ".fromBase64",
+    ".setFromBase64",
+    ".toHex",
+    ".fromHex",
+    ".setFromHex",
+    ".transfer()",
+    ".transferToFixedLength",
+    ".resize()",
+    ".resizable",
+    ".maxByteLength",
+    "Float16Array",
+    ".getFloat16",
+    ".setFloat16",
+    "Math.f16round",
+    "SharedArrayBuffer",
+    "Atomics",
+    "WebAssembly",
+    "Intl.DisplayNames",
+    "Intl.DurationFormat",
+    "Intl.ListFormat",
+    "Intl.Locale",
+    "Intl.PluralRules",
+    "Intl.RelativeTimeFormat",
+    ".supportedValuesOf",
+    ".formatRange",
+    ".formatRangeToParts",
+    "JSON.rawJSON",
+    "JSON.isRawJSON",
+    "Temporal",
+    ".toTemporalInstant",
+    "Symbol.dispose",
+    "Symbol.asyncDispose",
+    "Symbol.species",
+    "DisposableStack",
+    "AsyncDisposableStack",
+    "SuppressedError",
+    "RegExp.escape",
+    ".unicodeSets",
+    "/v",
+    "(?i:)",
+    "(?<same>)(?<same>)"
+  ],
+  "added": {
+    "Intl.Segmenter": {
+      "by": "./src/polyfills.ts",
+      "words": "import \"unicode-segmenter/intl-polyfill\""
+    },
+    "structuredClone": {
+      "by": "expo/src/winter/runtime.native.ts",
+      "words": "install('structuredClone'"
+    },
+    "queueMicrotask": {
+      "by": "react-native/Libraries/Core/setUpTimers.js",
+      "words": "'queueMicrotask',"
+    }
+  },
+  "mayStay": {
+    "apps/mobile/src/presentation/routines.ts: .supportedValuesOf": "Looks first; without it, the list has the person's own zone.",
+    "packages/core/src/bytes.ts: .fromBase64": "Looks first; without it, the file decodes by itself.",
+    "packages/core/src/bytes.ts: .toBase64": "Looks first; without it, the file encodes by itself.",
+    "packages/core/src/files.ts: .transfer()": "PendingSaves is made by the desktop app alone."
+  }
+}
