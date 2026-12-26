@@ -184,6 +184,20 @@ export function readAttempt(home: string, atStart = false): Attempt | undefined 
 export const writeAttempt = (home: string, attempt: Attempt): void =>
   writeWhole(join(home, ATTEMPT_FILE), attempt);
 
+const RESTORE_KEY = "restore_before_open";
+const restoreId = ({ version, to, copy, copyLink }: Attempt) =>
+  JSON.stringify([version, to, copy, copyLink]);
+
+/** If the start note itself is locked, keep the restore with the uncommitted record.
+ * Putting the copy back replaces that record and the reminder with it. */
+export function noteRestore(home: string, db: DatabaseSync, attempt: Attempt): void {
+  try {
+    writeAttempt(home, { ...attempt, restore: true });
+  } catch {
+    writeMeta(db, RESTORE_KEY, restoreId(attempt));
+  }
+}
+
 function removeAttempt(home: string): void {
   try {
     rmSync(join(home, ATTEMPT_FILE), { force: true });
@@ -681,7 +695,12 @@ function decideStart(
     }
     return decideStart(home, options, lock, readSwitch(home));
   }
-  if (mine?.restore && peek?.schema === mine.to && peek.opened < peek.schema) {
+  if (
+    mine !== undefined &&
+    peek?.schema === mine.to &&
+    peek.opened < peek.schema &&
+    (mine.restore || (found?.held !== true && peek.restore === restoreId(mine)))
+  ) {
     try {
       restoreOwn(home, mine, peek.schema, now);
     } catch (error) {
@@ -767,6 +786,8 @@ function decideStart(
     const schema = schemaOf(db);
     if (mine !== undefined && openedFor(db) < schema && mine.to === schema) {
       // An earlier start of this version migrated it and ended before it committed.
+      // Check for a blocked link before counting a retry. Commit checks it again.
+      if (pending?.to === version) linksAgree(options.root, version);
       carriesOn = true;
       if (mine.failures >= MAX_FAILED_STARTS) {
         db.close();
@@ -834,13 +855,15 @@ export function recordProblem(path: string, error: unknown, updating = false): u
 }
 
 /** Read the schema and its mark together. Only a missing record gives no answer. */
-function peekRecord(path: string, updating = true): { schema: number; opened: number } | undefined {
+function peekRecord(path: string, updating = true) {
   try {
     if (!prepareRecord(path)) return undefined;
     return retryFile(() => {
       const db = holdRaw(path);
       try {
-        return { schema: schemaOf(db), opened: openedFor(db) };
+        const schema = schemaOf(db);
+        const opened = openedFor(db);
+        return { schema, opened, restore: opened < schema ? readMeta(db, RESTORE_KEY) : undefined };
       } finally {
         db.close();
       }

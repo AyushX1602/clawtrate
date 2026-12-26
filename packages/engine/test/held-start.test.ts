@@ -870,37 +870,95 @@ describe("a start blocked during recovery", () => {
     });
   }
 
-  it("#5672: a failed first start retries its blocked restore even after the port is free", async () => {
+  it("#5672: a disk error reading the copy list before migration gives advice and retries", async () => {
     const { home, record } = oldHome();
-    const taken = createServer();
-    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
-    onTestFinished(() => {
-      if (taken.listening) taken.close();
-    });
-    const { port } = taken.address() as { port: number };
-    const release = block(home, "restore", "EBUSY");
-    const start = () => startEngine(options(home, { closedMs: 0, ...heldTo(port) }));
-    const first = await start();
-    await first.close();
-    expect(first.held?.why).toBe("no-copy");
-    await new Promise<void>((resolve) => taken.close(() => resolve()));
-    const copy = readAttempt(home)!.copy;
-    const second = await start();
-    await second.close();
-    expect(second.held?.why).toBe("no-copy");
-    expect(readAttempt(home)).toMatchObject({ copy, failures: 1, restore: true });
-    expect(markAt(record)).toBe(BEFORE);
+    const release = block(home, "read", "EIO", WRITTEN_FILE);
+    const start = () => startEngine(options(home, { closedMs: 0, runsOnItsOwn: true }));
+    const held = await start();
+    onTestFinished(() => held.close());
+    const { words } = await statusSaid(home);
+    expect(words).toContain("Check the disk");
+    expect(words).toContain(home);
+    expect(held.held?.retry).toBe(true);
+    await held.close();
+    expect(readAttempt(home)).toBeUndefined();
+    expect(schemaAt(record)).toBe(BEFORE);
     release();
-    const restored = vi.fn();
-    restoreSeam.afterReplace = restored;
-    onTestFinished(() => {
-      restoreSeam.afterReplace = undefined;
-    });
     const next = await start();
     await next.close();
-    expect(restored).toHaveBeenCalledOnce();
     expect(markAt(record)).toBe(SCHEMA_VERSION);
   });
+
+  it("#5672: a full disk marking the record is reported even when the copy is locked", async () => {
+    const { home, record } = oldHome();
+    const clock = manualClock();
+    const starting = startEngine(options(home, { clock }));
+    await until(home, "settling");
+    const release = block(home, "restore", "EBUSY");
+    const { prepare } = DatabaseSync.prototype;
+    const mark = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (sql.startsWith("INSERT INTO meta"))
+        throw Object.assign(new Error("full"), { errcode: 13 });
+      return prepare.call(this, sql);
+    });
+    onTestFinished(() => mark.mockRestore());
+    clock.advance(CLOSED_MS);
+    await expect(starting).rejects.toMatchObject({ code: "NO_SPACE", message: NO_SPACE_LINE });
+    mark.mockRestore();
+    expect(readAttempt(home)).toMatchObject({ restore: true, reason: NO_SPACE_LINE });
+    expect(markAt(record)).toBe(BEFORE);
+    release();
+    const next = await startEngine(options(home, { closedMs: 0 }));
+    await next.close();
+    expect(markAt(record)).toBe(SCHEMA_VERSION);
+  });
+
+  for (const locked of [false, true]) {
+    it(`#5672: a failed first start retries its blocked restore with the note ${locked ? "locked" : "writable"}`, async () => {
+      const { home, record } = oldHome();
+      const taken = createServer();
+      await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+      onTestFinished(() => {
+        if (taken.listening) taken.close();
+      });
+      const { port } = taken.address() as { port: number };
+      const release = block(home, "restore", "EBUSY");
+      const { renameSync } = fs;
+      fs.renameSync = (from, to) => {
+        if (locked && to === join(home, ATTEMPT_FILE) && existsSync(to))
+          throw Object.assign(new Error("blocked"), { code: "EBUSY" });
+        renameSync(from, to);
+      };
+      syncBuiltinESMExports();
+      const start = () => startEngine(options(home, { closedMs: 0, ...heldTo(port) }));
+      const first = await start();
+      await first.close();
+      expect(first.held?.why).toBe("no-copy");
+      await new Promise<void>((resolve) => taken.close(() => resolve()));
+      fs.renameSync = renameSync;
+      syncBuiltinESMExports();
+      const copy = readAttempt(home)!.copy;
+      const second = await start();
+      await second.close();
+      expect(second.held?.why).toBe("no-copy");
+      expect(readAttempt(home)).toMatchObject({ copy, failures: 1 });
+      if (!locked) expect(readAttempt(home)?.restore).toBe(true);
+      expect(markAt(record)).toBe(BEFORE);
+      release();
+      const restored = vi.fn();
+      restoreSeam.afterReplace = restored;
+      onTestFinished(() => {
+        restoreSeam.afterReplace = undefined;
+      });
+      const next = await start();
+      await next.close();
+      expect(restored).toHaveBeenCalledOnce();
+      expect(markAt(record)).toBe(SCHEMA_VERSION);
+    });
+  }
 
   it("#5672: switch cleanup can wait after a successful restore or a durable mark", () => {
     const { home, record, before } = newerHome();
@@ -1241,10 +1299,17 @@ describe("a start blocked during recovery", () => {
       onTestFinished(() => held.close());
       expect((await status(home)).reason).toBe("held");
       await held.close();
+      for (let i = 0; i < MAX_FAILED_STARTS; ++i) {
+        const retry = await startEngine(
+          options(home, { programRoot: root, closedMs: 0, runsOnItsOwn: true }),
+        );
+        await retry.close();
+        expect(retry.held?.retry).toBe(true);
+      }
       release();
       expect(readSwitch(home)?.to).toBe("2.0.0");
       expect(markAt(record)).toBe(BEFORE);
-      expect(readAttempt(home)).toEqual(made);
+      expect(readAttempt(home)).toEqual({ ...made, failures: 0 });
       const next = await startEngine(options(home, { programRoot: root, closedMs: 0 }));
       await next.close();
       expect(markAt(record)).toBe(SCHEMA_VERSION);

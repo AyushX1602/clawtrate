@@ -44,7 +44,8 @@ export const MAKE_ROOM = "Make some room, then try again.";
 
 /** Only show a path provided locally. The control socket names the problem, never the folder. */
 export function startBlocked(detail: string | undefined, home?: string): string | undefined {
-  const [step, code, file] = detail?.split(":") ?? [];
+  // Copy failures can carry the disk error alone, including in older engines.
+  const [step, code, file] = detail === "EIO" ? ["note", detail] : (detail?.split(":") ?? []);
   if (step !== "note" && step !== "file" && step !== "restore") return undefined;
   const advice =
     code === "EBUSY"
@@ -67,7 +68,9 @@ export function startBlocked(detail: string | undefined, home?: string): string 
   const problem =
     step === "file"
       ? `Clawtrate couldn't use ${path}.`
-      : "Clawtrate couldn't use a file it needs for the update.";
+      : home
+        ? `Clawtrate couldn't use an update file in ${home}.`
+        : "Clawtrate couldn't use a file it needs for the update.";
   return `${problem} ${advice}`;
 }
 

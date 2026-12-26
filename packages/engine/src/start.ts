@@ -60,6 +60,7 @@ import {
   clearAttempt,
   CLOSED_MS,
   markOpened,
+  noteRestore,
   HeldStart,
   openLocked,
   recordProblem,
@@ -74,7 +75,14 @@ import {
 import { ENGINE_ID, readMeta, SCHEMA_VERSION } from "./schema.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import { startBlocked } from "./update-words.ts";
-import { EXPIRED_LOOK_MS, freeBytes, isFull, noSpaceOr, removeExpired } from "./record-copy.ts";
+import {
+  EXPIRED_LOOK_MS,
+  freeBytes,
+  isFull,
+  NoSpaceError,
+  noSpaceOr,
+  removeExpired,
+} from "./record-copy.ts";
 import { lowOnSpace } from "./help.ts";
 import {
   ACTIVATION_LOOK_MS,
@@ -823,30 +831,37 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         folderChecks.abort();
         await closedControl?.close();
         await closeServer(probe);
+        let failure = noSpaceOr(error);
+        const failed = { ...attempt, reason: reasonOf(failure) };
+        let noted = false;
+        try {
+          if (error instanceof HeldStart) {
+            // A blocked check at commit is a wait, not a failed start.
+            writeAttempt(folder, { ...attempt, failures: attempt.failures - 1 });
+          } else {
+            noteRestore(folder, opened.db, failed);
+            noted = true;
+          }
+        } catch {
+          // Still try to put the copy back. The note may be writable again afterwards.
+        }
         record.close();
         record = undefined;
         if (error instanceof HeldStart) throw error;
-        let failure = noSpaceOr(error);
-        // A later start must finish this restore before it can try the migration again.
-        const restoring = { ...attempt, restore: true as const, reason: reasonOf(failure) };
-        let noted = false;
-        try {
-          writeAttempt(folder, restoring);
-          noted = true;
-        } catch {
-          // Still try the restore. The file may be writable again afterwards.
-        }
+        let blocked = false;
         try {
           restoreOwn(folder, attempt, SCHEMA_VERSION, clock.now());
         } catch (notBack) {
-          if (notBack instanceof HeldStart) failure = notBack;
-          else if (isFull(notBack)) failure = noSpaceOr(notBack);
+          if (notBack instanceof HeldStart) {
+            blocked = true;
+            if (!(failure instanceof NoSpaceError)) failure = notBack;
+          } else if (isFull(notBack)) failure = noSpaceOr(notBack);
         }
-        if (!noted || !(failure instanceof HeldStart)) {
+        if (!noted || !blocked) {
           try {
             writeAttempt(
               folder,
-              failure instanceof HeldStart ? restoring : { ...attempt, reason: reasonOf(failure) },
+              blocked ? { ...failed, restore: true } : { ...attempt, reason: reasonOf(failure) },
             );
           } catch {
             // The prior note stays in place.

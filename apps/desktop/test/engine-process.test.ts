@@ -744,8 +744,8 @@ describe("what the app says when its engine can't start", () => {
       ["restore:EACCES", "read the copy"],
     ] as const) {
       const words = heldDetail({ why: "no-copy", reason, home: "/data/engine" });
+      expect(words).toContain("/data/engine");
       if (reason.startsWith("restore:")) {
-        expect(words).toContain("/data/engine");
         expect(words).toContain("newer version");
       }
       expect(words).toContain(cause);
