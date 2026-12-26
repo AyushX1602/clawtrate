@@ -332,6 +332,8 @@ export class EngineRoom implements EnginePort {
   /** What the engine has said it took, for a `got` that comes twice. */
   readonly #taken = new Set<string>();
   readonly #sending = new Map<string, Promise<ChatSendOutcome>>();
+  /** One handoff per question, even while the first call is still waiting for the engine. */
+  readonly #delivering = new Map<string, Promise<Delivered>>();
   /** A deletion can reach this room before the question. It never keeps the room awake. */
   readonly #deleted = new Map<string, number>();
   /** The questions that wait for this computer, by link and event. A room that rests forgets them. */
@@ -691,16 +693,19 @@ export class EngineRoom implements EnginePort {
   /** Holds a question whose computer isn't there. False when it can't wait: then it won't run. */
   #hold(delivery: ChatDelivery, at: number, handed: boolean): boolean {
     if (!("text" in delivery) || !this.#host.kept.get(`link:${delivery.linkId}`)) return false;
+    const name = named(delivery);
+    // After a restart the id alone can remain. Its original wait ends in the usual way.
+    const waiting = this.#waiting();
+    if (waiting.some((one) => named(one) === name)) return true;
     const all = [...this.#held.values()].map((one) => one.delivery);
     const { eventId, linkId, senderId, threadId } = delivery;
     const theirs = all.filter((one) => one.senderId === senderId).length;
     const running = this.#runs().filter((run) => run.linkId === linkId).length;
     if (all.length >= MAX_HELD.room || theirs + running >= MAX_HELD.person) return false;
     if (!this.#count("held")) return false;
-    const name = named(delivery);
     this.#held.set(name, { delivery, handed });
     const alone = delivery.reply !== undefined && { alone: true as const };
-    this.#keepWaiting([...this.#waiting(), { linkId, eventId, threadId, at, ...alone }]);
+    this.#keepWaiting([...waiting, { linkId, eventId, threadId, at, ...alone }]);
     this.#alarm();
     this.#stay();
     // It connected while this was being said.
@@ -919,8 +924,23 @@ export class EngineRoom implements EnginePort {
 
   async deliver(delivery: ChatDelivery): Promise<Delivered> {
     const at = this.#parts.now();
-    const { kind, linkId, threadId } = delivery;
+    if (!("text" in delivery)) return this.#deliver(delivery, at);
     if (this.#takenBack(delivery, at)) return "taken-back";
+    const name = named(delivery);
+    if (this.#held.has(name)) return "held";
+    const pending = this.#delivering.get(name);
+    if (pending) return pending;
+    const result = this.#deliver(delivery, at);
+    this.#delivering.set(name, result);
+    try {
+      return await result;
+    } finally {
+      this.#delivering.delete(name);
+    }
+  }
+
+  async #deliver(delivery: ChatDelivery, at: number): Promise<Delivered> {
+    const { kind, linkId, threadId } = delivery;
     if (kind === "stop" || asksNew(delivery)) this.#endHeld(delivery);
     const result = await this.#hand(delivery);
     const gone = result === "away" || result === "silent";
