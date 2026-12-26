@@ -347,3 +347,36 @@ describe("#6382: a fact edited in About you", () => {
     expect(page.sent).not.toContain("changeProfileItem");
   });
 });
+
+describe("#6390: Undo of a Forget in About you", () => {
+  const PLAN = "- See [the plan](https://example.com/plan).\n";
+
+  it("#6390: the exact fact is back in its place, as whoever saved it", async () => {
+    const profile = `${PLAN}- ${JAZZ}\n`;
+    const page = await general(profile);
+    await page.open();
+    const before = await page.shown(() => page.facts().length === 2 && page.facts());
+    await page.press("Forget");
+    await page.shown(() => page.facts().length === 1);
+    expect(page.file()).toBe(`- ${JAZZ}\n`);
+    await page.press("Undo");
+    await page.shown(() => page.facts().length === 2);
+    expect(page.file()).toBe(profile);
+    expect(page.facts()).toEqual(before);
+  });
+
+  it("#6390: when the file changed since, it stays, and the forgotten fact is there to copy", async () => {
+    const page = await general(`${PLAN}- ${JAZZ}\n`);
+    await page.open();
+    await page.shown(() => page.facts().length === 2);
+    await page.press("Forget");
+    await page.shown(() => page.facts().length === 1);
+    page.write(`- ${TEA}\n`);
+    await page.press("Undo");
+    await page.shown(() => page.text().includes("This file changed since it was read."));
+    expect(page.typed()).toBe(PLAN.trim());
+    expect(page.file()).toBe(`- ${TEA}\n`);
+    await page.press("Dismiss");
+    expect(page.typed()).toBeUndefined();
+  });
+});
