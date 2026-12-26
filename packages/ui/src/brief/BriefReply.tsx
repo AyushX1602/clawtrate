@@ -643,7 +643,6 @@ function NeedsYouCard({
   const others = theirs.every((asker) => asker?.cantWrite) ? theirs[0] : undefined;
   const single = !waiting && questions.length === 1 ? questions[0] : undefined;
   const task = single && askingRow(state, single.answer);
-  const opened = elsewhere ?? others ?? task;
   const { connection, discovery } = state;
   const bot = task && botOf(state, task.botId);
   const check =
@@ -672,6 +671,8 @@ function NeedsYouCard({
   );
   // A closed task row alone doesn't tell us whether anyone answered.
   const chat = task && state.transcripts[task.key];
+  const recorded =
+    single && chat?.items.some((item) => item.answers?.id === cardIdOf(single.answer));
   const earlier =
     single &&
     chat?.hasMore &&
@@ -679,8 +680,9 @@ function NeedsYouCard({
     !chat.startsInRun &&
     transcriptInSync(connection, chat) &&
     !chat.error &&
-    !chat.items.some((item) => item.answers?.id === cardIdOf(single.answer));
+    !recorded;
   const details = check && (elsewhere || reply || earlier || expanded);
+  const opened = elsewhere ?? others ?? (details || recorded ? task : undefined);
   const label = reply ? "reply" : "details";
   const readOnly = env !== null && readsOnly(env.connected, env.connection.canAnswer);
   const opens = opened
