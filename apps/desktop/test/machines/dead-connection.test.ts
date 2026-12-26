@@ -1,12 +1,29 @@
 // A computer reached over SSH whose connection is dead when this one wakes (#6092): nothing arrives
 // and nothing closes. A real engine in this process, over a made-up transport, and a clock moved by
 // hand for the client's own watch. No `ssh` runs.
-import { PING_AFTER_MS, RESUME_MS, SILENT_MS } from "@clawtrate/engine-client";
+import { PING_AFTER_MS, RESUME_MS, SILENT_MS, type EngineClock } from "@clawtrate/engine-client";
+import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 
+import { tempDir } from "../../../../test/temp-dir.ts";
 import { manualClock } from "../../../../packages/engine-client/test/engine.ts";
 import { until } from "./engine-box.ts";
-import { added } from "./stream-pc.ts";
+import { added, pc } from "./stream-pc.ts";
+
+/** The app started again, with that computer kept from the start before. */
+async function startedAgain(streams: boolean, clock: EngineClock) {
+  const box = {
+    available: async () => true,
+    encrypt: async (text: string) => Buffer.from(text, "utf8"),
+    decrypt: async (data: Uint8Array) => Buffer.from(data).toString("utf8"),
+  };
+  const store = { path: join(tempDir("kept-"), "machine"), box };
+  const first = await added({ streams }, { store });
+  await first.runtime.close();
+  const again = await pc({ streams }, { store, remote: first.box, clock });
+  await again.connected();
+  return again;
+}
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -25,11 +42,15 @@ it.each([
   ["a Windows PC", "while it is in use", true],
   ["a Mac", "after a sleep", false],
   ["a Mac", "while it is in use", false],
+  ["a Windows PC whose app started again", "after a sleep", true],
+  ["a Mac whose app started again", "after a sleep", false],
 ] as const)(
   "#6092: a connection from %s that is dead %s is said, and it connects again by itself with nothing asked",
-  async (_from, when, streams) => {
+  async (from, when, streams) => {
     const clock = manualClock();
-    const { box, fake, runtime, connected, shows } = await added({ streams }, { clock });
+    const { box, fake, runtime, connected, shows } = from.endsWith("again")
+      ? await startedAgain(streams, clock)
+      : await added({ streams }, { clock });
     const forwards = forwardsOf(fake);
     const devices = (await box.devices()).map(({ id }) => id);
     await settle();
