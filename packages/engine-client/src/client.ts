@@ -999,7 +999,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const followFrame = (taskId: string): ClientFrame => {
     unanswered.set(taskId, (unanswered.get(taskId) ?? 0) + 1);
     const held = records.get(taskId);
-    return held === undefined
+    // An answer can arrive before the engine replaces the owner-only card's waiting wording.
+    return held === undefined ||
+      held.requests.some((card) => card.byOwner && card.you?.team && card.status !== "open")
       ? { t: "follow", stream: "task", taskId }
       : { t: "follow", stream: "task", taskId, after: held.sequence };
   };
