@@ -332,6 +332,23 @@ it("#5898: the first link keeps the update reason on its own device after the se
   await soon(() => expect(engine.links()?.linking).toBeNull());
 });
 
+it("#5898: no update is asked for once the service takes the engine again", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  await engine.link();
+  service.protocol += 1;
+  service.cut();
+  await soon(() => expect(engine.links()).toMatchObject({ outdated: true }));
+  const refused = engine.call("start", { service: "slack" });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "browser" }));
+  engine.clock.advance(11_000);
+  await expect(refused).rejects.toThrow("Nothing was linked.");
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ why: "outdated" }));
+  service.protocol -= 1;
+  await engine.call("retry");
+  await soon(() => expect(engine.links()).toMatchObject({ reachable: true, linking: null }));
+});
+
 it("#5859: an engine too old for the service says so, tries again only after an hour, and is let in once updated", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
