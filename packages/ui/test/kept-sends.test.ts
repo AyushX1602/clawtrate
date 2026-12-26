@@ -19,6 +19,7 @@ import { forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { keptFilesOf } from "../src/kept-files.ts";
 import { keepsSend, keepSend, useNoRoom, type KeptSend } from "../src/kept-sends.ts";
 import { addQuote, quotesAt } from "../src/quotes.ts";
+import { takeBackBeforeSettling } from "../src/settle-waiting.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { setReadingAsk } from "../src/work/reading-ask.ts";
 import { act, create, setUpRailWorld } from "./rail-harness.ts";
@@ -1356,4 +1357,65 @@ it("#5884: with no room for a copy, Edit still works, and says when it couldn't"
   await at.edit();
   expect(inBox(engine)).toEqual(WHOLE);
   await at.close();
+});
+
+/** Stop and settle on the chat `t1` of `engine`, closed, with that message in it. */
+const settling = (engine: string, take: () => Promise<unknown>) => {
+  const sent: BridgeCommand[] = [];
+  const invoke = async (command: BridgeCommand) => {
+    sent.push(command);
+    const look = command.type === "takeBackMessage" && command.look;
+    return look ? { ...BACK, quotes: [REPLY] } : take();
+  };
+  const bridge = { invoke, getState: () => initialState } as unknown as ClawtrateBridge;
+  const stamp = { gatewayId: engine, target: 1 };
+  const done = takeBackBeforeSettling(bridge, "t1", stamp, { count: 1, last: "m2" });
+  return { sent, done, stamp };
+};
+
+it.each([
+  ["the engine's answer", unanswered],
+  ["the web app's own connection", () => new HostReplyLost()],
+])(
+  "#5883: with %s lost, a message Stop and settle takes back is in the box once, whole, when its chat is opened",
+  async (_, lost) => {
+    const engine = engineId();
+    const { sent, done, stamp } = settling(engine, () => Promise.reject(lost()));
+    // It isn't settled then.
+    await expect(done).rejects.toThrow(lost().message);
+    const [copy, ...more] = sendings();
+    expect(more).toEqual([]);
+    expect(copy).toMatchObject({ edit: "m2", text: BACK.text, tasks: ["t9"] });
+    const taking = { type: "takeBackMessage", key: "t1", messageId: "m2", replyQuotes: true };
+    expect(sent).toEqual([
+      { ...taking, settling: stamp, look: true },
+      { ...taking, settling: stamp, editId: copy!.id },
+    ]);
+    expect(inBox(engine)).toEqual(EMPTY);
+    await looked();
+    const at = await box(engine, () => ({ found: "taken-back", reason: "" }));
+    expect(at.sent).toEqual([{ type: "findSent", key: "t1", sendId: copy!.id, edit: "m2" }]);
+    expect(inBox(engine)).toEqual(WHOLE);
+    expect(sendings()).toEqual([]);
+    await at.close();
+  },
+);
+
+it("#5883: a message Stop and settle can't take back leaves no copy on this device", async () => {
+  const engine = engineId();
+  const refused = () => Promise.reject(new Error("That message is not waiting."));
+  await expect(settling(engine, refused).done).rejects.toThrow("That message is not waiting.");
+  expect([inBox(engine), sendings()]).toEqual([EMPTY, []]);
+});
+
+it("#5883: a device with room for the words only once has them in the draft after Stop and settle", async () => {
+  const engine = engineId();
+  const draft = `clawtrate.draft.engine:${engine}|t1`;
+  room = (name) => name !== draft || sendings().length === 0;
+  await settling(engine, async () => ({ ...BACK, quotes: [REPLY] })).done;
+  expect([kept.get(draft), sendings()]).toEqual([BACK.text, []]);
+  expect(inBox(engine)).toMatchObject({ words: BACK.text, files: [PLAN], links: ["t9"] });
+  // A chat on the engine is its own session.
+  const [quote] = quotesAt({ gatewayId: engine, taskKey: "t1", sessionId: "t1" });
+  expect(quote?.reply?.comment).toBe("This one");
 });
