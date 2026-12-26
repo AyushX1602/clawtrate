@@ -8,6 +8,7 @@ import {
   CHAT_TEXT_MAX_BYTES,
   chatFileIsTheirs,
   utf8Length,
+  wantsNewChat,
   type ChatDelivery,
   type ChatEnded,
   type ChatPress,
@@ -102,8 +103,7 @@ interface Line {
   at: number;
   channel: string;
   ts: string;
-  /** That the computer can't be reached: with a question that waits for it, or with a run. */
-  says?: "held" | "away";
+  says?: "working" | "held" | "away";
 }
 /** Where something happened, and how a line of the service's own gets there. */
 interface Spot {
@@ -642,30 +642,39 @@ export class SlackRoom extends InstallationRoom {
     const thread = what.threadId;
     const answer = this.hand(link.engineId, delivery);
     const soon = Promise.race([answer, wait(QUICK_MS).then(() => null)]);
+    // A typed reset takes the place of the held questions in this thread.
+    const lane = `${link.linkId} ${thread}`;
+    const reset =
+      what.kind === "message" &&
+      what.files.every((file) => file.unreadable) &&
+      wantsNewChat(what.text);
     // Whatever the engine sends for it waits for the sign, however quick it is: shown after a "done"
     // the sign would never end. The sign itself waits for nothing.
     const sign = works
       ? this.join(
-          `${link.linkId} ${thread}`,
-          soon.then((quick) =>
-            quick === null || quick === "running" || quick === "held"
-              ? this.#showWorking(link, spot, thread)
-              : null,
-          ),
+          lane,
+          soon.then(async (quick) => {
+            if (reset) await this.#clearLine(link, thread, undefined, "question");
+            return quick === null || quick === "running" || quick === "held"
+              ? this.#showWorking(link, spot, thread, what.eventId)
+              : null;
+          }),
         )
       : null;
     const quick = await soon;
     const result = quick ?? (await answer);
+    // Of one that waits for its computer the engine's room tells more (`held`).
+    if (result === "running" || result === "held") return void (await sign);
+    const shown = await sign;
+    if (shown === "status") await this.#status(link, spot.channel, thread, "active");
+    // A repeat had its sign the first time.
+    if (isOver(result) && works) return this.#clearLine(link, thread, what.eventId, "question");
+    if (shown === "working") await this.#clearLine(link, thread, what.eventId, "working");
     if (result === "not-linked") {
       this.drop(link);
       await this.#say(spot, LINES.gone(bot), link);
       return void (await this.leave());
     }
-    // Of one that waits for its computer the engine's room tells more (`held`).
-    if (result === "running" || result === "held") return void (await sign);
-    if (sign && (await sign) === "status") await this.#status(link, spot.channel, thread, "active");
-    // A repeat had its sign the first time.
-    if (isOver(result) && works) return this.#clearLine(link, thread, "held");
     if (result === "spent") return this.#usedUp("over", spot, link);
     if (what.kind === "stop") {
       if (result !== "away" && result !== "silent") return;
@@ -675,7 +684,7 @@ export class SlackRoom extends InstallationRoom {
     }
     if (result === "ended" || result === "taken-back") return;
     const line = SAID[result];
-    if (result === "waiting") return this.#showWaiting(link, spot, thread);
+    if (result === "waiting") return this.#showWaiting(link, spot, thread, what.eventId);
     // Settled in Clawtrate, and only a press lets the card itself say so (see "card-gone").
     if (
       (result === "duplicate" || result === "let-go") &&
@@ -694,12 +703,22 @@ export class SlackRoom extends InstallationRoom {
   // --- Signs and lines -------------------------------------------------------------------------
 
   /** Slack's own working line with Stop, or the service's line where Slack doesn't take it. */
-  async #showWorking(link: Link, spot: Spot, thread: string): Promise<"status" | "line"> {
+  async #showWorking(
+    link: Link,
+    spot: Spot,
+    thread: string,
+    eventId: string,
+  ): Promise<"status" | "working" | "line"> {
+    const line = LINES.working(link.face.name);
     if (spot.response === undefined) {
       const answer = await this.#status(link, spot.channel, thread, "processing", STATUS_MS);
       if (answer.ok) return "status";
+      if (spot.audience === "private") {
+        await this.#showLine(link, spot, thread, line, {}, "working", eventId);
+        return "working";
+      }
     }
-    await this.#say(spot, LINES.working(link.face.name), link);
+    await this.#say(spot, line, link);
     return "line";
   }
   #status(
@@ -726,29 +745,60 @@ export class SlackRoom extends InstallationRoom {
     line: string,
     more: Record<string, unknown> = {},
     says?: Line["says"],
+    eventId?: string,
   ): Promise<void> {
-    await this.#clearLine(link, thread);
+    if (says !== "working") await this.#clearLine(link, thread, eventId);
     const answer = await this.#line(spot, line, link, more);
     const ts = answer.ok && spot.audience === "private" ? stableId(answer.value.ts) : null;
     const channel = answer.ok ? stableId(answer.value.channel) : null;
     if (!ts || !channel) return;
     const at = this.parts.now();
     const kept: Line = { at, channel, ts, ...(says && { says }) };
-    this.host.kept.put(`waiting:${link.linkId}:${thread}`, kept);
+    if (says === "working" && this.over(link)) {
+      await this.#call("chat.delete", { channel, ts });
+      return;
+    }
+    // Questions in one thread can overlap. Each working line ends with its own question.
+    const suffix = says === "working" ? `:${eventId}` : "";
+    this.host.kept.put(`waiting:${link.linkId}:${thread}${suffix}`, kept);
     this.plan(at + KEEP_MS);
   }
   /** What waits is answered in Clawtrate alone, so the line comes with the way there. */
-  #showWaiting(link: Link, spot: Spot, thread: string, why?: unknown): Promise<void> {
+  #showWaiting(
+    link: Link,
+    spot: Spot,
+    thread: string,
+    eventId?: string,
+    why?: unknown,
+  ): Promise<void> {
     const line = waitingLine(link.face.name, why);
-    return this.#showLine(link, spot, thread, line, this.#opens(WAITING_PATH));
+    return this.#showLine(link, spot, thread, line, this.#opens(WAITING_PATH), undefined, eventId);
   }
-  /** `says`: only when that is what it says. */
-  async #clearLine(link: Link, thread: string, says?: Line["says"]): Promise<void> {
-    const name = `waiting:${link.linkId}:${thread}`;
-    const line = this.host.kept.get<Line>(name);
-    if (!line || (says !== undefined && line.says !== says)) return;
-    this.host.kept.delete(name);
-    await this.#call("chat.delete", { channel: line.channel, ts: line.ts });
+  async #clearLine(
+    link: Link,
+    thread: string,
+    eventId?: string,
+    only?: "question" | "working",
+  ): Promise<void> {
+    const prefix = `waiting:${link.linkId}:${thread}`;
+    const calls = [];
+    for (const [name, line] of this.host.kept.list<Line>(prefix)) {
+      if (line.says === "working") {
+        if (
+          !name.startsWith(`${prefix}:`) ||
+          (eventId !== undefined && name !== `${prefix}:${eventId}`)
+        )
+          continue;
+      } else if (
+        name !== prefix ||
+        only === "working" ||
+        (only === "question" && line.says !== "held")
+      )
+        continue;
+      this.host.kept.delete(name);
+      calls.push(this.#call("chat.delete", { channel: line.channel, ts: line.ts }));
+    }
+    await Promise.all(calls);
   }
   protected async showAway(link: Link, { reply, threadId }: Sign): Promise<void> {
     const bot = link.face.name;
@@ -759,7 +809,11 @@ export class SlackRoom extends InstallationRoom {
     await this.#status(link, spot.channel, thread, "active");
     await this.#showLine(link, spot, thread, LINES.away(bot), {}, "away");
   }
-  protected async showHeld(link: Link, { reply, threadId }: Sign, now: Delivered): Promise<void> {
+  protected async showHeld(
+    link: Link,
+    { eventId, reply, threadId }: Sign,
+    now: Delivered,
+  ): Promise<void> {
     const bot = link.face.name;
     const response = reply === undefined ? undefined : responseUrl(reply);
     if (response !== undefined) {
@@ -773,14 +827,20 @@ export class SlackRoom extends InstallationRoom {
     if (!thread) return;
     const spot = this.#spot(link, thread);
     if (now === "running") {
-      await this.#clearLine(link, thread, "held");
-      return void (await this.#showWorking(link, spot, thread));
+      if (
+        eventId === undefined ||
+        this.host.kept.get(`waiting:${link.linkId}:${thread}:${eventId}`)
+      )
+        return;
+      await this.#clearLine(link, thread, eventId, "question");
+      return void (await this.#showWorking(link, spot, thread, eventId));
     }
     await this.#status(link, spot.channel, thread, "active");
-    if (now === "held") return this.#showLine(link, spot, thread, LINES.held(bot), {}, "held");
-    await this.#clearLine(link, thread, "held");
+    if (now === "held")
+      return this.#showLine(link, spot, thread, LINES.held(bot), {}, "held", eventId);
+    await this.#clearLine(link, thread, eventId, "question");
     if (isOver(now)) return;
-    if (now === "waiting") return this.#showWaiting(link, spot, thread);
+    if (now === "waiting") return this.#showWaiting(link, spot, thread, eventId);
     if (now === "spent") return this.#usedUp("over", spot, link);
     await this.#say(spot, SAID[now](bot), link);
   }
@@ -899,14 +959,15 @@ export class SlackRoom extends InstallationRoom {
         }
         if (!thread) return { outcome: "failed", why: "refused" };
         const spot = this.#spot(link, thread);
-        if (status !== "waiting") await this.#clearLine(link, thread);
+        if (status !== "waiting") await this.#clearLine(link, thread, send.eventId);
         const answer = await this.#status(
           link,
           channel,
           thread,
           status === "working" ? "processing" : "active",
         );
-        if (what.status === "waiting") await this.#showWaiting(link, spot, thread, what.why);
+        if (what.status === "waiting")
+          await this.#showWaiting(link, spot, thread, send.eventId, what.why);
         const text = this.#ended(link, what);
         return outcome(text === null ? answer : await this.#call(...textAt(spot, text, link)));
       }

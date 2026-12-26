@@ -70,6 +70,7 @@ export interface Hold {
 /** Where the sign of something that runs stands: in its thread, or at its own address alone. */
 export interface Sign {
   threadId: string;
+  eventId?: string;
   reply?: string;
 }
 interface Day {
@@ -451,7 +452,7 @@ export abstract class InstallationRoom implements InstallationPort {
   }
   /** Null once its own address is over or forgotten: then it is nowhere. */
   #signOf({ alone, eventId, linkId, reply, threadId }: HeldRun): Sign | null {
-    if (!alone) return { threadId };
+    if (!alone) return { threadId, eventId };
     if (reply !== undefined) return { threadId, reply };
     const address = this.#addresses.get(`${linkId} ${eventId}`);
     const open = address !== undefined && address.until > this.parts.now();

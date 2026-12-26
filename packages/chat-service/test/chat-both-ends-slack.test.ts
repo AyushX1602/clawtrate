@@ -82,6 +82,26 @@ it("#5895: mentioning only the app gives private help and a file alone starts a 
   expect(ends.given[0]).toContain("notes.txt");
 });
 
+it("#5895: Stop removes the working message when Slack declines its own status", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  ends.answer = () => [
+    { type: "pause", ms: 60_000 },
+    { type: "say", pieces: [ANSWER] },
+  ];
+  await ends.link(person, "own");
+  ends.world.slack.next("agents.sessions.setStatus", {
+    answer: { ok: false, error: "feature_disabled" },
+  });
+  const thread = await person.types("Is the light on?");
+  await soon(() => expect(person.sees()).toEqual(["Maple is working on it."]));
+  await soon(() => expect(ends.given).toHaveLength(1));
+  await person.stops!(thread);
+  await soon(() => expect(person.sees()).toEqual([]));
+  await ends.quiet();
+  expect(ends.world.slack.of("chat.delete")).toHaveLength(1);
+});
+
 it("#4187: at Slack an answer full of signs fits in its posts, in the words its card showed", async () => {
   const ends = await bothEnds();
   const person = atSlack(ends);

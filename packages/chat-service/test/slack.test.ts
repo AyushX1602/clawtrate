@@ -869,6 +869,107 @@ describe("a visible sign", () => {
     expect(texts("chat.postMessage")).toEqual([LINES.working("Otto")]);
   });
 
+  const disabled = { answer: { ok: false, error: "feature_disabled" } };
+  const deleted = () => world.slack.of("chat.delete").map(({ body }) => body);
+
+  it("#5895: each run in a direct thread clears its own working line when it ends", async () => {
+    const engine = await world.engine();
+    const linkId = await world.link(engine);
+    world.slack.next("agents.sessions.setStatus", disabled, disabled);
+    const first = world.direct("first");
+    for (const message of [first, world.direct("second", { thread_ts: first.ts })]) {
+      await world.post(world.event(message));
+      await world.host.settled();
+    }
+    expect(texts("chat.postMessage")).toEqual([LINES.working("Otto"), LINES.working("Otto")]);
+    const lines = world.slack.of("chat.postMessage").map(({ answer }) => ({
+      channel: answer!.channel,
+      ts: answer!.ts,
+    }));
+    expect(deleted()).toEqual([]);
+    for (const [index, delivery] of engine.deliveries.entries()) {
+      await engine.call({
+        kind: "send",
+        sendId: world.sendId(),
+        linkId,
+        threadId: first.ts,
+        eventId: delivery.eventId,
+        at: world.now(),
+        what: { as: "status", status: "done" },
+      });
+      expect(deleted()).toEqual(lines.slice(0, index + 1));
+    }
+    expect(world.host.inRooms()).not.toContain("waiting:");
+  });
+
+  it("#5895: deleting a held question before ten seconds clears only its own working line", async () => {
+    const engine = await world.engine();
+    await world.link(engine);
+    engine.socket.close();
+    await engine.closed;
+    world.slack.next("agents.sessions.setStatus", disabled, disabled);
+    const first = world.direct("first");
+    const second = world.direct("second", { thread_ts: first.ts });
+    for (const message of [first, second]) {
+      await world.post(world.event(message));
+      await world.host.settled();
+    }
+    const [one, two] = world.slack.of("chat.postMessage");
+    const remove = async (deleted_ts: string) => {
+      await world.post(
+        world.event({
+          type: "message",
+          subtype: "message_deleted",
+          channel: first.channel,
+          deleted_ts,
+        }),
+      );
+      await world.host.settled();
+    };
+    await remove(first.ts);
+    expect(deleted()).toEqual([{ channel: first.channel, ts: one!.answer!.ts }]);
+    await remove(second.ts);
+    expect(deleted()).toEqual(
+      [one, two].map((call) => ({ channel: first.channel, ts: call!.answer!.ts })),
+    );
+    expect(texts("chat.postMessage")).toHaveLength(2);
+  });
+
+  it("#5895: a late refusal clears the working line in direct messages", async () => {
+    const engine = await world.engine({ got: () => null });
+    const linkId = await world.link(engine);
+    world.slack.next("agents.sessions.setStatus", disabled);
+    await world.post(world.event(world.direct("hello")));
+    const { eventId } = await engine.seen("event");
+    await vi.waitFor(() => expect(texts("chat.postMessage")).toEqual([LINES.working("Otto")]));
+    engine.send({ t: "got", eventId, linkId, result: "refused" });
+    await world.host.settled();
+    expect(deleted()).toEqual([
+      { channel: "D0ANA", ts: world.slack.of("chat.postMessage")[0]!.answer!.ts },
+    ]);
+    expect(texts("chat.postMessage").at(-1)).toBe(LINES.refused("Otto"));
+  });
+
+  it("#5895: the channel working line stays private and gets no delete", async () => {
+    const engine = await world.engine();
+    const linkId = await linkChannel(engine);
+    world.slack.next("agents.sessions.setStatus", disabled);
+    await world.post(world.event(world.mention("hello")));
+    const { threadId, eventId } = await engine.seen("event");
+    await world.host.settled();
+    expect(texts("chat.postEphemeral").at(-1)).toBe(LINES.working("Otto"));
+    await engine.call({
+      kind: "send",
+      sendId: world.sendId(),
+      linkId,
+      threadId,
+      eventId,
+      at: world.now(),
+      what: { as: "status", status: "done" },
+    });
+    expect(deleted()).toEqual([]);
+  });
+
   it.each([
     ["waiting", LINES.waiting("Otto")],
     ["refused", "Otto can't answer right now. You can see why in Clawtrate."],
