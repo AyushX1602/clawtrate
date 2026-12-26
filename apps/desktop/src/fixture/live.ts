@@ -45,6 +45,8 @@ export const LIVE_SCENES = [
   "run-waiting",
   "run-question",
   "run-queued",
+  "run-queued-files",
+  "run-queued-many-files",
   "run-stopping",
   "run-stopped",
   "run-stopped-elsewhere",
@@ -595,12 +597,17 @@ const engineReply = (at: number) =>
   });
 
 /** "Then send me a summary.", waiting for a turn of its own behind the running one. */
-const engineQueued = (at: number): engine.TaskRows => ({
+const engineQueued = (
+  at: number,
+  text = "Then send me a summary.",
+  files: { id: string; name: string; type: string; size: number }[] = [],
+): engine.TaskRows => ({
   messages: [
     engine.message({
       id: "msg-3",
       role: "person",
-      text: "Then send me a summary.",
+      text,
+      files,
       createdAt: at,
       ordinal: 3,
     }),
@@ -804,6 +811,31 @@ function engineScene(
           },
         ),
       );
+    }
+    case "run-queued-files": {
+      const queued = engineQueued(at(4), "Then add these to the plan.", [
+        { id: "file-plan", name: "garden-plan.pdf", type: "application/pdf", size: 182_000 },
+        { id: "file-beds", name: "beds.csv", type: "text/csv", size: 2_400 },
+      ]);
+      const items = [engineRead(at(3), { status: "running" })];
+      return onEngine(base, now, engineRun(now, {}, { items, ...queued }));
+    }
+    case "run-queued-many-files": {
+      const names = [
+        "a-plan-for-the-beds-along-the-north-wall-with-everything-we-said-about-shade-and-water.pdf",
+        ...["beds", "seeds", "watering", "tools", "costs", "neighbours", "paths"].map(
+          (name) => `${name}-of-the-garden.csv`,
+        ),
+      ];
+      const files = names.map((name, at) => ({
+        id: `file-${at}`,
+        name,
+        type: name.endsWith(".pdf") ? "application/pdf" : "text/csv",
+        size: 2_400 * (at + 1),
+      }));
+      const queued = engineQueued(at(4), "Then add these to the plan.", files);
+      const items = [engineRead(at(3), { status: "running" })];
+      return onEngine(base, now, engineRun(now, {}, { items, ...queued }));
     }
     case "run-stopping":
       return onEngine(
