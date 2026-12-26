@@ -1140,7 +1140,10 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
       one(renderer, "composer-notice")
         .findAll((node) => node.type === ("Text" as never))
         .map(textOf),
-    ).toEqual(["Message taken back.", "It comes back to the box after your answer."]);
+    ).toEqual([
+      "Couldn't confirm this message.",
+      "It may have arrived. It comes back to the box after your answer.",
+    ]);
     expect(runtime.drafts.aside(draftOf(drawn))).toBe(EARLIER);
     await act(() => chat.held.release());
     await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
