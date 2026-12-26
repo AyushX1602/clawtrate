@@ -325,6 +325,25 @@ describe("the service on Cloudflare", () => {
       expect([values.size, alarm]).toEqual([0, null]);
   });
 
+  it("#5896: link pages and both returns share minute and day limits on one network", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const paths = [`/link/${engineKey().id}.start`, "/slack/return", "/discord/return"];
+    const visit = async (i: number, client = `2001:db8:1:2::${i}`) =>
+      (await ask(paths[i % paths.length]!, { headers: { "cf-connecting-ip": client } })).status;
+    for (let i = 0; i < 200; i += 1) {
+      if (i > 0 && i % 60 === 0) {
+        expect(await visit(i + 200)).toBe(429);
+        vi.setSystemTime(Date.now() + 60_000);
+      }
+      expect(await visit(i)).toBe(410);
+    }
+    expect(await visit(200)).toBe(429);
+    expect(await visit(201, "2001:db8:1:3::1")).toBe(410);
+    expect(await visit(202, "192.0.2.1")).toBe(410);
+    vi.setSystemTime(Date.now() + 24 * 60 * 60_000);
+    expect(await visit(203)).toBe(410);
+  });
+
   it("#5324: the sockets of one address count together in every instance, and one too many reaches no room", async () => {
     const asked = new Map<string, number>();
     env.SOCKETS = {
