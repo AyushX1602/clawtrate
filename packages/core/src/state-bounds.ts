@@ -1631,6 +1631,7 @@ const connection = object<ConnectionState>()({
   canOperate: FLAG,
   replyQuotes: FLAG,
   pushKinds: FLAG,
+  pushBotCode: FLAG,
   botTeams: FLAG,
   botTeamProposals: FLAG,
   botTeamOpen: FLAG,

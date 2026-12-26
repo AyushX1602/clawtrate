@@ -4760,6 +4760,8 @@ export type ServerFrame =
       replyQuotes?: true;
       /** `device.push.set` takes `offKinds`: an engine without it refuses the whole set. */
       pushKinds?: true;
+      /** And `botCode`: an engine without it refuses the whole set too. */
+      pushBotCode?: true;
       /**
        * A deleted routine is kept for an hour and `checkin.restore` puts it back: an app deletes at
        * once with Undo. An engine without it deletes for good, and an app confirms first.
