@@ -149,7 +149,6 @@ export class ServiceLink {
     const frame = JSON.stringify(what);
     if (frame.length > LISTENER_FRAME_MAX_BYTES / 3) return this.#giveUp(id);
     const timer = setTimeout(() => this.#expire(id), until - this.#parts.now());
-    timer.unref();
     this.#waiting.set(id, { frame, tries: 0, left, until, timer });
     this.#size += frame.length;
     while (this.#waiting.size > MAX_WAITING || this.#size > MAX_WAITING_CHARS)
