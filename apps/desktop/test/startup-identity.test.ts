@@ -304,6 +304,9 @@ vi.mock("electron", () => {
         recorded.dockVisible = true;
       },
       setIcon() {},
+      bounce(kind: string) {
+        calls.push(`bounce ${kind}`);
+      },
     },
     quit() {
       recorded.quits += 1;
@@ -1609,6 +1612,26 @@ it.each([
     expect(recorded.calls).toEqual([how]);
     engineReady();
     await first;
+  },
+);
+
+it.each([
+  ["darwin", true, ["show"]],
+  ["darwin", false, ["showInactive", "bounce informational"]],
+  // On Windows the system decides which app may come to the front.
+  ["win32", false, ["show"]],
+] as const)(
+  "#6312: on %s, with Clawtrate in front: %s, its window comes up by %j once it is ready",
+  async (system, active, how) => {
+    const { window, engineReady, first } = await pageWaits(true, system);
+    const shown = window.listeners.get("ready-to-show")!();
+    // The person changes the app while it starts.
+    recorded.active = active;
+    recorded.calls.length = 0;
+    engineReady();
+    await Promise.all([shown, first]);
+    expect(recorded.calls.filter((call) => /^(show|bounce)/u.test(call))).toEqual(how);
+    expect(window.visible).toBe(true);
   },
 );
 
