@@ -1401,6 +1401,84 @@ describe("bringing bots over", () => {
     expect(here("SOUL.md")).toEqual(bom("# Soul, changed here\n"));
   });
 
+  describe("a Hermes chat written again under new numbers", () => {
+    /** Hermes writes every message again, each under a new number. */
+    const REWRITTEN = `CREATE TEMP TABLE kept AS SELECT * FROM messages;
+      DELETE FROM messages;
+      UPDATE kept SET id = id + 500000;
+      INSERT INTO messages SELECT * FROM kept`;
+    const hermesWrites = (dir: string, sql: string) => {
+      const db = new DatabaseSync(join(dir, "state.db"));
+      db.exec(sql);
+      db.close();
+    };
+    const long = (e: Engine) => tasksOf(e).find((task) => task.title === "Long chat")!.messages;
+    const LINES = Array.from(
+      { length: 250 },
+      (_, n) => `${n % 2 === 0 ? "person" : "bot"}: line ${n}`,
+    );
+
+    it.each([
+      ["written again while it was read", REWRITTEN, 200],
+      ["not changed", "", 250],
+    ])("#6249: one %s is there whole and once after a second import", async (_, sql, first) => {
+      const made = makeHermesHome();
+      const e = await engine({ home: made.root, env: {} });
+      // The first page is read, and none of it is given yet.
+      let release = () => {};
+      pulled.byChat.clear();
+      const reached = new Promise<void>((resolve) => {
+        const until = new Promise<void>((resume) => (release = resume));
+        pulled.hold = { chat: "s-plain", at: 1, reached: resolve, until };
+      });
+      const running = importAll(e);
+      await reached;
+      hermesWrites(made.dir, sql);
+      release();
+      const { left } = (await running).bots[0]!;
+      expect(left.messagesNotReadYet ?? 0).toBe(250 - first);
+      expect(long(e)).toEqual(LINES.slice(0, first));
+
+      expect((await importAll(e)).bots[0]?.came.messages ?? 0).toBe(250 - first);
+      expect(long(e)).toEqual(LINES);
+    });
+
+    it("#6249: one brought over before stays as it is, its work too, and only what is new comes", async () => {
+      const made = makeHermesHome();
+      // Hermes tells two messages alike apart by their slots.
+      const add = (slot: number, text: string) =>
+        `INSERT INTO messages (session_id, role, content, timestamp, display_order, display_identity)
+          VALUES ('s-plain', 'user', '${text}', ${T0 + 300}, ${slot}, 'slot-${slot}');`;
+      hermesWrites(
+        made.dir,
+        `UPDATE messages SET display_order = id, display_identity = 'slot-' || id
+          WHERE session_id = 's-plain';
+         ${add(1001, "Yes")} ${add(1002, "Yes")}`,
+      );
+      const e = await engine({ home: made.root, env: {} });
+      const yes = (count: number) => Array.from({ length: count }, () => "person: Yes");
+      const cameNow = async () => (await importAll(e)).bots[0]?.came;
+      await importAll(e);
+      expect(long(e)).toEqual([...LINES, ...yes(2)]);
+
+      hermesWrites(made.dir, add(1003, "Yes"));
+      expect(await cameNow()).toEqual({ messages: 1 });
+      expect(long(e)).toEqual([...LINES, ...yes(3)]);
+
+      const before = tasksOf(e);
+      hermesWrites(made.dir, REWRITTEN);
+      expect(await cameNow()).toEqual({});
+      expect(tasksOf(e)).toEqual(before);
+
+      hermesWrites(made.dir, add(1004, "Yes"));
+      expect(await cameNow()).toEqual({ messages: 1 });
+      // Other words of the same moment are another message, whatever is gone from the chat.
+      hermesWrites(made.dir, `DELETE FROM messages WHERE display_order = 1004; ${add(1005, "No")}`);
+      expect(await cameNow()).toEqual({ messages: 1 });
+      expect(long(e)).toEqual([...LINES, ...yes(4), "person: No"]);
+    });
+  });
+
   it("runs no import queued before a restart, and a stop reaches an import not begun", async () => {
     const made = makeHermesHome();
     const from = { home: made.root, env: {} };

@@ -233,6 +233,46 @@ const chatSource = (bot: string, chat: OpenClawChat): string => `${bot}:${chat.k
 const messageSource = (message: OpenClawMessage): string =>
   `${message.source.session ?? ""}:${message.source.seq ?? ""}`;
 
+/** How a message comes over: the role it has here. */
+const roleOf = (message: OpenClawMessage) => (message.role === "user" ? "person" : "bot");
+
+/**
+ * The source each message of a Hermes chat is known by in its task, asked in the order they are
+ * read. Hermes can write a whole chat again, each message under a new number. One whose number the
+ * task doesn't have keeps the source of a message with its role, time and words that came before,
+ * each of those once: two alike stay two, and a third is new.
+ */
+function writtenAgain(
+  record: EngineRecord,
+  taskId: string,
+  session: string,
+): (message: OpenClawMessage) => string {
+  const kept = record
+    .view((state) => state.broughtOver(taskId))
+    .filter(({ source }) => source.startsWith(`${session}:`));
+  const numbers = new Map(kept.map((each) => [each.source, `${each.role} ${each.at}`]));
+  const left = new Map<string, string[]>();
+  for (const [source, when] of numbers) {
+    const alike = left.get(when);
+    if (alike) alike.push(source);
+    else left.set(when, [source]);
+  }
+  const taken = (when: string, is: (source: string) => boolean): string | undefined => {
+    const alike = left.get(when) ?? [];
+    const index = alike.findIndex(is);
+    return index < 0 ? undefined : alike.splice(index, 1)[0];
+  };
+  return (message) => {
+    const source = messageSource(message);
+    const when = numbers.get(source);
+    if (when !== undefined) taken(when, (each) => each === source);
+    if (when !== undefined || message.role === "toolResult") return source;
+    const says = (each: string) =>
+      record.view((state) => state.broughtWords(taskId, each)) === message.text;
+    return taken(`${roleOf(message)} ${message.at}`, says) ?? source;
+  };
+}
+
 /** The name a skill gets under the bot's `skills/`, or undefined when it has none that fits. */
 const skillName = (skill: OpenClawBot["skills"][number]): string | undefined =>
   [skill.name, basename(skill.dir)].find((name) => SEGMENT.test(name));
@@ -535,9 +575,13 @@ export function retireGatewayGuides(record: EngineRecord, botsRoot: string, at: 
 const notRead = (what: string, read: Exclude<Read, Uint8Array>): string =>
   read === "missing" || read === "unreadable" ? `${what}Vanished` : `${what}${upper(read)}`;
 
-/** A reader's message as what it brings to a task; pictures and files in it are left. */
+/**
+ * A reader's message as what it brings to a task, where it is known by `source`; pictures and files
+ * in it are left.
+ */
 function entriesOf(
   message: OpenClawMessage,
+  source: string,
   product: Product,
   leave: (code: string, count: number) => void,
 ): ChatEntry[] {
@@ -545,7 +589,6 @@ function entriesOf(
     if (part.what === "picture") leave("messagePictures", part.count);
     if (part.what === "file") leave("messageFiles", part.count);
   }
-  const source = messageSource(message);
   const { at } = message;
   if (message.role === "toolResult") {
     const result = message.toolResult;
@@ -562,7 +605,7 @@ function entriesOf(
   }
   const entries: ChatEntry[] = [];
   if (message.text.trim() !== "") {
-    const role = message.role === "user" ? "person" : "bot";
+    const role = roleOf(message);
     const by = message.writer && writtenIn(message.writer, product);
     entries.push({ type: "message", source, role, text: message.text, at, ...(by && { by }) });
   }
@@ -998,6 +1041,8 @@ export function importEffectHandlers(options: {
         // is written. The next import finds the same task by the chat's source, reads the chat
         // again from its start, and `newEntries` leaves out each message the task already has.
         const messages = chat.messages()[Symbol.asyncIterator]();
+        const sourceOf =
+          product === "hermes" ? writtenAgain(record, taskId, chat.key) : messageSource;
         let whole = true;
         for (;;) {
           let next: IteratorResult<OpenClawMessage>;
@@ -1009,11 +1054,12 @@ export function importEffectHandlers(options: {
             break;
           }
           if (next.done) break;
-          const entries = entriesOf(next.value, product, (code, by) =>
+          const from = sourceOf(next.value);
+          const entries = entriesOf(next.value, from, product, (code, by) =>
             leave(result, code, named, by),
           );
           if (entries.length === 0) continue;
-          if (page.length === 0) first = messageSource(next.value);
+          if (page.length === 0) first = from;
           page.push(...entries);
           bytes += entries.reduce(
             (total, entry) => total + ("text" in entry ? entry.text.length : 0),

@@ -284,6 +284,10 @@ export interface ImportView {
   taskLook(taskId: string): string | undefined;
   /** Each of `sources` the task already has, with the turn its message belongs to or starts. */
   knownMessages(taskId: string, sources: readonly string[]): Map<string, string | undefined>;
+  /** The messages an import wrote in the task, in their order, without their words. */
+  broughtOver(taskId: string): { source: string; role: string; at: number }[];
+  /** The words of the task's message from `source`. */
+  broughtWords(taskId: string, source: string): string | undefined;
   lastOrdinal(taskId: string): number;
   firstTurn(taskId: string): string | undefined;
   /** The work item `id` of the turn, and whether it has its result. */
@@ -393,6 +397,22 @@ export function importView(db: DatabaseSync): ImportView {
       }
       return known;
     },
+    broughtOver: (taskId) =>
+      db
+        .prepare(
+          `SELECT source, role, created_at FROM messages
+            WHERE task_id = ? AND source IS NOT NULL AND role IN ('person', 'bot') ORDER BY ordinal`,
+        )
+        .all(taskId)
+        .map((row) => ({
+          source: String(row.source),
+          role: String(row.role),
+          at: Number(row.created_at),
+        })),
+    broughtWords: (taskId, source) =>
+      one("SELECT text FROM messages WHERE task_id = ? AND source = ?", taskId, source)?.text as
+        | string
+        | undefined,
     lastOrdinal: (taskId) =>
       Number(one("SELECT MAX(ordinal) AS last FROM messages WHERE task_id = ?", taskId)?.last ?? 0),
     firstTurn: (taskId) =>
