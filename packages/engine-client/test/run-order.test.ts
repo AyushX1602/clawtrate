@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { Snapshot } from "../../engine/src/types.ts";
 import { expect, it } from "vitest";
 import { createTask, taskIdOf, testRecord } from "../../engine/test/helpers.ts";
-import { fromSnapshot, withEarlier, type EarlierPage } from "../src/fold/record.ts";
+import { applyEvents, fromSnapshot, withEarlier, type EarlierPage } from "../src/fold/record.ts";
 import { transcriptOf } from "../src/fold/transcript.ts";
 
 /** A chat, and what the person and the engine do in it. */
@@ -107,5 +107,48 @@ it("#6412: a run that never began stays before the one it was sent ahead of, whi
   expect(kept.slice(0, 3)).toEqual([first, ahead.turnId, asks]);
   const pages = [...loaded(e, 2)].map(({ turns }) => turns.map(({ id }) => id));
   expect(pages[0]).toEqual([asks, kept[3]]);
+  expect(pages.at(-1)).toEqual(kept);
+});
+
+it("#6412: a run that waits stays after one that began, with the messages of neither loaded, and is the chat's last once it stopped on a limit", () => {
+  const e = chat();
+  const began = e.send("One").turnId;
+  e.commit("turn.begin", { turnId: began, canSteer: false });
+  const waits = e.send("Two").turnId;
+  for (const n of [1, 2]) {
+    const reply = { messageId: `${began}/${n}`, text: "Done.", whole: true };
+    e.commit("turn.message", { turnId: began, ...reply });
+  }
+  const taken = [e.send("Three"), e.send("Four")];
+  e.commit("turn.end", { turnId: began, status: "finished" });
+  const kept = [began, waits, ...taken.map(({ turnId }) => turnId)];
+  expect(e.record.snapshot(e.taskId).turns.map(({ id }) => id)).toEqual(kept);
+  const pages = [...loaded(e, 2)];
+  expect(pages.map(({ turns }) => turns.map(({ id }) => id))).toEqual([kept.slice(1), kept, kept]);
+
+  const failure = { status: "failed", failureKind: "usage-limit", failureMessage: "Later." };
+  const events = [
+    ...taken.map(({ messageId }) => e.commit("queued.cancel", { taskId: e.taskId, messageId })),
+    e.commit("turn.begin", { turnId: waits, canSteer: false }),
+    e.commit("turn.end", { turnId: waits, ...failure, resetsAt: 50_000 }),
+  ].flatMap((each) => each.events);
+  for (const page of pages.slice(1)) {
+    const { runs } = transcriptOf(e.taskId, applyEvents(page, events), 60_000, undefined, [], {});
+    expect(runs.at(-1)).toMatchObject({ id: waits, state: "failed" });
+  }
+});
+
+it("#6412: a run that ended without beginning stays after the one before it that still waits", () => {
+  const e = chat();
+  const began = e.send("One").turnId;
+  e.commit("turn.begin", { turnId: began, canSteer: false });
+  const waits = e.send("Two").turnId;
+  const never = e.send("Three").turnId;
+  e.commit("turn.end", { turnId: never, ...NEVER });
+  const kept = [began, waits, never, e.send("Four").turnId];
+  expect(e.record.snapshot(e.taskId).turns.map(({ id }) => id)).toEqual(kept);
+  const pages = [...loaded(e, 1)].map(({ turns }) => turns.map(({ id }) => id));
+  expect(pages[0]).not.toContain(never);
+  for (const page of pages) expect(page).toEqual(kept.filter((id) => page.includes(id)));
   expect(pages.at(-1)).toEqual(kept);
 });

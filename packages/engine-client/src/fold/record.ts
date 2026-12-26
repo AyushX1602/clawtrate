@@ -201,7 +201,7 @@ const ofTurn = (row: { turnId: string; id: string }) => `${row.turnId}\n${row.id
  * The runs held with those of an older page, in the order they go in the chat, which isn't always
  * their messages': one can be sent ahead of another. Held ones stay as they are, and so do the page's
  * among themselves. Between the two, a run of both says where a page's run goes, then when each began,
- * and for one that never did its message.
+ * one that waits after them, and for one that never began its message.
  */
 function joinedTurns(
   held: readonly Turn[],
@@ -220,6 +220,8 @@ function joinedTurns(
     const own = ordinalOf(turn) ?? Number.MIN_SAFE_INTEGER;
     const isAfter = (each: Turn) => {
       if (paged.has(each.id)) return true;
+      // One that still waits goes after every run that began.
+      if (turn.startedAt !== null && each.status === "queued") return true;
       if (each.startedAt !== null && turn.startedAt !== null && each.startedAt !== turn.startedAt)
         return each.startedAt > turn.startedAt;
       // One held whose message is older than all that are loaded comes before the page's.
