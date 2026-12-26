@@ -682,10 +682,11 @@ const openCodeShell: NonNullable<AcpAgent["ownFile"]> = ({ env, permissionMode }
   const words = [
     // `bash` hands on variables and functions of any name, which another `sh` can leave out.
     bash ? `#!/bin/bash${inPosix ? " --posix" : ""}` : "#!/bin/sh",
-    ...(back ? ["set +o posix"] : []),
-    ...(added.length > 0 ? [`shopt -u ${added.join(" ")} 2>/dev/null`] : []),
     `unset OPENCODE_SERVER_USERNAME OPENCODE_SERVER_PASSWORD${audit}`,
     ...(permissionMode === "full-access" ? [own] : []),
+    // Last: `shopt` can be a function of the person's in any mode, and those words out of this one.
+    ...(back ? ["set +o posix"] : []),
+    ...(added.length > 0 ? [`shopt -u ${added.join(" ")} 2>/dev/null`] : []),
     `exec ${quoted(shell)} "$@"`,
   ];
   return { name: posix.basename(shell), words: `${words.join("\n")}\n` };

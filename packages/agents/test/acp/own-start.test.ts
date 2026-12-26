@@ -509,14 +509,30 @@ describe("#5467: each OpenCode run", () => {
     },
   );
 
-  it.runIf(onBash).each(["unset", "export", "exec"])(
-    "#5591: a person's own function named %s doesn't get in the file's way",
-    (name) => {
-      const mine = exportedFunction(name, "mine");
-      const env = { PATH: "/usr/bin:/bin", SHELL: "/bin/bash", ...mine };
+  it.runIf(onBash).each([
+    ["unset", {}],
+    ["export", {}],
+    ["exec", {}],
+    ["unset", { SHELLOPTS: "braceexpand" }],
+    ["export", { SHELLOPTS: "braceexpand" }],
+    ["exec", { SHELLOPTS: "braceexpand" }],
+    // One that POSIX mode doesn't keep out.
+    ["shopt", { BASHOPTS: "extglob" }],
+  ])(
+    "#5591: a person's own function named %s doesn't get in the file's way, with %o exported",
+    (name, more) => {
+      // It says what it is given.
+      const mine = exportedFunction(name, "mine; /usr/bin/env");
+      const first = name === "shopt" && readFirst();
+      const env = { PATH: "/usr/bin:/bin", SHELL: "/bin/bash", ...more, ...first, ...mine };
       for (const [permissionMode] of BOTS) {
         const host = { platform: "linux" as const, exists: existsSync };
         const { words } = OPENCODE.ownFile!({ env, permissionMode }, host)!;
+        // It takes back POSIX mode and its options last: from there on that function counts again.
+        const kinds = words.split("\n").map((line) => line.split(" ")[0]);
+        const takesBack = "SHELLOPTS" in more ? ["set"] : "BASHOPTS" in more ? ["shopt"] : [];
+        const sets = permissionMode === "full-access" ? ["unset", "export"] : ["unset"];
+        expect(kinds.slice(1)).toEqual([...sets, ...takesBack, "exec", ""]);
         const file = join(tempDir("own-start-"), "shell");
         writeFileSync(file, words, { mode: 0o700 });
         const { stdout } = spawnSync(file, ["-c", "/usr/bin/env"], {
