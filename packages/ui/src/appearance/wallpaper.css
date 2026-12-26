@@ -88,6 +88,19 @@
 .conversation:has(> .conversation-wallpaper) .reply-quote {
   margin-block: 3px 2px;
 }
+/* The same ground under what a bot thinks, and under the lines on loading and on what is kept. */
+.conversation:has(> .conversation-wallpaper)
+  :is(.status-thought, .thought-body, .load-note, .saved-wait) {
+  background: var(--bg-pane);
+  border-radius: 10px;
+}
+.conversation:has(> .conversation-wallpaper) :is(.status-thought, .thought-body) {
+  padding: 4px 9px;
+  width: fit-content;
+}
+.conversation:has(> .conversation-wallpaper) .status-thought {
+  max-height: calc(3 * 1.45em + 8px);
+}
 .conversation:has(> .conversation-wallpaper) .turn[data-role="user"] .msg-caption {
   margin-left: auto;
 }
