@@ -192,6 +192,14 @@ describe("where a bot works", () => {
     }
   });
 
+  it("why a bot runs for nobody yet, and whom to ask, reaches the state in the engine's words", () => {
+    const cantChatWhy = "Ask a Manager or the owner to choose another agent for Ada.";
+    const now = shell();
+    now.bots = now.bots.map((bot) => ({ ...bot, cantChat: true as const, cantChatWhy }));
+    const [bot] = foldShell(initialState, now, read).bots;
+    expect(bot).toMatchObject({ cantChat: true, cantChatWhy });
+  });
+
   it("#4529: a machine that brings its bots here says so in the state, and stops saying it once the engine does", () => {
     const machine = {
       id: MACHINE,
