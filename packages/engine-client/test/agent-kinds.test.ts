@@ -210,7 +210,7 @@ describe("the model of a bot whose agent runs only on one chosen for its subscri
       const client = {
         bot: () => ({ ...bot("cora", "opencode"), ...chosen, ...more }),
         state: { ...initialState, connection: { ...initialState.connection, ...READ } },
-        command: async (_kind: string, payload: unknown) => void payloads.push(payload),
+        command: async (_kind: string, payload: unknown) => ({ at: payloads.push(payload) }),
       };
       await MODEL_COMMANDS.setTaskModel(
         {

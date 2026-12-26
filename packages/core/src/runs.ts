@@ -657,6 +657,8 @@ export type Run = {
   stopErrorAt?: number;
   /** With `stopError`: no answer came to that Stop, so the run may be stopped all the same. */
   stopUnconfirmed?: true;
+  /** On the engine: this app sent the run's message again, and the copy is in its task. */
+  sentAgain?: true;
   /** Highest per-run `agent` event seq seen, for gap detection. */
   lastSeq: number | null;
   /** The terminal lifecycle or chat event's structured fields, when it carried any. */
@@ -1015,6 +1017,11 @@ export type OutgoingMessage = {
    * composer. Cancel gives it back to the composer it came from.
    */
   carried?: "waiting" | "again";
+  /**
+   * With `onItsWay`: the person took it back, and the engine is asked whether it can still come.
+   * Nothing can be done to it until that is said, or no answer came in time.
+   */
+  takingBack?: true;
   /**
    * The gateway refused the marker that says it comes from Clawtrate (`send-marker.ts`), so it
    * went without it; sent again, it goes the same way, as the gateway took it.

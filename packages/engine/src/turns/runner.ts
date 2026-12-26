@@ -196,6 +196,8 @@ export const STOP_UNCONFIRMED =
 /** Why a turn on a machine ended when the machine didn't confirm a steer or an answer. */
 export const INPUT_UNCONFIRMED =
   "The machine this bot works on didn't confirm it took that, so the run was stopped. Nothing was sent again.";
+/** How long a chat's next run waits at most for a message that comes back from the one before. */
+const RETURNED_WAIT_MS = 5_000;
 /** A Stop that hasn't ended its turn in this long is taken as not confirmed. */
 export const STOP_CONFIRM_MS = 30_000;
 
@@ -633,6 +635,12 @@ export interface TurnRunner {
    * `SESSION_OPEN_WAIT_MS`.
    */
   close(): Promise<void>;
+  /**
+   * While `on`, a run here whose agent program ends by itself isn't ended: what ends this engine may
+   * end that program first, and the next start then says that a restart stopped the run. One whose
+   * program can't be started waits. Off, a run left so ends as it would have; a Stop ends it at once.
+   */
+  leaveEnded(on: boolean): void;
   /**
    * Closes the bot's open sessions, whose programs run in its folder; resolves once they have
    * closed. Windows refuses to move a folder a program is running in.
@@ -1266,6 +1274,10 @@ interface Running {
   ended: boolean;
   /** The turn ended, or left its session to go on in a new one (`left`). */
   whenEnded: Promise<void>;
+  /** The messages being given to it, each until what came of that is written. */
+  readonly steers: Set<Promise<void>>;
+  /** Ended without finishing: once each message it never took is where it goes next. */
+  returned?: Promise<unknown>;
   markEnded: () => void;
   /**
    * As its input went: how many calls of the engine's tools had run for its session, whether the
@@ -1372,6 +1384,7 @@ function newRunning(id: string, taskId: string): Running {
     stopRequested: false,
     opening: new AbortController(),
     halted: new AbortController(),
+    steers: new Set(),
     ended: false,
     asking: new Map(),
     going: new Map(),
@@ -1828,6 +1841,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /** Turns whose session closed while their files went to its machine, and that went again. */
   const carriedAgain = new Set<string>();
 
+  /** The ends of the runs left as they are (`leaveEnded`), while that is on. */
+  let endsLater: Map<Running, () => void> | undefined;
+
   const finish = (
     turn: Running,
     status: "finished" | "stopped" | "failed",
@@ -1837,7 +1853,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     saysWhatToDo = false,
   ): void => {
     if (turn.ended) return;
+    if (
+      endsLater !== undefined &&
+      failure?.kind === "process_ended" &&
+      turn.session?.machine === undefined &&
+      !turn.stopRequested
+    ) {
+      // The first alone says why: a program's session closes after it, with no reason of its own.
+      if (!endsLater.has(turn))
+        endsLater.set(turn, () => finish(turn, status, failure, line, saysWhatToDo));
+      return;
+    }
     turn.ended = true;
+    if (status !== "finished") turn.returned = Promise.all(turn.steers);
     turn.halted.abort();
     carriedAgain.delete(turn.id);
     turn.stopWait?.();
@@ -3887,7 +3915,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const notStarted =
         turn.session === undefined && failure.kind === "other" && !(error instanceof LineError);
       const now = clock.now();
-      if (!cut && notStarted && record.view((state) => startsLater(state, turn, now)))
+      const waits =
+        endsLater !== undefined || record.view((state) => startsLater(state, turn, now));
+      if (!cut && notStarted && waits)
         return waitsAgain(turn, failureText(failure.message) ?? "", now + PROGRAM_ENDED_WAIT_MS);
       if (!cut && !(error instanceof EngineClosingError)) return failed(turn, error, bot.agent);
       // The engine closing is not a Stop: a turn whose input never went is left as it is, its
@@ -3917,6 +3947,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const release = process.platform === "win32" ? await prepareReports() : undefined;
     try {
       await run(turn);
+      // Nothing written after a message that comes back from this turn starts ahead of it.
+      if (turn.returned !== undefined) {
+        const long = Promise.withResolvers<void>();
+        const cancel = clock.after(RETURNED_WAIT_MS, long.resolve);
+        await Promise.race([turn.returned, long.promise]);
+        cancel();
+      }
     } catch (error) {
       if (error instanceof EngineClosingError) throw error;
       failed(turn, error);
@@ -3951,7 +3988,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * What came of each steer that isn't to be given again, by its effect, until that is written: a
    * write that fails runs the effect again, and the program may have the words.
    */
-  const steersOver = new Map<string, Payload>();
+  const steersOver = new Map<string, { said: Payload; later: UnansweredError["later"] }>();
 
   const handlers: Record<string, EffectHandler> = {
     "turn.start": startTurn,
@@ -3962,25 +3999,28 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       turn.stopRequested = true;
       turn.halted.abort();
       turn.opening.abort();
+      // Its program has ended already: nothing is there to answer.
+      if (endsLater?.has(turn)) return void finish(turn, "stopped");
       awaitStop(turn);
       if (turn.started) interrupt(turn);
       return undefined;
     },
 
-    async "turn.steer"(effect) {
+    async "turn.steer"(effect, rest) {
       const { messageId, text } = effect.payload as { messageId: string; text: string };
       // Given to the program before this steer was sent (`queued.send-now`).
       const givenBefore = effect.payload.given === true;
       // What the program said of words it was given, when it said anything (`message.requeue`).
-      let said = steersOver.get(effect.effectId);
+      let { said, later } = steersOver.get(effect.effectId) ?? { said: {}, later: undefined };
       const turn = runningFor(effect.payload);
-      if (turn !== undefined && said === undefined) {
+      if (turn !== undefined && !steersOver.has(effect.effectId)) {
         await turn.whenStarted;
         const held = turn.session;
         const stirred = turn.stirred;
         try {
           if (
             !turn.ended &&
+            !turn.stopRequested &&
             !turn.delegated &&
             held !== undefined &&
             missingFolder(held.botId) === undefined
@@ -4007,6 +4047,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
                 .join("\n\n"),
               ...(steered.length > 0 && { files: steered }),
               ...(links.length > 0 && { links }),
+              // The program can take them much later. Meanwhile this effect stays running, so a
+              // killed engine finds it, but keeps no place a Stop or an answer needs.
+              written: () => rest?.(true),
             };
             // Written before the program is given the words: from then on the message is given,
             // whatever follows. Under this steer's own id, as the requeue below is: a message sent
@@ -4022,12 +4065,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           }
         } catch (error) {
           if (held?.machine !== undefined) return void unconfirmedThere(turn, held);
-          // The agent would not take it: the message gets a turn of its own, and the run is as it
-          // was, still waiting if it did. One it may have taken gets one that has failed.
+          // The agent would not take it, or ended first: the message gets a turn of its own, and
+          // the run is as it was, still waiting if it did. One it may have taken gets one that has
+          // failed.
           turn.stirred = stirred;
           if (!(error instanceof UnansweredError)) said = { refused: true };
-          else said = error.goesOn ? { silent: true } : { stopped: !closing };
-          steersOver.set(effect.effectId, said);
+          else {
+            later = error.later;
+            said = later ? { silent: true } : { stopped: !closing };
+          }
+          steersOver.set(effect.effectId, { said, later });
         }
       }
       waitsStill(String(effect.payload.taskId));
@@ -4035,8 +4082,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         messageId,
         ...said,
         ...(givenBefore && { given: true }),
+        ...(effect.payload.now === true && { now: true }),
       });
       steersOver.delete(effect.effectId);
+      const { taskId, turnId } = effect.payload;
+      void later?.then((answer) => {
+        const payload = { messageId, turnId, ...answer };
+        if (answer)
+          commitAs(String(taskId), `${effect.effectId}:late`, "message.answered-late", payload);
+      });
       return undefined;
     },
 
@@ -4073,6 +4127,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
       return undefined;
     },
+  };
+  // The task's next run waits for each message being given to this one (`Running.returned`).
+  const giveSteer = handlers["turn.steer"]!;
+  handlers["turn.steer"] = (effect, rest) => {
+    const given = giveSteer(effect, rest);
+    const settled = given.then(
+      () => {},
+      () => {},
+    );
+    runningFor(effect.payload)?.steers.add(settled);
+    return given;
   };
 
   // A deleted task's turn ends here and its session closes at once; a purged bot's sessions too.
@@ -4178,8 +4243,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const note = situation!.note(task, told, machine, title, changed);
       return { bot, parts: start.parts, note: note.context };
     },
+    leaveEnded(on) {
+      const ends = endsLater;
+      endsLater = on ? (ends ?? new Map()) : undefined;
+      if (!on) for (const end of ends?.values() ?? []) end();
+    },
     async close() {
       closing = true;
+      // Those left as they are end as any run going on does now: the record has them as running.
+      this.leaveEnded(false);
       unsubscribe();
       stopLimitCheck();
       stopLinks.abort();
