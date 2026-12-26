@@ -1847,8 +1847,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       failure?.kind === "process_ended" &&
       turn.session?.machine === undefined &&
       !turn.stopRequested
-    )
-      return void endsLater.set(turn, () => finish(turn, status, failure, line, saysWhatToDo));
+    ) {
+      // The first alone says why: a program's session closes after it, with no reason of its own.
+      if (!endsLater.has(turn))
+        endsLater.set(turn, () => finish(turn, status, failure, line, saysWhatToDo));
+      return;
+    }
     turn.ended = true;
     turn.halted.abort();
     carriedAgain.delete(turn.id);

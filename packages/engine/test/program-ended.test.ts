@@ -22,14 +22,15 @@ type Program = "works" | "dies" | "stays" | "gone";
 /**
  * An agent program that ends as `program` says: `works` answers, `dies` takes its turn and ends,
  * `stays` works on until `end` ends it, and `gone` can't be started. `given` is each text a program
- * got, `opened` how often one was started.
+ * got, `opened` how often one was started. `end` with a reason ends the turn with it first, as Codex
+ * does.
  */
 function agent() {
   const at = {
     program: "works" as Program,
     given: [] as string[],
     opened: 0,
-    end: () => {},
+    end: (_reason?: string) => {},
     opening: () => {},
     /** Why it can't be started. */
     why: new Error("It could not be started."),
@@ -51,7 +52,11 @@ function agent() {
         async startTurn({ turnId, text }) {
           at.given.push(text);
           emit({ type: "turn_started", turnId });
-          at.end = () => emit({ type: "session", status: "closed" });
+          at.end = (message) => {
+            const failure = { kind: "process_ended" as const, message: message! };
+            if (message) emit({ type: "turn_ended", turnId, outcome: "failed", failure });
+            emit({ type: "session", status: "closed" });
+          };
           if (at.program === "works") emit({ type: "turn_ended", turnId, outcome: "finished" });
           else if (at.program === "dies") at.end();
         },
@@ -236,6 +241,26 @@ describe("#6093: an agent program that ends while the runs are paused, as the Wi
     await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "finished", "finished"]));
     expect(e.at.given).toEqual(TEXTS);
   });
+
+  it.each([
+    ["an end while the runs are paused", true],
+    ["any other end", false],
+  ])(
+    "#6093: a program's reason for its end is kept through its session's close, for %s",
+    async (_, paused) => {
+      const e = await sent("stays");
+      await vi.waitFor(() => expect(e.at.given).toEqual(["First"]));
+      e.pause(paused);
+      e.at.end("Codex ended: exit code 7");
+      await settled();
+      e.pause(false);
+      const [turn] = e.record().snapshot(e.taskId).turns;
+      expect(turn).toMatchObject({
+        failureKind: "process-ended",
+        failureMessage: "Codex ended: exit code 7",
+      });
+    },
+  );
 
   it("#6093: a Stop ends a run whose program has ended at once", async () => {
     const e = await sent("stays");
