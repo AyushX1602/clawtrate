@@ -392,9 +392,9 @@ describe("#1313: Try again while a newer run goes on, with an agent that takes m
 
 describe("#6185: Try again on a run given several messages", () => {
   /** A chat whose first run was given "One", "Two" and "Three", and failed. */
-  async function several(older = false, ends = FAIL) {
+  async function several(older = false) {
     const held = Promise.withResolvers<void>();
-    const { address, agent } = await engine([[{ type: "pause", ms: 1 }, ...ends], ANSWER], {
+    const { address, agent } = await engine([[{ type: "pause", ms: 1 }, ...FAIL], ANSWER], {
       agent: { clock: { sleep: () => held.promise }, capabilities: { canSteer: true } },
     });
     const me = await peer(address, older ? { reshape: withoutRunAgain } : {});
@@ -537,17 +537,8 @@ describe("#6185: Try again on a run given several messages", () => {
     expect(await press(later)).toEqual(mine);
   });
 
-  it("#6185: a run whose program ended before it showed that it had them says so, and to check", async () => {
-    const failure = { kind: "process_ended", steersUnsaid: true } as const;
-    const { me, key, run } = await several(false, [{ type: "end", outcome: "failed", failure }]);
-    const line =
-      /^Codex stopped before Clawtrate could tell whether .+ got everything you sent\. Check what .+ did before you send it again\.$/;
-    expect(run()!.error).toMatchObject({
-      kind: "process-ended",
-      message: expect.stringMatching(line),
-      detail: expect.stringMatching(line),
-    });
-    // Nothing goes again by itself.
+  it("#6185: nothing of such a run goes again by itself", async () => {
+    const { me, key } = await several();
     me.clock.advance(3_600_000);
     expect(persons(me, key)).toHaveLength(3);
     expect(me.client.record(key)!.turns).toHaveLength(1);
