@@ -4416,6 +4416,7 @@ export function ShelfRow({
       data-kind={message.status}
       data-testid="shelf-row"
       data-wrap={noRoom ? "" : undefined}
+      data-files={message.attachments.length > 0 ? "" : undefined}
     >
       <span className="glyph" data-state="queued" aria-hidden="true" />
       <span className="shelf-text">
@@ -4436,6 +4437,17 @@ export function ShelfRow({
           {message.quotes?.map((q) => q.comment || q.text).join(" ")} {message.text}
         </span>
       </span>
+      {message.attachments.length > 0 && (
+        <span className="shelf-files" data-testid="shelf-files">
+          {message.attachments.map((file, index) => (
+            <span key={index} className="shelf-file">
+              <FileIcon aria-hidden="true" />
+              <span className="shelf-file-name">{file.fileName}</span>{" "}
+              <span>{file.sizeBytes === null ? "" : size(file.sizeBytes)}</span>{" "}
+            </span>
+          ))}
+        </span>
+      )}
       {!going && canEdit && !message.cantChange && edit}
       {!held && !message.cantChange && !stopping && !asking && steers && !closed && !waits && (
         <button
