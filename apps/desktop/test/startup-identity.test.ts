@@ -2455,7 +2455,7 @@ describe("quitting with bots on this Mac", () => {
     const { dialog } = await import("electron");
     const shown = vi.fn(
       (_window: unknown, { signal }: MessageBoxOptions) =>
-        new Promise((resolve) => signal!.addEventListener("abort", () => resolve({ response: 2 }))),
+        new Promise((resolve) => signal!.addEventListener("abort", () => resolve({ response: 1 }))),
     );
     Object.assign(dialog, { showMessageBox: shown });
     recorded.tasks = { a: [open] };
@@ -2477,9 +2477,9 @@ describe("quitting with bots on this Mac", () => {
       window,
       expect.objectContaining({
         message: "Otto is still working. Quit and stop it?",
-        buttons: ["Keep working", "Quit and stop", "Cancel"],
-        defaultId: 0,
-        cancelId: 2,
+        buttons: ["Quit and stop", "Cancel"],
+        defaultId: 1,
+        cancelId: 1,
       }),
     );
     heard.get("query-session-end")!();

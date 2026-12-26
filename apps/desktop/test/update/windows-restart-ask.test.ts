@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import type { QuitDialog } from "../../src/main/menu-bar.ts";
 import { windowsRestartAsk } from "../../src/main/update/windows-restart-ask.ts";
 
-const [KEEP, STOP, CANCEL] = [0, 1, 2];
+const [STOP, CANCEL] = [0, 1];
 
 /** The app's own engine, each bot with one task: at work, waiting for approval, or at rest. */
 function engine(bots: Record<string, TaskStatus>) {
@@ -31,17 +31,19 @@ it.each([
   [{ Ada: "running" }, "Ada is still working. Quit and stop it?"],
   [{ Ada: "waiting" }, "Ada is waiting for approval. Quit and stop it?"],
 ] as const)(
-  "#6302: Restart to Update on Windows asks as the Mac does, and only Quit and stop goes on",
+  "#6302: Restart to Update on Windows asks in the Mac's words, and only Quit and stop goes on",
   async (bots, message) => {
     for (const [answer, goesOn] of [
-      [KEEP, false],
       [CANCEL, false],
+      // No button of its own.
+      [2, false],
+      [-1, false],
       [STOP, true],
     ] as const) {
       const { ask, show } = asker(bots);
       show.mockResolvedValue(answer!);
       expect(await ask.first()).toBe(goesOn);
-      const buttons = ["Keep working", "Quit and stop", "Cancel"];
+      const buttons = ["Quit and stop", "Cancel"];
       expect(show).toHaveBeenCalledExactlyOnceWith({ message, buttons }, expect.any(AbortSignal));
     }
   },
@@ -72,7 +74,7 @@ it("#6302: a bot that starts after the yes is asked about before the restart on 
   expect(await ask.ready()).toBe(true);
   expect(show).toHaveBeenCalledTimes(2);
   now.own = engine({ Ada: "waiting", Otto: "running" });
-  show.mockResolvedValueOnce(KEEP!);
+  show.mockResolvedValueOnce(CANCEL!);
   expect(await ask.ready()).toBe(false);
   expect(said().at(-1)).toBe(
     "2 bots are still working or waiting for approval. Quit and stop them?",

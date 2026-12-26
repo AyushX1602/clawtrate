@@ -1,9 +1,13 @@
 // What Restart to Update asks on Windows: the Mac's question, about the same bots. The dialog
-// doesn't hold the process, so a sign-out can close it. Windows has no place to go on without a
-// window, so Keep working leaves the window open and the update for later, as Cancel does.
+// doesn't hold the process, so a sign-out can close it. The Mac's Keep working isn't offered: with
+// no menu bar to go on in, it would do what Cancel does, which keeps the update for later.
 import { quitAsk, type QuitDialog } from "../menu-bar.ts";
 
-const STOP = 1;
+const STOP = "Quit and stop";
+const CANCEL = "Cancel";
+/** The dialog's buttons, and the one that Esc, Enter and closing it press. */
+const BUTTONS = [STOP, CANCEL];
+export const CANCEL_BUTTON = BUTTONS.indexOf(CANCEL);
 
 /** What the updater asks at two points of a restart. Each is true when the restart may go on. */
 export interface RestartAsk {
@@ -27,9 +31,11 @@ export function windowsRestartAsk(app: {
       if (!ask || ask.stops.every((id) => agreed.includes(id))) return true;
       const dialog = (up = new AbortController());
       // A dialog that failed is no yes.
-      const answer = await app.show(ask.dialog, dialog.signal).catch(() => null);
+      const answer = await app
+        .show({ message: ask.dialog.message, buttons: BUTTONS }, dialog.signal)
+        .catch(() => CANCEL_BUTTON);
       up = null;
-      if (answer !== STOP || dialog.signal.aborted || app.quitting()) return false;
+      if (BUTTONS[answer] !== STOP || dialog.signal.aborted || app.quitting()) return false;
       agreed = ask.stops;
     }
   };

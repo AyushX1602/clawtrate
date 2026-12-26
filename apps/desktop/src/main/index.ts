@@ -108,7 +108,7 @@ import {
 import { movingOptions, showMoving } from "./moving-window.ts";
 import { onSessionEnd } from "./session-end.ts";
 import { updateSettings } from "./update/update-settings.ts";
-import { windowsRestartAsk } from "./update/windows-restart-ask.ts";
+import { CANCEL_BUTTON, windowsRestartAsk } from "./update/windows-restart-ask.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
 import { typedOnDisk } from "./typed-on-disk.ts";
@@ -852,7 +852,8 @@ const windowsRestart = windowsRestartAsk({
   own: () => thisMac?.state ?? null,
   async show(question, signal) {
     // `noLink`: buttons side by side, not a list of links.
-    const options = { ...question, defaultId: 0, cancelId: 2, noLink: true, signal };
+    const ids = { defaultId: CANCEL_BUTTON, cancelId: CANCEL_BUTTON };
+    const options = { ...question, ...ids, noLink: true, signal };
     const { response } = await (window && !window.isDestroyed()
       ? dialog.showMessageBox(window, options)
       : dialog.showMessageBox(options));
