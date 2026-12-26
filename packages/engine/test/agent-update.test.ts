@@ -248,6 +248,9 @@ function fromNpm(here: Here): string {
   return prefix;
 }
 
+/** OpenCode as its maker's script puts it in the home of `here`. */
+const fromScript = (here: Here): string => program(join(here.home, ".opencode/bin/opencode"));
+
 const failed = (reason: string) => ({ value: { result: "failed", reason } });
 const updated = { value: { result: "installed" } };
 
@@ -932,11 +935,18 @@ describe("the update of an old OpenCode", () => {
     expect(here.row()).toMatchObject({ state: "ready" });
   });
 
-  it.each(["linux", "darwin"] as const)(
-    "#5459: on %s, one cut off with its engine never makes the next engine offer Set up over the program there",
-    async (platform) => {
+  it.each([
+    ["linux", "npm", fromNpm],
+    ["darwin", "npm", fromNpm],
+    ["linux", "its maker's script", fromScript],
+    ["darwin", "its maker's script", fromScript],
+  ] as const)(
+    "#5459: on %s, one of a copy from %s, cut off with its engine, never has the next engine offer Set up over that copy",
+    async (platform, _by, put) => {
       const here = computer(platform);
-      program(join(here.home, ".opencode/bin/opencode"));
+      put(here);
+      await here.work.lookAll();
+      expect(here.row()).toMatchObject({ state: "ready", canUpdate: true });
       void here.update();
       await until(() => expect(here.launches).toHaveLength(1));
       here.work.close();
@@ -947,11 +957,21 @@ describe("the update of an old OpenCode", () => {
       const next = here.engine();
       onTestFinished(() => next.close());
       const row = () => next.list()[0]!;
-      await next.lookAll();
-      expect(row()).toMatchObject({
+      const unchecked = {
         ...{ state: "unchecked", canInstall: false },
         ...{ installUnfinished: false, installing: false },
-      });
+      };
+      const { fetched } = here;
+      const before = fetched.length;
+      for (let looks = 0; looks < 2; looks++) {
+        await next.lookAll();
+        expect(row()).toMatchObject(unchecked);
+      }
+      // Asked for all the same, as by an app from before: nothing is fetched or started.
+      await next.callers["agent.install"]!({ agent: "opencode" }, new AbortController().signal);
+      expect(here.launches).toHaveLength(1);
+      expect(fetched).toHaveLength(before);
+      expect(row()).toMatchObject(unchecked);
       // A look that finds it leaves nothing on record.
       here.looks.now = usable;
       await next.lookAll();
