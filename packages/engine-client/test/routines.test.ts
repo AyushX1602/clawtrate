@@ -487,7 +487,7 @@ describe("routines on the engine", () => {
     ).toEqual(["First", "Renamed"]);
   });
 
-  it("says the list couldn't be read when only the look at a running routine fails, until the next read, and nothing once the connection changed", async () => {
+  it("#6346: says the list couldn't be read when only the look at a running routine fails, until the next read, and nothing once the connection changed", async () => {
     const { address } = await engine([[{ type: "pause", ms: 1 }]], {
       agent: { clock: { sleep: () => new Promise(() => {}) } },
     });
