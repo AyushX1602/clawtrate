@@ -101,12 +101,16 @@ import {
   changeItem,
   changeProfileItem,
   type ChangeRef,
+  editItem,
+  editProfileItem,
+  itemSource,
   listGiven,
   listMemory,
   listProfile,
   memoryChange,
   type MemoryPlace,
   profileHidden,
+  profileItemSource,
   profileShut,
   restore,
   revert,
@@ -1059,6 +1063,18 @@ export function botReaders(options: {
     ),
     // The person's profile alone, for the page about them in Settings (#4658).
     "profile.memory": aboutProfile(options, profileHidden, listProfile),
+    // One item as its file holds it, for an edit to start from (#6382).
+    "bot.memory.source": aboutReadyBot(record, (botId, payload, caller) =>
+      itemSource(
+        placeFor(options, caller),
+        botId,
+        payloadText(payload, "id"),
+        payloadText(payload, "revision"),
+      ),
+    ),
+    "profile.memory.source": aboutProfile(options, profileHidden, (place, payload) =>
+      profileItemSource(place, payloadText(payload, "id"), payloadText(payload, "revision")),
+    ),
     // What the bot has of what a person gave it (#3857).
     "bot.references": aboutReadyBot(record, (botId, _payload, caller) =>
       botReferences(placeFor(options, caller), botId),
@@ -1339,6 +1355,11 @@ export function botCallers(options: {
   const { record, botsRoot, shared } = options;
   /** Where the engine puts no link: a skill of the bot's own comes back there. */
   const noLinkAt = (botId: string) => () => shared?.waiting(botId) ?? [];
+  /** As `bot.file.write`: a bot a bot made can no longer be undone once the person changed it. */
+  const itemWritten = (botId: string) => {
+    const id = `bot-file-written:${randomUUID()}`;
+    record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
+  };
   const callers: Record<string, DirectRequest> = {
     "bot.file.write": aboutReadyBot(record, (botId, payload, caller) => {
       // Never in the folder of a bot a newer build made on an agent this one doesn't offer.
@@ -1380,11 +1401,24 @@ export function botCallers(options: {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
+      const place = placeFor(options, caller);
       const text = itemTextOf(payload);
-      changeItem(placeFor(options, caller), botId, payloadText(payload, "id"), text, Date.now());
-      // As `bot.file.write`: a bot a bot made can no longer be undone once the person changed it.
-      const id = `bot-file-written:${randomUUID()}`;
-      record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
+      if (changeItem(place, botId, payloadText(payload, "id"), text, Date.now())) {
+        itemWritten(botId);
+      }
+      return {};
+    }),
+    // One item's source, changed only while the file is as the app listed it (#6382).
+    "bot.memory.edit": aboutReadyBot(record, (botId, payload, caller) => {
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      const place = placeFor(options, caller);
+      const revision = payloadText(payload, "revision");
+      const text = payloadText(payload, "text");
+      if (editItem(place, botId, payloadText(payload, "id"), text, Date.now(), revision)) {
+        itemWritten(botId);
+      }
       return {};
     }),
     "bot.memory.restore": aboutReadyBot(record, (botId, payload, caller) => {
@@ -1427,6 +1461,12 @@ export function botCallers(options: {
     // An item of the person's profile changed, removed or added, with no bot named (#4658).
     "profile.memory.item": aboutProfile(options, profileShut, (place, payload) => {
       changeProfileItem(place, payloadText(payload, "id"), itemTextOf(payload), Date.now());
+      return {};
+    }),
+    "profile.memory.edit": aboutProfile(options, profileShut, (place, payload) => {
+      const revision = payloadText(payload, "revision");
+      const text = payloadText(payload, "text");
+      editProfileItem(place, payloadText(payload, "id"), text, Date.now(), revision);
       return {};
     }),
     "profile.memory.add": aboutProfile(options, profileShut, (place, payload) => {

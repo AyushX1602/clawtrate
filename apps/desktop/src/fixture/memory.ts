@@ -5,10 +5,11 @@ import type {
   MemoryDocument,
   MemoryEntry,
   MemoryItems,
+  MemoryItemSource,
   TurnContext,
 } from "@clawtrate/core";
 import { sha256Hex, toBase64, utf8Bytes } from "@clawtrate/core";
-import { USER_TEMPLATES } from "@clawtrate/engine/memory-items";
+import { memoryItems, USER_TEMPLATES } from "@clawtrate/engine/memory-items";
 
 const hash = (revision: number) => `${revision}c7e9a4b`.repeat(8).slice(0, 64);
 
@@ -150,6 +151,8 @@ export function turnContext(name: string, unnamed = false): TurnContext {
 
 type Kept = MemoryEntry & {
   /** Null for the profile, which every bot that uses it shares. */ botId: string | null;
+  /** The item as its file holds it, where that says more than its text. */
+  held?: string;
 };
 
 /**
@@ -159,7 +162,10 @@ type Kept = MemoryEntry & {
 export function memoryItemCommands(now: number) {
   const ago = (minutes: number) => now - minutes * 60_000;
   let ids = 0;
-  const kept = (fields: Omit<Kept, "id">): Kept => ({ id: `memory-${++ids}`, ...fields });
+  const kept = (fields: Omit<Kept, "id" | "revision">): Kept => {
+    ids += 1;
+    return { ...fields, id: `memory-${ids}`, revision: `revision-${ids}` };
+  };
   const items: Kept[] = [
     kept({
       botId: null,
@@ -190,6 +196,7 @@ export function memoryItemCommands(now: number) {
       scope: "bot",
       file: "MEMORY.md",
       text: "Keep the media box disk under 80% full.",
+      held: "Keep the [media box](https://example.com/media-box) disk under `80%` full.",
       source: { by: "bot", botId: "otto", taskId: "agent:otto:disk-space", turnId: null },
       updatedAt: ago(4),
     }),
@@ -212,7 +219,7 @@ export function memoryItemCommands(now: number) {
       updatedAt: ago(186),
     }),
   ];
-  const shown = ({ botId: _bot, ...item }: Kept): MemoryEntry => item;
+  const shown = ({ botId: _bot, held: _held, ...item }: Kept): MemoryEntry => item;
   const mine = (botId: string) => (item: Kept) => item.botId === null || item.botId === botId;
   const apply = async (
     command: Extract<
@@ -221,20 +228,22 @@ export function memoryItemCommands(now: number) {
         type:
           | "listMemoryItems"
           | "changeMemoryItem"
+          | "readMemoryItemSource"
+          | "editMemoryItemSource"
           | "addMemoryItem"
           | "listProfileItems"
           | "changeProfileItem"
           | "addProfileItem";
       }
     >,
-  ): Promise<MemoryItems | void> => {
+  ): Promise<MemoryItems | MemoryItemSource | void> => {
     // The profile alone is read and changed as a bot with nothing of its own would.
     if (command.type === "listProfileItems") return apply({ type: "listMemoryItems", botId: "" });
     if (command.type === "changeProfileItem")
       return apply({ ...command, type: "changeMemoryItem", botId: "" });
     if (command.type === "addProfileItem")
       return apply({ ...command, type: "addMemoryItem", botId: "", scope: "personal" });
-    const { botId } = command;
+    const botId = command.botId ?? "";
     if (command.type === "listMemoryItems")
       return { items: items.filter(mine(botId)).map(shown), unread: [] };
     if (command.type === "addMemoryItem") {
@@ -261,11 +270,24 @@ export function memoryItemCommands(now: number) {
       return;
     }
     const at = items.findIndex((item) => item.id === command.id && mine(botId)(item));
-    if (at < 0) throw new Error("That memory changed since it was listed.");
+    const item = items[at];
+    if (!item || ("revision" in command && command.revision !== item.revision))
+      throw new Error("That memory changed since it was listed.");
+    if (command.type === "readMemoryItemSource")
+      return { text: item.held ?? item.text, revision: command.revision };
+    if (command.type === "editMemoryItemSource") {
+      const [edited, other] = memoryItems(`- ${command.text}\n`);
+      if (!edited || other) throw new Error("That text would not stay one item there.");
+      const { text } = edited;
+      const source = { by: "person" } as const;
+      items[at] = kept({ ...item, text, held: command.text, source, updatedAt: now });
+      return;
+    }
     if (command.text === null) items.splice(at, 1);
+    else if (item.held !== undefined) throw new Error("Update Clawtrate to make this change.");
     else
       items[at] = kept({
-        ...items[at]!,
+        ...item,
         text: command.text,
         source: { by: "person" },
         updatedAt: now,
