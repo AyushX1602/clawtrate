@@ -122,6 +122,11 @@ it("#6228: a message sent into a turn is open until Claude Code starts it", asyn
   expect(e.ended()).toEqual(["finished"]);
 });
 
+it("#6228: whether Claude Code says when it takes a message is known from the turn's own", async () => {
+  expect((await running()).session.saysWhenTaken?.()).toBe(true);
+  expect((await running(true)).session.saysWhenTaken?.()).toBe(false);
+});
+
 it("#6228: a message that comes as the turn ends is taken in one more round of it", async () => {
   const e = await running();
   const { at, uuid } = await e.steer("Second");

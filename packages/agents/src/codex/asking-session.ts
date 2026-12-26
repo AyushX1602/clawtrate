@@ -90,6 +90,10 @@ export class AskingSession implements AgentSession {
     return this.#session.steerTurn(input);
   }
 
+  saysWhenTaken(): boolean {
+    return this.#session.saysWhenTaken();
+  }
+
   async interruptTurn(): Promise<void> {
     if (this.#starting) this.#starting.stopped = true;
     else await this.#session.interruptTurn();

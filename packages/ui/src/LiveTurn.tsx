@@ -86,17 +86,17 @@ const NOT_SENT_AGAIN = "Couldn't send it again.";
 /** How long a message goes with nothing said of it. */
 const STILL_SENDING_MS = 5_000;
 
-/** Whether a message on its way to the engine has gone this long without an answer. */
-function useStillSending(goes: boolean): boolean {
+/** Whether something that `goes` on has for `ms` by now, so a short one needs no line. */
+export function useStill(goes: boolean, ms: number): boolean {
   const [still, setStill] = useState(false);
   useEffect(() => {
     if (!goes) return;
-    const timer = setTimeout(() => setStill(true), STILL_SENDING_MS);
+    const timer = setTimeout(() => setStill(true), ms);
     return () => {
       clearTimeout(timer);
       setStill(false);
     };
-  }, [goes]);
+  }, [goes, ms]);
   return goes && still;
 }
 
@@ -128,7 +128,7 @@ export function OutgoingBubble({
     </button>
   );
   const goes = message.onItsWay === true && message.status === "sending" && !message.unanswered;
-  const still = useStillSending(goes && connected && !message.carried);
+  const still = useStill(goes && connected && !message.carried, STILL_SENDING_MS);
   const noRoom = useNoRoom(message);
   // Only a message the gateway accepted takes your colour.
   const accepted = message.status === "sent" || message.status === "unconfirmed";
