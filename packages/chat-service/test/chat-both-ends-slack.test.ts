@@ -36,6 +36,23 @@ it("#5896: Slack can report a deleted direct message before the message itself",
   expect(world.waiting()).toEqual([]);
 });
 
+it("#5896: a late new chat at Slack starts the chat before the later question runs", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  await ends.link(person, "own");
+  ends.world.still();
+  await ends.offline();
+  await ends.passes(5_000);
+  const thread = await person.types("Is the light on?");
+  await ends.waits(1);
+  await person.types("new chat", "own", { thread, late: 2_000 });
+  await ends.waits(2);
+  await ends.online();
+  await soon(() => expect(person.sees()).toEqual(["New chat. What should Maple do?", ANSWER]));
+  await ends.quiet();
+  expect(ends.given).toHaveLength(1);
+});
+
 it("#4187: unlinked at Slack, the row stays until Slack confirms that the app's sign-in there ended", async () => {
   const ends = await bothEnds();
   const { engine, world } = ends;

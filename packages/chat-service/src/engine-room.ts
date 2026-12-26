@@ -959,13 +959,16 @@ export class EngineRoom implements EnginePort {
     }
     return outdated ? "outdated" : result;
   }
-  /** Stop, or a new chat: what waits in that chat won't run. */
+  /** Stop ends every wait in its thread. A new chat ends only earlier questions. */
   #endHeld(delivery: ChatDelivery): void {
     const { audience, kind, linkId, service, threadId } = delivery;
     // A private conversation at Discord is one chat, whichever way a question there came.
     const whole = kind !== "stop" && service === "discord" && audience === "private";
     const gone = this.#letGo(
-      (one) => one.linkId === linkId && (whole || one.threadId === threadId),
+      (one, pending) =>
+        one.linkId === linkId &&
+        (whole || one.threadId === threadId) &&
+        (kind === "stop" || (pending !== undefined && pending.sentAt < delivery.sentAt)),
       "ended",
     );
     // A question typed in the same thread brings a sign of its own there.
