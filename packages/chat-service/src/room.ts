@@ -323,17 +323,18 @@ export async function within<T>(ms: number, work: (over: AbortSignal) => Promise
 /**
  * At most `max` in each minute, or each `ms`. Kept in memory: a room that rested starts at none.
  */
-export function minuteLimit(
-  max: number,
-  now: () => number,
-  ms = MINUTE,
-): (key?: string) => boolean {
+export function minuteLimit(max: number, now: () => number, ms = MINUTE) {
   let start = now();
   const counts = new Map<string, number>();
-  return (key = "") => {
+  // Releasing old keys spends no allowance and leaves the next window to its first request.
+  const expire = (at = now()) => {
+    if (counts.size && at - start >= ms) counts.clear();
+  };
+  const limit = (key = "") => {
+    const at = now();
     // A flood of new keys costs a new start, never the memory.
-    if (now() - start >= ms || counts.size >= MAX_KEYS) {
-      start = now();
+    if (at - start >= ms || counts.size >= MAX_KEYS) {
+      start = at;
       counts.clear();
     }
     const count = counts.get(key) ?? 0;
@@ -341,4 +342,5 @@ export function minuteLimit(
     counts.set(key, count + 1);
     return true;
   };
+  return Object.assign(limit, { expire });
 }

@@ -325,6 +325,71 @@ describe("the service on Cloudflare", () => {
       expect([values.size, alarm]).toEqual([0, null]);
   });
 
+  it("#5896: the next request releases expired page, file and socket counts, even on another route", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.resetModules();
+    const room = await import("../src/room.ts");
+    const made = vi.spyOn(room, "minuteLimit");
+    try {
+      started = await import("../src/worker.ts");
+      await ask("/open");
+      const limits = made.mock.results.map(
+        ({ value }) => value as ReturnType<typeof room.minuteLimit>,
+      );
+      expect(limits).toHaveLength(6);
+      const start = Date.now();
+      for (const [i, count] of limits.entries()) {
+        const [max] = made.mock.calls[i]!;
+        for (let n = 0; n < max; n += 1) count("one");
+        expect(count("one")).toBe(false);
+      }
+      // Turn the clock back before asking each counter, so that lookup itself expires nothing.
+      vi.setSystemTime(start + room.MINUTE);
+      await ask(chatEnginePath(engineKey().id));
+      vi.setSystemTime(start);
+      for (const [i, count] of limits.entries())
+        expect(count("one")).toBe(made.mock.calls[i]![2] !== room.DAY);
+      vi.setSystemTime(start + room.DAY);
+      await ask("/nowhere");
+      vi.setSystemTime(start);
+      for (const count of limits) expect(count("one")).toBe(true);
+    } finally {
+      made.mockRestore();
+    }
+  });
+
+  it("#5896: an unrelated call releases both expired counts of people in a Slack room", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const room = await import("../src/room.ts");
+    const made = vi.spyOn(room, "minuteLimit");
+    try {
+      const call = () =>
+        installations.one("slack:T0").fetch(
+          new Request("https://room/call", {
+            method: "POST",
+            headers: { "x-clawtrate-room": "slack:T0" },
+            body: JSON.stringify({ name: "slackEvent", given: [{}, false] }),
+          }),
+        );
+      await call();
+      const limits = made.mock.results
+        .slice(-2)
+        .map(({ value }) => value as ReturnType<typeof room.minuteLimit>);
+      expect(limits).toHaveLength(2);
+      const start = Date.now();
+      for (const count of limits) {
+        for (let i = 0; i < 300; i += 1) count("one");
+        expect(count("one")).toBe(false);
+      }
+      vi.setSystemTime(start + room.DAY);
+      await call();
+      vi.setSystemTime(start);
+      for (const count of limits) expect(count("one")).toBe(true);
+    } finally {
+      made.mockRestore();
+    }
+  });
+
   it("#5896: link pages and both returns share minute and day limits on one network", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const paths = [`/link/${engineKey().id}.start`, "/slack/return", "/discord/return"];

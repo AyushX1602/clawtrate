@@ -137,14 +137,20 @@ export class SlackRoom extends InstallationRoom {
   /** The lines about links that just ended, until each was said or given up. */
   #saying: Promise<void> = Promise.resolve();
   /** In memory too: of a card whose link is gone, and of "Ask" with no bot, nothing is kept. */
-  readonly #unkept: (user: string) => boolean;
-  readonly #unkeptToday: (user: string) => boolean;
+  readonly #unkept: ReturnType<typeof minuteLimit>;
+  readonly #unkeptToday: ReturnType<typeof minuteLimit>;
 
   constructor(id: string, parts: Parts, host: RoomHost) {
     super(id, parts, host);
     this.#slack = createSlack(parts.fetch);
     this.#unkept = minuteLimit(UNKEPT_A_MINUTE, parts.now);
     this.#unkeptToday = minuteLimit(EVENTS_A_DAY, parts.now, DAY);
+  }
+
+  expire(): void {
+    const now = this.parts.now();
+    this.#unkept.expire(now);
+    this.#unkeptToday.expire(now);
   }
 
   // --- The sign-in ---------------------------------------------------------------------------
@@ -214,6 +220,7 @@ export class SlackRoom extends InstallationRoom {
     );
   }
   override async wake(): Promise<void> {
+    this.expire();
     await this.#wasAway();
     await super.wake();
     for (const [name, tell] of this.host.kept.list<Tell>("tell:"))
