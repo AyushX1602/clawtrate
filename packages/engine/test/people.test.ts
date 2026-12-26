@@ -811,44 +811,57 @@ it("#3617: another role counts at once, ends the invites they made and has their
   expect((await people()).people[1]).toMatchObject({ name: "Kit", role: "member" });
 });
 
-it("#5913: a role change replaces an earlier page that names a moved message's computer", async () => {
-  const { me, chat, send, db, joins, port, commit } = await engine();
-  const sam = await joins("Sam", "manager");
-  const taskId = chat(OWNERS);
-  const { messageId, turnId } = send(taskId, OWNERS);
-  const writer = landedWriter({ who: "person", name: "Ana" }, "Desk", true);
-  db.prepare("UPDATE messages SET source = 'moved', line_json = ? WHERE id = ?").run(
-    JSON.stringify(writer),
-    messageId,
-  );
-  commit("turn.end", { turnId, status: "finished" });
-  const running = send(taskId, OWNERS);
-  const follow = { t: "follow", stream: "task", taskId };
-  sam.peer.send(follow);
-  const before = await until(sam.peer, (frame) => frame.t === "task.snapshot");
-  expect(JSON.stringify(before)).toContain("Ana, on Desk");
-  sam.peer.socket.terminate();
-  await ask(me, "command", "person.role.set", { personId: sam.person, role: "member" });
-  for (const itemId of ["a", "b"])
-    commit("turn.item", {
-      turnId: running.turnId,
-      itemId,
-      kind: "command",
-      status: "completed",
-      title: "List",
-      detail: "x".repeat(600 * 1024),
+it.each(["writer", "link"])(
+  "#5913: a role change replaces an earlier page with a %s",
+  async (what) => {
+    const { me, chat, send, db, joins, port, commit } = await engine();
+    const sam = await joins("Sam", "manager");
+    const taskId = chat(OWNERS);
+    const { messageId, turnId } = send(taskId, OWNERS);
+    if (what === "writer") {
+      const writer = landedWriter({ who: "person", name: "Ana" }, "Desk", true);
+      db.prepare("UPDATE messages SET source = 'moved', line_json = ? WHERE id = ?").run(
+        JSON.stringify(writer),
+        messageId,
+      );
+    } else {
+      const links = [{ taskId: chat(OWNERS), name: "Notes" }];
+      db.prepare("UPDATE messages SET links_json = ? WHERE id = ?").run(
+        JSON.stringify(links),
+        messageId,
+      );
+    }
+    commit("turn.end", { turnId, status: "finished" });
+    const running = send(taskId, OWNERS);
+    const follow = { t: "follow", stream: "task", taskId };
+    sam.peer.send(follow);
+    const before = await until(sam.peer, (frame) => frame.t === "task.snapshot");
+    if (what === "writer") expect(JSON.stringify(before)).toContain("Ana, on Desk");
+    else expect((before.messages as Frame[])[0]).not.toHaveProperty("cantChange");
+    sam.peer.socket.terminate();
+    await ask(me, "command", "person.role.set", { personId: sam.person, role: "member" });
+    for (const itemId of ["a", "b"])
+      commit("turn.item", {
+        turnId: running.turnId,
+        itemId,
+        kind: "command",
+        status: "completed",
+        title: "List",
+        detail: "x".repeat(600 * 1024),
+      });
+    const { peer } = await welcomed(port, { credential: sam.token });
+    peer.send({ ...follow, after: before.sequence, limit: 1 });
+    const page = await until(peer, (frame) => frame.t === "task.snapshot");
+    expect(page.upToDate).toBeUndefined();
+    const earlier = await ask(peer, "read", "task.history", {
+      taskId,
+      before: (page.messages as Frame[])[0]!.id,
+      limit: 1,
     });
-  const { peer } = await welcomed(port, { credential: sam.token });
-  peer.send({ ...follow, after: before.sequence, limit: 1 });
-  const page = await until(peer, (frame) => frame.t === "task.snapshot");
-  expect(page.upToDate).toBeUndefined();
-  const earlier = await ask(peer, "read", "task.history", {
-    taskId,
-    before: (page.messages as Frame[])[0]!.id,
-    limit: 1,
-  });
-  expect(JSON.stringify(earlier)).toContain("Ana, on another computer");
-});
+    if (what === "writer") expect(JSON.stringify(earlier)).toContain("Ana, on another computer");
+    else expect(earlier.value).toMatchObject({ messages: [{ id: messageId, cantChange: true }] });
+  },
+);
 
 it("#5913: a reconnect can't advance the cursor past a role change before replacing the old words", async () => {
   const { me, chat, send, db, joins, port, commit } = await engine();

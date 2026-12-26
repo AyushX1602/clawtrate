@@ -282,10 +282,7 @@ export interface StateView
   unknownFrom(taskId: string): (string | null)[];
   /** The device a chat's `accounts-ended` line names, by its id; undefined with none. */
   endedByDevice(taskId: string): string | undefined;
-  /**
-   * What a chat says in other words to someone who can't change its bot, by the ids of its messages
-   * and turns: where a bot moved here from and what it needs, and why a run didn't start.
-   */
+  /** Messages and turns whose wording or link controls can change with the person's role. */
   saidByRole(taskId: string): string[];
   /** Whether the person was given another role after the event `sequence`. */
   roleChangedSince(person: string, sequence: number): boolean;
