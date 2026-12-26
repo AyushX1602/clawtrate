@@ -86,7 +86,7 @@ import type { AskedUpdates } from "../asked-update.ts";
 import type { OwnSkills } from "../bots/own-skills.ts";
 import type { PairedDevices } from "../device-changes.ts";
 import { renameBot } from "./rename-bot.ts";
-import { keepChanges, lookAt } from "../bots/changes.ts";
+import { keepChanges, lookBefore } from "../bots/changes.ts";
 import { setAsking, setInstructions, setJob } from "./own-settings.ts";
 import { setMacAccess } from "./mac-access.ts";
 import { setMacLevel } from "./mac-level.ts";
@@ -1063,7 +1063,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             }
           }
           const before = WRITES_OWN_FILES.has(tool)
-            ? lookAt(record, botsRoot, grant.botId)
+            ? lookBefore(record, botsRoot, grant.botId)
             : undefined;
           const result: ToolResult = await tool.run(input as never, {
             ...call,
