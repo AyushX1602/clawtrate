@@ -104,6 +104,7 @@ import {
   type MoveHost,
 } from "./move-to-applications.ts";
 import { movingOptions, showMoving } from "./moving-window.ts";
+import { onSessionEnd } from "./session-end.ts";
 import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
@@ -842,6 +843,10 @@ async function captureAndQuit(win: BrowserWindow, path: string): Promise<void> {
   writeFileSync(path, image.toPNG());
   app.quit();
 }
+
+// An engine starts no run while the Windows session ends: each would only be cut off. The pause ends
+// by itself when the person cancels that.
+onSessionEnd(app, () => void engineProcess?.pauseRuns(true));
 
 /**
  * Every web contents, the window's and any other: no new windows (links from
