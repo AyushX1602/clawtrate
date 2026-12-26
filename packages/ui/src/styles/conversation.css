@@ -3590,8 +3590,9 @@ button.reaction {
 }
 
 .chips .quoted-passage {
-  padding-left: 8px;
-  border-left: 2px solid var(--accent-line);
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-selected);
 }
 
 .quote-row .unfold {
