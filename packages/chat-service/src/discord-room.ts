@@ -93,7 +93,7 @@ export class DiscordRoom extends InstallationRoom {
       taken: (user, one, full) => this.taken(user, one, full),
       tellUsedUp: (user, whose) => this.tellUsedUp(user, whose),
       events: (linkId) => this.events(linkId),
-      named: (files) => this.#named(files),
+      named: (files, own) => this.#named(files, own),
       hand: (link, delivery) =>
         this.hand(link.engineId, { ...delivery, service: "discord" } as ChatDelivery),
       drop: (link) => this.drop(link),
@@ -234,12 +234,12 @@ export class DiscordRoom extends InstallationRoom {
     if (data.type === 3) {
       const message = record(record(resolved?.messages)?.[String(data.target_id)]);
       if (!message) return null;
-      const author = stableId(record(message.author)?.id);
+      const own = this.id === `discord:${stableId(record(message.author)?.id)}`;
       return {
         kind: "ask" as const,
         text: typeof message.content === "string" ? message.content : "",
-        files: this.#named(Array.isArray(message.attachments) ? message.attachments : []),
-        own: this.id === `discord:${author}`,
+        files: this.#named(Array.isArray(message.attachments) ? message.attachments : [], own),
+        own,
         question: "",
       };
     }
@@ -249,11 +249,11 @@ export class DiscordRoom extends InstallationRoom {
     const text = option("question");
     if (typeof text !== "string") return null;
     const file = record(resolved?.attachments)?.[String(option("file"))];
-    return { kind: "message" as const, text, files: this.#named(file ? [file] : []) };
+    return { kind: "message" as const, text, files: this.#named(file ? [file] : [], true) };
   }
 
-  /** The files as the engine hears of them. Their addresses stay here, for ten minutes. */
-  #named(files: unknown[]): ChatServiceFile[] {
+  /** The files as the engine hears of them. Only the sender's own addresses stay here, for ten minutes. */
+  #named(files: unknown[], own: boolean): ChatServiceFile[] {
     const now = this.parts.now();
     for (const [id, one] of this.#files) if (one.until <= now) this.#files.delete(id);
     return files.slice(0, CHAT_FILES_MAX).flatMap((one) => {
@@ -262,13 +262,15 @@ export class DiscordRoom extends InstallationRoom {
       if (!file || !id || typeof file.size !== "number") return [];
       const { url, filename, content_type, size } = file;
       if (typeof url !== "string" || URL.parse(url)?.origin !== DISCORD_FILES) return [];
-      this.#files.set(id, { url, until: now + FILE_MS });
-      this.host.background(
-        this.parts.seal.close(url, `${this.id} file ${id}`).then((sealed) => {
-          this.host.kept.put(`file:${id}`, { at: now, sealed });
-          this.plan(now + FILE_MS);
-        }),
-      );
+      if (own) {
+        this.#files.set(id, { url, until: now + FILE_MS });
+        this.host.background(
+          this.parts.seal.close(url, `${this.id} file ${id}`).then((sealed) => {
+            this.host.kept.put(`file:${id}`, { at: now, sealed });
+            this.plan(now + FILE_MS);
+          }),
+        );
+      }
       return [
         {
           id,

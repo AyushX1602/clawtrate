@@ -1747,3 +1747,27 @@ it.each(["unknown", "existing", "missing", "edit", "answer"])(
     expect(gateway.texts(CHANNEL)).toEqual([]);
   },
 );
+
+it("#5897: a forwarded file is named without keeping its address", async () => {
+  const engine = await server.engine();
+  await server.link(engine, "direct");
+  await server.ready(server.listen());
+  const file = {
+    id: "710000000000000001",
+    filename: "notes.txt",
+    size: 7,
+    url: "https://cdn.discordapp.com/attachments/1/2/notes.txt",
+  };
+  const forwarded = server.direct("", {
+    message_reference: { type: 1, message_id: "1", channel_id: OTHER_CHANNEL },
+    message_snapshots: [{ message: { content: "", attachments: [file] } }],
+  });
+  server.gateway.happen("MESSAGE_CREATE", forwarded);
+  expect(await engine.seen("event")).toMatchObject({
+    kind: "ask",
+    own: false,
+    files: [{ id: file.id, name: file.filename }],
+  });
+  await server.world.host.settled();
+  expect(server.world.host.everything()).not.toContain(`file:${file.id}`);
+});
