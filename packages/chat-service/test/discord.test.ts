@@ -1024,3 +1024,62 @@ it("#5897: Ask my bot names either person's file and keeps only the sender's own
     heard.mockRestore();
   }
 });
+
+it("#5897: an idle Discord room forgets command addresses at their individual wakes", async () => {
+  const engine = await world.engine({}, own);
+  await shared(engine);
+  const heard = vi.spyOn(DiscordRoom.prototype, "discordInteraction");
+  try {
+    const begin = async (token: string) => {
+      const data = {
+        type: 1,
+        name: "ask",
+        options: [{ type: 3, name: "question", value: "Where?" }],
+      };
+      await world.post(command(data, { token }));
+      const delivery = await engine.seen("event", (one) => one.reply?.token === token);
+      await world.host.settled();
+      return {
+        linkId: delivery.linkId,
+        eventId: delivery.eventId,
+        threadId: delivery.threadId,
+        at: world.now(),
+        alone: true as const,
+      };
+    };
+    const earlier = await begin("token-one");
+    await later(3 * MINUTE);
+    const laterOne = await begin("token-two");
+    await later(13 * MINUTE);
+    // Look before either deadline again. An away line can use a remembered address
+    // even when the original message's stored record has expired.
+    world.pass(-4 * MINUTE);
+    const room = heard.mock.contexts[0] as DiscordRoom;
+    await room.away(own.id, earlier);
+    expect(answers()).toEqual([]);
+    await room.away(own.id, laterOne);
+    expect(answers()).toMatchObject([{ call: EDIT, token: "token-two" }]);
+    await later(7 * MINUTE);
+    world.pass(-4 * MINUTE);
+    await room.away(own.id, laterOne);
+    expect(answers()).toHaveLength(1);
+  } finally {
+    heard.mockRestore();
+  }
+});
+
+it.each(["refused", "duplicate", "waiting"] as const)(
+  "#5897: only an open command keeps a fallback address after delivery (%s)",
+  async (result) => {
+    const engine = await world.engine({ got: () => result }, own);
+    await shared(engine);
+    await world.post(ask(result === "duplicate" ? "new chat" : "Where?"));
+    const delivery = await engine.seen("event");
+    await world.host.settled();
+    const what = { as: "status", status: "restarted", alone: delivery.eventId };
+    const sent = await send(engine, delivery, what, { reply: undefined });
+    expect(sent).toMatchObject({
+      value: result === "waiting" ? { outcome: "posted" } : { outcome: "failed", why: "too-late" },
+    });
+  },
+);

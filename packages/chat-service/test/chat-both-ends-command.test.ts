@@ -2,7 +2,7 @@
 import { expect, it, onTestFinished, vi } from "vitest";
 import { soon } from "../../engine/test/chat-service-stand-in.ts";
 import { InstallationRoom } from "../src/installation-room.ts";
-import { ANSWER, COMMAND, talks } from "./chat-both-ends.ts";
+import { ANSWER, COMMAND, MINUTE, talks } from "./chat-both-ends.ts";
 import { atDiscord, bothEnds, chosen } from "./chat-ends.ts";
 import { CHANNEL as SERVER_CHANNEL } from "./listener/server.ts";
 
@@ -148,3 +148,50 @@ it.each(["declined", "too long", "failed", "with a file", "approved"])(
     expect(ends.server.gateway.asked.filter(({ call }) => call.startsWith("POST"))).toEqual([]);
   },
 );
+
+it("#5897: after sixteen quiet minutes a command ends by event alone and its answer stays in Clawtrate", async () => {
+  const ends = await bothEnds();
+  const person = COMMAND.at(ends);
+  await ends.link(person, "channel");
+  const release = ends.holds(ANSWER);
+  const sent = vi.spyOn(InstallationRoom.prototype, "send");
+  try {
+    const eventId = await person.types("Is the light on?", "channel");
+    await soon(() => expect(ends.given).toHaveLength(1));
+    await ends.passes(16 * MINUTE);
+    await soon(() => expect(ends.engine.links()?.reachable).toBe(true));
+    const before = ends.world.discord.calls.length;
+    release();
+    await soon(() =>
+      expect(sent.mock.calls.at(-1)?.[1]).toMatchObject({
+        eventId,
+        what: { as: "status", status: "done", alone: eventId },
+      }),
+    );
+    await ends.quiet();
+    expect(sent.mock.calls.at(-1)?.[1]).not.toHaveProperty("reply");
+    expect((await ends.chats()).flat()).toContain(`bot: ${ANSWER}`);
+    expect(ends.world.discord.calls.slice(before)).toEqual([]);
+    expect(person.files()).toEqual([]);
+    expect(ends.server.gateway.shown.size).toBe(0);
+  } finally {
+    sent.mockRestore();
+  }
+});
+
+it("#5897: a command can report a failure at its live address after the service restarts", async () => {
+  const ends = await bothEnds();
+  const person = COMMAND.at(ends);
+  await ends.link(person, "channel");
+  const before = person.sees("channel");
+  const release = ends.holds([
+    { type: "end", outcome: "failed", failure: { kind: "not_signed_in", message: "signed out" } },
+  ]);
+  await person.types("Is the light on?", "channel");
+  await soon(() => expect(ends.given).toHaveLength(1));
+  await ends.world.restart();
+  for (const reachable of [false, true])
+    await soon(() => expect(ends.engine.links()?.reachable).toBe(reachable));
+  release();
+  await soon(() => expect(person.sees("channel")).toEqual([...before, ...COMMAND.failed.channel]));
+});
