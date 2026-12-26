@@ -5,7 +5,7 @@
 import { CHANGED } from "../checkins/commands.ts";
 import { routineMark } from "../checkins/state.ts";
 import { SENDER, asksForWords, begunBy, stoppedBy } from "../turns/speaker.ts";
-import { handoffStop, lineIn, stopKeeping, targetEnded } from "../turns/commands.ts";
+import { handoffStop, lineIn, stopKeeping, stopTurn, targetEnded } from "../turns/commands.ts";
 import { cameBack } from "../turns/recovery.ts";
 import { cancelled } from "../turns/retry.ts";
 import type { Command, Decider, Decision, NewEffect, NewEvent, StateView } from "../types.ts";
@@ -50,9 +50,10 @@ function endWork(
       if (queued && turn.retryOf !== undefined) continue;
       if (unasked && (queued || asksForWords(state, turn.id))) continue;
       if (!begunBy(state, turn, person)) continue;
-      const stopped = stopKeeping(state, turn, at, newId);
-      if (stopped.events.length === 0) continue;
+      const stopped = unasked ? stopTurn(turn) : stopKeeping(state, turn, at, newId);
       events.push(...stopped.events);
+      // A person's Stop of it came first, and has told of it.
+      if (stopped.events.length === 0 || (turn.stopRequested && turn.stopReason === null)) continue;
       effects.push(...stopped.effects);
       // Nothing of one that never began ran for anyone to stop.
       const by = queued && !cameBack(state, turn) ? undefined : stoppedBy(state, turn.id, from);
