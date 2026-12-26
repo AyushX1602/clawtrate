@@ -376,7 +376,10 @@ export class ClaudeSession implements AgentSession {
 
   async started(): Promise<void> {
     if (this.#query !== null && this.#answered) return;
-    await Promise.race([this.#up(), this.#deps.clock.sleep(START_ANSWER_MS)]);
+    const upOrLate = () => Promise.race([this.#up(), this.#deps.clock.sleep(START_ANSWER_MS)]);
+    await upOrLate();
+    // It ended just before: once it is known why, the session is closed, or it starts again.
+    if (this.#query === null) await upOrLate();
   }
 
   /** Resolves once a start of the program has answered the start request, or none is to come. */
