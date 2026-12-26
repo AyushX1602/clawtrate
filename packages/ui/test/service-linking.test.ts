@@ -370,7 +370,7 @@ it("#5859: the keyboard goes to the page's title when Open Updates goes under it
     };
     const connection = {
       ...initialState.connection,
-      ...{ status: "connected" as const, engine: true, computer: "Devbox" },
+      ...{ status: "connected" as const, engine: true as const, computer: "Devbox" },
     };
     const buttons = () => tree!.root.findAllByType("button").map(words);
     const goes = async (focused: unknown) => {
