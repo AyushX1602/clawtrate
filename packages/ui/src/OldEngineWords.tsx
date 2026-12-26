@@ -7,9 +7,9 @@ import { useEffect, useReducer, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { copyText } from "./clipboard.ts";
 import { readDraftChips } from "./draft-chips.ts";
-import { onWhy, whyBack, whyKeys } from "./draft-why.ts";
+import { keptWhy, onWhy, whyKeys } from "./draft-why.ts";
 import { hereOf } from "./format.ts";
-import { dropDrafts, ofEngine, readDraft, storage } from "./kept-drafts.ts";
+import { dropDrafts, keptDraft, ofEngine, storage } from "./kept-drafts.ts";
 import { onKeptSends, sendsOf } from "./kept-sends.ts";
 import { quotesKeptWith } from "./quotes.ts";
 import { RailNoticeLine } from "./RailActions.tsx";
@@ -26,12 +26,12 @@ function wordsFor(was: string): { words: Words[]; going: boolean } {
   const its = ofEngine(was);
   const { sends, going } = sendsOf(its);
   // One that came back is a draft by now, with why.
-  const back = whyKeys().filter((key) => its(key) && whyBack(key).length > 0);
+  const back = whyKeys().filter((key) => its(key) && keptWhy(key));
   const words = [
     ...back.map((key) => ({
       key,
       text: ownWords({
-        ...{ text: readDraft(key), chips: [...readDraftChips(key)], quotes: quotesKeptWith(key) },
+        ...{ text: keptDraft(key), chips: [...readDraftChips(key)], quotes: quotesKeptWith(key) },
       }),
     })),
     ...sends.map(({ key, send }) => ({ key, text: ownWords(send) })),
@@ -85,7 +85,14 @@ export function useOldEngineWords(announce: (text: string) => void): {
   useEffect(() => {
     if (!watches) return;
     const ends = [onKeptSends(look), onWhy(look)];
-    return () => ends.forEach((end) => end());
+    const heard = ({ key }: { key: string | null }) => {
+      if (key === null || key.startsWith("clawtrate.draft-why.")) look();
+    };
+    globalThis.addEventListener?.("storage", heard);
+    return () => {
+      globalThis.removeEventListener?.("storage", heard);
+      ends.forEach((end) => end());
+    };
   }, [watches]);
   useEffect(() => {
     if (!has || newEngine === undefined || was === undefined) return;

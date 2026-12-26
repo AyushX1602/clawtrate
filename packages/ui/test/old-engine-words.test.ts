@@ -233,3 +233,42 @@ it("#5762: while the engine before is still one of the app's, its words are left
   expect([app.notice(), app.says()]).toEqual([null, false]);
   await app.close();
 });
+
+it("#5762: a message one window gives back is offered in both, and a copy in one ends it in both", async () => {
+  const windows = new Set<(event: { key: string }) => void>();
+  vi.stubGlobal("addEventListener", (type: string, heard: never) => {
+    if (type === "storage") windows.add(heard);
+  });
+  vi.stubGlobal("removeEventListener", (_: string, heard: never) => void windows.delete(heard));
+  const chat = "engine:old|t1";
+  /** Each window is told that why the message is back changed in the browser's storage. */
+  const tell = () =>
+    act(async () => windows.forEach((heard) => heard({ key: `clawtrate.draft-why.${chat}` })));
+  state = anew("old");
+  const { keepSend } = await import("../src/kept-sends.ts");
+  const { writeDraft } = await import("../src/kept-drafts.ts");
+  const { sayWhy } = await import("../src/draft-why.ts");
+  const going = keepSend(chat, {
+    ...{ id: "send-1", at: 1, text: "Water the roses", handTo: null },
+    ...{ chips: [], tasks: [], files: [], quotes: [] },
+  });
+  const one = await shell();
+  vi.resetModules();
+  // Its message box looked for why before there was any.
+  expect((await import("../src/draft-why.ts")).whyBack(chat)).toEqual([]);
+  const two = await shell();
+  await act(async () => {
+    writeDraft(chat, "Water the roses");
+    going.settled();
+    sayWhy(chat, { title: "Couldn't confirm this message.", reason: null });
+  });
+  await tell();
+  await one.becomes(on("new"));
+  await two.becomes(on("new"));
+  expect([one.words(), two.words()]).toEqual(["Water the roses", "Water the roses"]);
+  await two.press("Copy");
+  await tell();
+  expect([one.words(), two.words()]).toEqual([null, null]);
+  await one.close();
+  await two.close();
+});
