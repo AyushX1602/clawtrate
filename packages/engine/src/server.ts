@@ -597,7 +597,10 @@ const MAX_ACTIONS_NAMED = 32;
 const MAX_ACTION_CHARS = 64;
 
 type TaskFollow = Extract<ClientFrame, { t: "follow"; stream: "task" }>;
-type PendingReply = TaskFollow | { pieces: string[]; out?: () => void; eventsFor?: string };
+type PendingReply =
+  | TaskFollow
+  | Extract<ClientFrame, { t: "read" }>
+  | { pieces: string[]; out?: () => void; eventsFor?: string };
 
 interface Connection {
   /** A cursor belongs to one socket, including across reconnects of the same device. */
@@ -3352,9 +3355,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { socket, pending, refreshes } = connection;
     for (const [reply, bytes] of pending) {
       if (socket.readyState !== WebSocket.OPEN) return;
-      if ("taskId" in reply && bufferedAmount(socket) >= FOLLOW_BELOW_BYTES) return;
-      pending.delete(reply);
+      if (!("pieces" in reply) && bufferedAmount(socket) >= FOLLOW_BELOW_BYTES) return;
       connection.pendingBytes -= bytes;
+      if ("t" in reply && reply.t === "read") {
+        receive(connection, reply);
+        pending.delete(reply);
+        continue;
+      }
+      pending.delete(reply);
       if ("pieces" in reply) {
         // A new follow gets its own replay. An old event would count as its answer.
         if (reply.eventsFor !== undefined && Array.isArray(connection.tasks.get(reply.eventsFor)))
@@ -3880,6 +3888,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
 
   const dispatch = (connection: Connection, frame: ClientFrame, pending?: FileSave): void => {
     const { scopes: most, deviceId } = connection;
+    const readingPage = frame.t === "read" && connection.pending.has(frame);
     // One that waits for a yes can do nothing meanwhile.
     if (connection.waiting !== undefined) return;
     if (most === undefined) return hello(connection, frame);
@@ -3888,7 +3897,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (deviceId !== undefined) {
       const waiting =
         frame.t === "follow" && frame.stream === "task" && connection.tasks.get(frame.taskId);
-      const again = Array.isArray(waiting) && waiting[0] === frame;
+      const again = readingPage || (Array.isArray(waiting) && waiting[0] === frame);
       if (!devices.use(deviceId, again ? "recheck" : frame.t !== "ping"))
         return refuse(connection, "revoked");
     }
@@ -3999,6 +4008,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         }
         // A page of a task's history is a task sent, in the connection's view.
         const history = frame.t === "read" && frame.kind === "task.history";
+        // A replay can advance past a reaction before its older message reaches the client.
+        if (
+          history &&
+          !readingPage &&
+          typeof frame.payload.taskId === "string" &&
+          Array.isArray(connection.tasks.get(frame.payload.taskId))
+        )
+          return holdReply(connection, frame);
         // So is what a bot team's chat reads of its bots' tasks.
         const teamChat =
           frame.t === "read" && ["botTeam.entries", "botTeam.asked"].includes(frame.kind);
@@ -4079,18 +4096,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               ),
             ),
           );
-          if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return sendText(connection, text);
+          const deliver = readingPage ? writeText : sendText;
+          if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return deliver(connection, text);
           const oldest =
             history && answer.t === "answer" && answer.ok
               ? (answer.value as { messages: Message[] }).messages[0]?.id
               : undefined;
-          send(connection, {
+          const tooLarge: ServerFrame = {
             t: "answer",
             id: frame.id,
             ok: false,
             reason: ANSWER_TOO_LARGE,
             ...(oldest !== undefined && { oldest }),
-          });
+          };
+          deliver(connection, JSON.stringify(tooLarge));
         };
         const deviceName =
           deviceId && frame.kind === "computer.view" ? devices.name(deviceId) : undefined;

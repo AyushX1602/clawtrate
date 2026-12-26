@@ -81,6 +81,7 @@ import {
   type TaskRecord,
 } from "./fold/record.ts";
 import { accountsOn, foldAccounts } from "./fold/accounts.ts";
+import { optionFor } from "./fold/cards.ts";
 import { foldShell } from "./fold/shell.ts";
 import { listAfter, type Listed } from "./fold/shell-changes.ts";
 import { foldUsage, toldLimits } from "./fold/usage.ts";
@@ -1001,7 +1002,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     const held = records.get(taskId);
     // An answer can arrive before the engine replaces the owner-only card's waiting wording.
     return held === undefined ||
-      held.requests.some((card) => card.byOwner && card.you?.team && card.status !== "open")
+      held.requests.some(
+        (card) =>
+          card.byOwner &&
+          card.you?.team &&
+          card.status !== "open" &&
+          !optionFor(card, "allow-once"),
+      )
       ? { t: "follow", stream: "task", taskId }
       : { t: "follow", stream: "task", taskId, after: held.sequence };
   };

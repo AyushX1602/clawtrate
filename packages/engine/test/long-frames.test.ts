@@ -306,6 +306,32 @@ it("#5913: deleting a running chat delivers its stop before its deletion while a
     expect(await next()).toMatchObject({ t: "task.events", taskId: a, events: [{ kind }] });
 });
 
+it("#5913: an older page behind a follow includes reactions that arrive while it waits", async () => {
+  const record = testRecord();
+  const a = chat(record, ...steps(1));
+  const taskId = chat(record);
+  run(record, "message.send", { taskId, text: "Next" });
+  const { sequence: after, messages } = record.snapshot(taskId);
+  const messageId = messages[0]!.id;
+  const before = messages[1]!.id;
+  const { app, next, drain, ping } = await stuck(record);
+  follow(app, a);
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: a });
+  app.send({ t: "follow", stream: "task", taskId, after });
+  app.send({ t: "read", id: "page", kind: "task.history", payload: { taskId, before } });
+  await ping();
+  const emoji = "\u{1f44d}";
+  expect(run(record, "message.react", { messageId, emoji }).committed).toBe(true);
+  drain();
+  expect(await next()).toMatchObject({ t: "task.events", events: [{ kind: "message.reacted" }] });
+  expect(await next()).toMatchObject({
+    t: "answer",
+    id: "page",
+    value: { messages: [{ id: messageId, reactions: [emoji] }] },
+  });
+  expect(await next()).toEqual({ t: "pong" });
+});
+
 it("#5913: a cursor in the future still gets a snapshot when the record catches up", async () => {
   const record = testRecord();
   const a = chat(record, ...steps(1));

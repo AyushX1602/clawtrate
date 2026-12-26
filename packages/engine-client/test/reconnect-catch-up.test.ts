@@ -272,34 +272,45 @@ describe("a followed task after the engine connection comes back", () => {
     expect(it.client.state.bots).toEqual([]);
   });
 
-  it("#5913: a disconnect after an answer but before the new card asks for fresh words", async () => {
-    const it = setUp();
-    await it.connect();
-    it.welcome("engine-1");
-    it.give(shell);
-    it.client.follow("t1");
-    const waiting = {
-      id: "card",
-      turnId: "run",
-      taskId: "t1",
-      kind: "approval",
-      prompt: "The owner is asked about an email.",
-      options: [{ id: "decline", label: "Don't send" }],
-      status: "open",
-      createdAt: 1,
-      byOwner: true,
-      you: { answer: false, decline: false, team: true },
-    };
-    it.give({ ...snapshot, requests: [waiting] });
-    const payload = { turnId: "run", requestId: "card", answer: { optionId: "decline" } };
-    const event = { kind: "request.answered", taskId: "t1", sequence: 4, occurredAt: 4, payload };
-    it.give({ t: "task.events", taskId: "t1", events: [event] });
-    expect(it.client.record("t1")?.requests[0]?.status).toBe("answered");
-    it.client.suspend();
-    await it.connect();
-    it.welcome("engine-1");
-    expect(it.lastFollow()).toEqual({ t: "follow", stream: "task", taskId: "t1" });
-  });
+  it.each([true, false])(
+    "#5913: reconnecting after an answer refreshes only a redacted card (redacted: %s)",
+    async (redacted) => {
+      const it = setUp();
+      await it.connect();
+      it.welcome("engine-1");
+      it.give(shell);
+      it.client.follow("t1");
+      const waiting = {
+        id: "card",
+        turnId: "run",
+        taskId: "t1",
+        kind: "approval",
+        prompt: "The owner is asked about an email.",
+        options: [
+          ...(!redacted ? [{ id: "allow_once", label: "Allow" }] : []),
+          { id: "decline", label: "Don't send" },
+        ],
+        status: "open",
+        createdAt: 1,
+        byOwner: true,
+        you: { answer: !redacted, decline: !redacted, team: true },
+      };
+      it.give({ ...snapshot, requests: [waiting] });
+      const payload = { turnId: "run", requestId: "card", answer: { optionId: "decline" } };
+      const event = { kind: "request.answered", taskId: "t1", sequence: 4, occurredAt: 4, payload };
+      it.give({ t: "task.events", taskId: "t1", events: [event] });
+      expect(it.client.record("t1")?.requests[0]?.status).toBe("answered");
+      it.client.suspend();
+      await it.connect();
+      it.welcome("engine-1");
+      expect(it.lastFollow()).toEqual({
+        t: "follow",
+        stream: "task",
+        taskId: "t1",
+        ...(!redacted && { after: 4 }),
+      });
+    },
+  );
 
   const message = {
     id: "m0",
