@@ -40,7 +40,6 @@ import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
-import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { TaskTitleRow } from "../src/components/PriorityRow.tsx";
 import { Name, Txt } from "../src/components/ui.tsx";
 import { createDrafts, draftKey } from "../src/drafts.ts";
@@ -136,11 +135,6 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
-// The chat's read of its task has tests of its own (engine-task-read.test.ts, held-tasks.test.ts).
-vi.mock("../src/gateway-read.ts", async (load) => ({
-  ...(await load<typeof GatewayReadModule>()),
-  useGatewayRead: () => {},
-}));
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
     throw new Error("the unit tests start no iOS host");
@@ -220,6 +214,7 @@ async function phone(
   options: {
     question?: boolean;
     empty?: boolean;
+    opened?: Promise<void>;
     /** Lets the archive that Delete makes first go, or refuses it. */
     archived?: () => Promise<void>;
     deleted?: () => Promise<void>;
@@ -299,6 +294,8 @@ async function phone(
   const send = async (command: BridgeCommand): Promise<unknown> => {
     sent.push(command);
     switch (command.type) {
+      case "openSession":
+        return options.opened;
       case "deleteTask":
         await archived();
         leave(command.key);
@@ -456,6 +453,35 @@ async function draw(
 
 const all = (drawn: Drawn, id: string) =>
   drawn.renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+
+it("#6366: even with current history the chat waits for its open to succeed before reading", async () => {
+  const opened = deferred<void>();
+  const { client, sent } = await phone({ opened: opened.promise });
+  client.transcript(KEY, (now) => ({ ...now, loadedAt: 1 }));
+  await draw(client);
+  expect(sent("markTask")).toEqual([]);
+  await act(async () => opened.resolve());
+  expect(sent("markTask")).toEqual([{ type: "markTask", key: KEY, unread: false, opened: true }]);
+});
+
+it.each([false, true])(
+  "#6366: a ready chat waits for its follow after reconnect (marked again: %s)",
+  async (again) => {
+    const { client, sent } = await phone();
+    client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+    client.task("otto", KEY, (now) => ({ ...now, unread: true, unreadMarker: 10 }));
+    client.transcript(KEY, (now) => ({ ...now, loadedAt: 1, behind: true }));
+    const drawn = await draw(client);
+    expect(all(drawn, "transcript")).toHaveLength(1);
+    expect(sent("markTask")).toEqual([]);
+    if (again)
+      await act(async () => client.task("otto", KEY, (now) => ({ ...now, unreadMarker: 20 })));
+    await act(async () => client.transcript(KEY, ({ behind: _, ...now }) => now));
+    expect(sent("markTask")).toEqual(
+      again ? [] : [{ type: "markTask", key: KEY, unread: false, opened: true, unreadMarker: 10 }],
+    );
+  },
+);
 
 it("F-553: names and centers the empty chat pane in both appearances", async () => {
   for (const scheme of ["dark", "light"] as const) {

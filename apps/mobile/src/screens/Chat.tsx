@@ -244,7 +244,7 @@ import {
   type SyncPhase,
 } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
-import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
+import { liveFlags, taskInSync } from "../../../../packages/ui/src/live-flags.ts";
 import { useQuickSteps } from "../../../../packages/ui/src/actions/quick-steps.ts";
 import { currentRun } from "../../../../packages/ui/src/live.ts";
 import { useNothingNew } from "../../../../packages/ui/src/nothing-new.ts";
@@ -1323,7 +1323,8 @@ export function Chat({
   useEffect(() => {
     if (ready && !obscured) onRead(task);
   }, [ready, task, onRead, obscured]);
-  useGatewayRead(state.connection, task, ready && !obscured, send);
+  const canMarkRead = taskOpen && !obscured && taskInSync(state, task.key);
+  useGatewayRead(state.connection, task, canMarkRead, send);
   const current = liveFlags(state, phase, task.key).current;
   // A step that ends at once keeps its running words for a moment, in its card and the live line.
   const quick = useQuickSteps(transcript?.runs ?? [], current);
