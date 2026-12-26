@@ -54,6 +54,7 @@ import { holdFiles } from "./unsent-here.ts";
 import { useMachineChange } from "./machine-change.ts";
 import { macAsk } from "./needs-you/words.ts";
 import {
+  changesDue,
   changesHere,
   recordedRunEffort,
   recordRunEffort,
@@ -167,6 +168,7 @@ import {
   lifecycleWords,
   outgoingBubbles,
   phraseCallOf,
+  refusalWords,
   resentCopies,
   sendingLineFor,
   shelfMessages,
@@ -230,6 +232,8 @@ import {
   userCut,
 } from "./Messages.tsx";
 import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
+import { routineWords } from "./message-words.ts";
+import { routineBotOf } from "./routines/runnable.ts";
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
@@ -368,6 +372,7 @@ const Turn = memo(function Turn({
                   role: "user",
                   text: itemText(item),
                   cut: userCut(item),
+                  routine: routineWords(item) ?? undefined,
                   from: item.from,
                   via: item.via,
                   writerUnknown: item.writerUnknown,
@@ -726,6 +731,7 @@ const TranscriptView = memo(function TranscriptView({
     shallowEqual,
   );
   const starter = useMemo(() => starterOf(task, bots, tasksByBot), [task, bots, tasksByBot]);
+  const routineBot = useClawtrateSelector((s) => routineBotOf(s, task));
   // The gateway's update notice is drawn as a line only in the main bot's main conversation (F-590).
   const noticeScope = useMemo(
     () =>
@@ -790,6 +796,7 @@ const TranscriptView = memo(function TranscriptView({
       connected: liveOptions.connected,
       openThread,
       announce: onAnnounce,
+      routineBot,
     }),
     [
       task.key,
@@ -800,6 +807,7 @@ const TranscriptView = memo(function TranscriptView({
       liveOptions.connected,
       openThread,
       onAnnounce,
+      routineBot,
     ],
   );
   // Without commands shown, the status line says the kind of work; with thinking shown, what the
@@ -1348,10 +1356,9 @@ const TranscriptView = memo(function TranscriptView({
     const rows: ReactNode[] = [];
     let previous: number | null = null;
     const endingsBefore = live.endingsBefore;
-    let changeAt = 0;
+    const waiting = [...changes];
     const changeLines = (until: number) => {
-      while (changeAt < changes.length && changes[changeAt]!.at <= until) {
-        const change = changes[changeAt++]!;
+      for (const change of changesDue(waiting, until)) {
         rows.push(
           <p
             className="event-line"
@@ -3184,7 +3191,8 @@ export function Conversation({
   } else if (
     held !== null &&
     (!transcript || (transcript.status === "loading" && itemCount === 0)) &&
-    !hasLive
+    !hasLive &&
+    !(online && !transcript && openError)
   ) {
     // The view kept of a machine, with no words kept for this chat: its bot, and one line, until
     // the chat's own answer; at work while the engine is away.
@@ -3222,7 +3230,12 @@ export function Conversation({
     );
   } else if (!transcript && openError) {
     body = (
-      <EmptyState under bot={bot} title="Could not load this conversation" body={openError}>
+      <EmptyState
+        under
+        bot={bot}
+        title="Could not load this conversation"
+        body={refusalWords(openError)}
+      >
         <button type="button" className="button" onClick={onReload}>
           Try again
         </button>
@@ -3319,6 +3332,8 @@ export function Conversation({
     );
   } else {
     transcriptState = "normal";
+    // The words kept of a chat the host won't open now: why, as nothing newer comes by itself.
+    const notOpened = online && connection.saved?.tasks.includes(task.key) ? openError : null;
     body = (
       <TranscriptView
         exchanges={exchanges}
@@ -3332,9 +3347,9 @@ export function Conversation({
         liveOptions={liveOptions}
         onAnnounce={onAnnounce}
         note={
-          refreshNote && (
+          (notOpened || refreshNote) && (
             <p className="load-note" role="alert">
-              {refreshNoteWords(transcript)}
+              {notOpened ? refusalWords(notOpened) : refreshNoteWords(transcript)}
               <button type="button" className="button" data-size="sm" onClick={onReload}>
                 Try again
               </button>

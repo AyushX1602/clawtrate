@@ -608,6 +608,8 @@ export function Settings({
     shown: sectionShown && section === "access",
     asked: initialService,
     onServiceShown,
+    engine: updateReading.engine,
+    openUpdates: () => setSection("updates"),
     notYet: accessNotYet,
     t3Code,
     openBot: onOpenBot,
@@ -664,6 +666,7 @@ export function Settings({
     phoneAsk,
     onPhone: () => setSection("gateway", true),
     machineAsk,
+    pages: { open: setSection, updates: updateReading },
   });
 
   // This copy's version, beside Updates in the list and on its page. A Beta build numbered with
