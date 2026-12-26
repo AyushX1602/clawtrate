@@ -82,7 +82,8 @@ export function useGatewayRead(
   task: Task,
   ready: boolean,
   send: (command: BridgeCommand) => Promise<unknown>,
-): boolean {
+  onRead?: (task: Task) => void,
+): void {
   const visit = useContext(TaskVisit);
   const foreground = useSyncExternalStore(onAppState, inForeground);
   const openedOn = useOpenedOn(connection);
@@ -102,7 +103,9 @@ export function useGatewayRead(
   useEffect(() => {
     // History can still be loading when another device marks the task unread.
     const opened = visit?.key === task.key ? visit.open(marker) : local.current;
-    if (!may || reading.current || (marker !== null && marker !== opened.marker)) return;
+    if (!readingHere || (marker !== null && marker !== opened.marker)) return;
+    if (!may) return onRead?.(task);
+    if (reading.current) return;
     if (opened.read && !(unread && marker === null)) return;
     const read = (asked: Task) => {
       if (visit?.key === asked.key && visit.keptUnread.current) return;
@@ -133,6 +136,5 @@ export function useGatewayRead(
       );
     };
     read(now.current.task);
-  }, [may, unread, marker, task.key, send, visit]);
-  return readingHere;
+  }, [readingHere, may, unread, marker, task, send, visit, onRead]);
 }

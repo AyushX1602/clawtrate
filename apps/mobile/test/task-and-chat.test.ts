@@ -496,6 +496,21 @@ it.each(["active", "inactive"])(
   },
 );
 
+it("#6366: a read-only phone keeps a newer manual mark when history arrives", async () => {
+  const { client, sent } = await phone();
+  client.store.update((now) => ({
+    ...now,
+    connection: { ...now.connection, canOperate: false, onlyReads: true },
+  }));
+  client.task("otto", KEY, (now) => ({ ...now, unread: true, unreadMarker: 10 }));
+  client.transcript(KEY, (now) => ({ ...now, loadedAt: 1, behind: true }));
+  const { onRead } = await draw(client);
+  await act(async () => client.task("otto", KEY, (now) => ({ ...now, unreadMarker: 20 })));
+  await act(async () => client.transcript(KEY, ({ behind: _, ...now }) => now));
+  expect(onRead).not.toHaveBeenCalled();
+  expect(sent("markTask")).toEqual([]);
+});
+
 it.each([false, true])(
   "#6366: a ready chat waits for its follow after reconnect (marked again: %s)",
   async (again) => {

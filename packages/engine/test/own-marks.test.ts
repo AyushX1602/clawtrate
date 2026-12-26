@@ -199,6 +199,33 @@ describe("#3617: each person has their own read marks", () => {
     },
   );
 
+  it.each(["me", "sam"] as const)(
+    "#6366: two marks in the same millisecond stay distinct for %s",
+    async (who) => {
+      const e = await engine();
+      e.team();
+      const from = FROM[who];
+      const taskId = e.chat(from);
+      const mark = () =>
+        e.record.commit({
+          id: randomUUID(),
+          kind: "task.mark",
+          payload: { taskId, unread: true },
+          at: 2000,
+          from,
+        });
+      const marker = async () =>
+        (await chatsOf(e.peers[who])).find(({ id }) => id === taskId)!.markedUnreadAt;
+      const read = (ifMarkedAt: unknown) =>
+        e.done("task.mark", { taskId, unread: false, ifMarkedAt }, from);
+      mark();
+      const first = await marker();
+      mark();
+      expect(read(first).events).toEqual([]);
+      expect(read(await marker()).events).toHaveLength(1);
+    },
+  );
+
   it("#3617: an answer, a question and an approval make a chat unread only for the person whose chat it is", async () => {
     const e = await engine();
     e.team();
