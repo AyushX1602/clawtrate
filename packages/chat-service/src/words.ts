@@ -29,6 +29,7 @@ export const LINES = {
   refused: (bot: string) => `${bot} can't answer right now. You can see why in Clawtrate.`,
   /** The engine never gets such a message, so there is nothing to see in Clawtrate. */
   tooLong: (bot: string) => `This is too long for ${bot}. Send it shorter or in parts.`,
+  askQuestion: () => "Write your question after @Clawtrate.",
   settled: () => "This was already settled.",
   /** To a press on a card whose answer waits no more, though nobody pressed there. */
   letGo: () => "This answer isn't waiting any more. Ask again if you still need it.",

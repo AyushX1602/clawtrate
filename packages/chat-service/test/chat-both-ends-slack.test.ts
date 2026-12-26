@@ -24,6 +24,27 @@ it("#4187: unlinked at Slack, the row stays until Slack confirms that the app's 
   expect(world.slack.of("auth.revoke")).toHaveLength(1);
 });
 
+it("#5895: mentioning only the app gives private help and a file alone starts a run", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  await ends.link(person, "own");
+  await ends.link(person, "channel");
+  const before = person.sees("channel");
+  const prompt = "Write your question after @Clawtrate.";
+  await person.types(`<@${BOT}>`);
+  await person.types("", "channel");
+  await ends.quiet();
+  expect(person.sees()).toEqual([prompt]);
+  expect(person.sees("channel")).toEqual([...before, `(only you) ${prompt}`]);
+  expect(await ends.chats()).toEqual([]);
+  expect(ends.given).toEqual([]);
+  expect(await ends.engine.waiting()).toEqual([]);
+  await person.types("", "own", { file: { name: "notes.txt", size: 5 } });
+  await soon(() => expect(person.sees()).toEqual([prompt, ANSWER]));
+  expect(ends.given).toHaveLength(1);
+  expect(ends.given[0]).toContain("notes.txt");
+});
+
 it("#4187: at Slack an answer full of signs fits in its posts, in the words its card showed", async () => {
   const ends = await bothEnds();
   const person = atSlack(ends);

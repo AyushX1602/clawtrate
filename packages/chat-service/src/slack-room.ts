@@ -6,6 +6,7 @@ import {
   CHAT_READ_EVERY_MS,
   CHAT_READ_MAX,
   CHAT_TEXT_MAX_BYTES,
+  chatFileIsTheirs,
   utf8Length,
   type ChatDelivery,
   type ChatEnded,
@@ -426,15 +427,21 @@ export class SlackRoom extends InstallationRoom {
         ...(outside && { outside }),
       });
     this.host.background(
-      this.#deliver(link, spot, outside, {
-        eventId,
-        sentAt: Number(ts) * 1000 || at,
-        threadId: thread,
-        ...(direct && { direct }),
-        kind: "message",
-        text: event.text,
-        files: slackFiles(event, user, signIn.botUserId),
-      }),
+      this.#deliver(
+        link,
+        spot,
+        outside,
+        {
+          eventId,
+          sentAt: Number(ts) * 1000 || at,
+          threadId: thread,
+          ...(direct && { direct }),
+          kind: "message",
+          text: event.text,
+          files: slackFiles(event, user, signIn.botUserId),
+        },
+        signIn.botUserId,
+      ),
     );
   }
 
@@ -611,6 +618,7 @@ export class SlackRoom extends InstallationRoom {
         | { kind: "press"; card: string; press: ChatPress }
         | { kind: "stop" }
       ),
+    botUserId?: string,
   ): Promise<void> {
     const bot = link.face.name;
     const works = what.kind === "message" || what.kind === "ask";
@@ -619,6 +627,14 @@ export class SlackRoom extends InstallationRoom {
       return this.#say(spot, LINES.busy(bot), link);
     if ("text" in what && utf8Length(what.text) > CHAT_TEXT_MAX_BYTES)
       return this.#say(spot, LINES.tooLong(bot), link);
+    if (what.kind === "message" && botUserId !== undefined) {
+      const text = questionOf(what.text, botUserId);
+      if (
+        !text.trim() &&
+        !what.files.some((file) => chatFileIsTheirs(what, file) && !file.unreadable)
+      )
+        return this.#say(spot, LINES.askQuestion(), link);
+    }
     const audience =
       outside || link.outside ? "shared" : spot.response && works ? "private" : link.audience;
     const place = this.place(link.workspaceId, link.placeId, link.senderId, audience);
@@ -1207,6 +1223,15 @@ export class SlackRoom extends InstallationRoom {
   }
   #hasAnswer(channel: string, thread: string): boolean {
     return this.host.kept.get(`thread:${channel}:${thread}`) !== undefined;
+  }
+}
+
+/** Only the app's own mentions at the start address the question to it. */
+function questionOf(text: string, botUserId: string): string {
+  for (;;) {
+    const mention = /^\s*<@([^<>|]+)(?:\|[^<>]*)?>\s*/.exec(text);
+    if (mention?.[1] !== botUserId) return text;
+    text = text.slice(mention[0].length);
   }
 }
 

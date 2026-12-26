@@ -6,7 +6,7 @@ import { createSlack, SLACK_TIMEOUT_MS, toSlackText, type SlackMethod } from "..
 import { DAY, MINUTE } from "../src/room.ts";
 import { FAILED, LINES } from "../src/words.ts";
 import { HIDING } from "./links.ts";
-import { engineKey, type StandInEngine } from "./stand-ins.ts";
+import { BOT, engineKey, type StandInEngine } from "./stand-ins.ts";
 import { ANA, createWorld, FACE, ORIGIN, TEAM, TEAM_NAME, type World } from "./world.ts";
 
 const HOUR = 60 * MINUTE;
@@ -106,6 +106,37 @@ describe("a message from Slack", () => {
     });
     expect(world.slack.of("agents.sessions.setStatus").at(-1)!.body.status).toBe("active");
     expect(world.slack.unknown).toEqual([]);
+  });
+
+  it("#5895: a bare mention gets one private prompt unless the person attached a file to pass on", async () => {
+    const engine = await world.engine();
+    await linkChannel(engine);
+    await world.link(engine);
+    const prompt = "Write your question after @Clawtrate.";
+    const bare = ` <@${BOT}> <@${BOT}|Clawtrate>  `;
+    const file = { id: "F0IN", user: ANA, name: "notes.txt", size: 5 };
+    const direct = world.direct(bare, { attachments: [{ files: [file] }] });
+    const channel = world.mention(bare, { files: [{ ...file, user: "U0OTHER" }] });
+    const before = texts("chat.postEphemeral").length;
+    for (const message of [direct, channel]) {
+      const sent = world.event(message);
+      await world.post(sent);
+      await world.post(sent);
+    }
+    await world.host.settled();
+    expect(texts("chat.postMessage")).toEqual([prompt]);
+    expect(texts("chat.postEphemeral").slice(before)).toEqual([prompt]);
+    expect(world.slack.of("chat.postEphemeral").at(-1)!.body).toMatchObject({
+      channel: channel.channel,
+      user: ANA,
+    });
+    expect(world.slack.of("agents.sessions.setStatus")).toEqual([]);
+    expect(engine.deliveries).toEqual([]);
+    await world.post(world.event(world.direct(bare, { files: [file] })));
+    expect(await engine.seen("event")).toMatchObject({
+      kind: "message",
+      files: [{ id: file.id, name: file.name }],
+    });
   });
 
   it("#4187: sent again by Slack starts nothing again, also after a restart", async () => {
