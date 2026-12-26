@@ -11,15 +11,46 @@ import {
   truncateSync,
   writeFileSync,
 } from "node:fs";
+import type * as Sync from "node:fs";
 import type * as Files from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { bot, engine, peer, until } from "../../../packages/engine-client/test/engine.ts";
-import { answerWaitingFiles, KEPT_FILE_MS, WindowFiles } from "../src/host/waiting-files.ts";
+import {
+  answerWaitingFiles,
+  KEPT_FILE_MS,
+  NOT_READ_NOW,
+  WindowFiles,
+} from "../src/host/waiting-files.ts";
 
-/** A disk with no room left: a file is begun there and its bytes aren't taken. */
-const disk = vi.hoisted(() => ({ full: false }));
+/**
+ * A disk with no room left (`full`): a file is begun there and its bytes aren't taken. `held`: what
+ * another program holds, by the end of its path: it can't be opened (`open`), read whole (`read`),
+ * listed (`list`) or asked about (`stat`), with this error.
+ */
+const disk = vi.hoisted(() => ({
+  full: false,
+  held: null as { path: string; from: readonly string[]; code: string } | null,
+}));
+vi.mock("node:fs", async (importOriginal) => {
+  const real = await importOriginal<typeof Sync>();
+  const unless =
+    <A extends unknown[], R>(how: string, ask: (...given: A) => R) =>
+    (...given: A): R => {
+      const { held } = disk;
+      if (held?.from.includes(how) && String(given[0]).endsWith(held.path))
+        throw Object.assign(new Error(held.code), { code: held.code });
+      return ask(...given);
+    };
+  return {
+    ...real,
+    openSync: unless("open", real.openSync),
+    readFileSync: unless("read", real.readFileSync as (...given: unknown[]) => unknown),
+    readdirSync: unless("list", real.readdirSync as (...given: unknown[]) => unknown),
+    statSync: unless("stat", real.statSync as (...given: unknown[]) => unknown),
+  };
+});
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof Files>();
   const open: typeof real.open = async (...asked) => {
@@ -36,6 +67,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 afterEach(() => {
   disk.full = false;
+  disk.held = null;
   vi.restoreAllMocks();
 });
 
@@ -206,6 +238,92 @@ it.each([
   expect(after.missing([bad, good])).toEqual([bad]);
   expect(bytesOf(after, good)).toEqual(NOTES);
 });
+
+it.each([
+  ["opened", ["open"], "EBUSY"],
+  ["opened or asked about", ["open", "stat"], "EPERM"],
+])(
+  "#6134: a file that can't be %s as the app starts is there all the same, and whole once it can",
+  async (_, from, code) => {
+    const dir = folder();
+    const id = await kept(start(dir), "plan.txt");
+    disk.held = { path: id, from, code };
+    const after = start(dir);
+    expect(after.missing([id])).toEqual([]);
+    expect(after.renew([id])).toEqual([]);
+    after.sweepDisk([id]);
+    disk.held = null;
+    expect(inFolder(dir)).toEqual([id]);
+    expect(bytesOf(after, id)).toEqual(NOTES);
+  },
+);
+
+it("#6134: a file that can't be opened as the app starts and turns out damaged is gone once it can", async () => {
+  const dir = folder();
+  const id = await kept(start(dir), "plan.txt");
+  truncateSync(join(dir, id), 20);
+  disk.held = { path: id, from: ["open"], code: "EBUSY" };
+  const after = start(dir);
+  expect(after.missing([id])).toEqual([]);
+  disk.held = null;
+  after.bring([id], 1);
+  expect(after.missing([id])).toEqual([id]);
+  expect(inFolder(dir)).toEqual([]);
+});
+
+it("#6134: with the folder not to be read as the app starts, its files are there once it can", async () => {
+  const dir = folder();
+  const [named, orphan] = [await kept(start(dir), "plan.txt"), await kept(start(dir), "beds.txt")];
+  disk.held = { path: "waiting-files", from: ["list"], code: "EMFILE" };
+  const after = start(dir);
+  after.sweepDisk([named]);
+  const gone = "11111111-2222-4333-8444-555555555555";
+  expect(after.missing([named, gone])).toEqual([gone]);
+  disk.held = null;
+  expect(inFolder(dir)).toEqual([named, orphan].toSorted());
+  expect(after.missing([named])).toEqual([]);
+  after.sweepDisk([named]);
+  expect(inFolder(dir)).toEqual([named]);
+  expect(bytesOf(after, named)).toEqual(NOTES);
+});
+
+it.each(["open", "read"])(
+  "#6134: a message whose file can't be read (%s) as it is sent doesn't go, and goes with it at the next Send",
+  async (how) => {
+    const dir = folder();
+    const id = await kept(start(dir), "plan.txt");
+    const files = start(dir);
+    const { address } = await engine([[{ type: "say", pieces: ["Got it."] }]]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const session = createEngineSession(me.client, { attachments: files });
+    onTestFinished(() => session.dispose());
+    const { key } = await session.apply({ type: "newTask", botId, label: null });
+    await session.apply({ type: "openSession", key });
+    const send = () => {
+      files.bring([id], 1);
+      return session.apply({
+        ...{ type: "sendMessage", key, text: "Read it", mode: "auto" },
+        attachmentIds: [id],
+      });
+    };
+    disk.held = { path: id, from: [how], code: "EBUSY" };
+    const refused = await send().catch((error: unknown) => error as Error & { files?: unknown });
+    expect(refused).toMatchObject({ message: NOT_READ_NOW });
+    // Nothing says that its file is lost.
+    expect(refused).not.toHaveProperty("files");
+    expect(files.renew([id])).toEqual([]);
+    disk.held = null;
+    expect(inFolder(dir)).toEqual([id]);
+    const { messageId } = await send();
+    await until(me.client, ({ transcripts }) =>
+      transcripts[key]?.items.find((item) => item.attachments),
+    );
+    const sent = me.client.record(key)!.messages.filter(({ role }) => role === "person");
+    expect(sent.map((each) => [each.id, each.files.length])).toEqual([[messageId, 1]]);
+    expect(inFolder(dir)).toEqual([]);
+  },
+);
 
 it("#6134: a file the app was still writing as it ended is none, and goes", async () => {
   const dir = folder();

@@ -257,3 +257,5 @@ export function answerWaitingFiles(
       return undefined;
   }
 }
+
+export const NOT_READ_NOW = "A file can't be read right now. Send it again in a moment.";
