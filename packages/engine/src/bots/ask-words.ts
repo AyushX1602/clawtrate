@@ -195,7 +195,8 @@ export const ANOTHER_COMPUTER = "another computer";
  * that has a name: whether it asks before changes, or that its program (`decides`) decides that;
  * whether it has rules, and how many of its routines are on. `notYet`: its agent, where the bot's
  * runs don't start yet, with what to do; `limited`: that computer doesn't allow full access.
- * `others`: it is read by someone who can't change the bot.
+ * `others`: it is read by someone who can't change the bot. `everybody`: by any of them, so it says
+ * no way on, as that differs.
  */
 export function botMovedLine(
   name: string,
@@ -208,6 +209,7 @@ export function botMovedLine(
     notYet,
     limited,
     others,
+    everybody,
   }: {
     from?: string;
     permissions: "full" | "ask";
@@ -217,6 +219,7 @@ export function botMovedLine(
     notYet?: string;
     limited?: true;
     others?: true;
+    everybody?: true;
   },
 ): string {
   const moved = from === undefined ? "." : ` from ${from}, and keeps working there.`;
@@ -242,7 +245,7 @@ export function botMovedLine(
   const waits =
     notYet === undefined
       ? ""
-      : ` ${name}'s runs don't start yet, because asking before changes doesn't work with ${notYet} on Windows. ${ways}`;
+      : ` ${name}'s runs don't start yet, because asking before changes doesn't work with ${notYet} on Windows.${everybody ? "" : ` ${ways}`}`;
   return `${name} moved here${moved} ${asks}${rest}.${waits}`;
 }
 

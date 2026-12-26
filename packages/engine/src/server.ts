@@ -3159,19 +3159,33 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         .map((event) => eventFor(event, connection));
       send(connection, { t: "task.events", taskId, events: sent });
       // A device marked, or no longer, while it was away: no event says so, so its open email
-      // or card for the owner alone does, with a team any about a connected account, and to anyone a
-      // line that names a device.
+      // or card for the owner alone does, with a team any about a connected account and what it says
+      // in other words to someone who can't change its bot, and to anyone a line that names a device.
       const closed = accountsClosed(connection);
+      const { deviceId } = connection;
+      const byRole = record.view((state) =>
+        deviceId !== undefined && state.team() ? state.saidByRole(taskId) : [],
+      );
       const waits = (state: StateView) =>
         state.endedByDevice(taskId) !== undefined ||
+        byRole.length > 0 ||
         (connection.deviceId !== undefined &&
           (state.unansweredMail().some((each) => each.taskId === taskId) ||
             state.ownersCards().includes(taskId) ||
             (state.team() &&
               state.openRequests(taskId).some((each) => cardAsked(state, each) !== undefined)))) ||
         (closed && events.some((event) => settlesAccounts(state, event)));
-      if (record.view(waits))
-        sendSnapshot(connection, taskId, record.snapshot(taskId, limit), true);
+      if (record.view(waits)) {
+        const now = record.snapshot(taskId, limit);
+        // Older pages the app has loaded stay as they are, unless they say it as their old role read it.
+        const sent = new Set([...now.messages, ...now.turns].map(({ id }) => id));
+        const person = deviceId === undefined ? null : devices.person(deviceId);
+        const older =
+          byRole.some((id) => !sent.has(id)) &&
+          person !== null &&
+          record.view((state) => state.roleChangedSince(person, frame.after ?? 0));
+        sendSnapshot(connection, taskId, now, !older);
+      }
       return;
     }
     sendSnapshot(connection, taskId, result.snapshot);

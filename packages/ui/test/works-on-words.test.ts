@@ -160,15 +160,21 @@ it("a bot's own setting says it also while its computer is away, names the one w
   expect(says("full", { canManage: false })).toBe(NOT_YET);
 });
 
-it("moving a bot that asks to a computer that doesn't allow full access names the one way on", () => {
-  const { accounts, workMachines, bot } = onOpenCode("opencode", "ask");
-  const pc = { ...workMachines[0]!, asksNotYet: { agents: ["opencode"], limited: true as const } };
-  const { states, canMove } = moveSheet({
-    ...{ to: "pc", accounts, machines: [pc], picked: undefined, bot },
-    connection: { computer: "this Mac", canManage: true },
-  });
-  expect(states).toEqual([
-    `${NOT_YET} This computer doesn't allow full access, so choose another agent for Ada.`,
-  ]);
-  expect(canMove).toBe(false);
-});
+it.each(["ask", "full"] as const)(
+  "moving a bot to a computer that doesn't allow full access names the one way on, set to %s",
+  (permissions) => {
+    const { accounts, workMachines, bot } = onOpenCode("opencode", permissions);
+    const pc = {
+      ...workMachines[0]!,
+      asksNotYet: { agents: ["opencode"], limited: true as const },
+    };
+    const { states, canMove } = moveSheet({
+      ...{ to: "pc", accounts, machines: [pc], picked: undefined, bot },
+      connection: { computer: "this Mac", canManage: true },
+    });
+    expect(states).toEqual([
+      `${NOT_YET} This computer doesn't allow full access, so choose another agent for Ada.`,
+    ]);
+    expect(canMove).toBe(false);
+  },
+);

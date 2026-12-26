@@ -4,11 +4,13 @@
 import { initialState, type ClawtrateState } from "@clawtrate/core";
 import type { Shell } from "@clawtrate/engine/wire";
 import { enforce } from "../../core/src/bounds.ts";
+import { asksNotYetLine } from "../../engine/src/bots/ask-words.ts";
 import { TRANSCRIPT } from "../../core/src/state-bounds.ts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { EngineLine } from "../../ui/src/EngineLine.tsx";
+import { RETRY_FIRST_MS } from "../src/index.ts";
 import { welcomed, type Welcome } from "../src/fold/connection.ts";
 import { foldShell } from "../src/fold/shell.ts";
 import type { SubscriptionLimits } from "../src/fold/usage.ts";
@@ -52,6 +54,67 @@ it("#3617: a Member's app is told which chats and bots they may not change, star
     /"cant/,
   );
 });
+
+it.each([
+  ["on the newest page", 0],
+  ["on an older page the app loaded", 150],
+])(
+  "someone whose role changes reads their new words in the chat their app has open, of a failed run and of a bot that moved here, %s",
+  async (_, more) => {
+    const line = {
+      ...{ kind: "bot-moved", botId: "ada", from: "PC", permissions: "ask", routines: 0 },
+      notYet: "OpenCode",
+    };
+    const { owner, sam, key } = await team(
+      true,
+      "manager",
+      (db) => {
+        const task = db.prepare("SELECT task_id AS id FROM turns LIMIT 1").get()!.id as string;
+        db.prepare(
+          "UPDATE turns SET status = 'failed', failure_kind = 'other', failure_message = ? WHERE task_id = ?",
+        ).run(asksNotYetLine("OpenCode", "Ada"), task);
+        const { last } = db
+          .prepare("SELECT max(ordinal) AS last FROM messages WHERE task_id = ?")
+          .get(task) as { last: number };
+        const add = db.prepare(
+          `INSERT INTO messages (id, task_id, role, text, status, ordinal, created_at, line_json)
+         VALUES (?, ?, ?, 'Said.', 'whole', ?, ?, ?)`,
+        );
+        add.run("moved", task, "system", last + 1, 1, JSON.stringify(line));
+        for (let n = 1; n <= more; n++) add.run(`more-${n}`, task, "bot", last + 1 + n, 1, null);
+      },
+      true,
+    );
+    await sam.apply({ type: "openSession", key });
+    await until(sam.client, (state) => (state.transcripts[key]?.items.length ?? 0) > 0);
+    if (more > 0) await sam.apply({ type: "loadEarlier", key });
+    const reads = async () => {
+      const chat = () => sam.client.state.transcripts[key];
+      // As on opening it: whoever scrolls up loads what is older.
+      if (more > 0 && !chat()?.items.some(({ engineLine }) => engineLine?.kind === "bot-moved"))
+        await sam.apply({ type: "loadEarlier", key });
+      const moved = chat()?.items.find(({ engineLine }) => engineLine?.kind === "bot-moved");
+      const { others, from } = (moved?.engineLine ?? {}) as { others?: true; from?: string };
+      return { failed: chat()?.runs[0]?.error?.message, others, from };
+    };
+    const given = async (role: "member" | "manager") => {
+      await owner.client.command("person.role.set", { personId: "sam", role });
+      await until(sam.client, (state) => state.connection.status === "reconnecting");
+      sam.clock.advance(RETRY_FIRST_MS);
+      await connected(sam.client);
+    };
+    const [plain, asks] = ["Choose another agent, or give Ada", "Ask a Manager or the owner"];
+    const manager = { failed: expect.stringContaining(plain), others: undefined, from: "PC" };
+    const member = {
+      ...{ failed: expect.stringContaining(asks), others: true, from: "another computer" },
+    };
+    await expect.poll(reads, { timeout: 5000 }).toEqual(manager);
+    await given("member");
+    await expect.poll(reads, { timeout: 5000 }).toEqual(member);
+    await given("manager");
+    await expect.poll(reads, { timeout: 5000 }).toEqual(manager);
+  },
+);
 
 it("#3617: a Member's app is told that a plan's use isn't theirs to see, never that it wasn't read yet", async () => {
   const { owner, sam } = await team();

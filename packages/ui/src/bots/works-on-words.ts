@@ -258,17 +258,18 @@ export function moveSheet({
   // What is signed in there is chosen, and Clawtrate there can't ask about the bot's list yet.
   const there = target?.agents?.find((each) => `${each.agent}:${each.agent}` === chosen);
   const tooOld = there?.tooOldToAsk ? tooOldLine(bot, there.tooOldToAsk, name) : null;
-  // Nor can one that asks before changes go where that agent's bots can't yet.
+  // Nor can one that asks before changes go where that agent's bots can't yet, nor any bot where
+  // full access isn't allowed either.
   const on = choices.find((each) => each.account === chosen)?.agent;
   const cant =
-    bot.permissions === "ask" &&
     on !== undefined &&
     chosen !== current &&
     !(same && accounts.bindings.find((each) => each.botId === bot.id)?.provider === on) &&
     (to === null
       ? accounts.accounts.some((each) => each.id === chosen && each.asksNotYet)
       : notYetThere(target?.asksNotYet, on));
-  const notYet = cant ? notYetLine(cant, agentWord(on), bot.name) : null;
+  const held = cant === "limited" || bot.permissions === "ask" ? cant : false;
+  const notYet = held && on !== undefined ? notYetLine(held, agentWord(on), bot.name) : null;
   const notReported = target?.connected === true && target.agents === undefined;
   const states =
     away !== null

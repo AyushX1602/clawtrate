@@ -106,7 +106,7 @@ const REMOVED = "person-removed";
 export const TWO_CONNECTED = "two-connected:";
 
 /** The key in `meta` with `DeviceRows.asksNotYet` of the machine `id`, as JSON. */
-const ASKS_NOT_YET = "asks-not-yet:";
+export const ASKS_NOT_YET = "asks-not-yet:";
 
 /** What a record says of the devices that ever connected (`DeviceRows.joined`). */
 export type Joined = "device" | "here";
