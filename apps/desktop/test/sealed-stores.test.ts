@@ -347,6 +347,52 @@ describe("checking the list before removing a device", () => {
     },
   );
 
+  it("#6058: quit clears an unlocked removal while another device's deletion is stalled", async () => {
+    const dir = tempDir("kept-");
+    const queue = sealedComputerStore(join(dir, "store"), box().box).cancelled!;
+    const save = async (deviceId: string) => {
+      const slot = queue.reserve("Study");
+      if ("waiting" in slot) throw new Error("Full too soon");
+      const entry = { engineId: kept.engineId, deviceId, key: "A".repeat(43), token: "stand-in" };
+      slot.remember(entry);
+      slot.release();
+      await queue.flush();
+      const file = readdirSync(dir)
+        .map((name) => join(dir, name))
+        .find((path) => !lockedFiles.has(path))!;
+      lockedFiles.add(file);
+      return { entry, file };
+    };
+    const removing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    interrupted.removing.mockImplementationOnce(async () => {
+      removing.resolve();
+      await release.promise;
+    });
+    let flushed: Promise<void> | undefined;
+    try {
+      const first = await save("first");
+      const second = await save("second");
+      const stalled = queue.forget(first.entry);
+      await removing.promise;
+      await queue.forget(second.entry);
+      expect(existsSync(second.file)).toBe(true);
+      lockedFiles.delete(second.file);
+      flushed = queue.flush();
+      await vi.waitFor(() => expect(existsSync(second.file)).toBe(false));
+      expect(existsSync(first.file)).toBe(true);
+      lockedFiles.delete(first.file);
+      release.resolve();
+      await Promise.all([stalled, flushed]);
+      expect(readdirSync(dir)).toEqual([]);
+    } finally {
+      lockedFiles.clear();
+      release.resolve();
+      interrupted.removing.mockReset();
+      await flushed;
+    }
+  });
+
   it.each(["before", "during"])(
     "#6058: a confirmed deletion that failed %s quit is retried once unlocked so reopening shows no notice",
     async (when) => {

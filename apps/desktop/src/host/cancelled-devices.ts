@@ -336,22 +336,24 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
     async flush() {
       // Give each pending save or failed deletion one turn. A file locked at confirmation
       // may be free by quit, even if the app never reconnected to that computer.
-      for (const name of [...held.keys(), ...confirmed]) {
-        const writing = writes.get(name);
-        if (writing) {
-          if (!confirmed.has(name)) continue;
-          // Quit can overlap the first deletion. Give it a retry only if it failed.
-          await writing;
-          if (!confirmed.has(name)) continue;
+      const pending = new Set([...held.keys(), ...confirmed]);
+      while (pending.size) {
+        for (const name of pending) {
+          if (writes.has(name)) {
+            // An active save already had its turn. An active deletion may still need a retry.
+            if (!confirmed.has(name)) pending.delete(name);
+            continue;
+          }
+          if (writes.size >= MAX_PENDING) break;
+          pending.delete(name);
+          if (confirmed.has(name)) track(name, removeFiles(name));
+          else {
+            const entry = held.get(name)?.entry;
+            if (entry) seal(name, entry);
+          }
         }
-        // Deletions count too, and another flush can take the place that just opened.
-        while (writes.size >= MAX_PENDING) await Promise.race(writes.values());
-        if (writes.has(name)) continue;
-        if (confirmed.has(name)) track(name, removeFiles(name));
-        else {
-          const entry = held.get(name)?.entry;
-          if (entry) seal(name, entry);
-        }
+        // Every remaining name is waiting for its own deletion or for room to start.
+        if (pending.size) await Promise.race(writes.values());
       }
       await Promise.all(writes.values());
     },
