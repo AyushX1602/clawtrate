@@ -15,7 +15,8 @@
 //
 // The answer `in` means that the folder at the place Windows named has the same ids. Windows gets
 // no permission to delete for good: if it would after all, it has to warn first
-// (`FOF_WANTNUKEWARNING`). With nobody there to answer, the script is stopped after its time.
+// (`FOF_WANTNUKEWARNING`). With nobody there to answer, the script is stopped after its time
+// (`RECYCLE_ASKED_MS`).
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -43,6 +44,12 @@ export interface Recycled {
 
 /** How long a step may take, the start of Windows PowerShell and its compiler included. */
 export const RECYCLE_TIMEOUT_MS = 60_000;
+
+/**
+ * How long Windows may take once it was first asked: longer, and it waits for someone to answer.
+ * Counted from there, a slow start of PowerShell isn't taken for that.
+ */
+export const RECYCLE_ASKED_MS = 15_000;
 
 /** The most an answer may hold, in characters. */
 const ANSWER_MAX = 64_000;
@@ -280,7 +287,7 @@ function readAnswer(said: string, whole: boolean): Recycled {
 /**
  * Rehearses (`look`) or makes (`move`) the way of `folder`, a whole path whose folder must still be
  * the one seen as `id`, into the Recycle Bin (see the top of this file). Never rejects: a script that
- * can't start, ends early or takes longer than `RECYCLE_TIMEOUT_MS` is answered as `none`.
+ * can't start, ends early or takes longer than its times above is answered as `none`.
  */
 export function recycle(folder: string, id: SeenId, step: "look" | "move"): Promise<Recycled> {
   return new Promise((settle) => {
@@ -308,10 +315,12 @@ export function recycle(folder: string, id: SeenId, step: "look" | "move"): Prom
       whole = false;
       child.kill();
     };
-    const timer = setTimeout(() => {
+    const late = () => {
       said += "\nout of time\n";
       stop();
-    }, RECYCLE_TIMEOUT_MS);
+    };
+    let timer = setTimeout(late, RECYCLE_TIMEOUT_MS);
+    let asked = false;
     child.on("error", () => {
       clearTimeout(timer);
       if (child.pid === undefined) none("not started");
@@ -319,7 +328,11 @@ export function recycle(folder: string, id: SeenId, step: "look" | "move"): Prom
     child.stdout?.setEncoding("latin1");
     child.stdout?.on("data", (chunk: string) => {
       said += chunk;
-      if (said.length > ANSWER_MAX) stop();
+      if (said.length > ANSWER_MAX) return stop();
+      if (asked || !whole || !/^before /m.test(said)) return;
+      asked = true;
+      clearTimeout(timer);
+      timer = setTimeout(late, RECYCLE_ASKED_MS);
     });
     child.on("close", (code) => {
       clearTimeout(timer);

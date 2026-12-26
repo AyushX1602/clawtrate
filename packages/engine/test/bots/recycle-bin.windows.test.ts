@@ -119,6 +119,8 @@ function emptyAfter(place: string, id: SeenId) {
   });
 }
 
+const ACCOUNT = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion";
+
 const system32 = (name: string) => join(process.env.SystemRoot ?? "C:\\Windows", "System32", name);
 
 /** Runs `reg.exe`. Answers what it printed, or undefined when it ended with an error. */
@@ -146,10 +148,15 @@ async function withSettings(
   values: Record<string, number>,
   work: () => Promise<void>,
 ) {
-  // The highest of the keys above it that isn't there, which goes again whole.
+  // The highest of the keys above it that isn't there, which goes again whole. Never `ACCOUNT` or one
+  // above it, whatever a failed `reg.exe` says.
   let made: string | undefined;
-  for (let at = key; reg("query", at) === undefined; at = at.slice(0, at.lastIndexOf("\\")))
+  expect(key.startsWith(`${ACCOUNT}\\`)).toBe(true);
+  expect(reg("query", ACCOUNT), "the account's settings can be read").toBeDefined();
+  for (let at = key; at !== ACCOUNT; at = at.slice(0, at.lastIndexOf("\\"))) {
+    if (reg("query", at) !== undefined) break;
     made = at;
+  }
   const were = Object.keys(values).map((name) => [name, setting(key, name)] as const);
   console.log(`[Recycle Bin] settings before: ${JSON.stringify(Object.fromEntries(were))}`);
   const set = (name: string, value: number) =>
@@ -170,8 +177,6 @@ async function withSettings(
   }
 }
 
-const ACCOUNT = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion";
-
 /** Where the account's bin keeps its settings for the drive a folder is on. */
 function binOf(folder: string): string {
   const { stdout } = spawnSync(system32("mountvol.exe"), [parse(folder).root, "/L"], {
@@ -183,7 +188,11 @@ function binOf(folder: string): string {
   return `${ACCOUNT}\\Explorer\\BitBucket\\Volume\\${volume}`;
 }
 
-const onGitHubsWindows = process.platform === "win32" && process.env.GITHUB_ACTIONS === "true";
+// Not on a runner of someone's own.
+const onGitHubsWindows =
+  process.platform === "win32" &&
+  process.env.GITHUB_ACTIONS === "true" &&
+  process.env.RUNNER_ENVIRONMENT === "github-hosted";
 
 describe.runIf(onGitHubsWindows)(
   "a folder on its way to Windows' Recycle Bin",
