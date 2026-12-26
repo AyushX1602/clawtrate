@@ -266,6 +266,63 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(memory.getByText(OLD_ITEM, { exact: true })).toHaveCount(0);
     });
 
+    test("#6382: a note opens for editing with its link and code, and a refused edit keeps the text", async ({
+      page,
+    }) => {
+      const memory = await openMemory(page);
+      await group(page, "Otto remembers")
+        .getByRole("listitem")
+        .filter({ hasText: BOT_ITEM })
+        .getByRole("button", { name: "Edit", exact: true })
+        .click();
+      const editor = memory.getByLabel("Memory text");
+      await expect(editor).toHaveValue(
+        "Keep the [media box](https://example.com/media-box) disk under `80%` full.",
+      );
+      await expect(editor).toBeFocused();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-edit-source-${size.name}.png`);
+
+      const two = "Keep the disk under 80% full.\n- Ask before deleting anything.";
+      await editor.fill(two);
+      await memory.getByRole("button", { name: "Save memory" }).click();
+      await expect(memory.getByRole("alert")).toHaveText(
+        "That text would not stay one item there.",
+      );
+      await expect(editor).toHaveValue(two);
+      await expect(editor).toBeFocused();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-edit-refused-${size.name}.png`);
+      await memory.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(memory.getByText(BOT_ITEM)).toBeVisible();
+    });
+
+    test("#6382: a note that can't be edited says so under it, and stays to be read", async ({
+      page,
+    }) => {
+      const memory = await openMemory(page);
+      const refusal = "This note can't be edited here. Ask Otto to change it.";
+      await page.evaluate((refusal) => {
+        const fixture = (window as unknown as { clawtrateFixture: Fixture })
+          .clawtrateFixture as Fixture & { invoke(command: { type: string }): Promise<unknown> };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          if (command.type === "readMemoryItemSource") throw new Error(refusal);
+          return invoke(command);
+        };
+      }, refusal);
+      const item = group(page, "Otto remembers")
+        .getByRole("listitem")
+        .filter({ hasText: BOT_ITEM });
+      await item.getByRole("button", { name: "Edit", exact: true }).click();
+      await expect(item.getByRole("alert")).toHaveText(refusal);
+      await expect(memory.getByRole("alert")).toHaveCount(1);
+      await expect(item.locator("p").first()).toHaveText(BOT_ITEM);
+      await expect(memory.getByLabel("Memory text")).toHaveCount(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-edit-cant-${size.name}.png`);
+    });
+
     test("F-375: Forget takes an item away at once, and Undo puts it back", async ({ page }) => {
       const memory = await openMemory(page);
       await group(page, "About you")
