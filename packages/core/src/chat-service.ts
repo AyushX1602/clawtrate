@@ -690,9 +690,10 @@ export type ChatAnswer =
       ok: false;
       /**
        * `admin`, for `finish` alone: someone who runs that Slack workspace has to allow the app
-       * first. `elsewhere`, for `link` alone: another engine has that place of theirs.
+       * first. `elsewhere`, for `link` alone: another engine has that place of theirs. `unsure`, for
+       * one with `instead`: whether the link there ended isn't known. This one isn't made.
        */
-      why: "expired" | "used" | "not-yours" | "full" | "refused" | "admin" | "elsewhere";
+      why: "expired" | "used" | "not-yours" | "full" | "refused" | "admin" | "elsewhere" | "unsure";
     };
 
 export type ChatFromService =
