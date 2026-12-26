@@ -2241,6 +2241,14 @@ describe("a bot's own skill of a shared one's name", () => {
       expect(await at.waits(system)).toBeUndefined();
       expect(at.own("skills")).toEqual(OWN);
       expect(Object.values(at.archived())).toContain(main("Changed."));
+
+      // One it didn't change stays only while the new name is taken: the run says that instead.
+      const other = await aside("skills");
+      if (system === "linux") for (const path of other.paths) rmSync(path);
+      other.put("skills/tides/SKILL.md", "Another.\n");
+      await other.next("Rename", system);
+      expect(other.why(other.tide.id)).toBe(LIBRARY_COPY_TAKEN);
+      expect(await other.waits(system)).toBeUndefined();
     },
   );
 
