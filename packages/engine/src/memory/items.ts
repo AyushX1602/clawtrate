@@ -180,6 +180,31 @@ export function changeMemoryItem(content: string, item: MemoryItem, text: string
   return content.slice(0, item.start) + item.lead + text.trim() + content.slice(item.end);
 }
 
+/**
+ * The file with `body` in place of the item's source (`memoryItemSource`), every other byte as it
+ * was. Undefined when the file would then not read as before but for that one item: `body` hides,
+ * splits or joins a note, or is none itself.
+ */
+export function editMemoryItem(
+  content: string,
+  item: MemoryItem,
+  body: string,
+): string | undefined {
+  const next = content.slice(0, item.start + item.lead.length) + body + content.slice(item.end);
+  const moved = next.length - content.length;
+  const before = memoryItems(content);
+  const after = memoryItems(next);
+  const at = before.findIndex((each) => each.start === item.start);
+  const same = before.every((was, index) => {
+    const now = after[index];
+    if (now === undefined || now.lead !== was.lead) return false;
+    const start = was.start + (index > at ? moved : 0);
+    const end = was.end + (index < at ? 0 : moved);
+    return now.start === start && now.end === end && (index === at || now.text === was.text);
+  });
+  return at !== -1 && same && after.length === before.length ? next : undefined;
+}
+
 /** The file with a new item at its end; what is already there stays as it was. */
 export function addMemoryItem(content: string, text: string): string {
   const gap = (content && !content.endsWith("\n") ? "\n" : "") + (content.trim() ? "\n" : "");

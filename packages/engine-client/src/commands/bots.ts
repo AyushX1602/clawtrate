@@ -33,6 +33,7 @@ import {
   type DeletedSkill,
   type MemoryEntry,
   type MemoryItems,
+  type MemoryItemSource,
   type MemoryUnread,
   type MemoryFile,
   type TurnContext,
@@ -481,6 +482,27 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     const { botId, id, text } = command;
     await client.call("bot.memory.item", { botId, id, text });
+  },
+  async readMemoryItemSource(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, id, revision } = command;
+    return (await (botId === null
+      ? client.read("profile.memory.source", { id, revision })
+      : client.read("bot.memory.source", { botId, id, revision }))) as MemoryItemSource;
+  },
+  async editMemoryItemSource(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, id, revision, text } = command;
+    // Calls of their own, which an engine from before refuses: it would ignore the revision.
+    await (
+      botId === null
+        ? client.call("profile.memory.edit", { id, revision, text })
+        : client.call("bot.memory.edit", { botId, id, revision, text })
+    ).catch((error: unknown) => {
+      throw error instanceof EngineRefusal && error.reason === STALE
+        ? new Error(CHANGED_SINCE_READ)
+        : error;
+    });
   },
   async undoForgottenMemory(command, { client }) {
     heldTo(client, command.stamp);
