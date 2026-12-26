@@ -7,7 +7,7 @@ import {
   unsureSend,
   type QuestionAnswer,
 } from "@clawtrate/core";
-import type { AgentRequest } from "@clawtrate/engine/wire";
+import type { AgentRequest, Message } from "@clawtrate/engine/wire";
 import { arrivedSend, BACK, type EngineClient, type Outgoing } from "../client.ts";
 import { GivenBack, NotAvailable, OutcomeUnknownError, Withdrawn } from "../errors.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
@@ -322,8 +322,9 @@ export const TASK_COMMANDS = {
   },
   // Read before anything is sent: the engine gives nothing back but the files, under their ids.
   async takeBackMessage(command, { client, mine, taken }) {
-    const key = mine(command.key);
-    const going = client.going(key, command.messageId);
+    const { settling, messageId } = command;
+    const key = settling ? command.key : mine(command.key);
+    const going = settling ? undefined : client.going(key, messageId);
     if (going?.quotes?.length && !command.replyQuotes) throw new Error(QUOTES_KEPT);
     const waits = going?.files.length === 0;
     if (waits && (command.look || client.endWait(key, command.messageId, new Withdrawn()))) {
@@ -331,7 +332,13 @@ export const TASK_COMMANDS = {
       const text = wordsOf({ text: going.text, links: links.map((taskId) => ({ taskId })) });
       return { text, attachments: [], links };
     }
-    const message = client.record(key)?.messages.find((each) => each.id === command.messageId);
+    let message: Pick<Message, "id" | "text" | "files" | "links" | "quotes"> | undefined;
+    if (settling) {
+      heldTo(client, settling);
+      const read = await client.read("task.waiting", { taskId: key, messageId });
+      heldTo(client, settling);
+      message = (read as { message?: Message }).message;
+    } else message = client.record(key)?.messages.find((each) => each.id === messageId);
     if (message === undefined) throw new Error(NOT_WAITING);
     const back = {
       text: wordsOf(message),
@@ -342,6 +349,7 @@ export const TASK_COMMANDS = {
         sizeBytes: file.size,
       })),
       links: message.links.map((link) => link.taskId),
+      ...(settling && message.quotes && { quotes: message.quotes }),
     };
     if (command.look) return back;
     const { editId } = command;
