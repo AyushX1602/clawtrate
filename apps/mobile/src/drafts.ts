@@ -71,6 +71,8 @@ export type Held = {
   linked(keys: readonly string[], body: string): void;
   /** They became this message of this task. */
   sent(task: string, id: string): void;
+  /** They went, or may have: they are no longer kept here, and nothing of them comes back. */
+  went(): void;
   /** Nothing went: they are no longer kept here, and the draft's line about lost files is back. */
   release(): void;
   /**
@@ -370,6 +372,8 @@ type Holding = {
   recorded: boolean;
   /** Files sent with the words. */
   files: number;
+  /** The draft had its line about lost files, and wasn't emptied since. In memory only. */
+  lost: boolean;
   /** Forget or Drop ended the draft they came from: nothing of them comes back. */
   ended: boolean;
   /** The reply Send was pressed with; in memory only. */
@@ -407,6 +411,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   const earlyChips = new Map<string, MenuRow | null>();
   const earlyTasks = new Map<string, readonly string[]>();
   let held: Holding[] = [];
+  /** Those whose send hasn't answered: `back` can still bring one that has left `held`. */
+  const open = new Set<Holding>();
   const listeners = new Set<() => void>();
   // Written before the kept drafts were read: these follow what was kept of the same draft.
   const early = new Map<string, { text: string; question: DraftQuestion }>();
@@ -419,9 +425,6 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   // Deleted before the kept drafts were read: what was kept of these goes too.
   const dropped = new Set<string>();
   let forgotten = false;
-  // Drafts emptied, dropped or forgotten, counted: a refused send's line about lost files comes
-  // back only if none was since it was held.
-  let clears = 0;
   /** The gateway each task history shown was read from: the one named when it was first seen. */
   const loadedFrom = new WeakMap<object, string | null>();
   /** The gateway this launch last confirmed, and the connection target it was confirmed on. */
@@ -838,6 +841,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     });
     for (const each of refused) {
       each.cameBack = true;
+      if (each.lost) loseFiles(each.key);
       bringBack(each, each.key);
     }
     if (refused.length > 0) changed = true;
@@ -918,10 +922,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         taskKeys === undefined
       )
         return;
-      // Emptied: the line about files that weren't kept goes with the words it was about.
+      // Emptied: the line about files that weren't kept goes with the words it was about, also for
+      // a send of this draft that is refused later.
       if (text === "") {
         lost.delete(key);
-        clears += 1;
+        for (const each of [...held, ...open]) if (each.key === key) each.lost = false;
       }
       assign(key, text, question);
       if (chip !== undefined) assignChip(key, chip);
@@ -988,13 +993,14 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         task: null,
         recorded: false,
         files: count,
+        lost: lost.delete(key),
         ended: false,
         quote,
         backIfRefused: false,
         cameBack: false,
       };
       held.push(each);
-      const lostAt = lost.delete(key) ? clears : null;
+      open.add(each);
       // The draft goes in the same store change, its chip too: no write keeps the words twice.
       assign(key, "", separate(key));
       assignChip(key, null);
@@ -1014,6 +1020,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
           notify();
         },
         sent: (task, id) => {
+          open.delete(each);
           // A queued message also gets an engine ID. Keep it until it leaves the outbox.
           // An accepted send may have no transcript left if the chat already closed.
           const current = state?.get();
@@ -1030,15 +1037,22 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
           // The engine has its files now: no longer kept with the draft, they are counted.
           if (each.files > 0) void write();
         },
+        went: () => {
+          open.delete(each);
+          held = held.filter((other) => other !== each);
+          void write();
+        },
         release: () => {
-          if (lostAt === clears && held.includes(each)) loseFiles(key);
+          open.delete(each);
+          if (each.lost && held.includes(each)) loseFiles(key);
           held = held.filter((other) => other !== each);
           void write();
         },
         back: () => {
+          open.delete(each);
           // Refused for certain, they came back as core said so (`backIfRefused`): not twice.
           if (each.cameBack || each.ended) return;
-          if (lostAt === clears && held.includes(each)) loseFiles(key);
+          if (each.lost) loseFiles(key);
           held = held.filter((other) => other !== each);
           bringBack(each, key);
           if (read) mergeNew(key);
@@ -1053,16 +1067,13 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     drop: (key) => {
       if (!read) dropped.add(key);
-      clears += 1;
       assign(key, "");
       assignChip(key, null);
       assignTasks(key, NO_TASKS);
       lost.delete(key);
       files.delete(key);
-      held = held.filter((each) => {
-        if (each.key === key) each.ended = true;
-        return each.key !== key;
-      });
+      for (const each of [...held, ...open]) if (each.key === key) each.ended = true;
+      held = held.filter((each) => each.key !== key);
       notify();
       return write().then((stored) => {
         if (!stored) throw new Error("The draft could not be removed from this iPhone.");
@@ -1070,22 +1081,19 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     forgetGateway: async (gatewayId) => {
       await reload();
-      clears += 1;
       if (last?.engineId === gatewayId) last = undefined;
       if (confirmed?.gatewayId === gatewayId) confirmed = null;
       for (const keys of [drafts, answers, chips, tasks, returned, lost, order, edited, files]) {
         for (const key of keys.keys()) if (gatewayOf(key) === gatewayId) keys.delete(key);
       }
-      held = held.filter((each) => {
+      for (const each of [...held, ...open])
         if (gatewayOf(each.key) === gatewayId) each.ended = true;
-        return !each.ended;
-      });
+      held = held.filter((each) => !each.ended);
       notify();
       if (!(await write())) throw new Error("The drafts could not be deleted from this iPhone.");
     },
     forget: () => {
       forgotten = true;
-      clears += 1;
       confirmed = null;
       drafts.clear();
       answers.clear();
@@ -1102,7 +1110,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       order.clear();
       edited.clear();
       last = undefined;
-      for (const each of held) each.ended = true;
+      for (const each of [...held, ...open]) each.ended = true;
       held = [];
       notify();
       return write().then((stored) => {
