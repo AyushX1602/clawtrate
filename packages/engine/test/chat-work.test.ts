@@ -45,11 +45,6 @@ import {
 } from "../src/index.ts";
 import { openDatabase } from "../src/schema.ts";
 import { createSituation } from "../src/situation.ts";
-import { mayAllow } from "../src/devices/roles.ts";
-import { viewEvent, viewHeld } from "../src/older-view.ts";
-import type { StoredEvent } from "../src/types.ts";
-import { createFileStore, sweepUnused } from "../src/tools/files.ts";
-import { createReplyFiles, MAX_LINKED_FILES } from "../src/tools/reply-files.ts";
 import { setMacAccess } from "../src/tools/mac-access.ts";
 import { setMacLevel } from "../src/tools/mac-level.ts";
 import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
@@ -147,10 +142,8 @@ async function open({
   const profile = join(home, "profile");
   mkdirSync(profile);
   writeFileSync(join(profile, "USER.md"), "Sails on Sundays\n");
-  const files = createFileStore(home);
   const endpoint = createToolEndpoint({
     record,
-    files,
     botsRoot,
     home,
     google: accounts.use!,
@@ -231,12 +224,6 @@ async function open({
   const runner = createTurnRunner({
     record,
     tools: endpoint,
-    replyFiles: createReplyFiles({
-      record,
-      botsRoot,
-      files,
-      sweep: () => sweepUnused(record, files),
-    }),
     situation: createSituation({
       record,
       botsRoot,
@@ -611,364 +598,6 @@ it("#3617: with a team, real work is held to its own rules and the team's in one
   expect(f.opened[1]!.ownFolderOnly).toBeUndefined();
 });
 
-const fileView = {
-  files: true, retries: true, recovery: true, quotes: true, mail: true, progress: true,
-  mailFiles: true, t3Code: true, drafts: true,
-};
-
-it("#5965: only the computer owner sees file approval details live and in history", async () => {
-  const f = await open({ team: true });
-  writeFileSync(join(f.before().botsRoot, "maple", "sample.key"), "inert sample");
-  const events: StoredEvent[] = [];
-  const off = f.record.subscribe((event) => {
-    if (event.kind === "request.changed") events.push(event);
-  });
-  const { turnId, taskId } = f.ask(f.working(), [tool("send_file", { path: "sample.key" })]);
-  await f.card(turnId);
-  const check = () => {
-    for (const files of [true, false]) {
-      const view = { ...fileView, files };
-      const snapshot = f.record.snapshot(taskId);
-      const owner = viewHeld(snapshot, view, true).requests[0]!;
-      expect(owner.prompt).toContain("sample.key");
-      expect(owner.prompt).toContain("private Slack chat");
-      if (files) expect(owner.files).toEqual([{ name: "sample.key", size: 12 }]);
-      expect(viewEvent(events[0]!, view, true).payload.prompt).toContain("sample.key");
-      for (const card of [
-        viewHeld(snapshot, view, false).requests[0]!,
-        ...events.map((event) => viewEvent(event, view, false).payload),
-      ]) {
-        expect(card.files).toBeUndefined();
-        expect(card.prompt).not.toMatch(/sample\.key|Slack|KB/);
-      }
-    }
-  };
-  check();
-  await f.press(turnId, "decline");
-  await f.over(turnId);
-  off();
-  check();
-});
-
-it("#5965: a run that finishes with a file card open tells the requester before posting", async () => {
-  const f = await open();
-  writeFileSync(join(f.before().botsRoot, "maple", "sample.key"), "inert sample");
-  const { turnId, taskId } = f.ask(f.working(), [tool("send_file", { path: "sample.key" })]);
-  await f.card(turnId);
-  const { events } = f.commit("turn.end", { turnId, status: "finished" });
-  await f.over(turnId);
-  expect(f.posts).toMatchObject([
-    { files: [], text: expect.stringContaining("blocked an attempt") },
-  ]);
-  expect(f.lines(taskId).filter((line) => line.includes("blocked an attempt"))).toHaveLength(1);
-  const closed = events.find((event) => event.kind === "request.changed")!;
-  expect(closed.payload.unanswered).toBe(true);
-  expect(viewEvent(closed, fileView, true).payload.prompt).toContain("sample.key");
-  expect(JSON.stringify(viewEvent(closed, fileView, false))).not.toMatch(/sample\.key|Slack/);
-});
-
-it("#5965: a shared task keeps the owner's file prompt without recording the private call", async () => {
-  const f = await open({ team: true });
-  const taskId = f.commit("task.create", { botId: "maple" }, SAM).receipt.made[0]!;
-  const folder = join(f.before().botsRoot, "maple", "private-folder");
-  mkdirSync(folder);
-  writeFileSync(join(folder, "sample.key"), "inert sample");
-  const input = {
-    path: "private-folder/sample.key",
-    caption: "private caption",
-    document: "private title",
-  };
-  const turnId = f.mine(taskId, [tool("send_file", input)], SAM);
-  const card = await f.card(turnId);
-  expect(card.prompt).toContain("sample.key");
-  const itemId = f.calls(turnId)[0]!.id;
-  const read = () => f.record.readers()["task.item"]!({ taskId, turnId, itemId });
-  expect(read()).toMatchObject({ value: { item: { status: "running" } } });
-  const hidden = /private-folder|private caption|private title|inert sample/;
-  expect(JSON.stringify(read())).not.toMatch(hidden);
-  await f.press(turnId, "decline");
-  await f.over(turnId);
-  expect(JSON.stringify(read())).not.toMatch(hidden);
-  expect(JSON.stringify(f.db.prepare("SELECT payload_json FROM events").all())).not.toMatch(hidden);
-});
-
-it("#5965: declining a file already handed in the task hides its link and title", async () => {
-  const f = await open();
-  const linked = f.working();
-  writeFileSync(join(f.before().botsRoot, "maple", "sample.key"), "inert sample");
-  const send = tool("send_file", { path: "sample.key" });
-  const first = f.ask(linked, [send, say("Ready.")]);
-  await f.press(first.turnId, "allow_once");
-  await f.over(first.turnId);
-  expect(f.posts[0]?.files).toMatchObject([{ name: "sample.key" }]);
-  const next = f.ask(linked, [send, say('[File](sample.key "private title")')]);
-  expect(next.taskId).toBe(first.taskId);
-  await f.press(next.turnId, "decline");
-  await f.over(next.turnId);
-  expect(f.posts[1]).toMatchObject({
-    files: [],
-    text: expect.stringContaining("blocked an attempt"),
-  });
-  expect(f.posts[1]?.text).not.toMatch(/clawtrate:|sample\.key|private title/);
-  expect(f.lines(next.taskId).filter((line) => line.includes("blocked an attempt"))).toHaveLength(
-    1,
-  );
-});
-
-it("#5965: even past the link limit a key's destination and title stay private", async () => {
-  const f = await open();
-  writeFileSync(join(f.before().botsRoot, "maple", "sample.key"), "inert sample");
-  const earlier = Array.from({ length: MAX_LINKED_FILES }, (_, i) => `[Draft](missing-${i}.txt)`);
-  const { turnId } = f.ask(f.working(), [
-    say([...earlier, '[File](sandbox:/sample%2Ekey "private title")'].join(" ")),
-  ]);
-  await f.over(turnId);
-  expect(f.posts[0]?.text).not.toMatch(/sandbox:|sample%2Ekey|private title/);
-  expect(f.posts).toMatchObject([
-    { files: [], text: expect.stringContaining("blocked an attempt") },
-  ]);
-  const messages = f.db.prepare("SELECT payload_json FROM events WHERE kind = 'bot.message'").all();
-  expect(JSON.stringify(messages)).not.toMatch(/sample%2Ekey|private title/);
-});
-
-it("#5965: a key changed during review stays put and the requester hears why", async () => {
-  const f = await open();
-  const file = join(f.before().botsRoot, "maple", "sample.key");
-  writeFileSync(file, "first");
-  const { turnId, taskId } = f.ask(f.working(), [
-    tool("send_file", { path: "sample.key" }),
-    say("Done."),
-  ]);
-  await f.card(turnId);
-  writeFileSync(file, "other");
-  await f.press(turnId, "allow_once");
-  await f.over(turnId);
-  expect(f.record.snapshot(taskId).messages.some((each) => each.file)).toBe(false);
-  expect(f.posts).toMatchObject([
-    { files: [], text: expect.stringContaining("blocked an attempt") },
-  ]);
-  expect(f.posts[0]?.text).not.toContain("sample.key");
-  expect(f.lines(taskId).filter((line) => line.includes("blocked an attempt"))).toHaveLength(1);
-});
-
-it("#5965: a blocked link never records its destination or title, even while streaming", async () => {
-  const f = await open();
-  const folder = join(f.before().botsRoot, "maple", "private-folder");
-  mkdirSync(folder);
-  writeFileSync(join(folder, "sample.key"), "inert sample");
-  writeFileSync(join(folder, "plan.txt"), "lunch");
-  const { turnId } = f.ask(f.working(), [
-    {
-      type: "say",
-      pieces: [
-        "[Plan](private-folder/plan.txt) [File](private-folder/sam",
-        'ple.key "private title")',
-      ],
-    },
-  ]);
-  await f.over(turnId);
-  expect(f.posts).toMatchObject([{ files: [{ name: "plan.txt" }] }]);
-  const messages = f.db.prepare("SELECT payload_json FROM events WHERE kind = 'bot.message'").all();
-  expect(JSON.stringify(messages)).not.toMatch(/private-folder\/sam|private title/);
-});
-
-it("#5965: a blocked link still tells the requester when the bot moves on to another step", async () => {
-  const f = await open();
-  writeFileSync(join(f.before().botsRoot, "maple", "auth.json"), "inert sample");
-  const { turnId, taskId } = f.ask(f.working(), [
-    say('[File](auth.json "private title")'),
-    tool("read_task"),
-    say("Done."),
-  ]);
-  await f.over(turnId);
-  expect(f.posts).toMatchObject([
-    { files: [], text: expect.stringContaining("blocked an attempt") },
-  ]);
-  expect(f.lines(taskId).filter((line) => line.includes("blocked an attempt"))).toHaveLength(1);
-  const messages = f.db.prepare("SELECT payload_json FROM events WHERE kind = 'bot.message'").all();
-  expect(JSON.stringify(messages)).not.toMatch(/auth\.json|private title/);
-});
-
-it("#5965: a team change after the owner was asked blocks delivery and tells the requester", async () => {
-  const f = await open({ team: true });
-  writeFileSync(join(f.before().botsRoot, "maple", "sample.key"), "inert sample");
-  const { turnId, taskId } = f.ask(f.working(), [
-    tool("send_file", { path: "sample.key" }),
-    say("Done."),
-  ]);
-  await f.card(turnId);
-  addPerson(f.db, "lee");
-  await f.press(turnId, "allow_once");
-  await f.over(turnId);
-  expect(f.record.snapshot(taskId).messages.some((each) => each.file)).toBe(false);
-  expect(f.posts).toMatchObject([
-    { files: [], text: expect.stringContaining("blocked an attempt") },
-  ]);
-  expect(f.lines(taskId).filter((line) => line.includes("blocked an attempt"))).toHaveLength(1);
-});
-
-it("#5965: a private Slack reply waits for the owner's yes on each key file and sends ordinary files as before", async () => {
-  const f = await open();
-  const linked = f.working();
-  const folder = join(f.before().botsRoot, "maple");
-  writeFileSync(join(folder, "sample.KEY"), "inert sample");
-  writeFileSync(join(folder, "plan.txt"), "lunch");
-  const send = tool("send_file", { path: "sample.KEY", caption: "private caption" });
-  const first = f.ask(linked, [send, say("Ready.")]);
-  const sent = () => f.posts.flatMap((post) => post.files.map((file) => file.name));
-  const handed = () => f.record.snapshot(first.taskId).messages.flatMap((each) => each.file ?? []);
-  await vi.waitFor(() => expect(f.requests(first.turnId).length + f.posts.length).toBe(1), WAIT);
-  expect({ cards: f.requests(first.turnId).length, handed: handed().length, sent: sent() }).toEqual(
-    {
-      cards: 1,
-      handed: 0,
-      sent: [],
-    },
-  );
-  const card = await f.card(first.turnId);
-  expect(card.ownerOnly).toBe(true);
-  expect(card.prompt).toContain("sample.KEY");
-  expect(card.prompt).toContain("Slack");
-  expect(card.prompt).toContain("private Slack chat");
-  expect(card.prompt).not.toContain("Place D1");
-  expect(card.options.map(({ id }) => id)).toEqual(["allow_once", "decline"]);
-  expect(JSON.stringify(card)).not.toMatch(/inert sample|private caption/);
-  expect(f.answer(first.turnId, card.id, "allow_once")).toBeNull();
-  await f.over(first.turnId);
-  expect(sent()).toEqual(["sample.KEY"]);
-
-  const next = f.ask(linked, [send, tool("send_file", { path: "plan.txt" }, "plan"), say("Done.")]);
-  await f.press(next.turnId, "decline");
-  await f.over(next.turnId);
-  expect(f.requests(next.turnId)).toHaveLength(1);
-  expect(sent()).toEqual(["sample.KEY", "plan.txt"]);
-  expect(f.posts.at(-1)?.text).toContain("blocked an attempt");
-  expect(f.lines(next.taskId).join(" ")).toContain("blocked an attempt");
-});
-
-it("#5965: declining a file and approving a retry reports the blocked attempt separately", async () => {
-  const f = await open();
-  const linked = f.chat.link(
-    APP,
-    "maple",
-    { ...DM, service: "discord", workspaceId: "@me" },
-    "Discord",
-  )!;
-  expect(f.chat.setUse(APP, linked.id, true)).toBeUndefined();
-  writeFileSync(join(f.before().botsRoot, "maple", "sample.key"), "sample");
-  const file = { path: "sample.key" };
-  const { turnId } = f.ask(linked, [
-    tool("send_file", file, "first"),
-    tool("send_file", file, "retry"),
-    say("Sent on the second try."),
-  ]);
-  const first = await f.press(turnId, "decline");
-  expect(first.prompt).toContain("the private Discord chat this request came from?");
-  await f.press(turnId, "allow_once");
-  await f.over(turnId);
-  expect(f.posts).toMatchObject([{ files: [{ name: "sample.key" }] }]);
-  expect(f.posts[0]?.text).toContain("Sent on the second try.");
-  expect(f.posts[0]?.text).toContain("blocked an attempt");
-});
-
-it("#5965: an unanswered Discord file request expires without sending and a late yes is refused", async () => {
-  const f = await open();
-  const linked = f.link({ ...DM, service: "discord", workspaceId: "@me" });
-  expect(f.chat.setUse(APP, linked.id, true)).toBeUndefined();
-  writeFileSync(join(f.before().botsRoot, "maple", ".env.example"), "inert");
-  const timeout = new AbortController();
-  const original = AbortSignal.timeout.bind(AbortSignal);
-  const timer = vi
-    .spyOn(AbortSignal, "timeout")
-    .mockImplementation((ms) => (ms === 5 * 60_000 ? timeout.signal : original(ms)));
-  onTestFinished(() => timer.mockRestore());
-  const { taskId, turnId } = f.ask(linked, [tool("send_file", { path: ".env.example" })]);
-  const card = await f.card(turnId);
-  expect(card.prompt).toContain("Discord");
-  timeout.abort();
-  await f.over(turnId);
-  expect(f.answer(turnId, card.id, "allow_once")).toBe("That question is no longer open.");
-  expect(f.record.snapshot(taskId).messages.some((each) => each.file)).toBe(false);
-  expect(f.posts).toMatchObject([
-    { files: [], text: expect.stringContaining("blocked an attempt") },
-  ]);
-});
-
-it("#5965: a file in a team chat needs the original owner's yes for those readers and those bytes", async () => {
-  const f = await open({ team: true });
-  const taskId = f.commit("task.create", { botId: "maple" }, SAM).receipt.made[0]!;
-  const path = "credentials.json";
-  const file = join(f.before().botsRoot, "maple", path);
-  writeFileSync(file, "first");
-  const send = () => f.mine(taskId, [tool("send_file", { path })], SAM);
-  const files = () => f.record.snapshot(taskId).messages.flatMap((each) => each.file ?? []);
-  const first = send();
-  const card = await f.card(first);
-  expect(card.ownerOnly).toBe(true);
-  expect(f.record.view((state) => mayAllow(state, "owner", card))).toBe(false);
-  expect(card.prompt).toContain("everyone on the team");
-  expect(card.prompt).not.toMatch(/sam|kim/);
-  writeFileSync(file, "other");
-  await f.press(first, "allow_once");
-  await f.over(first);
-  expect(files()).toHaveLength(0);
-  const next = send();
-  await f.card(next);
-  addPerson(f.db, "lee");
-  await f.press(next, "allow_once");
-  await f.over(next);
-  expect(files()).toHaveLength(0);
-  const last = send();
-  await f.press(last, "allow_once");
-  await f.over(last);
-  expect(files()).toMatchObject([{ name: path }]);
-});
-
-it("#5965: a page about credentials is still a page, not a file taken from disk", async () => {
-  const f = await open({ team: true });
-  const taskId = f.commit("task.create", { botId: "maple" }, SAM).receipt.made[0]!;
-  const turn = f.mine(
-    taskId,
-    [tool("render_page", { title: "Credentials", html: "<h1>Guide</h1>" })],
-    SAM,
-  );
-  await f.over(turn);
-  expect(f.record.snapshot(taskId).messages.flatMap((each) => each.file ?? [])).toMatchObject([
-    { name: "Credentials.html", type: "application/vnd.clawtrate.page" },
-  ]);
-  expect(f.requests(turn)).toHaveLength(0);
-});
-
-it("#5965: a reply link can't hand a key to a private chat and an in-app reply to the owner still can", async () => {
-  const f = await open();
-  writeFileSync(join(f.before().botsRoot, "maple", "auth.json"), "sample");
-  const link = say("[File](auth.json)");
-  const { turnId, taskId } = f.ask(f.working(), [link]);
-  await f.over(turnId);
-  expect(f.posts).toMatchObject([
-    { files: [], text: expect.stringContaining("blocked an attempt") },
-  ]);
-  expect(f.record.snapshot(taskId).messages.some((each) => each.file)).toBe(false);
-  const mine = f.mine(taskId, [tool("send_file", { path: "auth.json" })]);
-  await f.over(mine);
-  expect(f.requests(mine)).toEqual([]);
-  expect(f.record.snapshot(taskId).messages.flatMap((each) => each.file ?? [])).toMatchObject([
-    { name: "auth.json" },
-  ]);
-  expect(f.posts).toHaveLength(1);
-});
-
-it("#5965: a private chat linked by another Owner can't approve for the computer owner", async () => {
-  const f = await open({ team: true });
-  writeFileSync(join(f.before().botsRoot, "maple", "id_rsa"), "sample");
-  const { turnId } = f.ask(f.working(SAM), [tool("send_file", { path: "id_rsa" })]);
-  await f.over(turnId);
-  expect(f.requests(turnId)).toEqual([]);
-  expect(f.posts).toMatchObject([
-    { files: [], text: expect.stringContaining("blocked an attempt") },
-  ]);
-});
-
 it("#4187: a bot set to never ask still asks for each change, command and web address, and nothing can be allowed for good", async () => {
   const { f, linked } = await atWork();
   // What the person allowed for good in Clawtrate is asked about here.
@@ -1193,6 +822,53 @@ it("#4187: the first use of an account in a request asks, once, and Allow for th
   expect(read(f)).toBe(2);
 });
 
+it("#5924: a calendar read whose times are wrong asks for no account and waits for none, and one put right asks", async () => {
+  const { f, linked } = await atWork();
+  const wrong = { from: "2026-12-22", to: "2026-12-23" };
+  const why = "Give from and to as ISO 8601 times";
+  const { turnId } = f.ask(linked, [
+    tool("read_calendar", { account: DESK, ...wrong }),
+    calendar("again"),
+  ]);
+  await f.card(turnId);
+  // The one with the wrong times is over before anyone is asked, and one beside the card too.
+  expect(f.calls(turnId)[0]).toMatchObject({
+    status: "failed",
+    detail: expect.stringContaining(why),
+  });
+  const other = await readsToo(f, wrong);
+  expect(other.result.isError).toBe(true);
+  expect(JSON.stringify(other)).toContain(why);
+  await f.press(turnId, "allow_request");
+  await f.over(turnId);
+  expect(f.calls(turnId).map((each) => each.status)).toEqual(["failed", "completed"]);
+  expect([f.requests(turnId).length, read(f)]).toEqual([1, 1]);
+});
+
+it.each(["decline", "allow_request", "a page"])(
+  "#5924: an account answered by %s once its address is another's is refused, in its own history",
+  async (option) => {
+    const { f, linked } = await atWork();
+    const home = await f.connect(HOME);
+    f.grant("calendar-read", "allow", home);
+    const { turnId } = f.ask(linked, [calendar()]);
+    await f.card(turnId);
+    const rename = f.db.prepare("UPDATE connections SET address = ? WHERE id = ?");
+    rename.run("nobody@example.com", f.desk);
+    rename.run(DESK, home);
+    // A web page read meanwhile closes the accounts, and the card with them.
+    if (option === "a page") f.answer(turnId, beside(f, turnId, WEB), "allow_once");
+    else await f.press(turnId, option);
+    await f.over(turnId);
+    expect(f.calls(turnId)[0]!.status).toBe("failed");
+    expect(read(f)).toBe(0);
+    const history = (connectionId: string) =>
+      f.record.readers()["connection.log"]!({ connectionId });
+    expect(history(f.desk)).toMatchObject({ value: { entries: [{ outcome: "blocked" }] } });
+    expect(history(home)).toMatchObject({ value: { entries: [] } });
+  },
+);
+
 it("#5135: a call that names no account asks for the one open to the bot, by its address", async () => {
   const { f, linked } = await atWork();
   const { turnId } = f.ask(linked, [tool("read_calendar"), say("Lunch.")]);
@@ -1270,27 +946,31 @@ it("#4187: Don't allow refuses every use for the rest of the request, sending to
   expect([read(f), f.fake.sent]).toEqual([0, []]);
 });
 
+/** One more calendar read of the session's own, beside whatever its turn does. */
+const readsToo = (f: Engine, days: object = {}) => {
+  const { bearerToken, url } = f.opened[0]!.toolServer!;
+  return fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${bearerToken}`,
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "read_calendar", arguments: { account: DESK, ...days } },
+    }),
+  }).then(async (response) => (await response.json()) as { result: { isError?: boolean } });
+};
+
 it("#4187: two uses at once ask once", async () => {
   const { f, linked } = await atWork();
   const { turnId } = f.ask(linked, asks("ls", "file_change", "notes.md"));
   await f.card(turnId);
   // Two calls of the session's own, side by side.
-  const { bearerToken, url } = f.opened[0]!.toolServer!;
-  const call = () =>
-    fetch(url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${bearerToken}`,
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name: "read_calendar", arguments: { account: DESK } },
-      }),
-    }).then(async (response) => (await response.json()) as { result: { isError?: boolean } });
+  const call = () => readsToo(f);
   // A call that waits for the card listens to the record until its answer comes.
   const subscribe = f.record.subscribe.bind(f.record);
   const waiting = new Set<object>();

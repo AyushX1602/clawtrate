@@ -430,8 +430,8 @@ const SQL_HEARD_SERVICE = `SELECT 1 FROM meta WHERE key = '${HEARD_SERVICE}'`;
 const SQL_VIA = "SELECT via FROM messages WHERE task_id = ? AND via IS NOT NULL LIMIT 1";
 // Whose real work a message started, and whether it still may be: its link still has it on under the
 // number the message came under, and is still a private place of a person who may have one.
-const SQL_WORK_OF = `SELECT messages.via, messages.person_id, (
-             SELECT l.name FROM chat_events AS e JOIN chat_links AS l ON l.id = e.link_id
+const SQL_WORK_OF = `SELECT messages.via, messages.person_id, EXISTS (
+             SELECT 1 FROM chat_events AS e JOIN chat_links AS l ON l.id = e.link_id
                JOIN tasks ON tasks.id = messages.task_id
              WHERE e.message_id = messages.id AND l.work = messages.work AND l.work % 2 = 1
                AND l.audience = 'private' AND ifnull(e.audience, 'private') = 'private'
@@ -439,7 +439,7 @@ const SQL_WORK_OF = `SELECT messages.via, messages.person_id, (
                AND l.bot_id = tasks.bot_id
                AND (l.person_id = (SELECT value FROM meta WHERE key = '${LOCAL_PERSON}')
                  OR EXISTS (SELECT 1 FROM people WHERE people.id = l.person_id
-                   AND role = 'owner' AND removed_at IS NULL))) AS place
+                   AND role = 'owner' AND removed_at IS NULL))) AS holds
            FROM messages WHERE id = ? AND work IS NOT NULL`;
 const SQL_SPEAKER = `SELECT person_id, ${allowedNow("messages")} AS allowed FROM messages WHERE id = ?`;
 // The turn's own message, every person's message in the turns given, and all its bot was given late:
@@ -532,8 +532,15 @@ const SQL_REACTIONS = `SELECT id, reactions_json FROM messages
            WHERE id IN (SELECT value FROM json_each(?)) AND reactions_json IS NOT NULL`;
 const SQL_CHATS_FROM = "SELECT id, person_id FROM tasks WHERE person_id IS NOT NULL";
 // `sent_by`: the person a message is of, also one from Slack or Discord, as its link has it.
+// Old answers and both sides of a handoff also have by_client. Only the receipt proves the send.
 const SQL_WRITERS = `SELECT id, ${WHOSE} AS person_id, person_id AS sent_by, ${PERSON_WROTE} AS wrote,
-             ${UNKNOWN_WORDS} AS unknown, source, line_json
+             ${UNKNOWN_WORDS} AS unknown, source, line_json,
+             CASE WHEN by_client = 1 AND person_id IS NOT NULL THEN EXISTS (
+               SELECT 1 FROM receipts WHERE command_id = messages.command_id AND status = 'accepted'
+                 AND ((kind = 'message.send' AND json_extract(made_json, '$[0]') = messages.id)
+                   OR (kind = 'task.create' AND json_extract(made_json, '$[0]') = messages.task_id
+                     AND json_extract(made_json, '$[1]') = messages.id))
+             ) END AS direct
            FROM messages WHERE id IN (SELECT value FROM json_each(?))`;
 const SQL_MEMBERS_IN = `SELECT ${WHOSE} AS person_id FROM messages WHERE task_id = ?1
              AND ${allowedNow("messages")} = 'operate' AND NOT ${PRESSED}
@@ -755,13 +762,8 @@ export function stateView(
     workOf(messageId) {
       const row = stmt(db, SQL_WORK_OF).get(messageId);
       if (row === undefined) return undefined;
-      const { via, person_id: person, place } = row;
-      return {
-        service: via as ChatService,
-        person: String(person),
-        holds: place != null,
-        place: place == null ? null : String(place),
-      };
+      const { via, person_id: person, holds } = row;
+      return { service: via as ChatService, person: String(person), holds: holds === 1 };
     },
     outside(taskId) {
       const row = stmt(db, "SELECT outside FROM tasks WHERE id = ?").get(taskId);
@@ -800,7 +802,13 @@ export function stateView(
             const owners = person === null ? row.unknown !== 1 : person === owner;
             return [
               String(row.id),
-              { person, sender: wrote ? sender : undefined, owners, ...(moved && { moved }) },
+              {
+                person,
+                sender: wrote ? sender : undefined,
+                owners,
+                directInstruction: row.direct === 1,
+                ...(moved && { moved }),
+              },
             ];
           }),
       );
@@ -903,7 +911,9 @@ function touchTask(db: DatabaseSync, event: StoredEvent): void {
 
 /**
  * Turn events only a person's command makes: the task they touch is read for them. Not one a Stop of
- * another task's turn made (`stoppedFrom`): that task is left read or unread as it was.
+ * another task's turn made (`stoppedFrom`), nor a program's late answer (`message.answered-late`),
+ * nor what makes room for a message that comes back from its run (`automatic`): that task is left
+ * read or unread as it was.
  */
 const PERSON_TURN_EVENTS = [
   "turn.stopping",
@@ -1126,7 +1136,11 @@ export const PROJECTORS: Record<string, Projector> = {
         TURN_PROJECTORS[kind]?.(db, event);
         // An answer given by what the person allowed for good: nobody was there.
         const nobody = (event.payload.answer as Payload | undefined)?.standing === true;
-        if (typeof event.payload.stoppedFrom !== "string")
+        if (
+          typeof event.payload.stoppedFrom !== "string" &&
+          event.payload.late !== true &&
+          event.payload.automatic !== true
+        )
           markRead(
             db,
             String(event.taskId),

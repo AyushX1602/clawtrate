@@ -37,6 +37,10 @@ export const COMPOSER_WORDS = {
   unsure: "Couldn't confirm this message.",
   /** Over a send the person took back while it waited for the connection (`takenBackSend`). */
   takenBack: "Message taken back.",
+  /** Under a send that came back while the box holds words typed for a secret (#5923). */
+  afterAnswer: "It comes back to the box after your answer.",
+  /** In front of `afterAnswer`, under a send that came back unconfirmed (`unsureSend`). */
+  mayHaveArrived: "It may have arrived.",
   stopNow: "Couldn't ask for Stop.",
   stopNowWhy: "The current turn isn't available to stop here.",
   /** A Send pressed while it waits (`sendWait`): the words stay. */

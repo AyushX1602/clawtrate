@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type AgentSession } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
+  carriedOnLine,
   createTurnRunner,
   ENGINE_PROTOCOL,
   EXCERPT_CHARS,
@@ -19,6 +20,7 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { DECIDERS } from "../src/commands.ts";
+import { cutAtWord } from "../src/tasks/commands.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, serve, type Peer } from "./socket.ts";
@@ -351,7 +353,7 @@ describe("archiving and deleting", () => {
     const refused = "That task is archived. Restore it first.";
     expect(run(record, "message.send", { taskId, text: "More" }).receipt.error).toBe(refused);
 
-    // What a stopping turn still asks, and still says, after the archive.
+    // A stopping turn's new question isn't opened after the archive; what it still says is kept.
     const other = newTask(record);
     const late = String(say(record, other, "Go").events[0]?.payload.startsTurn);
     run(record, "turn.begin", { turnId: late, canSteer: false });
@@ -364,10 +366,12 @@ describe("archiving and deleting", () => {
       options: [],
       status: "open",
     });
+    expect(record.snapshot(other).requests).toEqual([]);
     const answer = { text: "Yes" };
-    expect(
-      run(record, "request.answer", { turnId: late, requestId: "q2", answer }).receipt.error,
-    ).toBe(refused);
+    const toLate = { turnId: late, requestId: "q2", answer };
+    expect(run(record, "request.answer", toLate).receipt.error).toBe(
+      "That question does not exist.",
+    );
     // A bot's late message, nobody following, leaves an archived task read.
     await serve(record);
     run(record, "turn.message", { turnId: late, messageId: "r1", text: "Late", whole: true });
@@ -375,6 +379,47 @@ describe("archiving and deleting", () => {
       task: { unread: false },
       messages: [{ text: "Go" }, { text: "Late" }],
     });
+  });
+
+  it("#6144: a run asked to stop opens no new question, its task restored at once or only stopped, and one nobody stopped does", () => {
+    const record = testRecord();
+    const asks = (turnId: string, requestId: string, more: object = {}) =>
+      run(record, "turn.request", {
+        ...{ turnId, requestId, kind: "question", prompt: "Which one?", options: [] },
+        ...{ status: "open", ...more },
+      });
+    const working = () => {
+      const taskId = newTask(record);
+      const turnId = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+      run(record, "turn.begin", { turnId, canSteer: false });
+      return { taskId, turnId };
+    };
+    const settled = working();
+    run(record, "task.archive", { taskId: settled.taskId, stop: true });
+    run(record, "task.restore", { taskId: settled.taskId });
+    expect(asks(settled.turnId, "late").events).toEqual([]);
+    expect(record.snapshot(settled.taskId)).toMatchObject({
+      task: { archivedAt: null, status: "running" },
+      requests: [],
+    });
+
+    // Stopped with an approval open: that one still closes as its agent says, and no other opens.
+    const stopped = working();
+    const approval = { kind: "approval", options: [{ id: "once", label: "Allow" }] };
+    asks(stopped.turnId, "before", approval);
+    run(record, "turn.stop", { turnId: stopped.turnId });
+    asks(stopped.turnId, "after");
+    asks(stopped.turnId, "after-too", approval);
+    asks(stopped.turnId, "before", { ...approval, status: "dismissed" });
+    const { requests } = record.snapshot(stopped.taskId);
+    expect(requests).toMatchObject([{ id: "before", status: "closed" }]);
+
+    // The restored task's next run asks as any does.
+    run(record, "turn.end", { turnId: settled.turnId, status: "stopped" });
+    const next = String(say(record, settled.taskId, "Again").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId: next, canSteer: false });
+    asks(next, "new");
+    expect(record.snapshot(settled.taskId).requests).toMatchObject([{ id: "new", status: "open" }]);
   });
 
   it.each([
@@ -899,6 +944,56 @@ describe("text cut short", () => {
     expect(words).toBe(`${"word ".repeat(10).trim()} word…`);
   });
 
+  it("#5843: a chat's preview is the last thing said, not the line that it goes on with another agent", () => {
+    const record = testRecord();
+    const other = newTask(record, 1000, "bot-1", "Other");
+    const taskId = newTask(record, 1000, "bot-1", "Launch");
+    const turnId = String(
+      say(record, taskId, "The launch is on Friday").events[0]?.payload.startsTurn,
+    );
+    run(record, "turn.begin", { turnId, canSteer: false });
+    run(record, "turn.message", { turnId, messageId: "reply", text: "Noted.", whole: true }, 2500);
+    say(record, other, "Later words", 2700);
+    const before = listed(record, taskId);
+    expect(before?.preview).toBe("Noted.");
+    run(record, "turn.line", { taskId, text: carriedOnLine("claude") }, 3000);
+    // Only the words stay: the chat's time and its place in the list go by the line, as before.
+    expect(listed(record, taskId)).toMatchObject({
+      preview: "Noted.",
+      lastMessageAt: 3000,
+      unread: before?.unread,
+    });
+    expect(record.shell().tasks.map(({ id }) => id)).toEqual([taskId, other]);
+    say(record, taskId, "And the party?", 4000);
+    expect(listed(record, taskId)?.preview).toBe("And the party?");
+  });
+
+  it("#5843: a chat in which nobody said anything has an empty preview, also with a line in it", () => {
+    const record = testRecord();
+    const taskId = newTask(record, 1000, "bot-1", "Quiet");
+    expect(listed(record, taskId)).toMatchObject({ preview: "", lastMessageAt: null });
+    run(record, "turn.line", { taskId, text: carriedOnLine("claude") }, 3000);
+    expect(listed(record, taskId)).toMatchObject({ preview: "", lastMessageAt: 3000 });
+    expect(listed(record, taskId)).not.toHaveProperty("previewPlain");
+  });
+
+  it("#5843: a long message is cut for a preview as it is when every character of it is read", () => {
+    const max = 12;
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+    const whole = (text: string) => {
+      const chars = graphemes(text);
+      return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
+    };
+    // The start read of a long text ends inside a character, at each place in it.
+    for (let lead = 0; lead <= max + 1; lead++) {
+      const text = "a".repeat(lead) + family.repeat(max);
+      expect(cutAtWord(text, max)).toBe(whole(text));
+      expect(cutAtWord("a".repeat(lead) + `e${"\u0301".repeat(max * 5)}`, max)).toBe(
+        whole("a".repeat(lead) + `e${"\u0301".repeat(max * 5)}`),
+      );
+    }
+  });
+
   it("previews a message after collapsing its spaces", () => {
     const record = testRecord();
     const taskId = newTask(record, 1000, "bot-1", "Spaces");
@@ -1263,6 +1358,44 @@ describe("reads", () => {
     expect(page.earlier).toBe(true);
     const last = await ask(peer, "task.history", { taskId, before: page.messages[0]?.id });
     expect(last.value).toMatchObject({ messages: [{ text: "Message 1" }], earlier: false });
+  });
+
+  it("#5905: a page too large names its oldest message, and leaves its runs' steps out when asked", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const does = (kind: string, payload: Record<string, unknown>) =>
+      expect(run(record, kind, payload).receipt.status).toBe("accepted");
+    for (const n of [1, 2, 3]) {
+      say(record, taskId, `Message ${n}`);
+      const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+      does("turn.begin", { turnId });
+      const step = { turnId, kind: "command", title: "ls", status: "completed" };
+      for (let i = 0; n === 2 && i < 5; i += 1)
+        does("turn.item", { ...step, itemId: `step-${i}`, detail: "y".repeat(1024 * 1024) });
+      does("turn.message", { turnId, messageId: `reply-${n}`, text: `Reply ${n}`, whole: true });
+      does("turn.end", { turnId, status: "finished" });
+    }
+    const peer = await owner((await serve(record)).port);
+    const ids = record.snapshot(taskId).messages.map((message) => message.id);
+    const from = { taskId, before: ids[4] };
+
+    const refused = await ask(peer, "task.history", { ...from, limit: 3 });
+    expect(refused).toMatchObject({ ok: false, reason: "too large", oldest: ids[1] });
+
+    type Read = { messages: { id: string }[]; turns: Record<string, unknown>[]; items: unknown[] };
+    const bare = await ask(peer, "task.history", { ...from, limit: 3, steps: false });
+    const page = bare.value as Read;
+    expect(page.messages.map(({ id }) => id)).toEqual(ids.slice(1, 4));
+    expect(page.items).toEqual([]);
+    // Only the run that took steps says that they are left out.
+    expect(page.turns.map((turn) => turn.stepsLeftOut)).toEqual([undefined, true]);
+
+    // An app that doesn't ask is sent every step, and no such word.
+    const small = await ask(peer, "task.history", { taskId, before: ids[2] });
+    for (const turn of (small.value as Read).turns) expect(turn).not.toHaveProperty("stepsLeftOut");
+    const bad = await ask(peer, "task.history", { ...from, steps: "no" });
+    expect(bad).toMatchObject({ ok: false, reason: "Bad read." });
+    expect(bad).not.toHaveProperty("oldest");
   });
 
   it("refuses a rename to a caller that may only read", async () => {

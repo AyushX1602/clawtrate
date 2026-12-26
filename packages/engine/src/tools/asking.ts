@@ -11,7 +11,6 @@ import {
   type RequestOption,
   runsWithNoCard,
 } from "@clawtrate/agents";
-import { FILE_NOT_SENT, noteBlockedFile } from "../chat/work.ts";
 import { ENGINE_CARD } from "../chat/tables.ts";
 import { usableTimeZone } from "../situation.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
@@ -20,9 +19,8 @@ import { DECLINE } from "../turns/commands.ts";
 import { AGENT_NAMES, isOffered } from "../wire/frames.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { COMPUTERS_WORDS } from "./computers.ts";
-import { draftAsked, refusedAccess } from "./google.ts";
+import { accountOf, calendarAsked, draftAsked, refusedAccess, usedFor } from "./google.ts";
 import { botNamed } from "./message-bot.ts";
-import { fileReview } from "./send-file.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
 import type { OutgoingFile } from "./outgoing.ts";
 import { goesOn, refuse, runningTurn, type Tool, ToolRefusal, type ToolContext } from "./tool.ts";
@@ -91,6 +89,8 @@ function cardWords(
     const target = signInFor(state, input.agent, input.subscription);
     if (target !== undefined) return SIGN_IN_WORDS.card(target.program, target.name);
   }
+  const calendar = calendarAsked(state, tool, input);
+  if (calendar !== undefined) return calendar;
   const routine =
     typeof input.routine_id === "string" ? state.checkIn(input.routine_id) : undefined;
   const task =
@@ -189,21 +189,19 @@ export async function askPerson(
       meant: standsFor(state, botId, tool.name, input),
     }));
   };
+  const accountNow = () => record.view((state) => accountOf(state, tool.name, input));
 
-  const checkedCall = checked();
-  const review =
-    tool.name === "send_file" && approved?.[0] !== undefined
-      ? record.view((state) => fileReview(state, turnId, approved[0]!.name, context.offered?.from))
-      : undefined;
-  const withheld = (why: string): never => {
-    if (review) noteBlockedFile(record, context.taskId, turnId, context.now?.() ?? Date.now());
+  const { prompt, meant } = checked();
+  const account = accountNow();
+  /** A no to a use of an account is in the history of the one the card named, as every refusal is. */
+  const refusedThere = (why: string) => {
+    if (account !== undefined) refusedAccess(record, botId, tool.name, input, account);
     return notAllowed(why);
   };
-  // A private chat takes a yes only from its linker. Another Owner can't approve for the computer owner.
-  if (review && !review.canApprove) return withheld(FILE_NOT_SENT);
-  const prompt = review?.prompt ?? checkedCall.prompt;
   const draft = record.view((state) => draftAsked(state, tool.name, input))?.draft;
-  const details = review ? undefined : cardDetails(tool.name, input);
+  // A calendar read's card has all of it in its words.
+  const details =
+    usedFor(tool.name) === "calendar-read" ? undefined : cardDetails(tool.name, input);
   if (details?.textCut) return refuse(TOO_LONG);
   const requestId = `${ENGINE_CARD}${randomUUID()}`;
   const request = {
@@ -218,7 +216,7 @@ export async function askPerson(
     ...details,
     ...(draft !== undefined && { action: { kind: "access", draft } }),
     ...(ruleAsked && { ruleAsked }),
-    ...(review || (tool.name === ADD_SUBSCRIPTION && record.view((state) => state.team()))
+    ...(tool.name === ADD_SUBSCRIPTION && record.view((state) => state.team())
       ? { ownerOnly: true }
       : {}),
     ...(approved !== undefined && { files: approved.map(({ name, size }) => ({ name, size })) }),
@@ -227,20 +225,21 @@ export async function askPerson(
     turnId,
     requestId,
     () => context.commit("turn.request", request).events.length > 0,
-    review ? AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)]) : signal,
   );
   if (answer === undefined) {
     // Nobody waits for it now: the card closes, so no yes is taken with nothing left to run.
     if (record.view((state) => state.request(turnId, requestId))?.status === "open")
       context.commit("turn.request", { ...request, status: "dismissed", unanswered: true });
     // A Stop can come right after the yes: then the run was stopped, not left without an answer.
-    return withheld(goesOn(context) ? NOT_ANSWERED : STOPPED);
+    return notAllowed(goesOn(context) ? NOT_ANSWERED : STOPPED);
   }
-  if (!("optionId" in answer) || answer.optionId !== ALLOW) return withheld(DECLINED);
+  if (!("optionId" in answer) || answer.optionId !== ALLOW) return refusedThere(DECLINED);
+  // First of all, as each check below goes by the address, which can be another account's by now.
+  if (accountNow() !== account) return refusedThere(CHANGED);
   const now = checked();
-  // A task a message goes to is the one its id names, whatever its agent calls it meanwhile.
-  const reworded = now.prompt !== checkedCall.prompt && tool.name !== WRITE_TOOL;
-  if (reworded || now.meant !== checkedCall.meant) return notAllowed(CHANGED);
-  if (review) return approved?.map((file) => ({ ...file, recipients: review.recipients }));
+  // A task a message goes to is the one its id names, whatever its agent calls it meanwhile. The
+  // days of a calendar read are settled, and are only said with their year once another has begun.
+  const settled = tool.name === WRITE_TOOL || usedFor(tool.name) === "calendar-read";
+  if ((now.prompt !== prompt && !settled) || now.meant !== meant) return refusedThere(CHANGED);
   return approved;
 }

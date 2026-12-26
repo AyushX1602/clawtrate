@@ -3,10 +3,6 @@
 import { basename } from "node:path";
 import { MAX_FILE_NAME_BYTES } from "./wire/frames.ts";
 
-/** A file named like a store of secrets. */
-export const SECRET_FILE =
-  /^(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|auth\.json|credentials(\..*)?|id_(rsa|dsa|ecdsa|ed25519)(\..*)?|.*\.(pem|key|p12|pfx)|.*token.*\.json)$/i;
-
 /** The most characters of a name that are read: a longer one is cut to this many first. */
 const MAX_RAW_NAME_CHARS = 8_192;
 /** An ending longer than this many characters, its dot included, is cut with the rest of a name. */

@@ -77,15 +77,26 @@ export { folderWords, questionPending };
 export type { FolderWords };
 
 /**
- * A refusal the bot's one missing-folder card already explains. In the desktop app it arrives after
- * Electron's words and the host's error name ("Error invoking remote method '…': Error: …").
+ * A refusal's own words. In the desktop app they arrive after Electron's and the host's error name
+ * ("Error invoking remote method '…': Error: …").
  */
+export const refusalWords = (message: string) =>
+  message.replace(/^Error invoking remote method '[^']*': (?:\w+: )?/, "");
+
+const folderMessage = (message: string | null | undefined) => message && refusalWords(message);
+
+/** A folder can be back while the engine still has to leave it alone. */
+export function folderNotice(words: FolderWords, error: string | null) {
+  const title = "The folder is back.";
+  const reason = "Clawtrate couldn't check its skill links yet.";
+  return folderMessage(error) === `${title} ${reason}`
+    ? { title, reason, error: null }
+    : { ...words, error };
+}
+
+/** A refusal the bot's one missing-folder card already explains. */
 export function folderExplains(words: FolderWords | undefined, message: string | null | undefined) {
-  return (
-    words !== undefined &&
-    message?.replace(/^Error invoking remote method '[^']*': (?:\w+: )?/, "") ===
-      `${words.title} ${words.reason}`
-  );
+  return words !== undefined && folderMessage(message) === `${words.title} ${words.reason}`;
 }
 
 /**
@@ -919,6 +930,29 @@ function lastInChat(card: QuestionCard, transcript: Transcript): boolean {
 }
 
 /**
+ * The question, if any, that asks for a secret in the message box now, by id: words typed there are
+ * its answer, also offline, and beside a file or a chip, which only keep them from answering. None
+ * once the person chose to write a message instead (`queueFor`).
+ */
+export function secretAsked(
+  transcript: Transcript | undefined,
+  options: Parameters<typeof composerFor>[1],
+): string | null {
+  // Offline nobody may answer, and the words are there again once connected.
+  const may = options.canAnswer || !options.connected;
+  const card = may ? openQuestion(transcript, options.engine === true) : null;
+  const [asked, more] = card?.questions ?? [];
+  if (!transcript || !card || !asked?.secret || !asked.allowsOther || more) return null;
+  const run = currentRun(transcript);
+  if (card.id === options.queueFor && (!run?.steerable || options.queueSends)) return null;
+  if (!run) return options.engine && lastInChat(card, transcript) ? card.id : null;
+  const waits = options.engine
+    ? run.pendingCards.some(({ kind }) => kind === "question")
+    : questionPending(transcript, run);
+  return waits && run.state !== "stopping" ? card.id : null;
+}
+
+/**
  * The composer during a run, by the table in section 15. `chosen` is the mode
  * the person picked from the menu for this run, if any.
  */
@@ -969,7 +1003,9 @@ export function composerFor(
       ? `Message ${options.bot}`
       : `Answer above, or message ${options.bot}`;
   const holdWord = answers ? "Answer" : "Wait";
-  const message = options.wordsOnly === false || options.command === true;
+  // A secret may begin as a command does.
+  const command = options.command === true && first?.questions[0]?.secret !== true;
+  const message = options.wordsOnly === false || command;
   if (!run && transcript && options.engine && first && !message) {
     // Its run has ended, which the person can't see: words typed under the card still answer it.
     const takesWords = first.questions.length === 1 && first.questions[0]!.allowsOther;
