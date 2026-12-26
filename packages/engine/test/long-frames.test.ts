@@ -263,6 +263,52 @@ it("#5913: closing then reopening a waiting chat keeps its place and replays fro
   expect(reads).toHaveBeenCalledTimes(1);
 });
 
+it("#5913: a queued live event cannot answer a later reopen of the same chat", async () => {
+  const record = testRecord();
+  const a = chat(record, ...steps(1));
+  const b = chat(record);
+  const after = record.snapshot(a).sequence;
+  const { app, next, drain, ping } = await stuck(record);
+  follow(app, a);
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: a });
+  follow(app, b);
+  await ping();
+  const first = run(record, "message.send", { taskId: a, text: "Before closing" });
+  app.send({ t: "unfollow", stream: "task", taskId: a });
+  app.send({ t: "follow", stream: "task", taskId: a, after });
+  await ping();
+  const second = run(record, "message.send", { taskId: a, text: "Before catching up" });
+  drain();
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: b });
+  expect(await next()).toEqual({ t: "pong" });
+  expect(await next()).toMatchObject({
+    t: "task.events",
+    taskId: a,
+    events: [...first.events, ...second.events].map(({ sequence }) => ({ sequence })),
+  });
+  expect(await next()).toEqual({ t: "pong" });
+});
+
+it("#5913: a cursor in the future still gets a snapshot when the record catches up", async () => {
+  const record = testRecord();
+  const a = chat(record, ...steps(1));
+  const b = chat(record);
+  const after = record.snapshot(b).sequence + 1;
+  const { app, next, drain, ping } = await stuck(record);
+  follow(app, a);
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: a });
+  app.send({ t: "follow", stream: "task", taskId: b, after });
+  await ping();
+  const { events } = run(record, "message.send", { taskId: b, text: "New" });
+  drain();
+  expect(await next()).toMatchObject({
+    t: "task.snapshot",
+    taskId: b,
+    sequence: events.at(-1)!.sequence,
+  });
+  expect(await next()).toEqual({ t: "pong" });
+});
+
 it("#5913: automatic refreshes wait for room, and closing cancels a waiting read", async () => {
   const record = testRecord();
   const a = chat(record, ...steps(1));
@@ -301,6 +347,23 @@ it("#5913: queued replies count the escaping added when they go out in pieces", 
   await ping();
   // The second layer of quotes takes the two replies past the limit.
   for (let i = 0; i < 2; i++) run(record, "message.send", { taskId: a, text: '"'.repeat(MIB + 1) });
+  expect(await Promise.race([app.closed, ping().then(() => "still open")])).toBe(1006);
+});
+
+it("#5913: a large snapshot leaves earlier bytes on the same budget as later events", async () => {
+  const record = testRecord();
+  const a = chat(record, "x".repeat(900 * 1024));
+  const b = chat(record, ...steps(9));
+  const { app, next, waiting, ping } = await stuck(record);
+  follow(app, a);
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: a });
+  expect(waiting()).toBeLessThan(MIB);
+  follow(app, b);
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: b });
+  const say = () => run(record, "message.send", { taskId: a, text: "x".repeat(3.75 * MIB) });
+  say();
+  expect(await next()).toMatchObject({ t: "task.events", taskId: a });
+  say();
   expect(await Promise.race([app.closed, ping().then(() => "still open")])).toBe(1006);
 });
 

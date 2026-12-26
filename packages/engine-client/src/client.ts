@@ -1164,6 +1164,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           wait.done();
         }
         const before = store.get();
+        // A change in who may see account details leaves no event at the chat's cursor.
+        if (frame.ownersAlone && !before.connection.ownersAlone) {
+          cachedRecords.clear();
+          for (const taskId of records.keys()) client.reload(taskId);
+        }
         const { gatewayId, target, connectedAt } = before.connection;
         const read = { gatewayId, target, connectedAt };
         // Before the fold, which shows no list whose machine carries no mark now.

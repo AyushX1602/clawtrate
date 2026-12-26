@@ -591,7 +591,7 @@ const MAX_ACTIONS_NAMED = 32;
 const MAX_ACTION_CHARS = 64;
 
 type TaskFollow = Extract<ClientFrame, { t: "follow"; stream: "task" }>;
-type PendingReply = TaskFollow | { pieces: string[]; out?: () => void };
+type PendingReply = TaskFollow | { pieces: string[]; out?: () => void; eventsFor?: string };
 
 interface Connection {
   /** A cursor belongs to one socket, including across reconnects of the same device. */
@@ -1133,7 +1133,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     for (const piece of pieces) socket.send(piece);
     socket.send(last, out);
     connection.buffered = bufferedAmount(socket);
-    if (waiting === 0 || snapshot) connection.inFlight = connection.buffered;
+    if (waiting === 0 || snapshot) connection.inFlight = Math.max(0, connection.buffered - waiting);
     else if (overLimit(connection, connection.buffered)) socket.terminate();
   };
   const holdReply = (connection: Connection, reply: PendingReply): void => {
@@ -1147,9 +1147,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (overLimit(connection, bufferedAmount(socket))) return void socket.terminate();
     pending.set(reply, bytes);
   };
-  const sendText = (connection: Connection, text: string, out?: () => void): void => {
+  const sendText = (
+    connection: Connection,
+    text: string,
+    out?: () => void,
+    eventsFor?: string,
+  ): void => {
     if (connection.pending.size === 0 || connection.refused) writeText(connection, text, out);
-    else holdReply(connection, { pieces: inParts(connection, text), ...(out && { out }) });
+    else
+      holdReply(connection, {
+        pieces: inParts(connection, text),
+        ...(out && { out }),
+        ...(eventsFor !== undefined && { eventsFor }),
+      });
   };
   const send = (connection: Connection, frame: ServerFrame): void =>
     sendText(connection, JSON.stringify(frame));
@@ -3132,6 +3142,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         for (const follower of [...followers]) {
           // A slow socket never holds a turn up: the piece is dropped, the stored message follows.
           if (
+            follower.pending.size > 0 ||
             typeof follower.tasks.get(taskId) !== "number" ||
             bufferedAmount(follower.socket) > MAX_LIVE_BUFFERED_BYTES
           )
@@ -3183,6 +3194,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       (pending.size > 0 || bufferedAmount(socket) >= FOLLOW_BELOW_BYTES)
     ) {
       if (waiting.length >= MAX_PENDING_PER_TASK) return void socket.terminate();
+      // A cursor beyond the record now must not skip events committed while it waits.
+      if (frame.after !== undefined && frame.after > record.sequence) delete frame.after;
       // A reload must get its answer before any more events, even if it already had a cursor.
       waiting.push(frame);
       connection.tasks.set(taskId, waiting);
@@ -3279,6 +3292,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       pending.delete(reply);
       connection.pendingBytes -= bytes;
       if ("pieces" in reply) {
+        // A new follow gets its own replay. An old event would count as its answer.
+        if (
+          reply.eventsFor !== undefined &&
+          typeof connection.tasks.get(reply.eventsFor) !== "number"
+        )
+          continue;
         writeText(connection, reply.pieces, reply.out);
         continue;
       }
@@ -4550,7 +4569,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         });
         texts.set(key, text);
       }
-      sendText(connection, text);
+      sendText(connection, text, undefined, event.kind === "task.deleted" ? undefined : taskId);
       // Nothing of a deleted task is sent after its deletion.
       if (event.kind === "task.deleted") unfollowTask(connection, event.taskId);
     }

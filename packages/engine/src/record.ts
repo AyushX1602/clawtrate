@@ -245,6 +245,10 @@ export class EngineRecord {
     return found;
   }
 
+  get sequence(): number {
+    return log.headSequence(this.#db);
+  }
+
   eventsAfter(sequence: number, options: { taskId?: string } = {}): StoredEvent[] {
     return log.eventsAfter(this.#db, sequence, options);
   }
@@ -333,7 +337,7 @@ export class EngineRecord {
     return transaction(
       this.#db,
       () => ({
-        sequence: log.headSequence(this.#db),
+        sequence: this.sequence,
         tasks: withTeamChats(this.#db, this.#state(this.#db), shellTasks(this.#db, computer)),
         bots: withLastUse(
           this.#db,
