@@ -915,6 +915,38 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect((await call("start_brief")).text).toContain("Shipment report");
   });
 
+  it("#6247: a second copy checks the sign-in after an earlier check finishes", async () => {
+    const ready = { found: true, signedIn: true } as const;
+    const agent = Object.assign(scripted(), {
+      look: async (): Promise<{ found: true; signedIn: boolean }> => ready,
+    });
+    const at = await machineAndHome(agent);
+    await settle(async () => {
+      expect((await shellNow(at.me)).machines).toMatchObject([{ agents: [{ state: "ready" }] }]);
+    });
+    const asked = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<typeof ready>();
+    agent.look = () => (asked.resolve(), reply.promise);
+    const copy = (id: string) =>
+      at.me.send({
+        t: "command",
+        id,
+        kind: "bot.duplicate",
+        payload: { botId: at.botId, worksOn: at.machineId, name: id },
+      });
+    copy("First");
+    await asked.promise;
+    agent.look = async () => ({ found: true, signedIn: false });
+    copy("Second");
+    await shellNow(at.me);
+    reply.resolve(ready);
+    const results = [];
+    for (let n = 0; n < 2; n++) results.push(await until(at.me, (frame) => frame.t === "result"));
+    expect(results).toContainEqual(expect.objectContaining({ id: "First", ok: true }));
+    expect(results).toContainEqual(expect.objectContaining({ id: "Second", ok: false }));
+    expect(await botNow(at.me, "Second")).toBeUndefined();
+  });
+
   it("#6247: a computer that stops answering can't make a copy under its last sign-in", async () => {
     const ready = { found: true, signedIn: true } as const;
     const agent = Object.assign(scripted(), { look: async () => ready });

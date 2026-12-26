@@ -781,8 +781,9 @@ interface Link {
   agents: Record<string, AgentCapabilities>;
   /** Each of those agents' own sign-in there, once the machine has looked; an older one never says. */
   signIns: Record<string, SignInState> | undefined;
-  /** Each look asked of it, waiting for the next sign-ins it says: told whether it said them. */
-  readonly looks: Set<(said: boolean) => void>;
+  /** A machine checks one request at a time. Later callers need a check begun after they asked. */
+  checking?: Set<(said: boolean) => void>;
+  looks: Set<(said: boolean) => void>;
   /** When it last said them. */
   lookedAt: number;
   /** A look for `canAskEveryTimeNow`, which others asking meanwhile share. */
@@ -876,17 +877,32 @@ const untilEnded = (before: Promise<unknown>, ended: AbortSignal): Promise<void>
     });
   });
 
+function checkSignIns(link: Link): void {
+  if (link.checking || !link.looks.size) return;
+  link.checking = link.looks;
+  link.looks = new Set();
+  link.send({ kind: "look" });
+}
+
+function finishLook(link: Link, said: boolean): void {
+  for (const settle of link.checking ?? []) settle(said);
+  delete link.checking;
+  if (said) checkSignIns(link);
+  else for (const settle of link.looks) settle(false);
+}
+
 /** Asks a linked machine to look at its programs again, and settles as `MachineHub.look` says. */
 const looked = (link: Link): Promise<boolean> =>
   new Promise((resolve) => {
+    const batch = link.looks;
     const timer = setTimeout(() => settle(false), LOOK_DEADLINE_MS);
     function settle(said: boolean): void {
       clearTimeout(timer);
-      link.looks.delete(settle);
+      batch.delete(settle);
       resolve(said);
     }
-    link.looks.add(settle);
-    link.send({ kind: "look" });
+    batch.add(settle);
+    checkSignIns(link);
   });
 
 export function createMachineHub(options: MachineHubOptions): MachineHub {
@@ -1499,7 +1515,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           switch (body.kind) {
             case "agents": {
               // Counted as a list is: what it says goes to every app that follows the shell.
-              if (link.ready && !heardNow()) return;
+              if (link.ready && !heardNow()) {
+                if (isObject(body.signIns)) finishLook(link, false);
+                return;
+              }
               link.takesFiles = body.takesFiles === true;
               link.oneLink = body.oneLink === true;
               if (links.get(machineId) === link) {
@@ -1550,7 +1569,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                   ),
                 ) as Record<string, SignInState>;
                 link.lookedAt = Date.now();
-                for (const settle of link.looks) settle(true);
+                finishLook(link, true);
               }
               // What waits for it is started once a link is ready: another list only says it again.
               if (link.ready) return;
@@ -1635,7 +1654,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           if (link.closed) return;
           link.closed = true;
           sockets.get(machineId)?.delete(link);
-          for (const settle of link.looks) settle(false);
+          finishLook(link, false);
           endMoves(link);
           if (links.get(machineId) === link) {
             links.delete(machineId);
