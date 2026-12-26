@@ -1,0 +1,111 @@
+// The order of a chat's runs in the app, as the engine keeps it, also once its older messages are
+// loaded a page at a time. Every text is invented, and no agent runs.
+import { randomUUID } from "node:crypto";
+import type { Snapshot } from "@clawtrate/engine/wire";
+import { expect, it } from "vitest";
+import { createTask, taskIdOf, testRecord } from "../../engine/test/helpers.ts";
+import { fromSnapshot, withEarlier, type EarlierPage } from "../src/fold/record.ts";
+import { transcriptOf } from "../src/fold/transcript.ts";
+
+/** A chat, and what the person and the engine do in it. */
+function chat() {
+  const record = testRecord(undefined, { newId: randomUUID });
+  const taskId = taskIdOf(createTask(record));
+  let at = 5000;
+  const commit = (kind: string, payload: Record<string, unknown>) => {
+    at += 1;
+    const result = record.commit({ id: `c-${at}`, kind, payload, at });
+    expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
+    return result;
+  };
+  const send = (text: string) => {
+    const { payload } = commit("message.send", { taskId, text }).events[0]!;
+    return { messageId: String(payload.messageId), turnId: String(payload.startsTurn) };
+  };
+  const answers = (turnId: string) => {
+    commit("turn.begin", { turnId, canSteer: false });
+    commit("turn.message", { turnId, messageId: `${turnId}/r`, text: "Done.", whole: true });
+    commit("turn.end", { turnId, status: "finished" });
+  };
+  return { record, taskId, commit, send, answers };
+}
+
+/** How a run ends that never began. */
+const NEVER = { status: "failed", failureMessage: "It can't start." };
+
+/** The chat as an app has it with its newest `limit` messages, and then after each older page. */
+function* loaded({ record, taskId }: ReturnType<typeof chat>, limit: number) {
+  const read = record.readers()["task.history"]!;
+  const snapshot = record.snapshot(taskId, limit) as Snapshot;
+  let held = fromSnapshot({ t: "task.snapshot", taskId, ...snapshot, task: snapshot.task ?? null });
+  yield held;
+  while (held.earlier) {
+    const { value } = read({ taskId, before: held.messages[0]!.id, limit }) as {
+      value: EarlierPage;
+    };
+    held = withEarlier(held, value);
+    yield held;
+  }
+}
+
+it.each([1, 2, 3, 4, 5, 100])(
+  "#6412: a chat's runs stay in the order they went in as its older messages load, %s at a time",
+  (limit) => {
+    const e = chat();
+    // Its question stays open, so the app has this run whatever page its message is on.
+    const asks = e.send("One").turnId;
+    e.commit("turn.begin", { turnId: asks, canSteer: false });
+    const question = { kind: "question", status: "open", prompt: "Which?" };
+    const options = [{ id: "a", label: "This" }];
+    e.commit("turn.request", { turnId: asks, requestId: "ask", ...question, options });
+    e.commit("turn.end", { turnId: asks, status: "finished" });
+    const never = e.send("Never begun").turnId;
+    e.commit("turn.end", { turnId: never, ...NEVER });
+    e.answers(e.send("Answered").turnId);
+    const waits = e.send("Two");
+    const sentAhead = e.send("Three");
+    const last = e.send("Four");
+    // "Three" goes ahead of "Two", and "Four" waits behind both.
+    e.commit("queued.send-now", { messageId: sentAhead.messageId });
+    e.answers(sentAhead.turnId);
+    e.commit("queued.cancel", { taskId: e.taskId, messageId: last.messageId });
+    e.commit("turn.begin", { turnId: waits.turnId, canSteer: false });
+    const failure = { status: "failed", failureKind: "usage-limit", failureMessage: "Later." };
+    e.commit("turn.end", { turnId: waits.turnId, ...failure, resetsAt: 50_000 });
+    const kept = e.record.snapshot(e.taskId).turns.map(({ id }) => id);
+    expect(kept).toHaveLength(5);
+    expect(kept.slice(0, 2)).toEqual([asks, never]);
+    expect(kept.slice(3)).toEqual([sentAhead.turnId, waits.turnId]);
+    for (const held of loaded(e, limit)) {
+      const ids = new Set(held.turns.map(({ id }) => id));
+      expect(held.turns.map(({ id }) => id)).toEqual(kept.filter((id) => ids.has(id)));
+      if (held.earlier) continue;
+      // The run that failed is the chat's last, which is where Try again stands.
+      const { runs } = transcriptOf(e.taskId, held, 60_000, undefined, [], {});
+      expect(runs.map(({ id }) => id)).toEqual(kept);
+      expect(runs.at(-1)!.state).toBe("failed");
+    }
+  },
+);
+
+it("#6412: a run that never began stays before the one it was sent ahead of, which the app has already", () => {
+  const e = chat();
+  const first = e.send("One").turnId;
+  e.answers(first);
+  const asks = e.send("Two").turnId;
+  const ahead = e.send("Three");
+  e.commit("queued.send-now", { messageId: ahead.messageId });
+  e.commit("turn.end", { turnId: ahead.turnId, ...NEVER });
+  // Its question stays open, so the app has this run whatever page its message is on.
+  e.commit("turn.begin", { turnId: asks, canSteer: false });
+  const question = { kind: "question", status: "open", prompt: "Which?" };
+  const options = [{ id: "a", label: "This" }];
+  e.commit("turn.request", { turnId: asks, requestId: "ask", ...question, options });
+  e.commit("turn.end", { turnId: asks, status: "finished" });
+  e.answers(e.send("Four").turnId);
+  const kept = e.record.snapshot(e.taskId).turns.map(({ id }) => id);
+  expect(kept.slice(0, 3)).toEqual([first, ahead.turnId, asks]);
+  const pages = [...loaded(e, 2)].map(({ turns }) => turns.map(({ id }) => id));
+  expect(pages[0]).toEqual([asks, kept[3]]);
+  expect(pages.at(-1)).toEqual(kept);
+});

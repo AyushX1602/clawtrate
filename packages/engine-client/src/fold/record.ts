@@ -198,22 +198,52 @@ const missing = <T>(held: readonly T[], page: readonly T[], id: (row: T) => stri
 const ofTurn = (row: { turnId: string; id: string }) => `${row.turnId}\n${row.id}`;
 
 /**
- * The older page joined before what the record holds: each row once, oldest first. Turns go by
- * the messages that started them; one whose message is older than all held stays first.
+ * The runs held with those of an older page, in the order they go in the chat, which isn't always
+ * their messages': one can be sent ahead of another. Held ones stay as they are, and so do the page's
+ * among themselves. Between the two, a run of both says where a page's run goes, then when each began,
+ * and for one that never did its message.
  */
+function joinedTurns(
+  held: readonly Turn[],
+  page: readonly Turn[],
+  ordinalOf: (turn: Turn) => number | undefined,
+): Turn[] {
+  const turns = [...held];
+  const both = new Set(held.map(({ id }) => id));
+  const paged = new Set(page.map(({ id }) => id));
+  let from = 0;
+  for (const turn of page) {
+    if (both.has(turn.id)) {
+      from = Math.max(from, turns.findIndex(({ id }) => id === turn.id) + 1);
+      continue;
+    }
+    const own = ordinalOf(turn) ?? Number.MIN_SAFE_INTEGER;
+    const isAfter = (each: Turn) => {
+      if (paged.has(each.id)) return true;
+      if (each.startedAt !== null && turn.startedAt !== null && each.startedAt !== turn.startedAt)
+        return each.startedAt > turn.startedAt;
+      // One held whose message is older than all that are loaded comes before the page's.
+      return (ordinalOf(each) ?? own) > own;
+    };
+    const next = turns.findIndex((each, index) => index >= from && isAfter(each));
+    const at = next === -1 ? turns.length : next;
+    turns.splice(at, 0, turn);
+    from = at + 1;
+  }
+  return turns;
+}
+
+/** The older page joined before what the record holds: each row once, oldest first. */
 export function withEarlier(record: TaskRecord, page: EarlierPage): TaskRecord {
   const messages = [
     ...withCommandIds(missing(record.messages, page.messages, (row) => row.id)),
     ...record.messages,
   ];
   const ordinal = new Map(messages.map((message) => [message.id, message.ordinal]));
-  const at = (turn: Turn) => ordinal.get(turn.messageId) ?? Number.MIN_SAFE_INTEGER;
   return {
     ...record,
     messages,
-    turns: [...missing(record.turns, page.turns, (row) => row.id), ...record.turns].sort(
-      (a, b) => at(a) - at(b),
-    ),
+    turns: joinedTurns(record.turns, page.turns, (turn) => ordinal.get(turn.messageId)),
     items: [...missing(record.items, page.items, ofTurn), ...record.items],
     requests: [...missing(record.requests, page.requests, ofTurn), ...record.requests],
     earlier: page.earlier,
