@@ -27,6 +27,7 @@ import { Secrets } from "../codex/scrub.ts";
 import { exitOf, LEAVE_MS, type CodexProcess as AgentProcess } from "../codex/transport.ts";
 import { forConversation, turnText } from "../context.ts";
 import { TOOL_SERVER_NAME } from "../engine-tools.ts";
+import { NoStartFileError } from "../find.ts";
 import { guardMarks, mark } from "../marks.ts";
 import { OpenWork } from "../settle.ts";
 import { programEndedWords, type ProgramExit } from "../transport.ts";
@@ -484,13 +485,13 @@ export class AcpSession implements AgentSession {
         retired: true,
         ...(model === undefined ? {} : { model }),
       });
-    } catch {
+    } catch (error) {
       this.#rpc.detach();
       this.#stop();
       // No turn may start from here: the one waiting ends, and the session closes.
       this.#notReady = true;
       this.#dropModeWaiting();
-      if (this.#turn) this.#end(this.#turn, { failure: this.#notRestored(why) });
+      if (this.#turn) this.#end(this.#turn, { failure: this.#notRestored(why, error) });
       this.#emit(this.#retiredEvent("closed"));
     }
   }
@@ -500,7 +501,9 @@ export class AcpSession implements AgentSession {
     return this.#state.status === "closed";
   }
 
-  #notRestored(why?: "exit"): TurnFailure {
+  #notRestored(why: "exit" | undefined, error: unknown): TurnFailure {
+    if (error instanceof NoStartFileError)
+      return { kind: "other", noStartFile: error.why, message: error.message };
     const agent = this.#agent.name;
     return {
       kind: "process_ended",

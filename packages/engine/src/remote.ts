@@ -11,6 +11,8 @@ import {
   CantAskEveryTimeError,
   RULES_NOT_TAKEN,
   RulesNotTakenError,
+  NO_START_FILE,
+  NoStartFileError,
   CARD_TEXT_MAX_CHARS,
   ENGINE_PROOF_MAX_CHARS,
   ENGINE_TICKET,
@@ -460,6 +462,7 @@ function fitsEvent(event: Members): boolean {
         maybe(failure.rulesNotHeld, (flag) => flag === true) &&
         maybe(failure.folderChanged, (flag) => flag === true) &&
         maybe(failure.tooOldToAsk, (flag) => flag === true) &&
+        maybe(failure.noStartFile, (why) => NO_START_FILE.some((each) => each === why)) &&
         maybe(failure.rulesNotTaken, (flag) => flag === true) &&
         maybe(failure.toolTwice, isName) &&
         maybe(failure.stillLoading, (flag) => flag === true) &&
@@ -578,7 +581,7 @@ const FIELDS: Record<string, readonly string[]> = {
   work_item: ["id", "kind", "status", "within", "input", "startedTaskId", "engineReceipt"],
   request: ["id", "kind", "status", "itemId", "within", "text"],
   turn_ended: ["outcome"],
-  failure: ["kind", "message", "resetsAt", "choice", "step", "toolTwice"],
+  failure: ["kind", "message", "resetsAt", "choice", "step", "toolTwice", "noStartFile"],
   tools: ["tools", "unheld", "unheldTools"],
   loading: ["loading"],
 };
@@ -1537,6 +1540,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               const refusal = settingsRefusalOf(body.folderSettings);
               const needs = PROGRAM_NEEDS.find((each) => each === body.programNeeds);
               const untried = untriedOf(body.programUntried);
+              const noFile = NO_START_FILE.find((each) => each === body.noStartFile);
               const notTaken = RULES_NOT_TAKEN.find((each) => body[each] === true);
               waiting.reject(
                 body.rulesNotHeld === true
@@ -1553,9 +1557,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                         : (notCarriedOf(body.notCarried) ??
                           (needs !== undefined
                             ? new ProgramNeedsError(reason, needs)
-                            : untried !== undefined
-                              ? new UntriedVersionError(reason, untried)
-                              : new Error(reason))),
+                            : noFile !== undefined
+                              ? new NoStartFileError(reason, noFile)
+                              : untried !== undefined
+                                ? new UntriedVersionError(reason, untried)
+                                : new Error(reason))),
               );
               return;
             }

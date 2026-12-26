@@ -24,6 +24,8 @@ import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import { Secrets } from "../codex/scrub.ts";
 import { exitOf, spawnCodex as spawnStdio, type CodexProcess } from "../codex/transport.ts";
 import {
+  NoStartFileError,
+  noStartFileLine,
   ProgramNeedsError,
   programNeedsLine,
   ProgramNotFoundError,
@@ -313,7 +315,11 @@ export class AcpAdapter implements AgentAdapter {
       const asks = takes !== "none" && typeof heldTo === "string" && limit?.of(heldTo) === true;
       const run = (): StartedProgram => {
         const own = takes === "none" ? undefined : agent.ownFile?.(input, host);
-        const file = own && input.startsFolder ? putFile(input.startsFolder, own) : undefined;
+        const put = own && (input.startsFolder ? putFile(input.startsFolder, own) : "other");
+        // Its commands would have what only the program's start is given.
+        if (typeof put === "string" && input.permissionMode === "ask")
+          throw new NoStartFileError(noStartFileLine(agent.name, put), put);
+        const file = typeof put === "string" ? undefined : put;
         let held: ProgramLaunch;
         let process: CodexProcess;
         const bound = theirs;
@@ -399,6 +405,7 @@ export class AcpAdapter implements AgentAdapter {
     try {
       started = first.run();
     } catch (error) {
+      if (error instanceof NoStartFileError) throw error;
       // A spawn error can quote the environment; it reaches the caller only with secrets hidden.
       const secrets = new Secrets([
         input.toolServer?.bearerToken,

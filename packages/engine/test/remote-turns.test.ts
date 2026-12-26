@@ -30,6 +30,8 @@ import {
   ENGINE_TICKET_ARGUMENT,
   notHeldLine,
   OPENCODE,
+  NoStartFileError,
+  noStartFileLine,
   ProgramNeedsError,
   programNeedsLine,
   RulesNotHeldError,
@@ -2601,6 +2603,24 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     });
   });
 
+  it("#5591: a computer says why its program isn't started for a bot that asks beside a reason of its own", async () => {
+    const line = noStartFileLine("OpenCode", "disk-full");
+    const opencode: AgentAdapter = {
+      kind: "opencode",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        throw new NoStartFileError(line, "disk-full");
+      },
+    };
+    const at = await machineAndFakeHome(scripted(), { opencode });
+    expect(await at.open("s1", ACP_THERE)()).toMatchObject({
+      ok: false,
+      reason:
+        "This bot asks before changes, and Clawtrate couldn't set that up safely for OpenCode here, so nothing was started. The disk is full. Free up some space, then try again.",
+      noStartFile: "disk-full",
+    });
+  });
+
   it("#4320: a turn a rule stopped on another machine says what one stopped here says", async () => {
     const line = notHeldLine("Codex", ["using docs"]);
     const agent: AgentAdapter = {
@@ -3016,6 +3036,10 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     [
       new FolderSettingsError(".claude/settings.json"),
       /A settings file in .+'s folder can't be read \(\.claude\/settings\.json\)\. Fix or remove it, then try again\./,
+    ],
+    [
+      new NoStartFileError("Not put.", "not-writable"),
+      /"Pip asks before changes, and Clawtrate couldn't set that up safely for Codex here, so nothing was started\. Clawtrate can't write to its folder program-starts\. Let your account write there, then try again\."/,
     ],
     [new FolderSettingsError("unchecked"), /'s folder can't be checked right now\. Try again\."/],
     [
@@ -3648,6 +3672,16 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
       );
     },
   );
+
+  it("#5591: a program there that can't be started again for a bot that asks says so by the bot's name", async () => {
+    const failure = { kind: "other", noStartFile: "disk-full", message: "Not put." } as const;
+    const at = await machineAndHome(scripted([{ type: "end", outcome: "failed", failure }]));
+    await at.send("Hello.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+    expect((await at.turns())[0]).toMatchObject({
+      failureMessage: noStartFileLine("Codex", "disk-full", "Pip"),
+    });
+  });
 
   it("#5080: another bot's message there says only that nothing was sent", async () => {
     const failure = { kind: "other", rulesNotTaken: true, message: "Try again." } as const;

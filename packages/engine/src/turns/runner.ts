@@ -19,6 +19,8 @@ import {
   ruleKind,
   RulesNotHeldError,
   RulesNotTakenError,
+  NoStartFileError,
+  noStartFileLine,
   CantAnswerOnlyError,
   CantAskEveryTimeError,
   folderChangedLine,
@@ -755,6 +757,8 @@ function failureLine(
       ? rulesNotTakenLine(agent, failure.rulesLeft === true, bot)
       : toolTwiceLine(agent, tool, name, bot !== undefined);
   }
+  if (failure?.kind === "other" && failure.noStartFile !== undefined)
+    return noStartFileLine(agentNames[agent] ?? "the agent", failure.noStartFile, name);
   if (failure?.kind === "other" && failure.rulesOverruled === true)
     return rulesOverruledLine(agent, bot);
   if (failure?.kind === "other" && failure.notChecked === true)
@@ -3296,6 +3300,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (error instanceof ProgramNeedsError) {
         const name = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
         throw new LineError(programNeedsLine(name, error.needs, computerOf(machine)));
+      }
+      if (error instanceof NoStartFileError) {
+        const name = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
+        throw new LineError(noStartFileLine(name, error.why, botName(task.botId)));
       }
       if (error instanceof UntriedVersionError) {
         const { name = "this bot" } = record.view((state) => state.bot(task.botId)) ?? {};

@@ -38,6 +38,7 @@ import {
   ProgramNeedsError,
   RulesNotHeldError,
   RulesNotTakenError,
+  NoStartFileError,
   TOOL_SERVER_NAME,
   TOOLS_MAX,
   UntriedVersionError,
@@ -1311,6 +1312,7 @@ export function startWork(options: WorkOptions): Work {
               error instanceof Said ||
               error instanceof RulesNotHeldError ||
               error instanceof RulesNotTakenError ||
+              error instanceof NoStartFileError ||
               error instanceof ProgramNeedsError ||
               error instanceof UntriedVersionError
                 ? error.message
@@ -1326,6 +1328,7 @@ export function startWork(options: WorkOptions): Work {
               unheld: error.unheld,
             }),
             ...(error instanceof RulesNotTakenError && { [error.why]: true }),
+            ...(error instanceof NoStartFileError && { noStartFile: error.why }),
             ...(error instanceof ProgramNeedsError && { programNeeds: error.needs }),
             ...(error instanceof UntriedVersionError && { programUntried: error.untried }),
           }),

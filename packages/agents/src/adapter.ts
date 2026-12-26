@@ -1,7 +1,7 @@
 // What every agent adapter offers. Code above an adapter reads its capabilities and its events and
 // never asks which agent it is.
 
-import type { ProgramNeeds } from "./find.ts";
+import type { NoStartFile, ProgramNeeds } from "./find.ts";
 import type { Blocked, BotRules } from "./rules.ts";
 import type { OwnSettings } from "./settings-files.ts";
 
@@ -844,6 +844,8 @@ export type TurnFailure =
    * Who began the turn decides the line for the person (`folderChangedLine`). `message` is a person's,
    * for an engine from before the mark.
    * `tooOldToAsk`: the program is too old for a bot that asks before changes to go on where it works.
+   * `noStartFile`: the program was to start again for such a bot, and the file it needs for that
+   * couldn't be put (`NoStartFileError`).
    */
   | {
       readonly kind: "other";
@@ -863,6 +865,7 @@ export type TurnFailure =
       readonly notLimited?: true;
       readonly folderChanged?: true;
       readonly tooOldToAsk?: true;
+      readonly noStartFile?: NoStartFile;
     }
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the

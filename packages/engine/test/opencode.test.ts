@@ -6,6 +6,8 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  NoStartFileError,
+  noStartFileLine,
   ProgramNeedsError,
   programNeedsLine,
   ScriptedAgent,
@@ -609,6 +611,44 @@ describe("OpenCode, offered", () => {
       expect(end.payload).toMatchObject({
         ...{ status: "failed", failureKind: "other", failureMessage: line },
       });
+    },
+  );
+
+  it.each([
+    ["other", ""],
+    ["disk-full", " The disk is full. Free up some space, then try again."],
+    [
+      "not-writable",
+      " Clawtrate can't write to its folder program-starts. Let your account write there, then try again.",
+    ],
+  ] as const)(
+    "#5591: a bot that asks first and isn't started safely (%s) says so by its name, and its message can go again",
+    async (why, next) => {
+      const { adapter, opened, agent } = openCode({ found: true, signedIn: true, models: MODELS }, [
+        [{ type: "say", pieces: ["Done."] }],
+      ]);
+      let safe = false;
+      adapter.openSession = async (input) => {
+        if (!safe) throw new NoStartFileError(noStartFileLine("OpenCode", why), why);
+        opened.push(input);
+        return agent.openSession(input);
+      };
+      const { peer } = await engineWith(adapter);
+      await shellWith(peer, settled);
+      const { taskId, bot } = await botOn(peer);
+      const endOf = async () => {
+        await send(peer, "command", "message.send", { taskId, text: "Hello" });
+        const { events } = (await ended(peer)) as { events: { kind: string; payload: Frame }[] };
+        return events.find((event) => event.kind === "turn.ended")!.payload;
+      };
+      expect(await endOf()).toMatchObject({
+        status: "failed",
+        failureKind: "other",
+        failureMessage: `${String(bot.name)} asks before changes, and Clawtrate couldn't set that up safely for OpenCode here, so nothing was started.${next}`,
+      });
+      safe = true;
+      expect(await endOf()).toMatchObject({ status: "finished" });
+      expect(opened).toHaveLength(1);
     },
   );
 

@@ -105,7 +105,8 @@ describe("the program", () => {
     "#5080: shares no chat, whatever the person's own OpenCode does, in the mode %s",
     async (permissionMode) => {
       const env = { OPENCODE_AUTO_SHARE: "1", OPENCODE_DISABLE_SHARE: "0" };
-      const { launched } = await open({ env, ...(permissionMode && { permissionMode }) });
+      const mode = { ...(permissionMode && { permissionMode }), startsFolder: tempDir("binding-") };
+      const { launched } = await open({ env, ...mode });
       expect(launched[0]!.env.OPENCODE_DISABLE_SHARE).toBe("1");
       const binding = JSON.parse(launched[0]!.env[OPENCODE_BINDING_VARIABLE]!) as object;
       expect(binding).toMatchObject({ share: "disabled" });
@@ -124,7 +125,8 @@ describe("the program", () => {
         agent: Record<string, { permission?: Record<string, string> }>;
         mode: Record<string, { permission?: Record<string, string> }>;
       };
-    const asking = bindingOf((await open({ permissionMode: "ask" })).launched[0]!);
+    const startsFolder = tempDir("binding-");
+    const asking = bindingOf((await open({ permissionMode: "ask", startsFolder })).launched[0]!);
     const ask = asking.agent[OPENCODE_ASKING_AGENT]!.permission!;
     // What the person set for every agent, and for those their own chats run on, stays readable.
     for (const each of [asking, asking.agent.build!, asking.agent.plan!, asking.mode.build!])
@@ -165,6 +167,7 @@ describe("the program", () => {
   it("#4168: a tool that isn't Clawtrate's own still asks", async () => {
     const mode = {
       permissionMode: "ask",
+      startsFolder: tempDir("binding-"),
       engineAsks: { tools: ["message_bot", "make_bot", "computer"], own: () => true },
     } as const;
     const { launched } = await open(mode);

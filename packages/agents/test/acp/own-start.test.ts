@@ -281,15 +281,61 @@ describe("#5467: each OpenCode run", () => {
     return join(file, "starts");
   };
 
-  it.each([nowhere, () => undefined])(
-    "#5467: starts without that file where none can be put (%#)",
+  const NOT_SET_UP =
+    "This bot asks before changes, and Clawtrate couldn't set that up safely for OpenCode here, so nothing was started.";
+  it.runIf(onUnix).each([nowhere, () => undefined])(
+    "#5591: a bot that asks first doesn't start where that file can't be put (%#)",
     async (starting) => {
       const { adapter, launches } = starts();
       const { startsFolder: _, ...input } = ASKS;
       const startsFolder = starting();
-      await adapter.openSession({ ...input, ...(startsFolder && { startsFolder }) });
-      expect(shellOf(launches[0])).toBeUndefined();
-      expect(secretOf(launches[0])).toBeDefined();
+      const opened = adapter.openSession({ ...input, ...(startsFolder && { startsFolder }) });
+      await expect(opened).rejects.toMatchObject({
+        ...{ name: "NoStartFileError", why: "other", message: NOT_SET_UP },
+      });
+      expect(launches).toEqual([]);
+    },
+  );
+
+  it.runIf(onUnix && process.getuid?.() !== 0)(
+    "#5591: a bot that asks first says when that folder can't be written to, and starts once it can",
+    async () => {
+      const { adapter, launches } = starts();
+      const startsFolder = join(tempDir("own-start-"), "starts");
+      mkdirSync(startsFolder, { mode: 0o500 });
+      await expect(adapter.openSession({ ...ASKS, startsFolder })).rejects.toMatchObject({
+        why: "not-writable",
+        message: `${NOT_SET_UP} Clawtrate can't write to its folder program-starts. Let your account write there, then try again.`,
+      });
+      expect(launches).toEqual([]);
+      chmodSync(startsFolder, 0o700);
+      await adapter.openSession({ ...ASKS, startsFolder });
+      expect(shellOf(launches[0])).toContain(startsFolder);
+    },
+  );
+
+  it.runIf(onUnix && existsSync("/bin/bash")).each([
+    ["exports SHELLOPTS", { SHELLOPTS: "braceexpand:hashall" }, true, "posix off"],
+    ["exports it with posix", { SHELLOPTS: "braceexpand:posix" }, false, "posix on"],
+    ["sets POSIXLY_CORRECT", { POSIXLY_CORRECT: "1" }, false, "posix on"],
+    ["does both", { POSIXLY_CORRECT: "1", SHELLOPTS: "braceexpand" }, false, "posix on"],
+    ["does neither", {}, false, "posix off"],
+  ] as const)(
+    "#5591: a person who %s has their own shell as it is without Clawtrate",
+    async (_, more, takenBack, says) => {
+      const { adapter, launches } = starts();
+      const env = { PATH: "/usr/bin:/bin", SHELL: "/bin/bash", ...more };
+      await adapter.openSession({ ...ASKS_NOTHING, env });
+      const shell = fullShellOf(launches[0])!;
+      expect(readFileSync(shell, "utf8").includes("\nset +o posix\n")).toBe(takenBack);
+      const said = (file: string) =>
+        execFileSync(file, ["-c", 'shopt -o posix; echo "$POSIXLY_CORRECT"'], {
+          env,
+          encoding: "utf8",
+          // It ends with 1 for an option that is off, but for the echo after it.
+        }).replace(/\s+/gu, " ");
+      expect(said("/bin/bash")).toContain(says);
+      expect(said(shell)).toBe(said("/bin/bash"));
     },
   );
 
@@ -441,7 +487,6 @@ describe("#5467: each OpenCode run", () => {
       expect(at.prompts()).toBe(1);
       expect(at.program.stops).toBe(1);
       vi.restoreAllMocks();
-      chmodSync(root, 0o700);
       await at.adapter.openSession(at.again);
       const next = (permissionMode ? fullShellOf : shellOf)(at.launches.at(-1))!;
       expect(dirname(next)).not.toBe(dirname(at.file));

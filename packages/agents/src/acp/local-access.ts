@@ -6,6 +6,8 @@ import {
   closeSync,
   constants,
   existsSync,
+  fchmodSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -15,6 +17,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
+import type { NoStartFile } from "../find.ts";
 
 export const LOCAL_HOST = "127.0.0.1";
 export const LOCAL_USER = "opencode";
@@ -61,6 +64,25 @@ function isOwn(path: string, kind: "folder" | "file"): boolean {
   return found.uid === process.getuid?.() && (found.mode & 0o077) === 0;
 }
 
+/** Takes from others what they may do with `folder`, where it is this account's own, and no link. */
+function closeToOthers(folder: string): void {
+  const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW } = constants;
+  const held = openSync(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  try {
+    const { uid, mode } = fstatSync(held);
+    if (uid === process.getuid?.() && (mode & 0o077) !== 0) fchmodSync(held, 0o700);
+  } finally {
+    closeSync(held);
+  }
+}
+
+/** Why it can't be put, as the system's own code for it says. */
+function whyNot(error: unknown): NoStartFile {
+  const { code } = error as NodeJS.ErrnoException;
+  if (code === "ENOSPC" || code === "EDQUOT") return "disk-full";
+  return code === "EACCES" || code === "EPERM" || code === "EROFS" ? "not-writable" : "other";
+}
+
 /** Writes a new file, or leaves none. */
 function writeWhole(path: string, words: string): void {
   const file = openSync(path, "wx", 0o700);
@@ -76,9 +98,10 @@ function writeWhole(path: string, words: string): void {
 
 /**
  * `file` for one start, until it is dropped: in a folder of its own inside `starts`, which is made
- * when missing. Undefined where it can't be put, or `starts` isn't this account's alone.
+ * when missing, and closed again when others may use it. Why not, where it can't be put or `starts`
+ * isn't this account's.
  */
-export function putFile(starts: string, { name, words }: OwnFile): PutFile | undefined {
+export function putFile(starts: string, { name, words }: OwnFile): PutFile | NoStartFile {
   const folder = join(starts, `start-${randomUUID()}`);
   const path = join(folder, name);
   let dropped = false;
@@ -86,29 +109,42 @@ export function putFile(starts: string, { name, words }: OwnFile): PutFile | und
     dropped = true;
     rmSync(folder, { recursive: true, force: true });
   };
+  const put = () => {
+    mkdirSync(starts, { recursive: true, mode: 0o700 });
+    if (!isOwn(starts, "folder")) return false;
+    if (!existsSync(folder)) mkdirSync(folder, { mode: 0o700 });
+    if (!isOwn(folder, "folder")) return false;
+    if (!existsSync(path)) writeWhole(path, words);
+    return isOwn(path, "file") && readFileSync(path, "utf8") === words;
+  };
   const keep = () => {
     if (dropped) return false;
     try {
-      mkdirSync(starts, { recursive: true, mode: 0o700 });
-      if (!isOwn(starts, "folder")) return false;
-      if (!existsSync(folder)) mkdirSync(folder, { mode: 0o700 });
-      if (!isOwn(folder, "folder")) return false;
-      if (!existsSync(path)) writeWhole(path, words);
-      return isOwn(path, "file") && readFileSync(path, "utf8") === words;
+      return put();
     } catch {
       return false;
     }
   };
+  let why: NoStartFile = "other";
   try {
-    if (keep()) {
-      accessSync(path, constants.X_OK);
-      return { path, keep, drop };
-    }
-  } catch {
-    // On a disk that runs no program it is of no use.
+    mkdirSync(starts, { recursive: true, mode: 0o700 });
+    closeToOthers(starts);
+    if (put() && runs(path)) return { path, keep, drop };
+  } catch (error) {
+    why = whyNot(error);
   }
   drop();
-  return undefined;
+  return why;
+}
+
+/** Whether the system runs it: on a disk that runs no program it is of no use. */
+function runs(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** A new one, for one start. */

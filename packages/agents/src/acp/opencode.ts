@@ -659,11 +659,17 @@ const openCodeShell: NonNullable<AcpAgent["ownFile"]> = ({ env, permissionMode }
   if (host.platform === "win32") return undefined;
   const shell = commandShell(env, host);
   const audit = setsForNpm(env, NPM_AUDIT) ? "" : ` ${NPM_AUDIT}`;
+  const bash = host.exists("/bin/bash");
+  // An exported `SHELLOPTS` hands this file's own `--posix` on to the person's shell. Taking it back
+  // takes a `POSIXLY_CORRECT` of theirs too, so it isn't where they chose that themselves.
+  const posixly = env.POSIXLY_CORRECT !== undefined || env.SHELLOPTS?.split(":").includes("posix");
+  const back = bash && env.SHELLOPTS !== undefined && posixly !== true;
   const own = env.SHELL === undefined ? "unset SHELL" : `export SHELL=${quoted(env.SHELL)}`;
   const words = [
     // `bash` hands on variables and functions of any name, which another `sh` can leave out. As
     // `sh` would, it reads no file of the person's first.
-    host.exists("/bin/bash") ? "#!/bin/bash --posix" : "#!/bin/sh",
+    bash ? "#!/bin/bash --posix" : "#!/bin/sh",
+    ...(back ? ["set +o posix"] : []),
     `unset OPENCODE_SERVER_USERNAME OPENCODE_SERVER_PASSWORD${audit}`,
     ...(permissionMode === "full-access" ? [own] : []),
     `exec ${quoted(shell)} "$@"`,

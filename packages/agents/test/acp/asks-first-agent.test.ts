@@ -2,7 +2,7 @@
 // the bot's rules. Scripted, and over a made-up program: no OpenCode and no model runs here.
 
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -271,6 +271,7 @@ async function open({
   tools = () => TOOLS,
   says,
   port = () => undefined,
+  startsFolder = tempDir("asks-first-"),
 }: {
   current?: string;
   names?: string[];
@@ -293,6 +294,7 @@ async function open({
   says?: (nth: number, agents: unknown) => unknown;
   /** What it answers of its open questions and its folder, and to an answer of `body`. */
   port?: (path: string, body?: object) => unknown;
+  startsFolder?: string;
 } = {}) {
   /** One for each start. */
   const started = (): ScriptedAcp => {
@@ -339,6 +341,7 @@ async function open({
     },
   });
   const session = await adapter.openSession({
+    startsFolder,
     cwd: "/work",
     instructions: "",
     env: {},
@@ -367,6 +370,24 @@ describe("a person's no in their own OpenCode, for a bot that asks first", () =>
     (await acps.at(-1)!.next("session/prompt")).answer({ stopReason: "end_turn" });
     await heard.ended(turnId);
   };
+
+  it.runIf(process.platform !== "win32")(
+    "#5591: OpenCode isn't started once more where its start file can't be put, and the message says why",
+    async () => {
+      const startsFolder = join(tempDir("asks-first-"), "starts");
+      const { acps, failureOf } = await open({ startsFolder, theirs: () => no("*.pem") });
+      rmSync(startsFolder, { recursive: true });
+      writeFileSync(startsFolder, "");
+      expect(await failureOf("t1")).toEqual({
+        kind: "other",
+        noStartFile: "other",
+        message:
+          "This bot asks before changes, and Clawtrate couldn't set that up safely for OpenCode here, so nothing was started.",
+      });
+      expect(acps).toHaveLength(1);
+      expect(acps[0]!.sentOf("session/prompt")).toEqual([]);
+    },
+  );
 
   it("#5080: starts OpenCode once more with it before the first message, and not again", async () => {
     const it = await open({ current: "mine", theirs: () => no("secret") });
@@ -1145,6 +1166,7 @@ const overPort = async (env: Record<string, string>) => {
     env: { PATH: process.env.PATH ?? "", ...env },
     model: "local/small",
     permissionMode: "ask",
+    startsFolder: tempDir("asks-first-"),
   });
   onTestFinished(() => session.close());
   return { session, heard: new Heard(session) };

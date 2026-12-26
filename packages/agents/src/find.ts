@@ -32,6 +32,36 @@ export class CantAskEveryTimeError extends Error {
   override readonly name = "CantAskEveryTimeError";
 }
 
+/**
+ * Why a start's own file isn't there: the disk is full, its folder can't be written to, or a cause
+ * nobody can name.
+ */
+export const NO_START_FILE = ["disk-full", "not-writable", "other"] as const;
+export type NoStartFile = (typeof NO_START_FILE)[number];
+
+/** What the person reads then, of the agent's program `name` and the bot `bot`: with what to do, where the cause is known. */
+export function noStartFileLine(name: string, why: NoStartFile, bot = "this bot"): string {
+  const who = bot === "this bot" ? "This bot" : bot;
+  const next = {
+    "disk-full": " The disk is full. Free up some space, then try again.",
+    "not-writable":
+      " Clawtrate can't write to its folder program-starts. Let your account write there, then try again.",
+    other: "",
+  }[why];
+  return `${who} asks before changes, and Clawtrate couldn't set that up safely for ${name} here, so nothing was started.${next}`;
+}
+
+/** A start's own file can't be put, and a bot that asks before changes doesn't start without it. */
+export class NoStartFileError extends Error {
+  override readonly name = "NoStartFileError";
+  readonly why: NoStartFile;
+
+  constructor(line: string, why: NoStartFile) {
+    super(line);
+    this.why = why;
+  }
+}
+
 /** How a program doesn't run by the rules of asking first (`TurnFailure`). */
 export const RULES_NOT_TAKEN = ["rulesNotTaken", "rulesOverruled"] as const;
 

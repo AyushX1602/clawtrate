@@ -298,6 +298,7 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
       env,
       model: CHOSEN,
       toolServer: { url: `http://127.0.0.1:${toolsPort}/mcp`, bearerToken: "test-token-not-real" },
+      startsFolder: join(root, "starts"),
     };
   });
 
