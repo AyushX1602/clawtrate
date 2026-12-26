@@ -4,7 +4,8 @@
 // send it back (`update.ts`); its switch (`SWITCH_FILE`) says so until the update retires it. Until
 // then the new version answers its control socket as running but runs nothing that leaves the
 // record: no turn, effect, check-in or agent call. So a version sent back never did anything.
-import { existsSync } from "node:fs";
+import { lstatSync } from "node:fs";
+import { readIfPresent } from "./update-files.ts";
 import { join } from "node:path";
 import { SWITCH_FILE } from "./record-copy.ts";
 import {
@@ -12,7 +13,7 @@ import {
   linksAgree,
   readBack,
   readSwitch,
-  retireBack,
+  endSwitch,
   retireSwitch,
 } from "./record-switch.ts";
 import { tryUpdateLock } from "./update.ts";
@@ -29,20 +30,25 @@ export const ACTIVATION_LOOK_MS = 1000;
  * `current` no longer at it, it is being sent back, and never runs.
  */
 export function mayRunWork(home: string, version: string, root: string | undefined): boolean {
-  const pending = readSwitch(home);
-  if (root === undefined || pending?.to !== version || pending.migrates !== false) return true;
-  if (!linksAgree(root, version)) return false;
-  const letGo = tryUpdateLock(root);
-  if (letGo === undefined) return false;
   try {
-    // Looked at again under the lock: decided meanwhile, or sent back.
-    const kept = readSwitch(home);
-    if (kept?.to !== version || kept.migrates !== false) return true;
+    const pending = readSwitch(home);
+    if (root === undefined || pending?.to !== version || pending.migrates !== false) return true;
     if (!linksAgree(root, version)) return false;
-    retireSwitch(home, kept);
-    return true;
-  } finally {
-    letGo();
+    const letGo = tryUpdateLock(root);
+    if (letGo === undefined) return false;
+    try {
+      // Looked at again under the lock: decided meanwhile, or sent back.
+      const kept = readSwitch(home);
+      if (kept?.to !== version || kept.migrates !== false) return true;
+      if (!linksAgree(root, version)) return false;
+      retireSwitch(home, kept);
+      return true;
+    } finally {
+      letGo();
+    }
+  } catch {
+    // A start must not run work until it knows the update's decision.
+    return false;
   }
 }
 
@@ -57,8 +63,8 @@ export const SWITCH_NOT_ENDED_LINE =
  */
 function abandoned(home: string, version: string): { from: string; to: string } | undefined {
   const found = [];
-  if (existsSync(join(home, SWITCH_FILE))) found.push(readSwitch(home));
-  if (existsSync(join(home, BACK_FILE))) found.push(readBack(home));
+  if (readIfPresent(() => lstatSync(join(home, SWITCH_FILE)))) found.push(readSwitch(home));
+  if (readIfPresent(() => lstatSync(join(home, BACK_FILE)))) found.push(readBack(home));
   const [named] = found;
   if (named === undefined || named.from === version || named.to === version) return undefined;
   return found.every((each) => each?.from === named.from && each.to === named.to)
@@ -83,8 +89,7 @@ export function endAbandoned(home: string, version: string, root: string | undef
     // Looked at again under the lock: a run may have ended them, or begun another, meanwhile.
     const named = abandoned(home, version);
     if (named === undefined || !linksAgree(root, version)) return;
-    retireSwitch(home, named);
-    retireBack(home, named);
+    endSwitch(home, named);
   } finally {
     letGo();
   }

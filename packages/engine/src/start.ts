@@ -6,6 +6,7 @@ import { chatCallers, ChatServices } from "./chat/service.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import type { Writable } from "node:stream";
 import { type AgentAdapter, unusedSkills } from "@clawtrate/agents";
 import { googleAccounts, offeredGroups, type GoogleOptions } from "./connections/accounts.ts";
@@ -59,11 +60,13 @@ import {
   clearAttempt,
   CLOSED_MS,
   markOpened,
-  openForStart,
+  HeldStart,
+  openLocked,
+  recordProblem,
+  takeHomeLock,
   removeUnneeded,
   restoreOwn,
   retireAtCommit,
-  sentBackFrom,
   writeAttempt,
   type HomeLock,
   type Opened,
@@ -490,12 +493,22 @@ const reasonOf = (error: unknown): string =>
  */
 async function holdClosed(
   home: string,
-  held: Extract<Opened, { mode: "held" }>,
+  held: Omit<Extract<Opened, { mode: "held" }>, "db" | "schema"> & {
+    db?: DatabaseSync;
+    schema?: number;
+  },
   version: string,
   options: StartEngineOptions,
   clock: TurnClock,
 ): Promise<Engine> {
-  const engineId = readMeta(held.db, ENGINE_ID) ?? "";
+  let engineId = "";
+  if (held.db) {
+    try {
+      engineId = readMeta(held.db, ENGINE_ID) ?? "";
+    } catch {
+      // Status can still say why the engine is waiting.
+    }
+  }
   let control: ControlSocket | undefined;
   let stopLooking = (): void => {};
   try {
@@ -504,7 +517,7 @@ async function holdClosed(
       removeUnneeded(home, clock.now(), held.lock);
       stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);
     };
-    lookForExpired();
+    if (held.db) lookForExpired();
     if (options.control !== undefined) {
       const said = {
         ok: false as const,
@@ -512,7 +525,7 @@ async function holdClosed(
         why: held.why,
         version,
         failures: held.failures,
-        schema: held.schema,
+        ...(held.schema !== undefined && { schema: held.schema }),
         reads: SCHEMA_VERSION,
         detail: held.detail,
         ...(held.room && { needed: held.room.needed, free: held.room.free }),
@@ -528,7 +541,7 @@ async function holdClosed(
     }
   } catch (error) {
     stopLooking();
-    held.db.close();
+    held.db?.close();
     held.lock.release();
     throw error;
   }
@@ -541,7 +554,7 @@ async function holdClosed(
       (closing ??= (async () => {
         stopLooking();
         await control?.close();
-        held.db.close();
+        held.db?.close();
         held.lock.release();
       })()),
   };
@@ -677,8 +690,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   };
 
   try {
-    const { botsRoot } = prepareHome(folder);
-    if (process.platform === "win32") closeFolderReads = await prepareFolderReads();
+    let botsRoot: string;
+    try {
+      ({ botsRoot } = prepareHome(folder));
+      homeLock = takeHomeLock(folder);
+    } catch (error) {
+      throw recordProblem(folder, error);
+    }
     const checkFolders = (record: EngineRecord) => {
       const checks = checkBots({ record, botsRoot, at: clock.now(), signal: folderChecks.signal });
       void checks?.catch(() => log?.("Some bot folders could not be checked at startup."));
@@ -729,13 +747,16 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
     };
     const version = options.version ?? ENGINE_VERSION;
-    const sentBack = sentBackFrom(folder, version, options.programRoot);
-    const opened = openForStart(folder, {
-      version,
-      now: clock.now(),
-      ...(options.programRoot === undefined ? {} : { root: options.programRoot }),
-    });
-    homeLock = opened.lock;
+    const opened = openLocked(
+      folder,
+      {
+        version,
+        now: clock.now(),
+        ...(options.programRoot === undefined ? {} : { root: options.programRoot }),
+      },
+      homeLock,
+    );
+    const { sentBack } = opened;
     if (opened.mode === "held") {
       // Nobody could ask it why without a control socket, as for the app's own engine: the start
       // fails with what held it, and the next start, the app's Try again, tries again.
@@ -751,6 +772,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       return await holdClosed(folder, opened, version, options, clock);
     }
     record = new EngineHomeRecord(opened.db, { deciders, botsRoot });
+    if (process.platform === "win32") closeFolderReads = await prepareFolderReads();
     // A start that migrated stays closed until it commits: see `record-switch.ts`.
     const checked = opened.mode === "closed";
     if (opened.mode === "closed") {
@@ -789,14 +811,17 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         }
         // Then a few seconds on this one start, before anything opens.
         await closedFor(clock, options.closedMs ?? CLOSED_MS, options.stop);
-        markOpened(opened.db, SCHEMA_VERSION);
-        options.committed?.();
+        retireAtCommit(folder, version, options.programRoot, () => {
+          markOpened(opened.db, SCHEMA_VERSION);
+          options.committed?.();
+        });
       } catch (error) {
         folderChecks.abort();
         await closedControl?.close();
         await closeServer(probe);
         record.close();
         record = undefined;
+        if (error instanceof HeldStart) throw error;
         let failure = noSpaceOr(error);
         // Never opened to apps: the record goes back to as it was before this version migrated it.
         try {
@@ -817,7 +842,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       await closedControl?.close();
       await closeServer(probe);
       clearAttempt(folder);
-      retireAtCommit(folder, version, options.programRoot);
     }
     // Before any app is let in, and while no call of this process can send: an email the process
     // that ended left sending had no answer from Gmail recorded, and ends as not confirmed. A card
@@ -1437,7 +1461,18 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     }
     // No agent program is looked at until a client follows the shell.
   } catch (error) {
+    if (error instanceof HeldStart && homeLock && options.control !== undefined) {
+      await closeFolderReads?.();
+      return holdClosed(
+        folder,
+        { mode: "held", lock: homeLock, why: error.why, detail: error.message, failures: 0 },
+        options.version ?? ENGINE_VERSION,
+        options,
+        clock,
+      );
+    }
     await shutDown();
+    if (error instanceof HeldStart) throw new EngineHeldError(error.why, 0, error.message);
     throw error;
   }
 

@@ -38,7 +38,12 @@ export function lastUpdateOf(root: string, home: string): UpdateSaid | undefined
     const kept = readLastUpdate(root);
     // One begun before this run's program started is an earlier run's, which was cut off.
     const its = kept?.endedAt === undefined && (kept?.begunAt ?? 0) > (run.startedAt ?? 0) - 2_000;
-    return { ...(kept && its && isOf(kept, home) && without(kept)), result: "running" };
+    try {
+      if (kept && its && isOf(kept, home)) return { ...without(kept), result: "running" };
+    } catch {
+      // The lock still tells us a run is in progress, even if we can't identify its home.
+    }
+    return { result: "running" };
   };
   const now = running();
   if (now !== undefined) return now;

@@ -24,6 +24,7 @@ import { Writable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { mayRunWork, endAbandoned } from "../src/activation.ts";
 import { askControl, type ControlAnswer } from "../src/control.ts";
 import { HomeInUseError } from "../src/home.ts";
 import {
@@ -42,6 +43,8 @@ import {
 } from "../src/record-copy.ts";
 import {
   ATTEMPT_FILE,
+  BACK_FILE,
+  writeBack,
   backFromNewer,
   CLOSED_MS,
   HOME_LOCK,
@@ -740,7 +743,7 @@ describe("a start blocked during recovery", () => {
     code: string,
     name = ATTEMPT_FILE,
   ) {
-    const { readFileSync, lstatSync, renameSync, rmSync, copyFileSync } = fs;
+    const { readFileSync, lstatSync, statSync, renameSync, rmSync, copyFileSync } = fs;
     const fail = () => {
       throw Object.assign(new Error("blocked"), { code });
     };
@@ -749,6 +752,12 @@ describe("a start blocked during recovery", () => {
       return readFileSync(...args);
     }) as typeof readFileSync;
     fs.lstatSync = new Proxy(lstatSync, {
+      apply(target, receiver, args) {
+        if (step === "read" && args[0] === join(home, name)) fail();
+        return Reflect.apply(target, receiver, args);
+      },
+    });
+    fs.statSync = new Proxy(statSync, {
       apply(target, receiver, args) {
         if (step === "read" && args[0] === join(home, name)) fail();
         return Reflect.apply(target, receiver, args);
@@ -768,7 +777,7 @@ describe("a start blocked during recovery", () => {
     };
     syncBuiltinESMExports();
     const release = () => {
-      Object.assign(fs, { readFileSync, lstatSync, renameSync, rmSync, copyFileSync });
+      Object.assign(fs, { readFileSync, lstatSync, statSync, renameSync, rmSync, copyFileSync });
       syncBuiltinESMExports();
     };
     onTestFinished(release);
@@ -919,10 +928,10 @@ describe("a start blocked during recovery", () => {
     ["copy", "EACCES"],
     ["private name", "EIO"],
     ["write-ahead file", "EACCES"],
+    ["shared memory", "EIO"],
     ["switch", "EBUSY"],
   ] as const) {
     for (const older of [false, true]) {
-      if (!older && file === "switch") continue;
       const version = older ? "previous" : "updating";
       it(`#5672: the ${version} version retries the restore after a temporary read error on the ${file}`, () => {
         const { home, record, before, made } = older ? newerHome() : failedHome();
@@ -932,6 +941,7 @@ describe("a start blocked during recovery", () => {
           copy: made.copy,
           "private name": made.copyLink!,
           "write-ahead file": "record.sqlite-wal",
+          "shared memory": "record.sqlite-shm",
           switch: SWITCH_FILE,
         }[file];
         const start = { version: older ? "1.0.0" : "2.0.0", now: 4 };
@@ -945,7 +955,7 @@ describe("a start blocked during recovery", () => {
           });
         }
         let release: (() => void) | undefined;
-        if (file === "write-ahead file") {
+        if (file === "write-ahead file" || file === "shared memory") {
           // Let the initial permission check in openHomeRecord pass. Block the restore itself.
           restoreSeam.beforeReplace = () => {
             release = block(home, "read", code, name);
@@ -974,6 +984,222 @@ describe("a start blocked during recovery", () => {
       });
     }
   }
+
+  for (const stage of ["checkpoint", "temporary file"] as const) {
+    it(`#5672: a failed restore ${stage} read leaves the newer record and its copy for retry`, () => {
+      const { home, record, made, before } = newerHome();
+      const start = { version: "1.0.0", now: 4 };
+      const fail = () => {
+        throw Object.assign(new Error("unavailable"), { code: "EIO" });
+      };
+      const { exec } = DatabaseSync.prototype;
+      const checkpoint = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
+        this: DatabaseSync,
+        sql: string,
+      ) {
+        if (stage === "checkpoint" && sql === "PRAGMA wal_checkpoint(TRUNCATE)") fail();
+        exec.call(this, sql);
+      });
+      onTestFinished(() => checkpoint.mockRestore());
+      const original = fs.lstatSync;
+      const release = () => {
+        fs.lstatSync = original;
+        syncBuiltinESMExports();
+      };
+      onTestFinished(release);
+      if (stage === "temporary file") {
+        fs.lstatSync = new Proxy(original, {
+          apply(target, receiver, args) {
+            if (
+              String(args[0]).startsWith(join(home, ".record-copy-")) &&
+              String(args[0]).endsWith("-journal")
+            )
+              fail();
+            return Reflect.apply(target, receiver, args);
+          },
+        });
+        syncBuiltinESMExports();
+      }
+      const held = openForStart(home, start);
+      held.db.close();
+      held.lock.release();
+      release();
+      checkpoint.mockRestore();
+      expect(held).toMatchObject({ mode: "held", detail: "restore:EIO" });
+      expect(readAttempt(home)).toEqual(made);
+      expect(schemaAt(record)).toBe(made.to);
+      expect(markAt(record)).toBe(made.from);
+      const next = openForStart(home, start);
+      next.db.close();
+      next.lock.release();
+      expect(next.mode).toBe("open");
+      expect(rowsAt(record)).toEqual(before);
+    });
+  }
+
+  for (const name of [HOME_LOCK, "bots", WRITTEN_FILE]) {
+    it(`#5672: an embedded start explains a lock on ${name} before opening the record`, async () => {
+      const { home, record } = oldHome();
+      const release = block(home, "read", "EBUSY", name);
+      const { control: _, ...embedded } = options(home);
+      await expect(startEngine(embedded)).rejects.toMatchObject({
+        code: "ENGINE_HELD",
+        detail: "note:EBUSY",
+      });
+      release();
+      expect(schemaAt(record)).toBe(BEFORE);
+      expect(readAttempt(home)).toBeUndefined();
+      const next = await startEngine({ ...embedded, closedMs: 0 });
+      await next.close();
+      expect(markAt(record)).toBe(SCHEMA_VERSION);
+    });
+  }
+
+  for (const name of ["record.sqlite", "record.sqlite-wal", BACK_FILE, SWITCH_FILE]) {
+    it(`#5672: a service explains a persistent lock on ${name} without changing the record`, async () => {
+      const { home, record } = oldHome();
+      const made = endedStarts(home, 1);
+      const release = block(home, "read", "EBUSY", name);
+      const held = await startEngine(options(home, { clock: manualClock() }));
+      onTestFinished(() => held.close());
+      expect(held.port).toBe(0);
+      const { words, json } = await statusSaid(home);
+      expect(words).toContain("Another program");
+      expect(json.held).toMatchObject({ detail: "note:EBUSY" });
+      await held.close();
+      const { control: _, ...embedded } = options(home);
+      await expect(startEngine(embedded)).rejects.toMatchObject({
+        code: "ENGINE_HELD",
+        detail: "note:EBUSY",
+      });
+      release();
+      expect(markAt(record)).toBe(BEFORE);
+      expect(readAttempt(home)).toEqual(made);
+      const next = openForStart(home, { version: "2.0.0", now: 4 });
+      next.db.close();
+      next.lock.release();
+      expect(next.mode).toBe("closed");
+    });
+  }
+
+  for (const name of [SWITCH_FILE, BACK_FILE, "current", "2.0.0"]) {
+    it(`#5672: a lock on ${name} as the start settles leaves the mark and switch alone`, async () => {
+      const { home, record } = oldHome();
+      const root = tempDir("commit-");
+      mkdirSync(join(root, "2.0.0"));
+      symlinkSync("2.0.0", join(root, "current"));
+      writeSwitch({ home, from: "1.0.0", to: "2.0.0", schema: BEFORE, kept: undefined });
+      const clock = manualClock();
+      const starting = startEngine(options(home, { clock, programRoot: root }));
+      await until(home, "settling");
+      const made = readAttempt(home);
+      const release = block(
+        name === SWITCH_FILE || name === BACK_FILE ? home : root,
+        "read",
+        "EBUSY",
+        name,
+      );
+      clock.advance(CLOSED_MS);
+      const held = await starting;
+      onTestFinished(() => held.close());
+      expect((await status(home)).reason).toBe("held");
+      await held.close();
+      release();
+      expect(readSwitch(home)?.to).toBe("2.0.0");
+      expect(markAt(record)).toBe(BEFORE);
+      expect(readAttempt(home)).toEqual(made);
+      const next = await startEngine(options(home, { programRoot: root, closedMs: 0 }));
+      await next.close();
+      expect(markAt(record)).toBe(SCHEMA_VERSION);
+      expect(readSwitch(home)).toBeUndefined();
+    });
+  }
+
+  it("#5672: an unreadable switch keeps work and expired copy removal waiting", () => {
+    const { home } = oldHome();
+    const copy = copyRecord(home, 1);
+    const root = tempDir("activate-");
+    mkdirSync(join(root, "2.0.0"));
+    symlinkSync("2.0.0", join(root, "current"));
+    writeSwitch({
+      home,
+      from: "1.0.0",
+      to: "2.0.0",
+      schema: BEFORE,
+      kept: undefined,
+      migrates: false,
+    });
+    const release = block(home, "read", "EBUSY", SWITCH_FILE);
+    expect(mayRunWork(home, "2.0.0", root)).toBe(false);
+    removeExpired(home, copy.until);
+    release();
+    expect(isOwnCopy(home, copy.name)).toBe(true);
+    expect(mayRunWork(home, "2.0.0", root)).toBe(true);
+    removeExpired(home, copy.until);
+    expect(isOwnCopy(home, copy.name)).toBe(false);
+  });
+
+  it("#5672: a locked return note saves both abandoned notes for another start", () => {
+    const { home } = oldHome();
+    const root = tempDir("abandoned-");
+    mkdirSync(join(root, "3.0.0"));
+    symlinkSync("3.0.0", join(root, "current"));
+    const pending = { home, from: "1.0.0", to: "2.0.0", schema: BEFORE, kept: undefined };
+    writeSwitch(pending);
+    writeBack(pending);
+    const release = block(home, "read", "EBUSY", BACK_FILE);
+    expect(() => endAbandoned(home, "3.0.0", root)).toThrow();
+    release();
+    expect(readSwitch(home)).toEqual(pending);
+    expect(existsSync(join(home, BACK_FILE))).toBe(true);
+    endAbandoned(home, "3.0.0", root);
+    expect(readSwitch(home)).toBeUndefined();
+    expect(existsSync(join(home, BACK_FILE))).toBe(false);
+  });
+
+  it("#5672: a single failed record inspection cannot commit another version's migration", () => {
+    const { home, record, made } = failedHome();
+    const start = { version: "2.0.1", now: 4 };
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementationOnce(() => {
+      throw Object.assign(new Error("record unavailable"), { code: "EIO" });
+    });
+    onTestFinished(() => prepare.mockRestore());
+    const { db: heldDb, lock, ...held } = openForStart(home, start);
+    heldDb.close();
+    lock.release();
+    expect(held).toMatchObject({ mode: "held", detail: "note:EIO" });
+    expect(markAt(record)).toBe(BEFORE);
+    expect(readAttempt(home)).toEqual(made);
+    const next = openForStart(home, start);
+    next.db.close();
+    next.lock.release();
+    expect(next).toMatchObject({ mode: "closed", attempt: { copy: made.copy } });
+  });
+
+  it("#5672: the previous version waits for the return note after the switch retires", () => {
+    const { home, record } = oldHome();
+    const db = openDatabase(record);
+    markOpened(db, SCHEMA_VERSION);
+    db.close();
+    const root = tempDir("back-");
+    const start = { version: "1.0.0", reads: BEFORE, root, now: 4 };
+    mkdirSync(join(root, start.version));
+    mkdirSync(join(root, "2.0.0"));
+    symlinkSync(start.version, join(root, "current"));
+    writeBack({ home, from: start.version, to: "2.0.0", kept: undefined, schema: BEFORE });
+    const release = block(home, "read", "EBUSY", BACK_FILE);
+    for (let tries = 0; tries < 2; tries++) {
+      const { db: heldDb, lock, ...held } = openForStart(home, start);
+      heldDb.close();
+      lock.release();
+      expect(held).toMatchObject({ mode: "held", detail: "note:EBUSY" });
+      expect(readlinkSync(join(root, "current"))).toBe(start.version);
+    }
+    release();
+    expect(() => openForStart(home, start)).toThrow(NewerVersionError);
+    expect(readlinkSync(join(root, "current"))).toBe("2.0.0");
+    expect(markAt(record)).toBe(SCHEMA_VERSION);
+  });
 
   it("#5672: another compatible version waits to verify the original copy before taking over", () => {
     const { home, made } = failedHome();

@@ -10,6 +10,7 @@ import {
   readFileSync,
   type Stats,
 } from "node:fs";
+import { readIfPresent } from "./update-files.ts";
 import { SERVICE_LABEL } from "./control-client.ts";
 
 /**
@@ -29,14 +30,7 @@ export const MAC_MARKER = `<!-- ${SERVICE_MARKER} -->`;
 const unXml = (value: string): string =>
   value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 
-export const statOf = (path: string): Stats | undefined => {
-  try {
-    return lstatSync(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-};
+export const statOf = (path: string): Stats | undefined => readIfPresent(() => lstatSync(path));
 
 export type UnitText = { kind: "none" } | { kind: "other"; what: string } | { text: string };
 

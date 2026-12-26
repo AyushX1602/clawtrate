@@ -29,6 +29,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { readIfPresent } from "./update-files.ts";
 import { TWO_CONNECTED } from "./devices/rows.ts";
 import { flushToDrive } from "./schema.ts";
 import { birthTimesOwn } from "./subscriptions/home.ts";
@@ -116,15 +117,11 @@ function ofForm(name: string, kind: Kind): boolean {
 function readWritten(home: string, required = true): Written[] | undefined {
   let said: unknown;
   try {
-    said = JSON.parse(readFileSync(join(home, WRITTEN_FILE), "utf8"));
+    const text = readIfPresent(() => readFileSync(join(home, WRITTEN_FILE), "utf8"));
+    if (text === undefined) return undefined;
+    said = JSON.parse(text);
   } catch (error) {
-    if (
-      required &&
-      !(error instanceof SyntaxError) &&
-      (error as NodeJS.ErrnoException).code !== "ENOENT"
-    ) {
-      throw error;
-    }
+    if (required && !(error instanceof SyntaxError)) throw error;
     return undefined;
   }
   const entries = (said as { written?: unknown } | null)?.written;
@@ -185,14 +182,9 @@ function noteWritten(home: string, added: readonly Written[], dropped: readonly 
  * later is another, by its inode while the file lives on under another name, and by when its bytes
  * were written where the system gives a freed inode out again. Undefined for none, or not a file.
  */
-function idOf(home: string, name: string, required = false): string | undefined {
-  try {
-    const found = lstatSync(join(home, name), { bigint: true });
-    return found.isFile() ? `${found.dev}:${found.ino}:${found.mtimeNs}:${found.size}` : undefined;
-  } catch (error) {
-    if (required && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    return undefined;
-  }
+function idOf(home: string, name: string): string | undefined {
+  const found = readIfPresent(() => lstatSync(join(home, name), { bigint: true }));
+  return found?.isFile() ? `${found.dev}:${found.ino}:${found.mtimeNs}:${found.size}` : undefined;
 }
 
 /**
@@ -203,20 +195,15 @@ function idOf(home: string, name: string, required = false): string | undefined 
  * (`birthTimesOwn`).
  */
 function tempIdOf(home: string, name: string, alone = true): string | undefined {
-  try {
-    const found = lstatSync(join(home, name), { bigint: true });
-    if (
-      !found.isFile() ||
-      (alone && found.nlink !== 1n) ||
-      found.birthtimeNs === 0n ||
-      (process.platform === "linux" && !birthTimesOwn())
-    ) {
-      return undefined;
-    }
-    return `${found.dev}:${found.ino}:${found.birthtimeNs}`;
-  } catch {
+  const found = readIfPresent(() => lstatSync(join(home, name), { bigint: true }));
+  if (
+    !found?.isFile() ||
+    (alone && found.nlink !== 1n) ||
+    found.birthtimeNs === 0n ||
+    (process.platform === "linux" && !birthTimesOwn())
+  )
     return undefined;
-  }
+  return `${found.dev}:${found.ino}:${found.birthtimeNs}`;
 }
 
 /** The list's entry for the temporary file `name`, with its identity where it has one. */
@@ -235,18 +222,14 @@ const stillMade = (home: string, entry: Written): boolean =>
  * 2^53 round as Numbers, and two files can come out as one.
  */
 function oneFile(home: string, a: string, b: string): boolean {
-  try {
-    const [first, second] = [
-      lstatSync(join(home, a), { bigint: true }),
-      lstatSync(join(home, b), { bigint: true }),
-    ];
-    return (
-      first.isFile() && second.isFile() && first.dev === second.dev && first.ino === second.ino
-    );
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    return false;
-  }
+  const first = readIfPresent(() => lstatSync(join(home, a), { bigint: true }));
+  const second = readIfPresent(() => lstatSync(join(home, b), { bigint: true }));
+  return (
+    first?.isFile() === true &&
+    second?.isFile() === true &&
+    first.dev === second.dev &&
+    first.ino === second.ino
+  );
 }
 
 /**
@@ -256,8 +239,8 @@ function oneFile(home: string, a: string, b: string): boolean {
  * written over in it, is left as it is. Temporary files last, so one whose other names go here is
  * taken with them. Nothing with no list.
  */
-function removeWritten(home: string, pick: (entry: Written) => boolean): void {
-  const list = readWritten(home, false);
+function removeWritten(home: string, pick: (entry: Written) => boolean, required = false): void {
+  const list = readWritten(home, required);
   if (list === undefined) return;
   const off = new Set<Written>();
   for (const temps of [false, true]) {
@@ -267,15 +250,15 @@ function removeWritten(home: string, pick: (entry: Written) => boolean): void {
         off.add(entry);
         continue;
       }
-      // A file in the place of one made is another's: left as it is.
-      if (!stillMade(home, entry)) {
-        // A temporary file still the one made, that has other names too: kept on the list, and
-        // taken once this is its one name again.
-        const shared = entry.kind === "temp" && entry.id !== undefined;
-        if (!shared || tempIdOf(home, entry.name, false) !== entry.id) off.add(entry);
-        continue;
-      }
       try {
+        // A file in the place of one made is another's: left as it is.
+        if (!stillMade(home, entry)) {
+          // A temporary file still the one made, that has other names too: kept on the list, and
+          // taken once this is its one name again.
+          const shared = entry.kind === "temp" && entry.id !== undefined;
+          if (!shared || tempIdOf(home, entry.name, false) !== entry.id) off.add(entry);
+          continue;
+        }
         rmSync(join(home, entry.name), { force: true });
         off.add(entry);
       } catch {
@@ -333,7 +316,7 @@ function listedMade(
   list = readWritten(home),
 ): boolean {
   const entry = list?.find((each) => each.kind === kind && each.name === name);
-  return entry?.id !== undefined && idOf(home, name, true) === entry.id;
+  return entry?.id !== undefined && idOf(home, name) === entry.id;
 }
 
 /** Whether the list names `link` as the private second name of the copy `name`. */
@@ -365,7 +348,7 @@ export function isCopyOf(home: string, name: string, link: string): boolean {
 function nameAgain(home: string, name: string, link: string): void {
   const list = readWritten(home);
   if (!paired(list, name, link) || !ofForm(name, "copy")) return;
-  if (exists(join(home, name), true) || !listedMade(home, link, "link", list)) return;
+  if (exists(join(home, name)) || !listedMade(home, link, "link", list)) return;
   try {
     linkSync(join(home, link), join(home, name));
   } catch (error) {
@@ -377,7 +360,7 @@ function nameAgain(home: string, name: string, link: string): void {
 /** Whether `name` is a copy on the list of files written, and there. */
 export function isOwnCopy(home: string, name: string): boolean {
   const listed = readWritten(home)?.some((entry) => entry.kind === "copy" && entry.name === name);
-  return listed === true && ofForm(name, "copy") && exists(join(home, name), true);
+  return listed === true && ofForm(name, "copy") && exists(join(home, name));
 }
 
 /** When the copy or record set aside `name` goes; undefined for any other name. */
@@ -430,24 +413,8 @@ export class NoSpaceError extends Error {
 export const noSpaceOr = (error: unknown): unknown =>
   isFull(error) ? new NoSpaceError(error) : error;
 
-const sizeOf = (path: string): number => {
-  try {
-    return statSync(path).size;
-  } catch {
-    return 0;
-  }
-};
-
-// During restore only a missing file can be treated as absent.
-const exists = (path: string, required = false): boolean => {
-  try {
-    lstatSync(path);
-    return true;
-  } catch (error) {
-    if (required && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    return false;
-  }
-};
+const sizeOf = (path: string): number => readIfPresent(() => statSync(path))?.size ?? 0;
+const exists = (path: string): boolean => readIfPresent(() => lstatSync(path)) !== undefined;
 
 /**
  * The room a copy of the record in `home` needs and the room there is, looked at without opening
@@ -555,7 +522,7 @@ export function copyRecord(home: string, now: number): Copy {
  */
 export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
   // A copy a start that ended was still writing: this one holds the home's lock.
-  removeWritten(home, (entry) => entry.kind === "temp");
+  removeWritten(home, (entry) => entry.kind === "temp", true);
   const tempName = `${TEMP_PREFIX}${randomBytes(6).toString("hex")}`;
   const temp = join(home, tempName);
   const link = `${LINK_PREFIX}${randomBytes(6).toString("hex")}`;
@@ -609,6 +576,8 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
     if (made !== undefined) {
       try {
         unmake(home, tempName, made, id, [name, link]);
+      } catch {
+        // Leave names whose ownership we cannot check on the list.
       } finally {
         closeSync(made.fd);
       }
@@ -621,12 +590,10 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
   let gone = true;
   try {
     if (ofMade(home, made, tempName) && ofMade(home, made, link)) {
-      try {
-        rmSync(temp, { force: true });
-      } catch {
-        gone = false;
-      }
+      rmSync(temp, { force: true });
     }
+  } catch {
+    gone = false;
   } finally {
     closeSync(made.fd);
   }
@@ -678,12 +645,8 @@ function holdMade(made: number, path: string): Made {
 
 /** Whether `name` in `home`, not followed if a link, is the file `made` holds. */
 function ofMade(home: string, made: Made, name: string): boolean {
-  try {
-    const found = lstatSync(join(home, name), { bigint: true });
-    return found.isFile() && found.dev === made.dev && found.ino === made.ino;
-  } catch {
-    return false;
-  }
+  const found = readIfPresent(() => lstatSync(join(home, name), { bigint: true }));
+  return found?.isFile() === true && found.dev === made.dev && found.ino === made.ino;
 }
 
 /**
@@ -732,7 +695,12 @@ export type Needed = readonly string[] | "every copy";
  * unfinished there.
  */
 export function removeExpired(home: string, now: number, needed: Needed = []): void {
-  if (exists(join(home, SWITCH_FILE))) return;
+  try {
+    if (exists(join(home, SWITCH_FILE))) return;
+  } catch {
+    // A switch may still need the copies.
+    return;
+  }
   const isNeeded = ({ name, kind }: Written): boolean =>
     needed === "every copy" ? kind === "copy" || kind === "link" : needed.includes(name);
   removeWritten(home, (entry) => entry.until <= now && !isNeeded(entry));
@@ -816,24 +784,22 @@ export function restoreRecord(
       db.close();
     }
   }
-  // The migrated record's write-ahead file folded in first, so the record set aside is one file;
-  // one that can't be folded in goes aside with its files.
-  try {
+  // SQLite can report a busy checkpoint without throwing. In that case the files go
+  // aside together. A failed read must stop the restore before any file moves.
+  {
     const db = openStopped(path);
     try {
       db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     } finally {
       db.close();
     }
-  } catch {
-    // Set aside as it is.
   }
   // A file of this restore's own, made from the copy, with nothing beside it: its write-ahead file
   // is this restore's too. Where there is no room for it, nothing has moved, and the copy waits.
   const workName = `${TEMP_PREFIX}${randomBytes(6).toString("hex")}`;
   const work = join(home, workName);
   for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-    if (exists(`${work}${suffix}`, true)) throw new Error("A name of this restore's is taken.");
+    if (exists(`${work}${suffix}`)) throw new Error("A name of this restore's is taken.");
   }
   copyFileSync(copy, work, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
   const workFiles = () => {
@@ -922,11 +888,11 @@ export function restoreRecord(
   const made: string[] = [aside];
   const moved: [string, string][] = [];
   try {
-    noteWritten(home, [{ name: aside, until, kind: "aside", id: idOf(home, aside, true)! }]);
+    noteWritten(home, [{ name: aside, until, kind: "aside", id: idOf(home, aside)! }]);
     // A write-ahead file left goes with the record it belongs to, never onto the copy.
     for (const suffix of ["-wal", "-shm"]) {
       const from = `${path}${suffix}`;
-      if (!exists(from, true)) continue;
+      if (!exists(from)) continue;
       const to = join(home, `${aside}${suffix}`);
       linkSync(from, to);
       made.push(`${aside}${suffix}`);
@@ -935,7 +901,7 @@ export function restoreRecord(
           name: `${aside}${suffix}`,
           until,
           kind: "aside",
-          id: idOf(home, `${aside}${suffix}`, true)!,
+          id: idOf(home, `${aside}${suffix}`)!,
         },
       ]);
       rmSync(from);

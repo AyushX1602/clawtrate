@@ -40,6 +40,8 @@ import {
   statOf,
   unitText,
 } from "./mac-unit.ts";
+import { readIfPresent } from "./update-files.ts";
+import { startBlocked } from "./update-words.ts";
 import { CURRENT_LINK } from "./program-folder.ts";
 import { CLOSED_MS } from "./record-switch.ts";
 import { Refusal, type RefusalReason } from "./refusal.ts";
@@ -622,14 +624,18 @@ export function stableProgram(
   if (basename(entry) !== "engine.mjs" || basename(lib) !== "lib") return asItIs;
   const current = join(root, CURRENT_LINK);
   try {
-    if (!look.lstat(current).isSymbolicLink()) return asItIs;
+    if (!readIfPresent(() => look.lstat(current))?.isSymbolicLink()) return asItIs;
     // The same folder by its device and file numbers, never by the spelling of its path, which a
     // file system that does not tell case apart may give either way.
-    const [named, own] = [look.stat(current), look.stat(version)];
-    if (named.dev !== own.dev || named.ino !== own.ino) return asItIs;
-    if (!look.stat(join(lib, "node")).isFile()) return asItIs;
-  } catch {
-    return asItIs;
+    const named = readIfPresent(() => look.stat(current));
+    const own = readIfPresent(() => look.stat(version));
+    if (!named || !own || named.dev !== own.dev || named.ino !== own.ino) return asItIs;
+    if (!readIfPresent(() => look.stat(join(lib, "node")))?.isFile()) return asItIs;
+  } catch (error) {
+    throw new Refusal(
+      startBlocked(`note:${(error as NodeJS.ErrnoException).code}`)! + " Try again.",
+      "failed",
+    );
   }
   const named = join(current, "lib");
   return { node: join(named, "node"), entry: join(named, "engine.mjs"), current: true };

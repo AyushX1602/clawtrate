@@ -4,7 +4,7 @@
 // `codesign` are stand-ins; only `tar` is the system's own.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
-import {
+import fs, {
   chmodSync,
   cpSync,
   existsSync,
@@ -21,6 +21,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
@@ -32,6 +33,7 @@ import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import {
   ATTEMPT_FILE,
+  BACK_FILE,
   backFromNewer,
   clearAttempt,
   HOME_LOCK,
@@ -708,6 +710,74 @@ function withInstalls(s: Stand, version: string) {
 const restarts = (s: Stand) => s.service.filter((command) => command.includes("restart")).length;
 
 describe("update", () => {
+  for (const [file, method, back] of [
+    ["current", "lstatSync", false],
+    ["1.0.0/lib/node", "statSync", false],
+    ["2.0.0", "lstatSync", false],
+    ["previous", "statSync", false],
+    ["previous", "readlinkSync", false],
+    ["0.9.0/lib/node", "lstatSync", true],
+    ["0.9.0/lib/engine.mjs", "lstatSync", true],
+    [".install-lock", "lstatSync", false],
+    [SYSTEMD_UNIT, "lstatSync", false],
+    [SWITCH_FILE, "readFileSync", false],
+    [BACK_FILE, "readFileSync", true],
+    ["record.sqlite", "statSync", false],
+    ["record.sqlite-wal", "statSync", false],
+  ] as const) {
+    it(`#5672: ${method} failing on ${file} leaves the running and kept versions in place`, async () => {
+      const s = stand(["1.0.0", "0.9.0"]);
+      symlinkSync("0.9.0", join(s.root, "previous"));
+      await installService(s);
+      serve(s, systemPackage("2.0.0", SYSTEM, SCHEMA_VERSION + 1));
+      const inHome = [BACK_FILE, SWITCH_FILE, "record.sqlite", "record.sqlite-wal"].includes(file);
+      const path = join(inHome ? s.home : file === SYSTEMD_UNIT ? s.unitFolder : s.root, file);
+      const original = fs[method];
+      const release = () => {
+        Object.assign(fs, { [method]: original });
+        syncBuiltinESMExports();
+      };
+      onTestFinished(release);
+      const args = back ? ["--back", "--json"] : ["--json"];
+      let hits = 0;
+      Object.assign(fs, {
+        [method]: new Proxy(original, {
+          apply(target, receiver, args) {
+            if (args[0] === path) {
+              hits++;
+              throw Object.assign(new Error("locked"), { code: "EBUSY" });
+            }
+            return Reflect.apply(target, receiver, args);
+          },
+        }),
+      });
+      syncBuiltinESMExports();
+      for (let tries = 1; tries <= 2; tries++) {
+        expect(await s.update(args)).toBe("failed");
+        expect(hits).toBe(tries);
+        expect(restarts(s)).toBe(0);
+        expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+        expect(existsSync(join(s.root, "0.9.0"))).toBe(true);
+      }
+      release();
+      expect(readlinkSync(join(s.root, "previous"))).toBe("0.9.0");
+      expect(await s.update(args)).toBeUndefined();
+      expect(readlinkSync(join(s.root, "current"))).toBe(back ? "0.9.0" : "2.0.0");
+    });
+  }
+
+  it("#5672: going back waits for a held engine to read the record schema", async () => {
+    const s = stand(["1.0.0", "0.9.0"]);
+    symlinkSync("0.9.0", join(s.root, "previous"));
+    await installService(s);
+    const ask = async () =>
+      ({ ok: false, reason: "held", why: "no-copy", detail: "note:EBUSY" }) as ControlAnswer;
+    await expect(runUpdate(s.options(["--back"], { ask }))).rejects.toThrow("Another program");
+    expect(restarts(s)).toBe(0);
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(await s.update(["--back"])).toBeUndefined();
+  });
+
   it("brings a packaged engine to the newest release, keeps the one before, and removes older ones", async () => {
     const s = stand(["1.0.0", "0.9.0"]);
     await installService(s);

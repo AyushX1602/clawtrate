@@ -20,7 +20,6 @@
 import { randomBytes } from "node:crypto";
 import {
   closeSync,
-  existsSync,
   fsyncSync,
   lstatSync,
   openSync,
@@ -31,8 +30,9 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { readIfPresent } from "./update-files.ts";
 import { openHomeRecord } from "./home.ts";
 import {
   CopyGoneError,
@@ -135,9 +135,11 @@ function writeWhole(path: string, value: object): void {
   }
 }
 
-function readJson(path: string, atStart = false): Record<string, unknown> | undefined {
+function readJson(path: string, required = true): Record<string, unknown> | undefined {
   try {
-    const said: unknown = JSON.parse(readFileSync(path, "utf8"));
+    const text = readIfPresent(() => readFileSync(path, "utf8"));
+    if (text === undefined) return undefined;
+    const said: unknown = JSON.parse(text);
     return typeof said === "object" && said !== null && !Array.isArray(said)
       ? (said as Record<string, unknown>)
       : undefined;
@@ -145,7 +147,7 @@ function readJson(path: string, atStart = false): Record<string, unknown> | unde
     // Missing, a directory in its place, or malformed: no note. A read failure can hide
     // a valid attempt, so a start must stay closed. Cleanup still keeps every copy.
     const code = (error as NodeJS.ErrnoException)?.code;
-    if (atStart && !(error instanceof SyntaxError) && code !== "ENOENT" && code !== "EISDIR") {
+    if (required && !(error instanceof SyntaxError) && code !== "EISDIR") {
       throw blocked("note", error);
     }
     return undefined;
@@ -226,8 +228,8 @@ export interface PendingSwitch {
  */
 export const BACK_FILE = "update-back.json";
 
-const readPending = (path: string, atStart = false): PendingSwitch | undefined => {
-  const said = readJson(path, atStart);
+const readPending = (path: string): PendingSwitch | undefined => {
+  const said = readJson(path);
   if (said === undefined) return undefined;
   const { from, to, kept, home: switched, schema, migrates } = said;
   if (!isVersion(from) || !isVersion(to) || (kept !== undefined && !isVersion(kept))) {
@@ -262,10 +264,14 @@ export function switchedAt(home: string): number | undefined {
   return undefined;
 }
 
-/** Removes the switch sent back in `home` only when it is the one named. Under the update lock alone. */
-export function retireBack(home: string, named: { from: string; to: string }): void {
-  const found = readBack(home);
-  if (found?.from === named.from && found.to === named.to) {
+const matches = (found: PendingSwitch | undefined, named: { from: string; to: string }) =>
+  found?.from === named.from && found.to === named.to;
+
+/** Under the update lock, check both notes before retiring either one. */
+export function endSwitch(home: string, named: { from: string; to: string }): void {
+  const back = readBack(home);
+  retireSwitch(home, named);
+  if (matches(back, named)) {
     rmSync(join(home, BACK_FILE), { force: true });
   }
 }
@@ -273,7 +279,7 @@ export function retireBack(home: string, named: { from: string; to: string }): v
 /** Retires the switch in `home` only when it is the one named: from and to both. Never another. */
 export function retireSwitch(home: string, named: { from: string; to: string }): void {
   const found = readSwitch(home);
-  if (found?.from === named.from && found.to === named.to) {
+  if (matches(found, named)) {
     rmSync(join(home, SWITCH_FILE), { force: true });
   }
 }
@@ -283,22 +289,24 @@ export function retireSwitch(home: string, named: { from: string; to: string }):
  * update sending the engine back meanwhile keeps its own note of it (`BACK_FILE`), which this never
  * touches, so the version it came from, finding the record opened, points `current` here again.
  */
-export function retireAtCommit(home: string, version: string, root: string | undefined): void {
-  const pending = readSwitch(home);
-  if (pending?.to === version && linksAgree(root, version)) retireSwitch(home, pending);
-}
-
-/**
- * At the start of `version`, before it opens the record and so retires the switch: the version an
- * update switched to from this one and sent back, as it didn't start; undefined for none.
- */
-export function sentBackFrom(
+export function retireAtCommit(
   home: string,
   version: string,
   root: string | undefined,
-): string | undefined {
-  const pending = readSwitch(home) ?? readBack(home);
-  return pending?.from === version && linksAgree(root, version) ? pending.to : undefined;
+  commit?: () => void,
+): void {
+  const pending = readSwitch(home);
+  readBack(home);
+  const retire =
+    pending?.to === version && linksAgree(root, version) && matches(readSwitch(home), pending);
+  commit?.();
+  if (retire) {
+    try {
+      rmSync(join(home, SWITCH_FILE), { force: true });
+    } catch {
+      // The mark is durable. A later start may remove the note.
+    }
+  }
 }
 
 /** A start that holds the record closed: its reason is said by `status`. */
@@ -321,6 +329,7 @@ export class HeldStart extends Error {
  */
 function noCopy(error: unknown, home: string, otherwise: string): HeldStart {
   const code = (error as { code?: unknown } | undefined)?.code;
+  if (code === "EBUSY" || code === "EPERM" || code === "EACCES") return blocked("note", error);
   let room: { needed: number; free: number } | undefined;
   if (isFull(error)) {
     try {
@@ -356,6 +365,8 @@ export class NewerVersionError extends Error {
 export type Opened = Decided & {
   /** The home's lock, held by this start for as long as it runs (`takeHomeLock`). */
   lock: HomeLock;
+  /** The version this update tried before it returned to this one. */
+  sentBack?: string;
 };
 
 type Decided =
@@ -396,7 +407,7 @@ export interface HomeLock {
  */
 export function takeHomeLock(home: string, file = HOME_LOCK): HomeLock {
   const path = join(home, file);
-  if (!existsSync(path)) {
+  if (!readIfPresent(() => lstatSync(path))) {
     try {
       writeFileSync(path, "", { flag: "wx", mode: 0o600 });
     } catch (error) {
@@ -427,10 +438,13 @@ export function takeHomeLock(home: string, file = HOME_LOCK): HomeLock {
 export function linksAgree(root: string | undefined, version: string): boolean {
   if (root === undefined) return true;
   try {
-    const [named, own] = [statSync(join(root, "current")), statSync(join(root, version))];
-    return named.dev === own.dev && named.ino === own.ino;
-  } catch {
-    return false;
+    const named = readIfPresent(() => statSync(join(root, "current")));
+    const own = readIfPresent(() => statSync(join(root, version)));
+    return (
+      named !== undefined && own !== undefined && named.dev === own.dev && named.ino === own.ino
+    );
+  } catch (error) {
+    throw blocked("note", error);
   }
 }
 
@@ -556,7 +570,7 @@ function pointLink(root: string, name: string, target: string): void {
 export function openForStart(home: string, options: StartOpen): Opened {
   const lock = takeHomeLock(home);
   try {
-    return { ...openLocked(home, options, lock), lock };
+    return openLocked(home, options, lock);
   } catch (error) {
     lock.release();
     throw error;
@@ -577,7 +591,57 @@ function ownCopy(home: string, attempt: Attempt): boolean {
   }
 }
 
-function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
+/** Read the update notes under the home lock, before any start can change the record. */
+export function openLocked(home: string, options: StartOpen, lock: HomeLock): Opened {
+  let sentBack: string | undefined;
+  try {
+    const pending = readSwitch(home);
+    const back = readBack(home);
+    const named = pending ?? back;
+    if (named?.from === options.version && linksAgree(options.root, options.version))
+      sentBack = named.to;
+    return { ...decideStart(home, options, lock, pending), lock, ...(sentBack && { sentBack }) };
+  } catch (error) {
+    if (!(error instanceof HeldStart)) throw error;
+    return { ...holdRecord(join(home, RECORD), error, 0), lock };
+  }
+}
+
+function holdRecord(
+  recordPath: string,
+  problem: HeldStart,
+  failures: number,
+  copyGone = false,
+): Decided {
+  const { why, message: detail, room } = problem;
+  let db: DatabaseSync | undefined;
+  try {
+    if (!readIfPresent(() => lstatSync(recordPath))?.isFile()) throw problem;
+    db = holdRaw(recordPath);
+    return {
+      mode: "held",
+      db,
+      why,
+      failures,
+      detail,
+      schema: schemaOf(db),
+      ...(room && { room }),
+      ...(copyGone && { copyGone }),
+    };
+  } catch (error) {
+    db?.close();
+    if (isFull(error)) throw new NoSpaceError(error);
+    // The home lock alone still lets a service explain why it cannot open the record.
+    throw problem;
+  }
+}
+
+function decideStart(
+  home: string,
+  options: StartOpen,
+  lock: HomeLock,
+  pending: PendingSwitch | undefined,
+): Decided {
   const { version, now } = options;
   const reads = options.reads ?? SCHEMA_VERSION;
   const recordPath = join(home, RECORD);
@@ -590,26 +654,9 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
         problem = blocked("note", error);
       }
     }
-    const { why, message: detail, room } = problem;
-    const db = holdRaw(recordPath);
-    return {
-      mode: "held",
-      db,
-      why,
-      failures: mine?.failures ?? 0,
-      detail,
-      schema: schemaOf(db),
-      ...(room && { room }),
-      ...(copyGone && { copyGone }),
-    };
+    return holdRecord(recordPath, problem, mine?.failures ?? 0, copyGone);
   };
-  let found: Attempt | undefined;
-  try {
-    found = readAttempt(home, true);
-  } catch (error) {
-    if (error instanceof HeldStart) return held(error);
-    throw error;
-  }
+  const found = readAttempt(home, true);
   mine = found?.version === version && found.to === reads ? found : undefined;
   // A start after one that held the record closed is a deliberate restart: it tries again. Its note
   // says so once it is written again, before anything migrates.
@@ -622,7 +669,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       if (error instanceof HeldStart) return held(error);
       throw noSpaceOr(error);
     }
-    return openLocked(home, options, lock);
+    return decideStart(home, options, lock, readSwitch(home));
   }
   let attempt: Attempt | undefined;
   let db: DatabaseSync;
@@ -684,6 +731,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   } catch (error) {
     if (error instanceof HeldStart) return held(error);
     // Before its attempt is noted, nothing was changed.
+    if (attempt === undefined && !isFull(error)) throw recordProblem(recordPath, error);
     if (attempt === undefined || !isFull(error)) throw error;
     const full = new NoSpaceError(error);
     try {
@@ -724,6 +772,11 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       return { mode: "closed", db, attempt };
     }
     const marked = openedFor(db);
+    const retire =
+      pending !== undefined &&
+      (pending.from === version || (pending.to === version && pending.migrates !== false)) &&
+      linksAgree(options.root, version) &&
+      matches(readSwitch(home), pending);
     if (found !== undefined) {
       // A mark on the old record after a restore doesn't commit the failed update. Its
       // count must go before the same version can be installed again.
@@ -733,35 +786,43 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
     if (marked < schema) markOpened(db, schema);
     // A switch that named this version and is over, its links agreeing: it came back to it with the
     // record its own, or it opened it already.
-    const pending = readSwitch(home);
-    if (
-      pending !== undefined &&
-      (pending.from === version || (pending.to === version && pending.migrates !== false)) &&
-      linksAgree(options.root, version)
-    ) {
-      retireSwitch(home, pending);
-    }
+    if (retire) rmSync(join(home, SWITCH_FILE), { force: true });
     return { mode: "open", db };
   } catch (error) {
     // Let go of, so the next start in this process can open it.
     if (db.isOpen) db.close();
     if (error instanceof HeldStart) return held(error);
-    throw carriesOn ? noSpaceOr(error) : error;
+    throw carriesOn ? noSpaceOr(error) : recordProblem(recordPath, error);
   }
+}
+
+/** Preserve an engine already holding the record and the separate full-disk refusal. */
+export function recordProblem(path: string, error: unknown): unknown {
+  const { code, errcode } = (error ?? {}) as { code?: string; errcode?: number };
+  if (errcode === 5 || errcode === 6) return new HomeInUseError(dirname(path));
+  if (isFull(error)) return new NoSpaceError(error);
+  // SQLite READONLY, IOERR and CANTOPEN, including their extended codes.
+  if (errcode !== undefined && [8, 10, 14].includes(errcode & 255)) return blocked("note", error);
+  return code && ["EBUSY", "EPERM", "EACCES", "EIO", "EMFILE", "ENFILE"].includes(code)
+    ? blocked("note", error)
+    : error;
 }
 
 /**
  * The schema the record says and the one it was last opened to apps at, read without holding it;
- * undefined for none, or one held.
+ * undefined only when no record exists.
  */
 function peekRecord(path: string): { schema: number; opened: number } | undefined {
-  if (!existsSync(path)) return undefined;
   let db: DatabaseSync | undefined;
   try {
+    const file = readIfPresent(() => lstatSync(path));
+    if (!file) return undefined;
+    if (!file.isFile())
+      throw new Error(file.isSymbolicLink() ? `${path} is a link.` : `${path} is not a file.`);
     db = holdRaw(path);
     return { schema: schemaOf(db), opened: openedFor(db) };
-  } catch {
-    return undefined;
+  } catch (error) {
+    throw recordProblem(path, error);
   } finally {
     db?.close();
   }
@@ -781,16 +842,12 @@ export function backFromNewer(home: string, options: StartOpen, _lock: HomeLock)
   const { version, now } = options;
   const reads = options.reads ?? SCHEMA_VERSION;
   const recordPath = join(home, RECORD);
-  const db = holdRaw(recordPath);
-  let schema: number;
-  let marked: boolean;
-  try {
-    schema = schemaOf(db);
-    marked = openedFor(db) >= schema;
-  } finally {
-    db.close();
-  }
-  const pending = readPending(join(home, SWITCH_FILE), true);
+  const peek = peekRecord(recordPath);
+  if (!peek) throw blocked("note", { code: "ENOENT" });
+  const { schema } = peek;
+  const marked = peek.opened >= schema;
+  const pending = readSwitch(home);
+  const back = readBack(home);
   const made = readAttempt(home, true);
   const switched =
     pending === undefined || (pending.from === version && pending.to === made?.version);
@@ -810,7 +867,7 @@ export function backFromNewer(home: string, options: StartOpen, _lock: HomeLock)
     return "restored";
   }
   // The switch, or, retired by `to` at its commit, the update's own note of sending it back.
-  const named = pending ?? readBack(home);
+  const named = pending ?? back;
   if (schema > reads && marked && named?.from === version && options.root !== undefined) {
     pointLink(options.root, "previous", version);
     pointLink(options.root, "current", named.to);

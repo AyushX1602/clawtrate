@@ -237,7 +237,8 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
   if (unavailable !== undefined) return fail(new Refusal(unavailable, "platform"));
   const personHome = homedir();
   const { stdout } = process;
-  const program = typedProgram(ownProgramRoot(), personHome);
+  const root = ownProgramRoot();
+  const program = typedProgram(root, personHome);
   if (command === "serve") {
     const stop = new AbortController();
     process.once("SIGTERM", () => stop.abort());
@@ -259,7 +260,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       update: ownUpdate(),
       stdout,
       stop: stop.signal,
-      ...(ownProgramRoot() === undefined ? {} : { programRoot: ownProgramRoot()! }),
+      ...(root === undefined ? {} : { programRoot: root }),
       ...(process.geteuid === undefined ? {} : { euid: process.geteuid() }),
       // Marking a device from the administrator's Terminal: a Mac first.
       ...(platform === "darwin" && {
@@ -283,7 +284,6 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
         },
         home,
       );
-    const root = ownProgramRoot();
     const lastUpdate = (home: string) =>
       root === undefined ? undefined : lastUpdateOf(root, home);
     const status = { argv, personHome, platform, stdout, program, serviceState, lastUpdate };
@@ -470,4 +470,4 @@ async function main(): Promise<void> {
   process.exit(0);
 }
 
-if (import.meta.main) await main();
+if (import.meta.main) await main().catch(failFor(process.argv.slice(3)));

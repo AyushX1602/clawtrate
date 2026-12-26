@@ -298,7 +298,7 @@ export function askedUpdates(options: {
   /**
    * At a start that runs work: says how an update went that the engine before this one began. Its
    * program outlives that engine, so on the version it was on, only once no such program runs.
-   * `sentBack` is the version it had switched to, when that didn't start (`sentBackFrom`).
+   * `sentBack` is the version it had switched to, when that didn't start (`openLocked`).
    */
   sayRestarted(sentBack: string | undefined): void;
   close(): void;

@@ -2,6 +2,7 @@
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { readIfPresent } from "./update-files.ts";
 import { openDatabase } from "./schema.ts";
 
 export class HomeInUseError extends Error {
@@ -16,14 +17,7 @@ export interface EngineHome {
   readonly botsRoot: string;
 }
 
-const statOf = (path: string): Stats | undefined => {
-  try {
-    return lstatSync(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-};
+const statOf = (path: string): Stats | undefined => readIfPresent(() => lstatSync(path));
 
 /** A folder only this user can open, made when missing; a link or a file is refused. */
 function ownFolder(path: string): void {

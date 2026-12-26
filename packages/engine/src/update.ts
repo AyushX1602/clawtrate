@@ -13,11 +13,11 @@ import {
   constants,
   createReadStream,
   createWriteStream,
-  existsSync,
   fstatSync,
   futimesSync,
   linkSync,
   lstatSync,
+  statSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -55,13 +55,15 @@ import {
   isNeeded,
   readBack,
   readSwitch,
-  retireBack,
-  retireSwitch,
+  endSwitch as endNotes,
+  HeldStart,
   switchedAt,
   writeBack,
   writeSwitch,
   type PendingSwitch,
 } from "./record-switch.ts";
+import { readIfPresent } from "./update-files.ts";
+import { startBlocked } from "./update-words.ts";
 import { updateNote, type UpdateNote } from "./last-update.ts";
 import {
   CURRENT_LINK,
@@ -283,7 +285,12 @@ const refuse = (reason: UpdateRefusal, line = LINES[reason]): Refusal => new Ref
 /** What an error of the computer's own says: a full disk, a file or folder, or something else. */
 const refusalFor = (error: unknown): Refusal => {
   if (error instanceof Refusal) return error;
-  if (isFull(error)) return refuse("disk-full");
+  if (isFull(error) || (error as NodeJS.ErrnoException)?.code === "NO_SPACE")
+    return refuse("disk-full");
+  if (error instanceof HeldStart) return refuse("failed", startBlocked(error.message));
+  const code = (error as NodeJS.ErrnoException)?.code;
+  if (code && ["EBUSY", "EACCES", "EPERM", "EIO"].includes(code))
+    return refuse("failed", startBlocked(`note:${code}`));
   const { syscall } = (error ?? {}) as { syscall?: unknown };
   const ofAFile = typeof syscall === "string" && !syscall.startsWith("spawn");
   return refuse(ofAFile ? "failed" : "unexpected");
@@ -384,11 +391,8 @@ const installBusy = (): Refusal =>
 /** Removes an install lock a killed update left (`UPDATE_MADE`). Run while holding `UPDATE_LOCK`. */
 function dropKilledInstallLock(root: string): void {
   const lock = join(root, INSTALL_LOCK);
-  try {
-    if ((lstatSync(lock).mode & 0o7777) === UPDATE_MADE) rmdirSync(lock);
-  } catch {
-    // None there, or gone meanwhile.
-  }
+  const found = readIfPresent(() => lstatSync(lock));
+  if (found && (found.mode & 0o7777) === UPDATE_MADE) readIfPresent(() => rmdirSync(lock));
 }
 
 /**
@@ -467,7 +471,9 @@ function packagedRoot(
   const inUse = versionInUse(root);
   // Its own files are a package's too: `current` is all that names another.
   const packaged = [version, inUse ?? version].every((each) =>
-    ["node", "engine.mjs"].every((file) => existsSync(join(root, each, "lib", file))),
+    ["node", "engine.mjs"].every((file) =>
+      readIfPresent(() => statSync(join(root, each, "lib", file))),
+    ),
   );
   if (inUse === undefined || inUse === version || !packaged) throw refuse("not-packaged");
   return { root, inUse };
@@ -1057,14 +1063,7 @@ async function checkVersion(
  */
 function place(root: string, version: string, folder: string): void {
   const target = join(root, version);
-  let there = false;
-  try {
-    lstatSync(target);
-    there = true;
-  } catch {
-    // Nothing there.
-  }
-  if (there) {
+  if (readIfPresent(() => lstatSync(target))) {
     if (sameFolder(join(root, CURRENT_LINK), target)) throw refuse("busy");
     removeTree(target);
   }
@@ -1135,11 +1134,7 @@ export const switchSeam: {
 
 /** What the link `previous` names, or undefined when there is none. */
 function previousOf(root: string): string | undefined {
-  try {
-    return readlinkSync(join(root, PREVIOUS_LINK));
-  } catch {
-    return undefined;
-  }
+  return readIfPresent(() => readlinkSync(join(root, PREVIOUS_LINK)));
 }
 
 /**
@@ -1488,10 +1483,15 @@ export function sendBack(root: string, pending: PendingSwitch): void {
   swapLink(root, CURRENT_LINK, pending.from);
 }
 
-/** Ends a switch whose outcome is durable: the switch and this update's note of sending it back. */
+/** An unreadable return note must not disappear behind a readable switch. */
+function pendingIn(home: string): PendingSwitch | undefined {
+  const pending = readSwitch(home);
+  const back = readBack(home);
+  return pending ?? back;
+}
+
 function endSwitch(pending: PendingSwitch): void {
-  retireSwitch(pending.home, pending);
-  retireBack(pending.home, pending);
+  endNotes(pending.home, pending);
 }
 
 /**
@@ -1566,7 +1566,7 @@ async function finishSwitch(
   const service = serviceFor(options, root, undefined);
   if (service === undefined) return;
   // The switch, or, retired by `to` at its commit, this update's note of sending it back.
-  const pending = readSwitch(service.home) ?? readBack(service.home);
+  const pending = pendingIn(service.home);
   if (pending === undefined || !sameFolder(pending.home, service.home)) return;
   note.finishes(pending);
   const on = (version: string) => sameFolder(join(root, CURRENT_LINK), join(root, version));
@@ -1583,7 +1583,8 @@ async function finishSwitch(
     );
     if (outcome === "committed") {
       // A run stopped while sending it back may have left `previous` at `to` too.
-      if (existsSync(join(root, pending.from))) swapLink(root, PREVIOUS_LINK, pending.from);
+      if (readIfPresent(() => statSync(join(root, pending.from))))
+        swapLink(root, PREVIOUS_LINK, pending.from);
       endSwitch(pending);
       note.ended("updated");
       say(`An update to ${pending.to} that did not finish is finished: ${pending.to} is running.`);
@@ -1677,7 +1678,7 @@ async function finishFrom(
 ): Promise<void> {
   const { version: from } = options;
   const service = serviceFor(options, root, values.home);
-  const pending = service && (readSwitch(service.home) ?? readBack(service.home));
+  const pending = service && pendingIn(service.home);
   // One of `update --back` is left to the engine's next start: it is no update to offer.
   const endedEarly =
     pending?.from === from &&
@@ -1733,7 +1734,13 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
   if (values.json === true && values.home !== undefined) options.stdout.write(UPDATE_BEGUN);
   if (values.back === true && values.check === true) throw refuse("usage");
   if (options.euid === 0) throw rootRefused();
-  const { root, inUse } = packagedRoot(options.node, options.entry, options.version);
+  let packaged: ReturnType<typeof packagedRoot>;
+  try {
+    packaged = packagedRoot(options.node, options.entry, options.version);
+  } catch (error) {
+    throw refusalFor(error);
+  }
+  const { root, inUse } = packaged;
   const json = values.json === true;
   const say = (line: string): void => void (json || options.stdout.write(`${line}\n`));
   const answer = (value: object): void =>
@@ -1765,10 +1772,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
       noted.starts();
       // A switch still unresolved keeps every version and lets no other start: nothing is tidied.
       const unresolved = serviceFor(options, root, undefined);
-      if (
-        unresolved !== undefined &&
-        (readSwitch(unresolved.home) ?? readBack(unresolved.home)) !== undefined
-      ) {
+      if (unresolved !== undefined && pendingIn(unresolved.home) !== undefined) {
         throw new Refusal(
           `An earlier update of this engine is not finished; nothing is changed. To see why: ${options.program ?? PROGRAM_NAME} status`,
           "not-running",
@@ -2038,10 +2042,17 @@ async function goBack(
   const service = serviceFor(options, root, undefined);
   const held =
     service === undefined ? undefined : await options.ask(service.home).catch(() => undefined);
-  const schema =
-    held?.ok === false && held.reason === "held" && Number.isSafeInteger(held.schema)
-      ? (held.schema as number)
-      : options.schema;
+  let schema = options.schema;
+  if (held?.ok === false && held.reason === "held") {
+    const blocked = typeof held.detail === "string" ? startBlocked(held.detail) : undefined;
+    if (blocked || !Number.isSafeInteger(held.schema)) {
+      throw refuse(
+        "failed",
+        blocked ?? "Clawtrate couldn't check its records. Try again before going back.",
+      );
+    }
+    schema = held.schema as number;
+  }
   if (reads < schema) {
     const kept =
       service === undefined

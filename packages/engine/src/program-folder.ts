@@ -3,6 +3,7 @@
 // so the app's main process can look there without loading one.
 import { lstatSync, readlinkSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
+import { readIfPresent } from "./update-files.ts";
 import { VERSION_PATTERN } from "./version.ts";
 
 /** The link beside a packaged engine's version folders that names the version in use. */
@@ -12,12 +13,7 @@ export const PREVIOUS_LINK = "previous";
 
 /** A folder's identity, following links; undefined when there is nothing there. */
 export function identity(path: string): { dev: number; ino: number } | undefined {
-  try {
-    const { dev, ino } = statSync(path);
-    return { dev, ino };
-  } catch {
-    return undefined;
-  }
+  return readIfPresent(() => statSync(path));
 }
 
 export const sameFolder = (a: string, b: string): boolean => {
@@ -26,33 +22,22 @@ export const sameFolder = (a: string, b: string): boolean => {
 };
 
 export const isFile = (path: string): boolean => {
-  try {
-    return lstatSync(path).isFile();
-  } catch {
-    return false;
-  }
+  return readIfPresent(() => lstatSync(path))?.isFile() === true;
 };
 
 /** The version whose folder in `root` the link `current` names; undefined for anything else. */
 export function versionInUse(root: string): string | undefined {
   const current = join(root, CURRENT_LINK);
-  try {
-    if (!lstatSync(current).isSymbolicLink()) return undefined;
-    const name = basename(readlinkSync(current));
-    return VERSION_PATTERN.test(name) && sameFolder(current, join(root, name)) ? name : undefined;
-  } catch {
-    return undefined;
-  }
+  if (!readIfPresent(() => lstatSync(current))?.isSymbolicLink()) return undefined;
+  const name = basename(readlinkSync(current));
+  return VERSION_PATTERN.test(name) && sameFolder(current, join(root, name)) ? name : undefined;
 }
 
 /** The version `update --back` goes to: the one `previous` names, whole and not in use. */
 export function versionKept(root: string): string | undefined {
-  let kept: string;
-  try {
-    kept = readlinkSync(join(root, PREVIOUS_LINK));
-  } catch {
-    return undefined;
-  }
+  const previous = join(root, PREVIOUS_LINK);
+  if (!readIfPresent(() => lstatSync(previous))?.isSymbolicLink()) return undefined;
+  const kept = readlinkSync(previous);
   const lib = join(root, kept, "lib");
   return VERSION_PATTERN.test(kept) &&
     !sameFolder(join(root, CURRENT_LINK), join(root, kept)) &&
