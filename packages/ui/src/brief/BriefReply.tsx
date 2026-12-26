@@ -676,6 +676,7 @@ function NeedsYouCard({
   // A question can carry the choice before we have its answer message.
   const earlier =
     single &&
+    (single.asked.state !== "card" || single.asked.card.status === "answered") &&
     chat?.hasMore &&
     !chat.earlierLimit &&
     !chat.startsInRun &&

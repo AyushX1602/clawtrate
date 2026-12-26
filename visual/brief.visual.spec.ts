@@ -1282,47 +1282,53 @@ async function changeQuestions(page: Page, edit: (questions: QuestionCard[]) => 
   );
 }
 
-test("#6368: an answer in a later run needs no earlier page", async ({ page }) => {
-  await open(page, "dark");
-  await changeQuestions(page, (questions) =>
-    questions.map((each) =>
-      each.id === ASKED_CARD
-        ? { ...each, status: "answered", answers: { answer: ["One copy"] } }
-        : each,
-    ),
-  );
-  await page.evaluate(
-    ({ key, id }) => {
-      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-      clawtrateFixture.setState((state) => {
-        const chat = state.transcripts[key]!;
-        const later = {
-          id: "late",
-          role: "user" as const,
-          messageId: "late",
-          intoRun: "later",
-          timestamp: Date.now(),
-          model: null,
-          blocks: [{ kind: "text" as const, text: "One copy" }],
-          answers: { id, question: "How many copies?" },
-        };
-        const updated = {
-          ...chat,
-          hasMore: true,
-          loadedAt: Date.now(),
-          items: [...chat.items, later],
-        };
-        return { ...state, transcripts: { ...state.transcripts, [key]: updated } };
-      });
-    },
-    { key: ASKING_TASK, id: ASKED_CARD },
-  );
-  await run(page, 400);
-  const first = card(page, 0);
-  await expect(questionCard(first)).toHaveAttribute("data-state", "answered");
-  await expect(first.getByRole("button", { name: "Open task", exact: true })).toBeVisible();
-  await expect(first.getByRole("button", { name: "Details", exact: true })).toHaveCount(0);
-});
+for (const status of ["answered", "dismissed", "closed"] as const)
+  test(`#6368: a question ${status === "answered" ? "answered in a later run" : status} needs no earlier page`, async ({
+    page,
+  }) => {
+    await open(page, "dark");
+    await page.evaluate(
+      ({ key, id, status }) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => {
+          const chat = state.transcripts[key]!;
+          const later = {
+            id: "late",
+            role: "user" as const,
+            messageId: "late",
+            intoRun: "later",
+            timestamp: Date.now(),
+            model: null,
+            blocks: [{ kind: "text" as const, text: "One copy" }],
+            answers: { id, question: "How many copies?" },
+          };
+          const updated = {
+            ...chat,
+            hasMore: true,
+            loadedAt: Date.now(),
+            items: status === "answered" ? [...chat.items, later] : chat.items,
+            questions: chat.questions.map((each) =>
+              each.id === id
+                ? {
+                    ...each,
+                    status,
+                    answers: status === "answered" ? { answer: ["One copy"] } : null,
+                  }
+                : each,
+            ),
+          };
+          return { ...state, transcripts: { ...state.transcripts, [key]: updated } };
+        });
+      },
+      { key: ASKING_TASK, id: ASKED_CARD, status },
+    );
+    await run(page, 400);
+    const first = card(page, 0);
+    await expect(answerButton(first)).toHaveCount(0);
+    if (status === "answered")
+      await expect(first.getByRole("button", { name: "Open task", exact: true })).toBeVisible();
+    await expect(first.getByRole("button", { name: "Details", exact: true })).toHaveCount(0);
+  });
 
 test.describe("#3534: answering a brief's question from its card", () => {
   test("#3534: one write from the card, shown answered from the record, the count going 2, 1, gone", async ({
