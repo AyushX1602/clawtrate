@@ -5,10 +5,11 @@ import {
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
+  type DeletedBot,
   type UnfinishedDeletion,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
-import { createElement } from "react";
+import { createElement, useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { RailNotice } from "../src/RailActions.tsx";
 
@@ -45,7 +46,7 @@ vi.mock("../src/bots/Dialog.tsx", () => ({
       createElement("button", { onClick: props.onCancel }, "Cancel"),
     ),
 }));
-const { UnfinishedDeletions, useUnfinishedNotice } =
+const { UnfinishedDeletions, useDeletionNotices } =
   await import("../src/bots/UnfinishedDeletions.tsx");
 
 const OLD: UnfinishedDeletion = {
@@ -59,12 +60,14 @@ const CHANGED: UnfinishedDeletion = { ...BUSY, id: "8", name: "Iris", filesLeft:
 let view: Renderer | undefined;
 let sent: BridgeCommand[];
 let left: UnfinishedDeletion[] | Error;
+let deleted: DeletedBot[] = [];
 let outcome: { filesLeft?: UnfinishedDeletion["filesLeft"] } | Error;
 const said: string[] = [];
 afterEach(async () => {
   await act(() => view?.unmount());
   view = undefined;
   said.length = 0;
+  deleted = [];
   window.front = true;
 });
 
@@ -81,6 +84,7 @@ function engine(first: typeof left, more: Partial<ClawtrateState["connection"]> 
     },
   };
   const invoke = async (command: BridgeCommand) => {
+    if (command.type === "listDeletedBots") return { bots: deleted };
     sent.push(command);
     if (command.type === "finishDeletion") {
       if (outcome instanceof Error) throw outcome;
@@ -183,7 +187,7 @@ it("#6133: a notice says once what was left as the app opened, and not what a de
   const notices: RailNotice[] = [];
   const see = vi.fn<() => void>();
   const tell = (notice: RailNotice) => void notices.push(notice);
-  const Notice = ({ free }: { free: boolean }) => (useUnfinishedNotice(free, tell, see), null);
+  const Notice = ({ free }: { free: boolean }) => (useDeletionNotices(free, tell, see), null);
   const show = (free: boolean) =>
     act(async () => {
       if (view) view.update(createElement(Notice, { free }));
@@ -210,4 +214,27 @@ it("#6133: a notice says once what was left as the app opened, and not what a de
   await show(true);
   expect(sent).toHaveLength(2);
   expect(notices).toEqual([]);
+});
+
+it("#6133: what others deleted and what didn't finish are each said, one after the other", async () => {
+  engine([BUSY]);
+  deleted = [{ id: 3, name: "Iris", at: 5, forGood: true, by: "Kim" }];
+  // The one place both share, as the sidebar keeps it: what comes takes the place of what was there.
+  const seen: string[] = [];
+  let close = () => {};
+  const Sidebar = () => {
+    const [notice, setNotice] = useState<RailNotice | null>(null);
+    close = () => setNotice(null);
+    useEffect(() => void (notice && seen.push(notice.text)), [notice]);
+    useDeletionNotices(notice === null, setNotice, close);
+    return null;
+  };
+  await act(async () => {
+    view = create(createElement(Sidebar));
+  });
+  expect(seen).toEqual([expect.stringContaining("Iris")]);
+  await act(async () => close());
+  expect(seen.slice(1)).toEqual(["Clawtrate couldn't finish deleting Otto."]);
+  await act(async () => close());
+  expect(seen).toHaveLength(2);
 });

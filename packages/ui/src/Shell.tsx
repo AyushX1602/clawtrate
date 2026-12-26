@@ -160,8 +160,7 @@ import { firstBotModel } from "./bots/words.ts";
 import { UNDO_DELETE } from "./bots/delete-words.ts";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
 import { UNDO } from "./bots/line-words.ts";
-import { useDeletedNotice } from "./bots/DeletedBots.tsx";
-import { useUnfinishedNotice } from "./bots/UnfinishedDeletions.tsx";
+import { useDeletionNotices } from "./bots/UnfinishedDeletions.tsx";
 import { useJoinedDevice } from "./settings/JoinedDevice.tsx";
 import { copyOffer, copyUnavailable } from "./bots/copy-words.ts";
 import { importUnavailable } from "./bots/file-words.ts";
@@ -1161,10 +1160,9 @@ export function Shell({
     marked === undefined &&
     newEngine === undefined &&
     already === undefined;
-  // The same for the bots others deleted, and for a deletion that didn't finish.
-  useDeletedNotice(freeToTell, themeNotice.tell);
+  // The same for the bots others deleted and the deletions that didn't finish.
   const seeUnfinished = useCallback(() => onOpenSettings("general"), [onOpenSettings]);
-  useUnfinishedNotice(freeToTell, themeNotice.tell, seeUnfinished);
+  useDeletionNotices(freeToTell, themeNotice.tell, seeUnfinished);
   const mac = isMac();
   useEffect(() => {
     // A dialog waiting behind Settings isn't shown: search opens over Settings as ever.

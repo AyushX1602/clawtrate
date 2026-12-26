@@ -10,6 +10,7 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import type { RailNotice } from "../RailActions.tsx";
 import { SettingsCard, SettingsGroup, SettingsPage, SettingsRow } from "../settings/parts.tsx";
 import { useWindowInFront } from "../window-front.ts";
+import { useDeletedNotice } from "./DeletedBots.tsx";
 import { Confirm } from "./Dialog.tsx";
 import {
   triedLine,
@@ -180,7 +181,7 @@ export function UnfinishedDeletions({ announce }: { announce: (text: string) => 
  * Says what the engine had left as the app reached it, once each time the app opens, while `free`
  * for a notice and the window is in front. One that a deletion leaves later is said by its dialog.
  */
-export function useUnfinishedNotice(
+function useUnfinishedNotice(
   free: boolean,
   tell: (notice: RailNotice) => void,
   see: () => void,
@@ -206,4 +207,14 @@ export function useUnfinishedNotice(
       ...(gatewayId !== null && { on: gatewayId }),
     });
   }, [free, front, gatewayId, left, see, tell]);
+}
+
+/** What the app says of deletions as it opens, one notice after the other: they share one place. */
+export function useDeletionNotices(
+  free: boolean,
+  tell: (notice: RailNotice) => void,
+  see: () => void,
+): void {
+  const deletedWaits = useDeletedNotice(free, tell);
+  useUnfinishedNotice(free && !deletedWaits, tell, see);
 }
