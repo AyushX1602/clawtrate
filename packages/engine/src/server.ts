@@ -644,7 +644,7 @@ interface Connection {
   /** Follows and replies in arrival order, each with its size in bytes. */
   pending: Map<PendingReply, number>;
   pendingBytes: number;
-  refreshes: Map<string, { limit: number; roleChanged: boolean }>;
+  refreshes: Map<string, number>;
   /** A shell is on its way out, and whether something changed since: then the newest goes next. */
   shellOut: "no" | "out" | "out, changed since";
   /** Aborts when the socket closes: a call still running for it is ended. */
@@ -3261,6 +3261,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         : record.follow({ taskId, after: frame.after, limit });
     if (result.mode === "events") {
       const { events } = result;
+      const { deviceId } = connection;
+      const person = deviceId === undefined ? null : devices.person(deviceId);
+      const byRole = record.view((state) =>
+        person !== null && state.team() && state.roleChangedSince(person, frame.after ?? 0)
+          ? state.saidByRole(taskId)
+          : [],
+      );
+      // A disconnect after a replay could advance the cursor past the role change,
+      // leaving an old page readable without ever receiving the new wording.
+      if (byRole.length) {
+        const now = record.snapshot(taskId, limit);
+        const sent = new Set([...now.messages, ...now.turns].map(({ id }) => id));
+        const current = !events.length && byRole.every((id) => sent.has(id));
+        return sendSnapshot(connection, taskId, now, current);
+      }
       connection.tasks.set(taskId, events.at(-1)?.sequence ?? frame.after ?? 0);
       const visible = events.filter(
         (event) => sentTo(event, connection) && isSent(event, connection),
@@ -3281,26 +3296,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       );
       // A device marked, or no longer, while it was away: no event says so, so its open email
       // or card for the owner alone does, with a team any about a connected account, and to anyone a
-      // line that names a device. So does what the chat says in other words since its person's role
-      // changed.
+      // line that names a device.
       const closed = accountsClosed(connection);
-      const { deviceId } = connection;
-      const person = deviceId === undefined ? null : devices.person(deviceId);
-      const byRole = record.view((state) =>
-        person !== null && state.team() && state.roleChangedSince(person, frame.after ?? 0)
-          ? state.saidByRole(taskId)
-          : [],
-      );
       const waits = (state: StateView) =>
         state.endedByDevice(taskId) !== undefined ||
-        byRole.length > 0 ||
         (connection.deviceId !== undefined &&
           (state.unansweredMail().some((each) => each.taskId === taskId) ||
             state.ownersCards().includes(taskId) ||
             (state.team() &&
               state.openRequests(taskId).some((each) => cardAsked(state, each) !== undefined)))) ||
         (closed && events.some((event) => settlesAccounts(state, event)));
-      if (record.view(waits)) refreshTask(connection, taskId, limit, byRole);
+      if (record.view(waits)) refreshTask(connection, taskId, limit);
       return;
     }
     sendSnapshot(connection, taskId, result.snapshot);
@@ -3333,27 +3339,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (task === undefined) unfollowTask(connection, taskId);
   };
 
-  const refreshTask = (
-    connection: Connection,
-    taskId: string,
-    limit = FOLLOW_PAGE,
-    byRole: string[] = [],
-  ): void => {
-    // Hold only the need to check older pages, never the pages or all their ids.
-    const roleChanged = connection.refreshes.get(taskId)?.roleChanged === true;
+  // Until a refresh can go out the task keeps receiving events, so upToDate stays true.
+  const refreshTask = (connection: Connection, taskId: string, limit = FOLLOW_PAGE): void => {
     if (connection.pending.size > 0 || bufferedAmount(connection.socket) >= FOLLOW_BELOW_BYTES) {
-      connection.refreshes.set(taskId, { limit, roleChanged: roleChanged || byRole.length > 0 });
+      connection.refreshes.set(taskId, limit);
       return;
     }
-    const now = record.snapshot(taskId, limit);
-    if (roleChanged) byRole = record.view((state) => state.saidByRole(taskId));
-    // Keep pages the app has loaded unless they still say it as its old role read it.
-    let older = false;
-    if (byRole.length) {
-      const sent = new Set([...now.messages, ...now.turns].map(({ id }) => id));
-      older = byRole.some((id) => !sent.has(id));
-    }
-    sendSnapshot(connection, taskId, now, !older);
+    sendSnapshot(connection, taskId, record.snapshot(taskId, limit), true);
   };
 
   const drain = (connection: Connection): void => {
@@ -3385,10 +3377,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       waiting.shift();
       if (waiting.length && connection.tasks.has(taskId)) connection.tasks.set(taskId, waiting);
     }
-    for (const [taskId, { limit }] of refreshes) {
+    for (const [taskId, limit] of refreshes) {
       if (socket.readyState !== WebSocket.OPEN || bufferedAmount(socket) >= FOLLOW_BELOW_BYTES)
         return;
-      refreshTask(connection, taskId, limit);
+      sendSnapshot(connection, taskId, record.snapshot(taskId, limit), true);
     }
   };
 

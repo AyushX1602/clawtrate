@@ -810,6 +810,29 @@ it("#3617: another role counts at once, ends the invites they made and has their
   expect((await people()).people[1]).toMatchObject({ name: "Kit", role: "member" });
 });
 
+it("#5913: a reconnect can't advance the cursor past a role change before replacing the old words", async () => {
+  const { me, chat, send, db, joins, port, commit } = await engine();
+  const sam = await joins("Sam", "manager");
+  const taskId = chat(OWNERS);
+  const { messageId } = send(taskId, OWNERS);
+  const line = { kind: "bot-moved", botId: "ada", from: "PC", permissions: "ask", routines: 0 };
+  db.prepare("UPDATE messages SET role = 'system', line_json = ? WHERE id = ?").run(
+    JSON.stringify(line),
+    messageId,
+  );
+  sam.peer.send({ t: "follow", stream: "task", taskId });
+  const { sequence } = await until(sam.peer, (frame) => frame.t === "task.snapshot");
+  sam.peer.socket.terminate();
+  await ask(me, "command", "person.role.set", { personId: sam.person, role: "member" });
+  commit("task.pin", { taskId, pinned: true }, OWNERS);
+  const { peer } = await welcomed(port, { credential: sam.token });
+  peer.send({ t: "follow", stream: "task", taskId, after: sequence });
+  // The socket can close after this first reply and reconnect from its cursor.
+  const first = await until(peer, (frame) => frame.taskId === taskId);
+  expect(first).toMatchObject({ t: "task.snapshot", task: { pinned: true } });
+  expect(JSON.stringify(first)).toContain("another computer");
+});
+
 it.each(["a run that didn't start", "a bot that moved here"])(
   "a chat with %s is sent anew to someone whose role changed while their app was away, over a restart too, and never as they only connect again",
   async (what) => {
