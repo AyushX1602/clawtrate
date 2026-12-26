@@ -227,6 +227,11 @@ export interface ChatReady {
    * before it sends anything, as with `stopped`. Not said: there is none.
    */
   late?: { linkId: string; eventId: string }[];
+  /**
+   * The requests that keep what their person writes next in a place for linking it. The engine
+   * cancels each that it isn't at any more, as after it started again. Not said: there is none.
+   */
+  requests?: string[];
   /** This service lets a bot read the last messages of its linked Slack channel, where it may. */
   reads?: true;
   /** With `reads`: the links it holds that for. What only one end has as on is off at both. */
