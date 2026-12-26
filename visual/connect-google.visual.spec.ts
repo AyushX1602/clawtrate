@@ -635,6 +635,7 @@ for (const [size, says] of [
     await expect(heading).toHaveText(`Disconnect ${long}?`);
     // The question is read first: Cancel is the next stop.
     await expect(heading).toBeFocused();
+    await picture(page, `look-disconnect-${size.width}.png`);
     const inside = (which: ReturnType<typeof ask.getByRole>) =>
       which.evaluate((at) => {
         const words = document.createRange();
@@ -652,6 +653,7 @@ for (const [size, says] of [
       const button = ask.getByRole("button", { name: answer, exact: true });
       await expect(button).toBeFocused();
       await expect.poll(() => inside(button)).toEqual({ across: true, down: true });
+      await picture(page, `look-disconnect-${size.width}-${answer.slice(0, 4).trim()}.png`);
     }
     expect(
       await ask

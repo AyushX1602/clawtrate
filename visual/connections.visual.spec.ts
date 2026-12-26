@@ -774,6 +774,7 @@ test.describe("Long bot names at phone width", () => {
     await page.keyboard.press("ArrowRight");
     await expect(one).toBeFocused();
     await expect.poll(() => whole(words)).toBe(true);
+    await picture(page, "look-tab.png");
 
     await page.getByRole("button", { name: "Back to Connections" }).click();
     await page.getByRole("button", { name: "Activity", exact: true }).click();
@@ -785,6 +786,7 @@ test.describe("Long bot names at phone width", () => {
     await page.keyboard.press("Tab");
     await expect(pick).toBeFocused();
     await expect.poll(() => whole(chosen)).toBe(true);
+    await picture(page, "look-pick.png");
   });
 });
 
