@@ -3159,12 +3159,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         .map((event) => eventFor(event, connection));
       send(connection, { t: "task.events", taskId, events: sent });
       // A device marked, or no longer, while it was away: no event says so, so its open email
-      // or card for the owner alone does, with a team any about a connected account and what it says
-      // in other words to someone who can't change its bot, and to anyone a line that names a device.
+      // or card for the owner alone does, with a team any about a connected account, and to anyone a
+      // line that names a device. So does what the chat says in other words since its person's role
+      // changed.
       const closed = accountsClosed(connection);
       const { deviceId } = connection;
+      const person = deviceId === undefined ? null : devices.person(deviceId);
       const byRole = record.view((state) =>
-        deviceId !== undefined && state.team() ? state.saidByRole(taskId) : [],
+        person !== null && state.team() && state.roleChangedSince(person, frame.after ?? 0)
+          ? state.saidByRole(taskId)
+          : [],
       );
       const waits = (state: StateView) =>
         state.endedByDevice(taskId) !== undefined ||
@@ -3179,11 +3183,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const now = record.snapshot(taskId, limit);
         // Older pages the app has loaded stay as they are, unless they say it as their old role read it.
         const sent = new Set([...now.messages, ...now.turns].map(({ id }) => id));
-        const person = deviceId === undefined ? null : devices.person(deviceId);
-        const older =
-          byRole.some((id) => !sent.has(id)) &&
-          person !== null &&
-          record.view((state) => state.roleChangedSince(person, frame.after ?? 0));
+        const older = byRole.some((id) => !sent.has(id));
         sendSnapshot(connection, taskId, now, !older);
       }
       return;
