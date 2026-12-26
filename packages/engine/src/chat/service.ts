@@ -1328,7 +1328,7 @@ export class ChatServices {
   #give(
     personId: string,
     attempt: Attempt,
-    why: "cancelled" | "expired" | "admin" | "refused" | "outdated",
+    why: "cancelled" | "expired" | "admin" | "refused" | "outdated" | "unsure",
   ): void {
     if (this.#attempts.get(personId) !== attempt) return;
     attempt.stop();
@@ -1651,6 +1651,7 @@ export class ChatServices {
     }
     this.#step(personId, attempt, { step: "linking", service: place.service, botId });
     const face = { name: this.#nameOf(botId), picture: null };
+    const moves = asked.elsewhere === true && instead === true;
     const linked = await new Promise<true | ChatCallResult>((resolve) =>
       this.#socket.call(
         {
@@ -1660,7 +1661,7 @@ export class ChatServices {
           placeId: place.placeId,
           face,
           ...(stands && { keeps: true as const }),
-          ...(asked.elsewhere && instead === true && { instead }),
+          ...(moves && { instead: true as const }),
         },
         // In the same step as the answer: a message there can be the very next frame.
         (result) => {
@@ -1703,7 +1704,8 @@ export class ChatServices {
     );
     this.#making.delete(linkId);
     if (linked !== true) {
-      const elsewhere = typeof linked !== "string" && !linked.ok && linked.why === "elsewhere";
+      const no = typeof linked === "string" || linked.ok ? undefined : linked.why;
+      const elsewhere = no === "elsewhere";
       if (!stands && (linked === "unsent" || elsewhere))
         this.#db.prepare("DELETE FROM chat_service_links WHERE id = ?").run(linkId);
       this.#settle();
@@ -1712,7 +1714,9 @@ export class ChatServices {
         this.#choose(personId, attempt);
         return { value: null };
       }
-      const why = whyOf(linked);
+      // The service may have ended the one there all the same, and the person has to know.
+      const unsure = moves && linked !== "unsent" && (no === undefined || no === "unsure");
+      const why = unsure ? "unsure" : whyOf(linked);
       this.#give(personId, attempt, why);
       if (why === "expired") return { refused: OVER };
       return { refused: linked === "unsent" ? UNREACHABLE : REFUSED };

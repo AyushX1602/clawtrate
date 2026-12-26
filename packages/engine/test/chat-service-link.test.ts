@@ -427,6 +427,36 @@ it("#6414: a place that another computer has is linked only after a yes to that"
   for (const kind of ["end", "cancel"]) expect(kinds).not.toContain(kind);
 });
 
+it.each([
+  ["comes as a no", "refused"],
+  ["got lost inside the service", "unsure"],
+  ["is lost", "unsure"],
+])(
+  "#6414: a yes to that whose answer %s says no more than the engine knows (%s)",
+  async (how, why) => {
+    const service = await chatService();
+    const engine = await chatEngine(service);
+    const { placeId } = DIRECT;
+    service.elsewhere.add(placeId);
+    const { request } = await start(engine);
+    await engine.call("finish", { request, code: "good" });
+    await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm", placeId }));
+    const confirm = { request, placeId, botId: "maple", replaces: null };
+    await engine.call("confirm", confirm);
+    await soon(() => expect(engine.links()?.linking).toMatchObject({ elsewhere: true }));
+    const { promise, resolve } = Promise.withResolvers<{ refused: "refused" | "unsure" }>();
+    onTestFinished(() => resolve({ refused: "refused" }));
+    service.calling = ({ kind }) => (kind === "link" ? promise : undefined);
+    const made = engine.call("confirm", { ...confirm, instead: true });
+    void made.catch(() => {});
+    await soon(() => expect(service.calls.at(-1)).toMatchObject({ kind: "link", instead: true }));
+    if (how === "is lost") service.cut();
+    else resolve({ refused: why as "refused" | "unsure" });
+    await expect(made).rejects.toThrow("Nothing was");
+    await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "ended", why }));
+  },
+);
+
 it("#6414: that question is of the one place, and not of another they choose instead", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);

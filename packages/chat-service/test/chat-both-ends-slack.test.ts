@@ -199,6 +199,10 @@ describe("another bot is chosen for a linked channel", () => {
         await ends.blinks();
       }
       await expect(made).rejects.toThrow("Nothing was");
+      // Never that nothing changed.
+      await soon(() =>
+        expect(ends.engine.links()?.linking).toMatchObject({ step: "ended", why: "unsure" }),
+      );
       ends.world.host.unanswered.delete("link");
       await ends.passes(2 * MINUTE);
       await soon(() => expect(ends.engine.links()?.links).toEqual([]));
