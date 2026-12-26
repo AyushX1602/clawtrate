@@ -2344,10 +2344,19 @@ describe("moving this computer's bots to the engine it joined", () => {
       return thisComputerAndHome({ joined: true });
     };
 
+    /** Whether this run's disk keeps both names as two files, as a Mac's default disk doesn't. */
+    const holdsBoth = (a: string, b: string) => {
+      const folder = tempDir("move-names-");
+      writeFileSync(join(folder, a), "");
+      return !existsSync(join(folder, b));
+    };
+
     it("#6118: a bot with spaces and accents in its files' names moves whole to a home on Windows, two ways to write an accent as two files", async () => {
       const at = await windowsHome();
       const names = [
-        ...["memory/Meeting notes.md", "memory/Caf\u00e9.md", "memory/Cafe\u0301.md"],
+        ...["memory/Meeting notes.md", "memory/Caf\u00e9.md"],
+        // A bot on a disk that takes the two ways as one name can't have both.
+        ...(holdsBoth("Caf\u00e9.md", "Cafe\u0301.md") ? ["memory/Cafe\u0301.md"] : []),
         ...["memory/My trip/\u65e5\u8a18.md", "skills/Tide tables/SKILL.md"],
       ];
       for (const name of names) putFile(at, name, `This is ${name}.`);
@@ -2358,16 +2367,20 @@ describe("moving this computer's bots to the engine it joined", () => {
           expect(readFileSync(join(place, name), "utf8")).toBe(`This is ${name}.`);
     });
 
-    it("#6118: a home whose disk refuses some signs and tells capitals apart takes two names that differ only in capitals", async () => {
-      const at = await windowsHome({ tellsCaseApart: true });
-      const names = ["memory/Notes.md", "memory/notes.md"];
-      for (const name of names) putFile(at, name, `This is ${name}.`);
-      const { botId } = await movedHome(at);
-      for (const name of names)
-        expect(readFileSync(join(at.homeHome, "bots", botId, name), "utf8")).toBe(
-          `This is ${name}.`,
-        );
-    });
+    // A bot on a disk that ignores capitals can't have both, and the home here couldn't keep them.
+    it.runIf(holdsBoth("Notes.md", "notes.md"))(
+      "#6118: a home whose disk refuses some signs and tells capitals apart takes two names that differ only in capitals",
+      async () => {
+        const at = await windowsHome({ tellsCaseApart: true });
+        const names = ["memory/Notes.md", "memory/notes.md"];
+        for (const name of names) putFile(at, name, `This is ${name}.`);
+        const { botId } = await movedHome(at);
+        for (const name of names)
+          expect(readFileSync(join(at.homeHome, "bots", botId, name), "utf8")).toBe(
+            `This is ${name}.`,
+          );
+      },
+    );
 
     it("#6118: a name Windows refuses stays with its bot when the home is on Windows, and the move names the file", async () => {
       const at = await windowsHome();
@@ -2393,6 +2406,9 @@ describe("moving this computer's bots to the engine it joined", () => {
       );
       const alike = ["memory/\u00c9t\u00e9.md", "memory/\u00e9t\u00e9.md"];
       const [first] = alike.map((name) => putFile(at, name, "Kept."));
+      // A disk that ignores capitals keeps the first alone; its folder lists both, as one that holds both does.
+      listsToo = { folder: dirname(first!), name: basename(alike[1]!) };
+      onTestFinished(() => void (listsToo = undefined));
       rmSync(join(at.macHome, "bots", at.wren, "references/plan."));
       await expect(link.running.move([at.wren])).rejects.toThrow("differ only in capitals");
       await stillHere(at);
