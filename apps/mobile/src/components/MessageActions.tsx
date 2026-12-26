@@ -569,9 +569,12 @@ export function useMessageActions({
           held?.sent(taskKey, messageId);
           return null;
         } catch (error) {
-          held?.release();
           // Sent with no answer: it stays in the chat on its way, never offered to go twice.
-          if (unansweredSend(error)) return null;
+          if (unansweredSend(error)) {
+            held?.went();
+            return null;
+          }
+          held?.release();
           // No bar left to say so: it waits in its own chat's box, as a refused send's quotes do.
           if (!shown()) bringBack(place, [], [{ ...quote, from: botName }]);
           return refusalWords(error, redact);

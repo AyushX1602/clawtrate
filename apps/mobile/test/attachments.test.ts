@@ -575,6 +575,18 @@ describe("the line about lost files, emptied early or sent and refused", () => {
     expect(drafts.lostFiles(A)).toBe(false);
   });
 
+  it("#1282: a message that went leaves no line over the emptied box", async () => {
+    const storage = kept();
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    drafts.hold(A, "Check the shelf").went();
+    expect([drafts.get(A), drafts.lostFiles(A)]).toEqual(["", false]);
+    await sleep(0);
+    const again = createDrafts(storage);
+    await again.ready;
+    expect([again.get(A), again.lostFiles(A)]).toEqual(["", false]);
+  });
+
   it("#1282: a send refused brings the line back, also when another chat's message was emptied or dropped meanwhile", async () => {
     const B = "gateway-test|agent:otto:backups";
     for (const empty of [

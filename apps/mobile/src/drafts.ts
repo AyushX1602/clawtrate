@@ -71,6 +71,8 @@ export type Held = {
   linked(keys: readonly string[], body: string): void;
   /** They became this message of this task. */
   sent(task: string, id: string): void;
+  /** They went, or may have: they are no longer kept here, and nothing of them comes back. */
+  went(): void;
   /** Nothing went: they are no longer kept here, and the draft's line about lost files is back. */
   release(): void;
   /**
@@ -837,6 +839,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     });
     for (const each of refused) {
       each.cameBack = true;
+      if (each.lost) loseFiles(each.key);
       bringBack(each, each.key);
     }
     if (refused.length > 0) changed = true;
@@ -1029,6 +1032,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
           each.id = id;
           // The engine has its files now: no longer kept with the draft, they are counted.
           if (each.files > 0) void write();
+        },
+        went: () => {
+          held = held.filter((other) => other !== each);
+          void write();
         },
         release: () => {
           if (each.lost && held.includes(each)) loseFiles(key);

@@ -941,6 +941,25 @@ describe("drafts (F-073)", () => {
     expect(refused.tracked()).toBe(false);
   });
 
+  it("#1282: a task started from a chat's words that is refused later brings them back with the line about their files", async () => {
+    const state = core();
+    const lost = memoryStorage({
+      [DRAFTS_KEY]: JSON.stringify({ drafts: { [A]: "Check the shelf" }, held: [], lost: [A] }),
+    });
+    const drafts = createDrafts(lost, state);
+    await drafts.ready;
+    const held = drafts.hold(A, "Check the shelf", "otto");
+    held.backIfRefused();
+    const creation: TaskCreation = {
+      ...{ id: "c-1", botId: "otto", text: "Check the shelf", label: null, status: "checking" },
+      ...{ createdAt: 1, error: null, key: null, gatewayBootId: null, gatewayId: "gw-1" },
+    };
+    state.change((s) => ({ ...s, creations: [creation] }));
+    expect([drafts.get(A), drafts.lostFiles(A)]).toEqual(["", false]);
+    state.change((s) => ({ ...s, creations: [{ ...creation, status: "failed", error: "Full" }] }));
+    expect([drafts.get(A), drafts.lostFiles(A)]).toEqual(["Check the shelf", true]);
+  });
+
   it("bring back a new task's first message whose creation core dropped before it asked the gateway, and nothing of a forgotten or dropped draft", async () => {
     const state = core();
     const drafts = createDrafts(memoryStorage(), state);
