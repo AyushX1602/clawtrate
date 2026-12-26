@@ -1585,6 +1585,12 @@ export function botCallers(options: {
     const { name } = payload;
     return typeof name === "string" ? { name, path: `skills/${name}` } : undefined;
   };
+  /** The path in the bot's folder that a save writes to, where its call names one. */
+  const wroteTo = (kind: string, { name }: Payload): string | undefined => {
+    if (typeof name !== "string") return undefined;
+    if (kind === "bot.file.write") return name;
+    return kind.startsWith("bot.reference.") ? `references/${name}` : undefined;
+  };
   // With a team, what each of them changed is kept with who sent it.
   return Object.fromEntries(
     Object.entries(callers).map(([kind, answer]) => [
@@ -1609,7 +1615,8 @@ export function botCallers(options: {
             removed:
               typeof put !== "string" && !existsSync(join(botsRoot, String(botId), skill.path)),
           };
-        keepChanges(record, botsRoot, before, { from: rest[1]?.from }, Date.now(), sure);
+        const from = { from: rest[1]?.from };
+        keepChanges(record, botsRoot, before, from, Date.now(), sure, wroteTo(kind, payload));
         return answered;
       },
     ]),
