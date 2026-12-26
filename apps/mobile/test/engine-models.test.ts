@@ -18,6 +18,7 @@ import type { EngineClient } from "@clawtrate/engine-client";
 import { createElement, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import * as Haptics from "expo-haptics";
+import { AccessibilityInfo } from "react-native";
 import { afterEach, expect, it, vi } from "vitest";
 import { BOT_MODEL_NOTE } from "../../../packages/ui/src/bots/words.ts";
 import { engineProfile } from "../src/engine-profile.ts";
@@ -126,7 +127,7 @@ async function picker(
   who = bot,
   subscription?: CatalogModel[],
 ) {
-  const store = createStore({
+  const store = createStore<ClawtrateState>({
     ...initialState,
     connection: {
       ...initialState.connection,
@@ -168,6 +169,7 @@ async function picker(
   function Screen() {
     const { connection } = useSyncExternalStore(store.subscribe, store.get);
     return createElement(TaskModel, {
+      open: true,
       task,
       bot: who,
       opened: stamp,
@@ -293,6 +295,56 @@ it("#1383: a refused model change is said on its own page while that is open, an
   expect(words()).toContain("Not this one.");
   expect(modelChanges(runtime).get()).toEqual([]);
 });
+
+it.each(["before", "after"])(
+  "#1383: the Model page says why a change didn't go through, its answer coming %s the connection goes, and offers it again once back",
+  async (order) => {
+    const { send, runtime } = await picker(own);
+    const { store } = runtime.client;
+    const Info = () =>
+      createElement(TaskInfo, {
+        ...{ state: useSyncExternalStore(store.subscribe, store.get), task: own, bot },
+        ...{ opened: stamp, transcript: undefined, onClose: () => {}, left: 0 },
+        ...{ onPreviewChat: undefined, model: "task" as const },
+      });
+    const theme = { value: themeFor("dark") };
+    await act(async () =>
+      view!.update(createElement(ThemeContext.Provider, theme, createElement(Info))),
+    );
+    const now = (status: "connected" | "reconnecting", connectedAt: number) =>
+      act(async () =>
+        store.update((state) => ({
+          ...state,
+          connection: { ...state.connection, status, connectedAt },
+          discovery: { ...state.discovery, tasksRead: { ...stamp, connectedAt } },
+        })),
+      );
+    const answer = Promise.withResolvers<unknown>();
+    send.mockImplementationOnce(() => answer.promise);
+    await act(async () => byId("task-model-choice")[2]!.props.onPress({ nativeEvent: {} }));
+    const refuse = () => act(async () => answer.reject(new Error("Not this one.")));
+    if (order === "before") await refuse();
+    await now("reconnecting", 12);
+    if (order === "after") await refuse();
+    expect(byId("task-model-choice")).toEqual([]);
+    expect(words()).toContain("Waiting for the chat to reconnect.");
+    const said = "Couldn't change the model: Not this one.";
+    expect(words()).toContain(said);
+    expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenLastCalledWith(
+      order === "after" ? said : "Not this one.",
+      { queue: true },
+    );
+    await now("connected", 13);
+    expect(words()).not.toContain("Waiting for the chat to reconnect.");
+    expect(words()).toContain("Not this one.");
+    const again = view!.root.findAll((node) => node.props.label === "Try again")[0]!;
+    await act(async () => again.props.onPress({ nativeEvent: {} }));
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "setTaskModel", patch: { model: "codex/garden-small" } }),
+    );
+    expect(words()).not.toContain("Not this one.");
+  },
+);
 
 it("#1383: a bot's Model page lists the models of the computer the bot works on", async () => {
   const there = [{ ...MODELS[2]!, id: "garden-shed", name: "Garden Shed" }];

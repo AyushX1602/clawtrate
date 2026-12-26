@@ -222,10 +222,11 @@ export function TaskModel({
     if (read === null) return;
     const stamp = { gatewayId: read.gatewayId, target: read.target };
     const mine = scope;
+    const inView = () => shownNow.current?.scope === mine && shownNow.current.visible;
     const settle = (next: Status) => setKept((now) => new Map(now).set(mine, next));
     // A change that didn't go through is said here, or in its chat once this isn't in view.
     const fail = (error: unknown) => {
-      if (shownNow.current?.scope === mine && shownNow.current.visible) {
+      if (inView()) {
         settle({ kind: "failed", text: failedWords(error, engineMachine(connection)) });
         return;
       }
@@ -241,7 +242,7 @@ export function TaskModel({
     // On the engine nothing waits: the change lands at once and the running turn keeps its model.
     const waits = held && !engine;
     settle({ kind: "saving", held: waits, patch, order });
-    if (waits) announce(`Held until ${bot.name}'s turn ends`);
+    if (waits && inView()) announce(`Held until ${bot.name}'s turn ends`);
     try {
       const receipt = await bridge.invoke({
         type: "setTaskModel",
@@ -275,8 +276,8 @@ export function TaskModel({
         ),
       });
       settle({ kind: "idle" });
-      // Never said over another task, or after a reconnect.
-      if (shownNow.current && shownNow.current.scope !== mine) return;
+      // Never said over another task, after a reconnect or once Details isn't in view.
+      if (!inView()) return;
       announce(
         patch.model !== undefined
           ? "Model changed for this task"
