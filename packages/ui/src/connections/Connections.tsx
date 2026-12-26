@@ -9,6 +9,7 @@ import {
   type Bot,
   type BotChanger,
   type ChatServiceName,
+  type ClawtrateState,
   type GoogleAbility,
   type GoogleAccount,
   type GoogleOffer,
@@ -29,6 +30,7 @@ import { addLinkWords } from "../link-words.ts";
 import { useLastVerified, useMachineChange } from "../machine-change.ts";
 import { chatBotId } from "../selection.ts";
 import { BackTo, SettingsPage } from "../settings/parts.tsx";
+import { liveRead } from "../task-model.ts";
 import {
   AccountPage,
   AccountsDialog,
@@ -138,6 +140,26 @@ const forNoAccount = (over: Over) =>
 /** The accounts Settings shows: only to the owner, and only once there is one. */
 const shownAccounts = (accounts: readonly GoogleAccount[] | undefined) =>
   accounts && accounts.length > 0 ? accounts : null;
+
+/**
+ * Why Google's page has no account to show: no engine to ask, one that is still telling, one that
+ * has none, or one that shows them only on the computer it runs on.
+ */
+export function noAccountWords({
+  connection,
+  connections,
+  discovery,
+}: Pick<ClawtrateState, "connection" | "connections" | "discovery">): string {
+  const { computer, googleAccounts, scopes, status } = connection;
+  if (status !== "connected") return BACKGROUND_WORDS.notConnected;
+  if (connections) return BY_WORDS.noAccounts;
+  // The accounts come with the bots and their tasks.
+  if (googleAccounts && scopes.includes("owner") && !liveRead(discovery.tasksRead, connection))
+    return ACCESS_WORDS.loadingAccounts;
+  return computer === undefined || /^this (?:Mac|PC|computer)$/.test(computer)
+    ? ACCESS_WORDS.notShown
+    : ACCESS_WORDS.shownOn(computer);
+}
 
 /** The bot an account's page opens on: the first that holds access there, else the first. */
 const firstBot = (account: GoogleAccount | undefined, bots: readonly Bot[]) =>
@@ -806,9 +828,12 @@ export function useConnectionsSection({
       body: (
         <ActivityPage
           bots={bots}
+          // Another connection's reads are its own: nothing of the last one's shows, nor its time.
+          key={JSON.stringify(stamp)}
           accounts={state.connections?.accounts}
           filter={of}
           shown={shown}
+          announce={announce}
         />
       ),
       foot: null,
@@ -820,7 +845,8 @@ export function useConnectionsSection({
     const signsIn = !!account && canSignIn(account, offer);
     const disconnects = !!account && canDisconnect(account, offer);
     // "…" only when it holds something: an account to choose or add, or something to do with this.
-    const more = accounts.length > 1 || canRemove || connects || signsIn || disconnects;
+    const more =
+      !!account && (accounts.length > 1 || canRemove || connects || signsIn || disconnects);
     // While a disconnect asked for here tells Google, the page stays as it was: only Google's answer
     // says what is left there.
     const before =
@@ -843,6 +869,7 @@ export function useConnectionsSection({
         <>
           <AccountPage
             account={shownAccount}
+            none={noAccountWords(state)}
             accounts={accounts}
             bots={bots}
             bot={bot}
