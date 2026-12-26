@@ -1450,9 +1450,10 @@ export const CAN_COME_TO_ASK = [
 /**
  * One of those commands (`CAN_COME_TO_ASK`), held to where an agent can ask before
  * changes (`asksNotYet`, with the machine the bot works on, null for this engine's computer): no bot
- * comes to ask first where its agent can't. Nothing turns the setting off instead: that is the
- * person's to choose. A bot that is there already keeps its settings, and any other change of it goes
- * through.
+ * comes to ask first where its agent can't. Nor does one with full access come to where that isn't
+ * allowed either ("limited"), as it wouldn't run there. Nothing turns the setting off instead: that
+ * is the person's to choose. A bot that is there already keeps its settings, and any other change of
+ * it goes through.
  */
 export const heldWhereItAsks =
   (cantAsk: CantAskYet) =>
@@ -1472,9 +1473,12 @@ export const heldWhereItAsks =
     const set = (written?.set ?? {}) as Payload;
     const agent = (set.agent ?? row.agent) as BotAgent;
     const worksOn = moved === undefined ? row.worksOn : (moved.worksOn as string | null);
-    const cant = (set.permissions ?? row.permissions) === "ask" && cantAsk(agent, worksOn);
+    const asks = (set.permissions ?? row.permissions) === "ask";
+    const there = cantAsk(agent, worksOn);
+    const cant = there === "limited" || asks ? there : false;
     if (cant === false) return decided;
-    const stays = row.permissions === "ask" && agent === row.agent && worksOn === row.worksOn;
+    const comesToAsk = asks && row.permissions !== "ask";
+    const stays = !comesToAsk && agent === row.agent && worksOn === row.worksOn;
     return stays
       ? decided
       : { refused: notYetLine(cant, AGENT_NAMES[agent], nameInLine(row.name)) };

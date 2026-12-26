@@ -1531,7 +1531,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     return { id: landing!.id, folder };
   }
 
-  it("a bot that asks, moved from a computer whose agent can't do that yet, keeps asking and its main chat says what to do", async () => {
+  it("a bot that asks, moved from a computer whose agent can't do that yet, keeps asking and its main chat says so and why", async () => {
     const at = await thisComputerAndHome({ joined: true });
     const link = at.startLink(undefined, ["read-only", "full-access"]);
     await at.allowed();
@@ -1539,7 +1539,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(await wrenAtHome(at)).toMatchObject([{ permissions: "ask" }]);
     const said = await messagesOf(at.home.me, (await mainOf(at, moved!.botId)).id);
     const now =
-      "Wren's runs don't start yet, because asking before changes doesn't work with Codex on Windows. Choose another agent for Wren, or give Wren full access.";
+      "Wren's runs don't start yet, because asking before changes doesn't work with Codex on Windows.";
     expect(said.at(-1)).toEqual({ ...MOVED, text: `${MOVED.text} ${now}` });
   });
 

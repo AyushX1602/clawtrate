@@ -158,6 +158,28 @@ describe("a bot that asks before changes, on OpenCode on Windows", () => {
     expect(commit("bot.relocate", { ...move, worksOn: "windows" })).toBe(line("Ada"));
   });
 
+  it("doesn't go to a computer that doesn't allow full access either while it works without asking, and one that is there keeps its other settings", () => {
+    const there = {
+      ...{ known: true, name: "PC", runs: true, connected: true, reported: true },
+      ready: ["opencode", "codex"],
+    };
+    const { commit, ada } = onWindows({ permissions: "full" });
+    const move = { subscription: "opencode", there };
+    expect(commit("bot.relocate", { ...move, worksOn: "limited" })).toBe(LIMITED);
+    expect(ada()).toMatchObject({ agent: "codex", worksOn: null, permissions: "full" });
+    expect(commit("bot.relocate", { ...move, worksOn: "windows" })).toBe("accepted");
+    expect(ada()).toMatchObject({ agent: "opencode", worksOn: "windows", permissions: "full" });
+    // There on another agent, it doesn't change to this one.
+    const codex = onWindows({ permissions: "full", worksOn: "limited" });
+    expect(codex.commit("bot.relocate", { ...move, worksOn: "limited" })).toBe(LIMITED);
+    for (const permissions of ["full", "ask"] as const) {
+      const stays = onWindows({ agent: "opencode", permissions, worksOn: "limited" });
+      expect(stays.commit("bot.update", { label: "Garden" })).toBe("accepted");
+      expect(stays.commit("bot.update", { permissions: "full" })).toBe("accepted");
+      expect(stays.ada()).toMatchObject({ label: "Garden", permissions: "full" });
+    }
+  });
+
   it("doesn't come from Undo of a bot's own move", () => {
     const { record, commit, ada } = onWindows({ agent: "opencode", permissions: "full" });
     commit("task.main.check", {});
@@ -202,7 +224,7 @@ describe("a bot that asks before changes, on OpenCode on Windows", () => {
     expect(commit("bot.setting.change", { taskId, setting: "asking" })).toBe("accepted");
   });
 
-  it("says in its main chat, once it has moved here, that its runs don't start yet, why and what to do", () => {
+  it("says in its main chat, once it has moved here, that its runs don't start yet and why, and what to do only in the line, which knows its reader", () => {
     const said = (ada: Parameters<typeof onWindows>[0]) => {
       const { record, commit } = onWindows({ agent: "opencode", ...ada });
       commit("task.main.check", {});
@@ -214,19 +236,16 @@ describe("a bot that asks before changes, on OpenCode on Windows", () => {
     const why =
       "Ada's runs don't start yet, because asking before changes doesn't work with OpenCode on Windows.";
     const asks = said({ worksOn: "windows" });
-    expect(asks.text).toBe(
-      `${moved} It asks before changes. ${why} Choose another agent for Ada, or give Ada full access.`,
-    );
+    // Every reader gets the same text, also one who can't change the bot.
+    expect(asks.text).toBe(`${moved} It asks before changes. ${why}`);
     expect(asks.line).toMatchObject({ from: "PC", permissions: "ask", notYet: "OpenCode" });
     expect(asks.line).not.toHaveProperty("limited");
     const limited = said({ worksOn: "limited" });
-    expect(limited.text).toBe(
-      `${moved} It asks before changes. ${why} Choose another agent for Ada.`,
-    );
+    expect(limited.text).toBe(`${moved} It asks before changes. ${why}`);
     expect(limited.line).toMatchObject({ notYet: "OpenCode", limited: true });
     // With full access too: its computer doesn't allow it.
     expect(said({ worksOn: "limited", permissions: "full" }).text).toBe(
-      `${moved} It works without asking. ${why} Choose another agent for Ada.`,
+      `${moved} It works without asking. ${why}`,
     );
     for (const ada of [
       { worksOn: "linux" },

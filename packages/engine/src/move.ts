@@ -1482,8 +1482,8 @@ export function moveLander(options: {
  * `move.said`: said once in the bot's main chat, as the bot stands with its routines turned on
  * again. On an agent that decides by itself when it asks (`asksFirst`, `canAskFirst` in
  * `agents/setup.ts`) it says that, whatever the bot is set to. Where its runs don't start yet
- * (`cantAskYet`), it says so and what to do. Only the line names the computer:
- * its text goes to every reader (`movedLineFor`).
+ * (`cantAskYet`), it says so and why. Its text goes to every reader, so only the line names the
+ * computer and says what to do, by who reads it (`movedLineFor`).
  */
 export const moveSaid =
   (asksFirst: (agent: unknown) => boolean, cantAskYet: CantAskYet = () => false): Decider =>
@@ -1507,6 +1507,7 @@ export const moveSaid =
     const text = botMovedLine(row.name, {
       ...shown,
       ...(shown.from && { from: ANOTHER_COMPUTER }),
+      everybody: true,
     });
     const kind = "bot-moved";
     return {
