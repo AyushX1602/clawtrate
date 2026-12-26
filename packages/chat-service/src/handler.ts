@@ -400,7 +400,8 @@ export function createHandler(parts: Parts): Handler {
       const returning = pathname === "/slack/return" || pathname === "/discord/return";
       if (name === undefined && !returning) return answer(404);
       if (method !== "GET") return answer(405);
-      if (!pages(client) || !pagesToday(client)) return answer(429);
+      const network = networkOf(client);
+      if (!pages(network) || !pagesToday(network)) return answer(429);
       return name !== undefined ? await openLink(name, request) : await back(url, request);
     } catch {
       parts.log("A request failed.");
