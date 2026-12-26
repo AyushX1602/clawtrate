@@ -405,7 +405,7 @@ describe("the service on Cloudflare", () => {
     }
     expect(await visit(200)).toBe(429);
     expect(await visit(201, "2001:db8:1:3::1")).toBe(410);
-    expect(await visit(202, "192.0.2.1")).toBe(410);
+    expect(await visit(202, "127.0.0.1")).toBe(410);
     vi.setSystemTime(Date.now() + 24 * 60 * 60_000);
     expect(await visit(203)).toBe(410);
   });
