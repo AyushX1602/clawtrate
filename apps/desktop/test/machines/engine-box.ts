@@ -75,8 +75,11 @@ export const stampOf = ({ connection: { gatewayId, target } }: ClawtrateState) =
 export async function socketInFront(port: number) {
   const socketPath = join(tempDir("f-"), "e.sock");
   const open = new Set<Socket>();
+  /** The app's end of each. */
+  const locals = new Set<Socket>();
   let frozen = false;
   const server = createServer((local) => {
+    locals.add(local.on("close", () => locals.delete(local)));
     const remote = dial(port, "127.0.0.1");
     const end = () => {
       local.destroy();
@@ -105,11 +108,15 @@ export async function socketInFront(port: number) {
     frozen = true;
     for (const socket of open) socket.unpipe().pause();
   };
+  /** Bytes that still reach the app once it is frozen. */
+  const arrives = (chunk: Buffer) => {
+    for (const local of locals) local.write(chunk);
+  };
   /** Its open connections end, and it still takes new ones. */
   const cut = () => {
     for (const socket of open) socket.destroy();
   };
-  return { socketPath, close, freeze, cut };
+  return { socketPath, close, freeze, arrives, cut };
 }
 
 /**

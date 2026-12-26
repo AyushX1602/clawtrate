@@ -9,9 +9,10 @@ import { WebSocket } from "ws";
 /** `socket`, saying how many bytes came in on its connection, and whether it is `timed`. */
 function counted(socket: WebSocket, timed = false): EngineSocket {
   let received = 0;
-  // `ws` starts to read it right after this event.
+  // Only from `open` on: what came in one piece with the engine's answer goes to the first reader,
+  // which has to be `ws`.
   socket.once("upgrade", ({ socket: way }) =>
-    way.on("data", (chunk: Buffer) => (received += chunk.length)),
+    socket.once("open", () => way.on("data", (chunk: Buffer) => (received += chunk.length))),
   );
   return Object.assign(socket, { received: () => received, timed }) as unknown as EngineSocket;
 }

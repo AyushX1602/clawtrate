@@ -134,33 +134,40 @@ it("#6092: a dead SSH connection that ends only after the new one is in leaves t
   expect(forwardsOf(fake)).toBe(forwards + 1);
 });
 
-it("#6092: a slow connection still in the middle of a big chat stays, also after a sleep, and once nothing comes it goes", async () => {
-  const clock = manualClock();
-  const { fake, runtime, shows, connected } = await added({}, { clock });
-  await settle();
-  const stream = fake.dials.at(-1)!;
-  // From here only what is handed over below comes in: the start of one message of 1 MiB.
-  const readers = stream.listeners("data") as ((chunk: Buffer) => void)[];
-  stream.removeAllListeners("data").resume();
-  const arrives = (chunk: Buffer) => readers.forEach((read) => read.call(stream, chunk));
-  arrives(Buffer.from([0x82, 0x7f, 0, 0, 0, 0, 0, 0x10, 0, 0]));
-  for (let gone = 0; gone < 3 * SILENT_MS; gone += PING_AFTER_MS) {
-    arrives(Buffer.alloc(1_000));
-    clock.advance(PING_AFTER_MS);
-  }
-  expect(runtime.client.state.connection.status).toBe("connected");
-  clock.advance(8 * 60 * 60_000);
-  arrives(Buffer.alloc(1_000));
-  clock.advance(RESUME_MS);
-  await settle();
-  expect(runtime.client.state.connection.status).toBe("connected");
+it.each([true, false])(
+  "#6092: a slow connection still in the middle of a big chat stays, also after a sleep, and once nothing comes it goes (streams: %s)",
+  async (streams) => {
+    const clock = manualClock();
+    const { fake, runtime, shows, connected } = await added({ streams }, { clock });
+    await settle();
+    const stream = fake.dials.at(-1);
+    const readers = (stream?.listeners("data") ?? []) as ((chunk: Buffer) => void)[];
+    freeze(fake, streams);
+    // From here only what is handed over below comes in: the start of one message of 1 MiB.
+    const arrives = async (chunk: Buffer) => {
+      if (streams) for (const read of readers) read.call(stream, chunk);
+      else fake.forwards.at(-1)!.front.arrives(chunk);
+      await settle();
+    };
+    await arrives(Buffer.from([0x82, 0x7f, 0, 0, 0, 0, 0, 0x10, 0, 0]));
+    for (let gone = 0; gone < 3 * SILENT_MS; gone += PING_AFTER_MS) {
+      await arrives(Buffer.alloc(1_000));
+      clock.advance(PING_AFTER_MS);
+    }
+    expect(runtime.client.state.connection.status).toBe("connected");
+    clock.advance(8 * 60 * 60_000);
+    await arrives(Buffer.alloc(1_000));
+    clock.advance(RESUME_MS);
+    await settle();
+    expect(runtime.client.state.connection.status).toBe("connected");
 
-  const away = shows((state) => state.connection.status !== "connected");
-  clock.advance(8 * 60 * 60_000);
-  clock.advance(RESUME_MS);
-  await away;
-  await connected();
-});
+    const away = shows((state) => state.connection.status !== "connected");
+    clock.advance(8 * 60 * 60_000);
+    clock.advance(RESUME_MS);
+    await away;
+    await connected();
+  },
+);
 
 it("#6092: a new connection that Tailscale's check holds keeps the check's own time, also past 45 seconds and over a sleep", async () => {
   const clock = manualClock();

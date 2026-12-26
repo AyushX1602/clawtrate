@@ -299,6 +299,23 @@ describe("a socket that says how many bytes came in", () => {
     expect(silent).toBe(1);
   });
 
+  it("#6092: is let go as soon as ever when the connection dies right after a piece of a long chat", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Long. ".repeat(100_000)] }]]);
+    const { key } = await taskOf(await peer(address));
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    freeze(me);
+    await me.apply({ type: "openSession", key });
+    await heldFrame(me, (frame) => frame.t === "part" && frame.last === true);
+    await pass(me, 25_000);
+    me.arrived.bytes += 1_000;
+    me.hold.frames.find(({ frame }) => frame.t === "part")!.deliver();
+    await pass(me, SILENT_MS - 5_000);
+    expect(me.client.state.connection.status).toBe("connected");
+    await pass(me, 5_000);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+  });
+
   it("#6092: after this process slept, any byte in the next 10 s answers, and one from before it doesn't", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
     const me = await peer(address, { liveness: true });

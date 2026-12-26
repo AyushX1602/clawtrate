@@ -1488,6 +1488,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     };
     // A piece keeps the socket and takes no ping back: the engine hears from this app meanwhile too.
     arriving = () => {
+      had = on.received?.() ?? 0;
       deadline = elapsed() + SILENT_MS;
       extended = false;
     };
