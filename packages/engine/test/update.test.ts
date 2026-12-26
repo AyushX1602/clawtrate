@@ -807,6 +807,40 @@ describe("update", () => {
     expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
   });
 
+  for (const state of ["compatible", "newer", "unreadable", "locked", "missing"] as const) {
+    it(`#5672: going back with a stopped engine checks the record when it is ${state}`, async () => {
+      const s = stand(["1.0.0", "0.9.0"]);
+      symlinkSync("0.9.0", join(s.root, "previous"));
+      writeFileSync(join(s.root, "0.9.0", "lib", "node"), standInNode("0.9.0", BEFORE));
+      await installService(s);
+      s.engine = undefined;
+      const path = seedRecord(s.home);
+      if (state === "newer") openDatabase(path).close();
+      if (state === "unreadable") writeFileSync(path, "unreadable record");
+      if (state === "missing") rmSync(path);
+      if (state === "locked") {
+        const lock = takeHomeLock(s.home);
+        onTestFinished(() => lock.release());
+      }
+      const before = state === "missing" ? undefined : readFileSync(path);
+      const result = await s.update(["--back", "--json"]);
+      if (state === "compatible") {
+        expect(result).toBeUndefined();
+        expect(s.engine).toBe("0.9.0");
+        expect(restarts(s)).toBe(1);
+        takeHomeLock(s.home).release();
+      } else {
+        expect(result).toBe(state === "newer" ? "record-newer" : "failed");
+        expect(restarts(s)).toBe(0);
+        expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+        expect(readlinkSync(join(s.root, "previous"))).toBe("0.9.0");
+        expect(readSwitch(s.home)).toBeUndefined();
+      }
+      if (before) expect(readFileSync(path)).toEqual(before);
+      else expect(existsSync(path)).toBe(false);
+    });
+  }
+
   it("#5672: going back waits for a held engine to read the record schema", async () => {
     const s = stand(["1.0.0", "0.9.0"]);
     symlinkSync("0.9.0", join(s.root, "previous"));

@@ -43,6 +43,7 @@ import {
   isFull,
   type Needed,
   NoSpaceError,
+  NO_SPACE_LINE,
   noSpaceOr,
   removeExpired,
   restoreRecord,
@@ -341,6 +342,8 @@ export class HeldStart extends Error {
   }
 }
 
+const BLOCKED_FILES = ["EBUSY", "EPERM", "EACCES", "EIO", "EMFILE", "ENFILE", "EROFS", "CANTOPEN"];
+
 /**
  * A start that holds the record as it was, for want of a copy it could put back: `error`'s code, or
  * `otherwise`, and for a disk that was full, how much the copy needed and how much there was,
@@ -348,8 +351,7 @@ export class HeldStart extends Error {
  */
 function noCopy(error: unknown, home: string, otherwise: string): HeldStart {
   const code = fileCode(error);
-  if (code && ["EBUSY", "EPERM", "EACCES", "CANTOPEN", "EROFS"].includes(code))
-    return blocked("note", error);
+  if (code && BLOCKED_FILES.includes(code)) return blocked("note", error);
   let room: { needed: number; free: number } | undefined;
   if (isFull(error)) {
     try {
@@ -701,12 +703,28 @@ function decideStart(
     peek.opened < peek.schema &&
     (mine.restore || (found?.held !== true && peek.restore === restoreId(mine)))
   ) {
+    if (!mine.restore) {
+      mine = { ...mine, restore: true };
+      try {
+        writeAttempt(home, mine);
+      } catch (error) {
+        return held(blocked("note", error));
+      }
+    }
     try {
       restoreOwn(home, mine, peek.schema, now);
     } catch (error) {
       if (error instanceof HeldStart) return held(error);
       if (error instanceof CopyGoneError)
         return held(new HeldStart("failing", mine.reason ?? ""), true);
+      if (isFull(error) && mine.failures < MAX_FAILED_STARTS) {
+        // A full disk still counts as a failed start. Keep the restore due at the limit.
+        try {
+          writeAttempt(home, { ...mine, failures: mine.failures + 1, reason: NO_SPACE_LINE });
+        } catch {
+          // The previous note still requires the restore.
+        }
+      }
       throw noSpaceOr(error);
     }
   }
@@ -841,17 +859,26 @@ function decideStart(
 export function recordProblem(path: string, error: unknown, updating = false): unknown {
   if (isFull(error)) return new NoSpaceError(error);
   const code = fileCode(error);
-  if (
-    !code ||
-    !["EBUSY", "EPERM", "EACCES", "EIO", "EMFILE", "ENFILE", "EROFS", "CANTOPEN"].includes(code)
-  )
-    return error;
+  if (!code || !BLOCKED_FILES.includes(code)) return error;
   if (updating) return blocked("note", error);
   const file = (error as NodeJS.ErrnoException).path ?? path;
   const name = [RECORD, RECORD + "-wal", HOME_LOCK, "bots"].find(
     (name) => file === join(dirname(path), name) || file === join(path, name),
   );
   return new HeldStart("no-copy", `file:${code}:${name ?? ""}`);
+}
+
+/** No control socket can also mean a start in progress. Only inspect a stopped home. */
+export function stoppedSchema(home: string): number | undefined {
+  let lock: HomeLock | undefined;
+  try {
+    lock = takeHomeLock(home);
+    return peekRecord(join(home, RECORD))?.schema;
+  } catch {
+    return undefined;
+  } finally {
+    lock?.release();
+  }
 }
 
 /** Read the schema and its mark together. Only a missing record gives no answer. */

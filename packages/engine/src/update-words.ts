@@ -50,9 +50,11 @@ export function startBlocked(detail: string | undefined, home?: string): string 
   const advice =
     code === "EBUSY"
       ? "Another program may be using it. Close that program."
-      : ["EACCES", "EPERM", "EROFS", "CANTOPEN"].includes(code ?? "")
-        ? "Check that Clawtrate can read and write there."
-        : "Check the disk.";
+      : code === "EMFILE" || code === "ENFILE"
+        ? "There are too many open files."
+        : ["EACCES", "EPERM", "EROFS", "CANTOPEN"].includes(code ?? "")
+          ? "Check that Clawtrate can read and write there."
+          : "Check the disk.";
   if (step === "restore") {
     const where = home ? ` in ${home}` : "";
     return `Clawtrate needs to read the copy${where} to put your records back. ${advice} A newer version of Clawtrate can continue with the current records.`;

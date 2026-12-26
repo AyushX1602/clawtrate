@@ -210,7 +210,12 @@ describe("a start that migrates its record, as the app's engine starts", () => {
     );
     const first = openForStart(home, { version: "2.0.0", now: 1 });
     try {
-      expect(first).toMatchObject({ mode: "held", why: "no-copy", detail: "EIO", schema: BEFORE });
+      expect(first).toMatchObject({
+        mode: "held",
+        why: "no-copy",
+        detail: "note:EIO",
+        schema: BEFORE,
+      });
     } finally {
       first.db.close();
       first.lock.release();

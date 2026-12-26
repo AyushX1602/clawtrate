@@ -40,7 +40,7 @@ import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { createGunzip } from "node:zlib";
-import type { ControlAnswer } from "./control.ts";
+import { NoEngineError, type ControlAnswer } from "./control.ts";
 import {
   freeBytes,
   isFull,
@@ -57,6 +57,7 @@ import {
   readSwitch,
   endSwitch as endNotes,
   HeldStart,
+  stoppedSchema,
   switchedAt,
   writeBack,
   writeSwitch,
@@ -2037,35 +2038,39 @@ async function goBack(
   const said = await versionAnswer(options.run, join(root, to), waits.version);
   const reads = said?.version === to ? schemaIn(said) : undefined;
   if (reads === undefined) throw refuse("no-previous");
-  // The record's schema: this version's, but for an engine holding the record closed, which says
-  // the schema it holds it at.
   const service = serviceFor(options, root, undefined);
-  const held =
-    service === undefined ? undefined : await options.ask(service.home).catch(() => undefined);
+  const unknown = "Clawtrate couldn't check its records. Try again before going back.";
   let schema = options.schema;
-  if (held?.ok === false && held.reason === "held") {
-    const blocked =
-      typeof held.detail === "string" ? startBlocked(held.detail, service?.home) : undefined;
-    if (blocked || !Number.isSafeInteger(held.schema)) {
-      throw refuse(
-        "failed",
-        blocked ?? "Clawtrate couldn't check its records. Try again before going back.",
-      );
+  let status: ControlAnswer | undefined;
+  if (service !== undefined) {
+    try {
+      status = await options.ask(service.home);
+    } catch (error) {
+      if (!(error instanceof NoEngineError)) throw refuse("failed", unknown);
+      const found = stoppedSchema(service.home);
+      if (found === undefined || !Number.isSafeInteger(found) || found <= 0)
+        throw refuse("failed", unknown);
+      schema = found;
     }
-    schema = held.schema as number;
+    if (status?.ok === false) {
+      if (status.reason !== "held") throw refuse("failed", unknown);
+      const blocked =
+        typeof status.detail === "string" ? startBlocked(status.detail, service.home) : undefined;
+      if (blocked || !Number.isSafeInteger(status.schema))
+        throw refuse("failed", blocked ?? unknown);
+      schema = status.schema as number;
+    }
   }
   if (reads < schema) {
     const kept =
       service === undefined
         ? ""
-        : copyKept(service.home, held?.ok === true, (options.clock ?? SYSTEM_CLOCK).now());
+        : copyKept(service.home, status?.ok === true, (options.clock ?? SYSTEM_CLOCK).now());
     throw refuse(
       "record-newer",
       `Can't go back to ${to}: the update changed the engine's record, and ${to} can't read it now. Nothing is changed; the engine stays on ${from}. To move off ${from}, update when a newer version is out.${kept}`,
     );
   }
-  if (service !== undefined && !held?.ok && held?.reason !== "held")
-    throw refuse("failed", "Clawtrate couldn't check its records. Try again before going back.");
   note.goesBack(to);
   const { running } = await switchTo(options, root, from, to, waits, { back: true });
   note.ended(running ? "updated" : "installed");

@@ -76,6 +76,7 @@ import { ENGINE_ID, readMeta, SCHEMA_VERSION } from "./schema.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import { startBlocked } from "./update-words.ts";
 import {
+  CopyGoneError,
   EXPIRED_LOOK_MS,
   freeBytes,
   isFull,
@@ -850,22 +851,23 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         record.close();
         record = undefined;
         if (error instanceof HeldStart) throw error;
-        let blocked = false;
+        let pending = false;
         try {
           restoreOwn(folder, attempt, SCHEMA_VERSION, clock.now());
         } catch (notBack) {
+          pending = !(notBack instanceof CopyGoneError);
           if (notBack instanceof HeldStart) {
-            blocked = true;
             // A stopped service must release the home, leaving the restore for its next start.
             if (!options.stop?.aborted && !(failure instanceof NoSpaceError)) failure = notBack;
           } else if (isFull(notBack)) failure = noSpaceOr(notBack);
         }
-        if (!noted || !blocked) {
+        if (!noted || !pending || failure instanceof NoSpaceError) {
           try {
-            writeAttempt(
-              folder,
-              blocked ? { ...failed, restore: true } : { ...attempt, reason: reasonOf(failure) },
-            );
+            writeAttempt(folder, {
+              ...attempt,
+              reason: failure instanceof HeldStart ? failed.reason : reasonOf(failure),
+              ...(pending && { restore: true }),
+            });
           } catch {
             // The prior note stays in place.
           }
@@ -1495,7 +1497,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     }
     // No agent program is looked at until a client follows the shell.
   } catch (error) {
-    if (error instanceof HeldStart && homeLock && options.control !== undefined) {
+    if (
+      error instanceof HeldStart &&
+      homeLock &&
+      options.control !== undefined &&
+      !options.stop?.aborted
+    ) {
       await closeFolderReads?.();
       return holdClosed(
         folder,
