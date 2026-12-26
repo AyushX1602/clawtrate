@@ -181,6 +181,24 @@ describe("#3617: each person has their own read marks", () => {
     },
   );
 
+  it.each(["me", "sam"] as const)(
+    "#6366: marking an already unread chat again protects the new mark for %s",
+    async (who) => {
+      const e = await engine();
+      e.team();
+      const from = FROM[who];
+      const { taskId } = e.answered(from);
+      const mark = () => e.done("task.mark", { taskId, unread: true }, from);
+      const read = (ifMarkedAt: number | null) =>
+        e.done("task.mark", { taskId, unread: false, ifMarkedAt }, from);
+      const first = mark().events[0]!.occurredAt;
+      expect(read(null).events).toEqual([]);
+      const second = mark().events[0]!.occurredAt;
+      expect(read(first).events).toEqual([]);
+      expect(read(second).events).toHaveLength(1);
+    },
+  );
+
   it("#3617: an answer, a question and an approval make a chat unread only for the person whose chat it is", async () => {
     const e = await engine();
     e.team();
