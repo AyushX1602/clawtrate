@@ -822,7 +822,7 @@ test("#5578: a held Enter or Space on New task creates nothing, and a new press 
   await expect.poll(async () => (await sent(page, "newTask")).length).toBe(1);
 });
 
-test("#6366: the open chat retries an unchanged mark when a newer reply arrives", async ({
+test("F-022 #6366: the open chat retries the same mark after losing its host or getting a new reply", async ({
   page,
 }) => {
   await openFixture(page, `scene=rail-write&${OTTO}`, "light");
@@ -852,13 +852,13 @@ test("#6366: the open chat retries an unchanged mark when a newer reply arrives"
   await reply(40, 10);
   await taskRow(page, "Weekly backup check").click();
   await expect.poll(reads).toHaveLength(1);
-  // The first read never reached the engine. The task is unchanged after reconnect.
+  // Only the preview host connection drops. The engine hello and the task stay the same.
   const connect = (status: "reconnecting" | "connected") =>
     page.evaluate((status) => {
       const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
       bridge.setState((state) => ({
         ...state,
-        connection: { ...(state.connection as object), status, hello: 2 },
+        connection: { ...(state.connection as object), status },
       }));
       bridge.refuse("markTask");
     }, status);
@@ -870,7 +870,10 @@ test("#6366: the open chat retries an unchanged mark when a newer reply arrives"
   await reply(41, 10);
   await expect.poll(reads).toHaveLength(3);
   expect((await reads())[2]).toMatchObject({ readThrough: 41, unreadMarker: 10 });
+  await connect("reconnecting");
   await reply(42, 20);
+  await settle(page);
+  await connect("connected");
   await settle(page);
   expect(await reads()).toHaveLength(3);
 });

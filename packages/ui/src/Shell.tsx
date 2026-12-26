@@ -1492,11 +1492,13 @@ export function Shell({
     key: string;
     marker: number | null;
     through: number;
-    hello: number;
+    hello: number | null;
   } | null>(null);
   useEffect(() => {
     // Covered by Routines, it is not open: coming back opens it again.
     if (!conversationVisible) opened.current = null;
+    // The preview host can reconnect to the same engine hello. Keep the mark we opened.
+    if (!connectedNow && opened.current) opened.current.hello = null;
     if (
       !taskKey ||
       !connectedNow ||
