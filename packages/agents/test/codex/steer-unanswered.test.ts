@@ -108,6 +108,24 @@ describe("#6093: a steer Codex never answered", () => {
     await e.session.close();
   });
 
+  it("#6286: takes Codex's item for it when its answer never comes", async () => {
+    const { clock, pass } = heldClock();
+    const e = await running(steered(...TAKEN), clock);
+    const steering = e.steer();
+    await expect.poll(e.sent).toBe(1);
+    for (let i = 0; i < 30; i += 1) await new Promise((done) => setImmediate(done));
+    pass(30_000);
+    expect(await steering).toBe("taken");
+    await e.session.close();
+  });
+
+  it("#6286: says later that it took it by its item alone", async () => {
+    const e = await silent(...TAKEN);
+    e.answers();
+    expect(await e.later).toEqual({ took: true });
+    await e.session.close();
+  });
+
   it("#6228: says nothing more of one it answered late and never took", async () => {
     const e = await silent(said({ result: { turnId: "any" } }));
     e.answers();
