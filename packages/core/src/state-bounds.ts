@@ -1773,6 +1773,8 @@ const connection = object<ConnectionState>()({
     back: NAME,
     update: object<BackgroundEngineUpdate>()({
       back: FLAG,
+      restarting: FLAG,
+      long: FLAG,
       state: ENUM,
       why: ENUM,
       missing: NUMBER,
@@ -2798,7 +2800,10 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       waitsForBots: FLAG,
       stopsBots: FLAG,
     }),
-    restarting: object<Extract<EngineUpdateState, { phase: "restarting" }>>()({ phase: ENUM }),
+    restarting: object<Extract<EngineUpdateState, { phase: "restarting" }>>()({
+      phase: ENUM,
+      long: FLAG,
+    }),
     updated: object<Extract<EngineUpdateState, { phase: "updated" }>>()({
       phase: ENUM,
       from: NAME,
