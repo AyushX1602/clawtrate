@@ -5,7 +5,7 @@
 // into its running turn a turn of its own, after it (packages/engine/src/turns/commands.ts,
 // "message.send"). Each check makes a bot of its own.
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { devRunDir } from "../apps/desktop/src/host/runtime.ts";
@@ -253,6 +253,69 @@ test("F-468: a question holds a message typed while it is pending, and answering
   await expect(said(page, WATERED)).toHaveCount(1);
   await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(1);
   await expect(said(page, HELLO)).toHaveCount(1);
+});
+
+/** Another device opens the bot's chat, and its message there makes the bot ask. */
+async function askedElsewhere(browser: Browser, bot: string): Promise<void> {
+  const context = await browser.newContext();
+  const other = await context.newPage();
+  await other.goto(URL);
+  await botRow(other, bot).click();
+  await expect(field(other)).toBeEnabled();
+  await send(other, "Ask me a question");
+  await expect(other.getByTestId("question-card")).toHaveAttribute("data-state", "pending");
+  await context.close();
+}
+
+test("#6328: words in the box as a question comes wait behind it as a message, after a reload too, and the question stays open", async ({
+  page,
+  browser,
+}) => {
+  await newBot(page, "Lovage");
+  await field(page).fill("Also keep the seedlings warm.");
+  await askedElsewhere(browser, "Lovage");
+  const card = page.getByTestId("question-card");
+  await expect(card).toHaveAttribute("data-state", "pending");
+  const line = page.getByTestId("as-message");
+  await expect(line).toContainText("This goes as a message, not as the answer.");
+
+  await page.goto(URL);
+  await botRow(page, "Lovage").click();
+  await expect(card).toHaveAttribute("data-state", "pending");
+  await expect(field(page)).toHaveValue("Also keep the seedlings warm.");
+  await expect(line).toBeVisible();
+  await field(page).press("Enter");
+  await expect(field(page)).toHaveValue("");
+  await expect(line).toHaveCount(0);
+  const row = shelf(page).filter({ hasText: "Also keep the seedlings warm." });
+  await expect(row).toContainText("Sends when it's done");
+  await expect(card).toHaveAttribute("data-state", "pending");
+  await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(0);
+
+  await card.getByRole("radio", { name: "North bed" }).click();
+  await expect(said(page, WATERED)).toHaveCount(1);
+  await expect(row).toHaveCount(0);
+  await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(1);
+  await expect(said(page, HELLO)).toHaveCount(1);
+});
+
+test("#6328: Send as the answer makes the words in the box the answer, and nothing waits", async ({
+  page,
+  browser,
+}) => {
+  await newBot(page, "Costmary");
+  await field(page).fill("The herb bed");
+  await askedElsewhere(browser, "Costmary");
+  const card = page.getByTestId("question-card");
+  await expect(card).toHaveAttribute("data-state", "pending");
+  await page.getByRole("button", { name: "Send as the answer" }).click();
+  await expect(page.getByTestId("as-message")).toHaveCount(0);
+  await expect(page.getByTestId("send")).toHaveAccessibleName("Send answer");
+  await field(page).press("Enter");
+  await expect(card).toHaveCount(0);
+  await expect(said(page, "The herb bed")).toHaveCount(1);
+  await expect(said(page, WATERED)).toHaveCount(1);
+  await expect(shelf(page)).toHaveCount(0);
 });
 
 test("F-468: Send works at once after Stop and the question still takes an answer", async ({
