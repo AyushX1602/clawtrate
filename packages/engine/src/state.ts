@@ -4,6 +4,7 @@ import { stmt } from "./statements.ts";
 import { BOT_COMMANDS_PROJECTORS } from "./bots/agent-commands.ts";
 import { GOES_ON } from "./computer-adds.ts";
 import { REMOVE_GOES_ON } from "./computer-removals.ts";
+import { forOthers } from "./bots/ask-words.ts";
 import { LEARNED_PROJECTORS } from "./bots/learned.ts";
 import { CHANGE_PROJECTORS, changesView } from "./bots/changes.ts";
 import { MAC_ACCESS_PROJECTORS } from "./bots/mac-access.ts";
@@ -387,6 +388,12 @@ const SQL_RECEIPT =
 const SQL_START_OF = `SELECT made_json FROM receipts WHERE kind = 'task.start' AND status = 'accepted'
              AND json_extract(made_json, '$[1]') = ?`;
 const SQL_PERSON_WROTE = `SELECT 1 FROM messages WHERE id = ? AND ${PERSON_WROTE}`;
+const SQL_QUEUED_FOR_SETTLE = `SELECT messages.id FROM turns
+  JOIN messages ON messages.id = turns.message_id
+  WHERE turns.task_id = ? AND turns.status = 'queued' AND ${PERSON_WROTE}
+    AND messages.answers_json IS NULL
+    AND NOT EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)
+  ORDER BY messages.ordinal DESC`;
 const SQL_GIVEN = "SELECT handed_at FROM messages WHERE id = ?";
 // A turn's message and the replies given with it are marked at the same time (`turn.handed`), so a
 // retry finds those the attempt before it was given by its own message's mark. An answer goes too
@@ -497,6 +504,13 @@ const SQL_UNKNOWN_FROM = `SELECT CASE WHEN messages.line_json IS NULL THEN (
            UNION SELECT NULL FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
              AND person_id IS NULL AND ${UNKNOWN_REPLY}`;
+const SQL_MOVED_LINES = `SELECT id FROM messages WHERE task_id = ?
+             AND json_extract(line_json, '$.kind') = 'bot-moved'
+             AND COALESCE(json_extract(line_json, '$.from'), json_extract(line_json, '$.notYet')) IS NOT NULL`;
+const SQL_FAILURES = `SELECT id, failure_message AS why FROM turns WHERE task_id = ?
+             AND status = 'failed' AND failure_message IS NOT NULL`;
+const SQL_ROLE_SINCE = `SELECT 1 FROM events WHERE sequence > ? AND kind = 'person.role.changed'
+             AND json_extract(payload_json, '$.personId') = ? LIMIT 1`;
 const SQL_ENDED_BY_DEVICE = `SELECT person_id FROM messages WHERE task_id = ?
              AND json_extract(line_json, '$.kind') = 'accounts-ended'
              AND json_extract(line_json, '$.device') IS NOT NULL`;
@@ -654,6 +668,11 @@ export function stateView(
     personWrote(id) {
       return stmt(db, SQL_PERSON_WROTE).get(id) !== undefined;
     },
+    queuedForSettle(taskId) {
+      return stmt(db, SQL_QUEUED_FOR_SETTLE)
+        .all(taskId)
+        .map((row) => String(row.id));
+    },
     given(id) {
       const row = stmt(db, SQL_GIVEN).get(id);
       return row?.handed_at != null;
@@ -727,6 +746,17 @@ export function stateView(
       const id = stmt(db, SQL_ENDED_BY_DEVICE).get(taskId)?.person_id;
       return id == null ? undefined : String(id);
     },
+    saidByRole: (taskId) => [
+      ...stmt(db, SQL_MOVED_LINES)
+        .all(taskId)
+        .map(({ id }) => String(id)),
+      ...stmt(db, SQL_FAILURES)
+        .all(taskId)
+        .filter(({ why }) => forOthers(String(why)) !== why)
+        .map(({ id }) => String(id)),
+    ],
+    roleChangedSince: (person, sequence) =>
+      stmt(db, SQL_ROLE_SINCE).get(sequence, person) !== undefined,
     deviceName(id) {
       const row = stmt(db, "SELECT name FROM devices WHERE id = ?").get(id);
       return row === undefined ? undefined : String(row.name);

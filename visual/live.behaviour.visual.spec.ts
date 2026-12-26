@@ -1645,6 +1645,85 @@ test.describe("steering, queueing and holding", () => {
     }
   });
 
+  test("#6306: a waiting message shows the files that go with it, under its words", async ({
+    page,
+  }) => {
+    await open(page, "run-queued-files");
+    const row = page.getByTestId("shelf-row");
+    const files = row.getByTestId("shelf-files");
+    await expect(files.locator(".shelf-file")).toHaveText([
+      /^garden-plan\.pdf\s+\S.*$/u,
+      /^beds\.csv\s+\S.*$/u,
+    ]);
+    const words = (await row.getByText("Then add these to the plan.").boundingBox())!;
+    const under = (await files.boundingBox())!;
+    expect(under.y).toBeGreaterThanOrEqual(words.y + words.height - 1);
+    // The buttons stay beside the words, and the files have the row's whole width.
+    const edit = (await row.getByRole("button", { name: "Edit" }).boundingBox())!;
+    expect(edit.y).toBeLessThan(words.y + words.height);
+    expect(under.y).toBeGreaterThanOrEqual(edit.y + edit.height - 1);
+    expect(under.width).toBeGreaterThan((await row.boundingBox())!.width - 40);
+  });
+
+  test("#6306: many files stay in two lines with the number of the rest, a long name keeps its ending, and Edit brings them all", async ({
+    page,
+  }) => {
+    await open(page, "run-queued-many-files");
+    const files = page.getByTestId("shelf-row").getByTestId("shelf-files");
+    const each = files.locator(".shelf-file:not([hidden])");
+    /** How many lines the files take, and how many of the eight are shown or counted. */
+    const drawn = async () => {
+      const tops = await files
+        .locator(".shelf-file:not([hidden]), .shelf-files-more:not([data-unseen])")
+        .evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top)));
+      const more = Number.parseInt(await files.locator(".shelf-files-more").innerText(), 10);
+      return { lines: new Set(tops).size, files: (await each.count()) + more };
+    };
+    await expect.poll(drawn).toEqual({ lines: 2, files: 8 });
+    // The long name's ending and its size are there, whatever its middle lost.
+    const long = each.first();
+    const box = (await files.boundingBox())!;
+    for (const part of [
+      long.locator(".shelf-file-name > :last-child"),
+      long.locator("> :last-child"),
+    ]) {
+      const at = (await part.boundingBox())!;
+      expect(at.width).toBeGreaterThan(0);
+      expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width);
+    }
+    await expect(long.locator(".shelf-file-name > :last-child")).toHaveText(/ater\.pdf$/);
+    // Narrower, it is two lines still.
+    await page.setViewportSize({ width: 620, height: 800 });
+    await expect.poll(drawn).toEqual({ lines: 2, files: 8 });
+    await page.getByTestId("shelf-row").getByRole("button", { name: "Edit" }).click();
+    await expect(page.locator(".composer .attachments .chip")).toHaveCount(8);
+  });
+
+  for (const scene of ["run-queued", "run-queued-files"])
+    test(`#6309: in a narrow window a waiting message's words are whole, above its buttons (${scene})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await open(page, scene);
+      const row = page.getByTestId("shelf-row");
+      const text = row.locator(".shelf-text");
+      expect(await text.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      const box = async (at: Locator) => (await at.boundingBox())!;
+      const [all, words] = [await box(row), await box(text)];
+      let under = words.y + words.height;
+      if (scene === "run-queued-files") {
+        const files = await box(row.getByTestId("shelf-files"));
+        expect(files.y).toBeGreaterThanOrEqual(under - 1);
+        under = files.y + files.height;
+      }
+      const buttons = await Promise.all((await row.getByRole("button").all()).map(box));
+      expect(buttons).toHaveLength(3);
+      for (const button of buttons) expect(button.y).toBeGreaterThanOrEqual(under - 1);
+      expect(new Set(buttons.map(({ y }) => Math.round(y))).size).toBe(1);
+      const last = buttons.at(-1)!;
+      expect(all.x + all.width - (last.x + last.width)).toBeLessThan(16);
+    });
+
   test("F-061: Alt+Enter queues one message without changing the mode", async ({ page }) => {
     // The gateway's choice: on the engine a turn that takes steers offers no queue.
     await open(page, "run-working", "&gateway=on");
