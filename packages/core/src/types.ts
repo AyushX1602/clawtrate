@@ -1618,7 +1618,7 @@ export type EngineUpdateSsh = "ran" | "down" | "sign-in" | "no-answer" | "other"
  *   finish before it restarts (`updateWaits` in its shell). A drop then may be this device's alone,
  *   so it stays as it was. `restarting`: that wait ended, or the connection dropped while the
  *   update was out, as the engine's restart drops it; the apps show "Engine restarting…" in place
- *   of their lost connection.
+ *   of their lost connection. With `long`, it has gone on for `LONG_RESTART_MS`.
  * - `updated`: the engine came back on a newer version. With `atNextStart` it was not restarted, as
  *   no service runs it, and runs `to` once it next starts. `rolled-back`: it came back on `version`,
  *   the one it ran, as the new one did not come up.
@@ -1634,7 +1634,7 @@ export type EngineUpdateState =
   | { phase: "waiting" }
   // `stopsBots`, over SSH: its restart waits for no bot, not for one that starts meanwhile either.
   | { phase: "updating"; waitsForBots?: true; stopsBots?: true }
-  | { phase: "restarting" }
+  | { phase: "restarting"; long?: true }
   | { phase: "updated"; from: string; to: string; atNextStart?: true }
   | { phase: "rolled-back"; version: string; ssh?: EngineUpdateSsh }
   | {
@@ -2439,6 +2439,8 @@ export type ClawtrateState = {
   markedAlready?: AlreadyNotice;
   /** Another device joined as this person: said until they close it or the device is gone. */
   deviceJoined?: JoinedNotice;
+  /** Only this desktop's cancelled joins. An unlisted computer may have no known name. */
+  pendingRemovals?: { homeId?: string; computer?: string }[];
   computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];
@@ -2935,6 +2937,8 @@ export interface ServiceLinksState {
   offered: ChatServiceName[];
   /** False while the engine and the channel service can't reach each other: no link answers. */
   reachable: boolean;
+  /** Not reachable because the engine is too old for the channel service: it has to be updated. */
+  outdated?: true;
   links: ServiceLink[];
   /**
    * The bots that can't be linked now, and why: the id of its agent, such as `codex`, when that

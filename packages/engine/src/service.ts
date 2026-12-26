@@ -1057,6 +1057,7 @@ async function install(
       return;
     }
     if ((await ask()) !== undefined) throw runningAlready(home);
+    leaveToUpdate();
     await runAll(
       starter,
       system,

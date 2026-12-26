@@ -13,9 +13,9 @@ import {
   type EngineClient,
   type EngineSocket,
 } from "@clawtrate/engine-client";
-import { GIVE_UP_MS, type ClawtrateState } from "@clawtrate/core";
+import { GIVE_UP_MS, RESTART_WAIT_MS, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
-import { startEngine } from "@clawtrate/engine";
+import { startEngine, type StartEngineOptions } from "@clawtrate/engine";
 import { readdirSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -36,6 +36,7 @@ import {
 } from "../src/host/other-computer.ts";
 import { followEngine, MAX_REQUESTS_KEPT, startNotifications } from "../src/main/notifications.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
+import { heldWaits } from "./machines/engine-box.ts";
 
 const SECRET = "owner-secret-6c1f-4a2b-9d0e-7b3a-11ce";
 const agents = (turns: ScriptStep[][] = [[{ type: "say", pieces: ["Hi"] }]]) =>
@@ -99,6 +100,7 @@ async function otherComputer(
   home = join(tempDir("other-"), "home"),
   port?: number,
   turns?: ScriptStep[][],
+  update?: StartEngineOptions["update"],
 ) {
   const engine = await startEngine({
     home,
@@ -107,6 +109,7 @@ async function otherComputer(
     env: {},
     computer: { host: "studio", os: "macOS 26.1", arch: "arm64" },
     ...(port === undefined ? {} : { port }),
+    ...(update === undefined ? {} : { update }),
   });
   onTestFinished(() => engine.close());
   const owner = createEngineClient({
@@ -378,6 +381,7 @@ describe("bots on another computer", () => {
     const other = await otherComputer();
     const dir = tempDir("kept-");
     const store = () => sealedComputerStore(join(dir, "machine"), fakeBox());
+    const first = store();
     const { code, key } = (await other.owner.call("device.code.create", { host: null })) as {
       code: string;
       key: string;
@@ -385,7 +389,7 @@ describe("bots on another computer", () => {
     const runtime = await withOtherComputer({
       local,
       store: {
-        ...store(),
+        ...first,
         save: async () => {
           throw new Error("No room");
         },
@@ -408,6 +412,7 @@ describe("bots on another computer", () => {
     });
     await runtime.written();
     expect(await other.devices()).toHaveLength(1);
+    expect(first.cancelled!.pending(runtime.removalHome)).toEqual([{ computer: "studio" }]);
     const queue = store().cancelled!;
     const engine = other.owner.state.connection.gatewayId!;
     const tunnel = vi.fn(() => refusingSocket("credential"));
@@ -435,6 +440,44 @@ describe("bots on another computer", () => {
     );
     expect(await other.devices()).toEqual([]);
     expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("#6058: a listed background engine shows removals for its current loopback names only", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const engineId = other.engine.engineId;
+    const key = other.owner.engineKey!;
+    const listed = `ws://${other.host}/ws`;
+    const localhost = `ws://localhost:${other.engine.port}/ws`;
+    const ipv6 = `ws://[::1]:${other.engine.port}/ws`;
+    const background = {
+      engineId,
+      shown: () => undefined,
+      follow: () => {},
+      retriesHere: (via: string) => [listed, localhost, ipv6].includes(via),
+    };
+    const runtime = await withOtherComputer({
+      local,
+      background,
+      store: sealedComputerStore(join(tempDir("kept-"), "store"), fakeBox()),
+      deviceName: "Studio Mac",
+      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+    });
+    onTestFinished(() => runtime.stop());
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    const home = runtime.client.state.botHomes!.find((home) => home.thisMac)!;
+    expect(runtime.removalHome(engineId, key, listed)).toBe(home.id);
+    expect(runtime.removalHome(engineId, key, localhost)).toBe(home.id);
+    expect(runtime.removalHome(engineId, key, ipv6)).toBe(home.id);
+    expect(runtime.removalHome(engineId, key, "ws://localhost:1/ws")).toBeUndefined();
+    expect(runtime.removalHome(engineId, key, "lan")).toBeUndefined();
+    expect(runtime.removalHome(engineId, "A".repeat(43), localhost)).toBeUndefined();
+    expect(runtime.removalHome("other", key, localhost)).toBeUndefined();
+    background.engineId = "other";
+    expect(runtime.removalHome(engineId, key, localhost)).toBeUndefined();
+    background.engineId = engineId;
+    background.retriesHere = (via) => via === "ws://localhost:1/ws";
+    expect(runtime.removalHome(engineId, key, "ws://localhost:1/ws")).toBeUndefined();
   });
 
   it("#6058: a failed setup code write leaves the saved sign-in usable and removes only the new device after restart", async () => {
@@ -472,6 +515,12 @@ describe("bots on another computer", () => {
     await runtime.written();
     expect(await store().load()).toEqual(before);
     expect(await other.devices()).toHaveLength(2);
+    const home = runtime.client.state.botHomes!.find((home) => home.kind === "code")!;
+    expect(saved.cancelled!.pending(runtime.removalHome)).toEqual([{ homeId: home.id }]);
+    const engineId = other.owner.state.connection.gatewayId!;
+    const route = `ws://${other.host}/ws`;
+    expect(runtime.removalHome(engineId, "A".repeat(43), route)).toBeUndefined();
+    expect(runtime.removalHome("different", other.owner.engineKey!, route)).toBeUndefined();
     runtime.client.stop();
     const next = await app(local, store());
     await connectedTo(next.runtime, "studio");
@@ -969,6 +1018,42 @@ describe("bots on another computer", () => {
     await otherComputer(other.home, other.engine.port);
     await connectedTo(runtime, "studio");
     expect(runtime.client.state.connection.wait).toBeUndefined();
+  });
+
+  it("#5984: a computer whose engine restarts on its update is not given up on however long that takes, and is once the restart's own wait is over", async () => {
+    const clock = { at: 1_000_000 };
+    const local = await thisMac();
+    // Its update's program never answers: the engine goes under it.
+    const other = await otherComputer(undefined, undefined, undefined, () => new Promise(() => {}));
+    await seedOther(other.owner);
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+      () => clock.at,
+    );
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    const waits = heldWaits(RESTART_WAIT_MS);
+    await session.apply({ type: "updateEngine", now: true });
+    const { store } = runtime.client;
+    await until(store, (state) => state.engineUpdate?.phase === "updating");
+    await other.owner.stop();
+    await other.engine.close();
+    await until(store, (state) => state.engineUpdate?.phase === "restarting");
+    clock.at += GIVE_UP_MS;
+    const tried = runtime.client.state.connection.wait?.failed ?? 0;
+    await until(store, (state) => (state.connection.wait?.failed ?? 0) >= tried + 2);
+    expect(runtime.client.state.connection.wait?.gaveUp).toBeUndefined();
+    expect(runtime.client.state.engineUpdate).toEqual({ phase: "restarting" });
+    waits.pass(RESTART_WAIT_MS);
+    const gaveUp = await until(store, (state) => state.connection.wait?.gaveUp);
+    expect(gaveUp).toEqual({ why: "unreachable" });
+    expect(runtime.client.state.engineUpdate).toMatchObject({
+      phase: "failed",
+      reason: "not-running",
+    });
   });
 
   it("F-150: Try now starts a fresh connection when the client stopped with no address", async () => {
