@@ -9,6 +9,7 @@ import {
   type ClawtrateState,
   type Routine,
   type RoutineRun,
+  type Task,
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -18,17 +19,32 @@ import { Editor } from "../src/routines/Editor.tsx";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { act, create, setUpRailWorld, type Renderer } from "./rail-harness.ts";
 
-// The calendar's read answers with what a test gives, an Error as a failed read; any other read
-// stays loading. Every read's command is kept.
-const reads = vi.hoisted(() => ({ calendar: undefined as unknown, sent: [] as BridgeCommand[] }));
+// The calendar's read answers with what a test gives, an Error as a failed read, and a bot's read
+// on its own with `bot`; any other read stays loading. Every read's command is kept, and the
+// calendar's keys and reads again are counted.
+const reads = vi.hoisted(() => ({
+  calendar: undefined as unknown,
+  bot: undefined as unknown,
+  sent: [] as BridgeCommand[],
+  keys: [] as string[],
+  again: 0,
+}));
 vi.mock("../src/routines/read.ts", () => ({
   useKeyedRead: (key: string | null, read: () => Promise<unknown>) => {
     if (key === null) return [{ status: "loading" }, () => {}];
     const before = reads.sent.length;
     void read();
-    const value = reads.sent[before]?.type === "readCalendarRuns" ? reads.calendar : undefined;
-    if (value instanceof Error) return [{ status: "error", error: value.message }, () => {}];
-    return [value === undefined ? { status: "loading" } : { status: "ready", value }, () => {}];
+    const type = reads.sent[before]?.type;
+    if (type === "readCalendarRuns") reads.keys.push(key);
+    const again = () => void (reads.again += type === "readCalendarRuns" ? 1 : 0);
+    const value =
+      type === "readCalendarRuns"
+        ? reads.calendar
+        : type === "readBotRoutines"
+          ? reads.bot
+          : undefined;
+    if (value instanceof Error) return [{ status: "error", error: value.message }, again];
+    return [value === undefined ? { status: "loading" } : { status: "ready", value }, again];
   },
 }));
 // The server renderer can't draw a portal: draw it in place.
@@ -168,6 +184,8 @@ const week = (calendar: unknown, routines = [figs], nav = WEEK, bots?: Bot[]) =>
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   reads.sent = [];
+  reads.keys = [];
+  reads.again = 0;
   return () => void vi.useRealTimers();
 });
 
@@ -176,8 +194,7 @@ describe("#6385: Calendar's past runs", () => {
     const runs = [LATE, SKIPPED, FAILED, EARLIER];
     const html = week({ runs, partial: false, ids: ["r1"] });
     expect(html).toContain(`aria-label="${SKIPPED_NAME}"`);
-    expect(html).toContain('title="9:00 AM, Skipped: Its last run has not finished."');
-    expect(html).toContain(">Skipped: Its last run has not finished.</small>");
+    expect(html).toContain(">Skipped: Its last run has not finished.</span></small>");
     expect(html).not.toMatch(/9:20 AM|>Ran<|, ran"/u);
     // One decided after midnight is on the day it was due; a reply is History's to quote.
     expect(html).toContain('aria-label="Water the figs, Otto, Wed Dec 16 11:00 PM, Done"');
@@ -281,5 +298,71 @@ describe("#6385: Calendar's past runs", () => {
       else expect(onNav).toHaveBeenCalledWith({ ...WEEK, routine: "r1", run: null });
       await act(() => tree.unmount());
     }
+  });
+});
+
+describe("#6386: an open Calendar follows its runs", () => {
+  /** The key the calendar reads its days' runs under, drawn on `state` at `nav`. */
+  const keyOf = (state: ClawtrateState, nav = WEEK) => {
+    reads.keys = [];
+    renderToStaticMarkup(page(state, nav, () => {}));
+    return reads.keys.at(-1);
+  };
+  const on = (over: Partial<ClawtrateState["connection"]>) => {
+    const state = stateOf([figs]);
+    return { ...state, connection: { ...state.connection, ...over } };
+  };
+  const tasked = (status: Task["status"], routines = [figs]): ClawtrateState => ({
+    ...stateOf(routines),
+    discovery: { ...initialState.discovery, status: "ready" },
+    tasksByBot: { otto: [{ key: "task-1", botId: "otto", status } as Task] },
+  });
+  const GOING = run({ runId: "going", runAt: at(17, 11), turn: "running", sessionKey: "task-1" });
+
+  it("#6386: its days' runs are read again as a shown routine's run starts, waits and ends, on another connection or host, and for another span", () => {
+    const running = { ...figs, lastTurn: "running" as const };
+    const keys = [
+      keyOf(stateOf([figs])),
+      keyOf(stateOf([{ ...figs, lastStatus: "skipped" }])),
+      keyOf(stateOf([running])),
+      keyOf(stateOf([{ ...running, waitingSessionKey: "task-1" }])),
+      keyOf(stateOf([{ ...figs, runningAt: at(17, 11) }])),
+      keyOf(on({ hello: 2 })),
+      keyOf(on({ target: 3 })),
+      keyOf(stateOf([figs]), { ...WEEK, mode: "day" }),
+    ];
+    // One bot's routines read on their own, past those the app keeps.
+    const capped = { ...stateOf([]), routines: { ...stateOf([]).routines, omitted: 3 } };
+    const otto = { ...WEEK, bot: "otto" };
+    reads.bot = { routines: [figs], omitted: 0 };
+    keys.push(keyOf(capped, otto));
+    reads.bot = { routines: [running], omitted: 0 };
+    keys.push(keyOf(capped, otto));
+    expect(keys.every((each) => each !== undefined)).toBe(true);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("#6386: a past run's line names its bot, then how it went, with only a failure in red", () => {
+    const html = week({ runs: [SKIPPED, FAILED, LATE], partial: false, ids: ["r1"] });
+    expect(html).toContain("<small>Otto · <span>Skipped: Its last run has not finished.</span>");
+    expect(html).toContain(
+      '<small>Otto · <span data-tone="danger">Failed: That bot is not ready.</span>',
+    );
+    expect(html).toContain("<small>Otto · <span>Done</span>");
+    expect(html).toContain('title="9:00 AM, Otto · Skipped: Its last run has not finished."');
+    expect(html).toContain('title="3:30 AM, Otto · Failed: That bot is not ready."');
+    expect(html).toContain('title="11:00 PM, Otto · Done"');
+  });
+
+  it("#6386: a shown run whose task ended is read again, and only its own record says Waiting for you", async () => {
+    reads.calendar = { runs: [GOING], partial: false, ids: ["r1"] };
+    let tree!: Renderer;
+    await act(() => void (tree = create(page(tasked("done"), WEEK, () => {}))));
+    expect(reads.again).toBe(1);
+    await act(() => tree.unmount());
+    // Its task waits, maybe for someone else: the record, not waiting for this person, runs.
+    const html = renderToStaticMarkup(page(tasked("waiting"), WEEK, () => {}));
+    expect(html).toContain("<small>Otto · <span>Running</span>");
+    expect(html).not.toContain("Waiting for you");
   });
 });

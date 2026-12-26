@@ -31,9 +31,12 @@ vi.mock("../src/routines/read.ts", () => ({
     return [value === undefined ? { status: "loading" } : { status: "ready", value }, () => {}];
   },
 }));
-/** For this test: a routine's runs (its key starts with the host's target) and a run's conversation. */
+/**
+ * For this test: a routine's runs (its key starts with the host's target and the routine's id, where
+ * Calendar's has a bot's) and a run's conversation.
+ */
 function answer(runs: RoutineRun[], conversation?: unknown) {
-  reads.answer = (key) => (key.startsWith(":0:") ? { runs, nextOffset: null } : conversation);
+  reads.answer = (key) => (/^:0:r\d:/u.test(key) ? { runs, nextOffset: null } : conversation);
   onTestFinished(() => void (reads.answer = () => undefined));
 }
 

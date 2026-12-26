@@ -190,8 +190,11 @@ function useRuns(
     id === null
       ? null
       : `${gatewayUrl ?? ""}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}:${routine?.waitingSessionKey ?? ""}`;
-  const [first, retry] = useKeyedRead(readKey, () =>
-    bridge.invoke({ type: "readRoutineRuns", id: id!, offset: 0 }),
+  // A read again for its runs keeps them shown; a new key shows it is loading.
+  const [first, retry] = useKeyedRead(
+    readKey,
+    () => bridge.invoke({ type: "readRoutineRuns", id: id!, offset: 0 }),
+    readKey ?? undefined,
   );
   // Older pages hold only under the first page they were read after.
   const [older, setOlder] = useState<{
@@ -209,13 +212,13 @@ function useRuns(
   const current = older !== null && older.after === after ? older : null;
   const shown = current?.shown ?? after;
   // When lastTurn tracks the running turn, its own change already refreshes the page.
-  const previous = useRunRefresh(
+  useRunRefresh(
     engine && routine?.lastTurn !== "running" ? state : undefined,
     readKey,
-    shown,
+    shown?.runs,
+    first.status !== "ready" || first.refreshing === true,
     retry,
   );
-  const history = shown ?? (first.status === "loading" ? previous : null);
   const load = () => {
     if (after === null || shown === null || shown.nextOffset === null || current?.reading) return;
     setOlder({ after, shown, reading: true, error: null });
@@ -232,7 +235,7 @@ function useRuns(
     );
   };
   return [
-    history ? { status: "ready", value: history } : first,
+    shown ? { status: "ready", value: shown } : first,
     retry,
     { reading: current?.reading ?? false, error: current?.error ?? null, load },
   ];
@@ -1175,11 +1178,12 @@ export function RoutinesView({
     ["Calendar", span],
     ["History", "history"],
   ];
-  // As routines run, History reads its first page again.
-  const ranRevision = store.routines
+  // As the routines shown run, History reads its first page again and Calendar its days' runs: one
+  // bot's read on its own too, and each turn's start, wait and end under one firing.
+  const ranRevision = listed
     .map(
       (each) =>
-        `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.runningAt}:${each.waitingSessionKey}`,
+        `${each.id}:${each.lastRunAt}:${each.lastStatus}:${each.lastTurn}:${each.runningAt}:${each.waitingSessionKey}`,
     )
     .join(",");
   const firstEver = admin && store.routines.length === 0 && store.omitted === 0 && nav.bot === null;
@@ -1476,6 +1480,7 @@ export function RoutinesView({
               <Calendar
                 gateway={gateway}
                 routines={listed}
+                revision={ranRevision}
                 botId={nav.bot}
                 bots={bots}
                 days={SPAN_DAYS[mode]}

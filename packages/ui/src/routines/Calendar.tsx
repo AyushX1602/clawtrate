@@ -16,6 +16,7 @@ import { haptic } from "../haptics.ts";
 import { BackIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
 import { outcomeOf } from "./History.tsx";
 import { useKeyedRead } from "./read.ts";
+import { useRunRefresh } from "./runHistory.ts";
 import {
   frequent,
   hasOccurrence,
@@ -148,6 +149,7 @@ function SpanSwitch({
 export function Calendar({
   gateway,
   routines,
+  revision,
   botId,
   bots,
   days,
@@ -160,6 +162,8 @@ export function Calendar({
   /** The engine the routines are from: a read for another is never shown. */
   gateway: string;
   routines: Routine[];
+  /** Changes as a routine shown runs: its days' runs are read again. */
+  revision: string;
   /** One bot's routines only: their runs are read from that bot's whole list. */
   botId: string | null;
   bots: Bot[];
@@ -183,19 +187,26 @@ export function Calendar({
     days === 3 ? columns : Array.from({ length: 7 }, (_, index) => addDays(weekOf(cursor), index));
   const from = strip[0]!;
   const to = addDays(strip.at(-1)!, 1);
-  const revision = routines.map((each) => `${each.id}:${each.lastRunAt}`).join(",");
   const bridge = useBridge();
-  const { workMachines } = useClawtrateState();
-  // Read again for other dates, another engine's routines or bot, or as routines run.
-  const readKey = `${gateway}:${botId ?? ""}:${from}:${to}:${revision}`;
-  const [recorded, retry] = useKeyedRead(readKey, () =>
-    bridge.invoke({ type: "readCalendarRuns", from, to, ...(botId === null ? {} : { botId }) }),
+  const state = useClawtrateState();
+  const { workMachines, connection } = state;
+  // The days' runs of one engine, host and bot stay shown while they are read again: on another
+  // connection, or as a routine shown runs. Other days or another bot never show them.
+  const scope = `${gateway}:${connection.target}:${botId ?? ""}:${days}:${from}:${to}`;
+  const [recorded, retry] = useKeyedRead(
+    `${scope}:${connection.hello}:${revision}`,
+    () =>
+      bridge.invoke({ type: "readCalendarRuns", from, to, ...(botId === null ? {} : { botId }) }),
+    scope,
   );
   const read = recorded.status === "ready" ? recorded.value : null;
+  const reading = recorded.status !== "ready" || recorded.refreshing === true;
+  useRunRefresh(state, scope, read?.runs, reading, retry);
   // Read from another list than the one shown, which changed meanwhile: not every run is here until
   // the list is read again, and with it these runs.
   const stale =
     read !== null &&
+    !reading &&
     (read.ids.length !== routines.length || routines.some((each) => !read.ids.includes(each.id)));
   useEffect(() => {
     if (stale) void bridge.invoke({ type: "refreshRoutines" });
@@ -419,7 +430,7 @@ export function Calendar({
                   const outcome = run && outcomeOf(run, awayWait(workMachines, run));
                   const time = timeName(chip.at);
                   const waits = chip.waits ? `, waits for ${bot.name}'s folder` : "";
-                  const state = outcome ? `, ${outcome.text}` : chip.running ? ", running" : "";
+                  const how = outcome ? `, ${outcome.text}` : chip.running ? ", running" : "";
                   const later =
                     !run && !chip.running && mayStagger(chip.routine)
                       ? ", may start up to 5 minutes later"
@@ -433,8 +444,12 @@ export function Calendar({
                         data-past={run !== undefined || undefined}
                         data-waits={chip.waits}
                         data-minute={wallMinutes(chip.at, viewer)}
-                        aria-label={`${chip.routine.name}, ${bot.name}, ${label} ${time}${state}${waits}`}
-                        title={outcome ? `${time}, ${outcome.text}` : `${time}${later}${waits}`}
+                        aria-label={`${chip.routine.name}, ${bot.name}, ${label} ${time}${how}${waits}`}
+                        title={
+                          outcome
+                            ? `${time}, ${bot.name} · ${outcome.text}`
+                            : `${time}${later}${waits}`
+                        }
                         onClick={() => (run ? onOpenRun(run) : onOpen(chip.routine.id))}
                       >
                         <time className="r-event-time" dateTime={new Date(chip.at).toISOString()}>
@@ -448,7 +463,9 @@ export function Calendar({
                           // How it went goes under its name, whole, at every width.
                           <span className="r-event-text">
                             <strong>{chip.routine.name}</strong>
-                            <small data-tone={outcome.tone}>{outcome.text}</small>
+                            <small>
+                              {bot.name} · <span data-tone={outcome.tone}>{outcome.text}</span>
+                            </small>
                           </span>
                         ) : (
                           <>

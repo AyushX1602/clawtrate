@@ -33,7 +33,7 @@
         - button "Morning digest, Marlow, Mon Nov 16 8:00 AM, Started":
           - time: 8:00 AM
           - strong: Morning digest
-          - text: Started
+          - text: Marlow · Started
       - listitem:
         - button "Plan the week, Pip, Mon Nov 16 4:40 PM, waits for Pip's folder":
           - time: 4:40 PM

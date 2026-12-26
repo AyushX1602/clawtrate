@@ -39,32 +39,32 @@
         - 'button "Nightly backup check, Otto, Mon Nov 16 3:30 AM, Failed: That bot is not ready."':
           - time: 3:30 AM
           - strong: Nightly backup check
-          - text: "Failed: That bot is not ready."
+          - text: "Otto · Failed: That bot is not ready."
       - listitem:
         - button "Morning digest, Marlow, Mon Nov 16 8:00 AM, Done":
           - time: 8:00 AM
           - strong: Morning digest
-          - text: Done
+          - text: Marlow · Done
       - listitem:
         - button "Stretch break, Juniper, Mon Nov 16 4:20 PM, Done":
           - time: 4:20 PM
           - strong: Stretch break
-          - text: Done
+          - text: Juniper · Done
       - listitem:
         - button "Disk space watch, Otto, Mon Nov 16 4:22 PM, Done":
           - time: 4:22 PM
           - strong: Disk space watch
-          - text: Done
+          - text: Otto · Done
       - listitem:
         - button "Disk space watch, Otto, Mon Nov 16 4:52 PM, Done":
           - time: 4:52 PM
           - strong: Disk space watch
-          - text: Done
+          - text: Otto · Done
       - listitem:
         - 'button "Disk space watch, Otto, Mon Nov 16 5:22 PM, Skipped: Its last run has not finished."':
           - time: 5:22 PM
           - strong: Disk space watch
-          - text: "Skipped: Its last run has not finished."
+          - text: "Otto · Skipped: Its last run has not finished."
     - heading "Tuesday Nov 17" [level=3]
     - list "Tuesday Nov 17":
       - listitem:
