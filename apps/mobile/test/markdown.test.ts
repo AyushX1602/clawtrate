@@ -36,12 +36,6 @@ function spoken(markdown: string, redact = (text: string) => text): string | nul
 }
 
 describe("the bot's markdown on iOS", () => {
-  it("#6256: several answers chosen together are each on a line of its own", () => {
-    const [block, ...more] = parseMarkdown("North  \nEast, by the wall");
-    expect(more).toEqual([]);
-    expect(block).toMatchObject({ t: "p", children: [{}, { t: "break" }, {}] });
-  });
-
   it("F-671: a copied link survives Markdown and the person's other formatting stays literal", () => {
     const link = { gateway: "a".repeat(64), key: "agent:otto:café and tea" };
     const written = threadLinkMarkdown(link, "A [long] `title` | here")!;

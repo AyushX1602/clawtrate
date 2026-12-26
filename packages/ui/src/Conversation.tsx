@@ -416,7 +416,7 @@ const Turn = memo(function Turn({
                   return (
                     <Fragment key={i}>
                       {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
-                      <MessageWords text={block.text} person bubble={inBubble}>
+                      <MessageWords text={block.text} person plain={block.plain} bubble={inBubble}>
                         <PersonText text={block.text} cut={cut} bubble={inBubble} />
                       </MessageWords>
                       <CutNotice text={block.text} cut={cut} />

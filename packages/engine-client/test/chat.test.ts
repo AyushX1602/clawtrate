@@ -144,9 +144,9 @@ describe("chat on the engine", () => {
       answers: { answer: ["North", "East, by the wall"] },
     });
     expect(reply(done, 'Told: {"text":"North, East, by the wall"}')).toHaveLength(1);
-    // In the chat each on a line of its own.
+    // In the chat each on a line of its own, as text.
     const [mine] = done.items.filter((each) => each.answers !== undefined);
-    expect(mine!.blocks).toEqual([{ kind: "text", text: "North  \nEast, by the wall" }]);
+    expect(mine!.blocks).toEqual([{ kind: "text", text: "North\nEast, by the wall", plain: true }]);
   });
 
   it("answers a question and an approval from their cards, and a stopped turn shows stopped", async () => {

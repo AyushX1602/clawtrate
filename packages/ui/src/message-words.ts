@@ -43,6 +43,8 @@ export type MessageRef = {
   writerUnknown?: true | undefined;
   /** The message is drawn only in part (#1257): Copy and the thread read it whole first. */
   cut?: CutRef | undefined;
+  /** Its text is the options a person chose, one per line, and no Markdown. */
+  plain?: true | undefined;
 };
 
 /** A message drawn in part: the history item it is in, and its bubble's row, if it has one. */
@@ -114,6 +116,7 @@ export function messageOf(
         role: "user",
         text: itemText(item),
         cut: userCut(item),
+        ...(item.blocks.some((block) => block.kind === "text" && block.plain) && { plain: true }),
         ...(item.from && { from: item.from }),
         ...(item.via && { via: item.via }),
         ...(item.writerUnknown && { writerUnknown: item.writerUnknown }),

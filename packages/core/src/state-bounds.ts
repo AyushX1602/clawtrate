@@ -817,6 +817,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   retryGatewayId: ID,
   notSentReason: ENUM,
   text: text(MAX_MESSAGE_JSON_CHARS),
+  plain: FLAG,
   mode: ENUM,
   status: ENUM,
   runId: ID,
@@ -990,6 +991,7 @@ const block = union<TranscriptBlock, "kind">("kind")({
     gatewayRow: FLAG,
     afterCall: FLAG,
     clipped: FLAG,
+    plain: FLAG,
   }),
   reasoning: object<Extract<TranscriptBlock, { kind: "reasoning" }>>()({
     kind: ENUM,

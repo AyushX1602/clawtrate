@@ -162,6 +162,39 @@ describe("the engine's server", () => {
     expect(kept()).toMatchObject({ answer: { text: "North, East", optionIds: ["1", "3"] } });
   });
 
+  it("#6256: a question's own Decline is taken as one, and any other option as the answer it is", async () => {
+    const record = testRecord();
+    const run = (kind: string, payload: Record<string, unknown>) =>
+      record.commit({ id: `${kind}-1`, kind, payload, at: 1 });
+    const taskId = taskIdOf(run("task.create", { botId: "bot-1" }));
+    const [begun] = run("message.send", { taskId, text: "Go" }).events;
+    const turnId = String(begun?.payload.startsTurn);
+    run("turn.begin", { turnId, canSteer: false });
+    const options = ["cancel", "reject"].map((label) => ({ id: label, label }));
+    options.push({ id: "decline", label: "Skip" });
+    const question = { kind: "question", prompt: "Which?", options, ownerOnly: true };
+    run("turn.request", { turnId, requestId: "q1", ...question, status: "open" });
+    const { port } = await serve(record);
+    const me = await owner(port);
+    const { code } = (await me.call("device.code.create")).value as { code: string };
+    const phone = await connect(port);
+    phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Phone" } });
+    expect(await phone.next()).toMatchObject({ t: "welcome" });
+    const kept = () => record.view((state) => state.request(turnId, "q1"));
+    const give = async (optionId: string) => {
+      const payload = { taskId, turnId, requestId: "q1", answer: { optionId } };
+      phone.send({ t: "command", id: `give-${optionId}`, kind: "request.answer", payload });
+      return phone.next();
+    };
+    // Only the owner answers this one; another device may still decline it.
+    for (const { id } of options.slice(0, 2)) {
+      expect(await give(id), id).toMatchObject({ ok: false, reason: "not allowed" });
+      expect(kept(), id).toMatchObject({ status: "open", answer: null });
+    }
+    expect(await give("decline")).toMatchObject({ ok: true });
+    expect(kept()).toMatchObject({ status: "answered", answer: { optionId: "decline" } });
+  });
+
   it("follows the shell, and a task by events for a small gap or a snapshot for a large one", async () => {
     const record = testRecord();
     const taskId = taskIdOf(createTask(record)); // 1

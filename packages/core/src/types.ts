@@ -970,6 +970,8 @@ export type TranscriptBlock =
        * only then; a row cut only in its thinking or a tool's text leaves it off.
        */
       clipped?: true;
+      /** The options a person chose, one per line: drawn and copied as text, never as Markdown. */
+      plain?: true;
     }
   | { kind: "reasoning"; text: string }
   | {

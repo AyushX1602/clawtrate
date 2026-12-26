@@ -41,23 +41,36 @@ const QUESTION_STATUS: Record<string, QuestionStatus> = {
   skipped: "dismissed",
 };
 
-/** Each option chosen, or the text typed, as the engine stored them. */
-function answersOf(request: AgentRequest): string[] | null {
-  const answer = request.answer as { optionId?: unknown; optionIds?: unknown; text?: unknown };
-  const { optionId, optionIds, text } = answer ?? {};
-  const ids: readonly unknown[] = Array.isArray(optionIds) ? optionIds : [optionId];
-  if (typeof text === "string" && !Array.isArray(optionIds)) return [text];
-  const chosen = request.options.filter(({ id }) => ids.includes(id)).map(({ label }) => label);
-  return chosen.length === 0 ? null : chosen;
+/** The options chosen, in the question's order, as the engine stored them; null for none. */
+function chosenOf(request: AgentRequest): string[] | null {
+  const { optionId, optionIds } = (request.answer ?? {}) as Record<string, unknown>;
+  // One alone is the first with its id, however many the bot gave that id.
+  const chosen = Array.isArray(optionIds)
+    ? request.options.filter(({ id }) => optionIds.includes(id))
+    : request.options.filter(({ id }) => id === optionId).slice(0, 1);
+  return chosen.length === 0 ? null : chosen.map(({ label }) => label);
 }
 
-/** An answer as the chat shows it: each option chosen on a line of its own, in the question's order. */
-export const answerWords = (request: AgentRequest): string | null =>
-  // Two spaces keep a line's end in Markdown.
-  answersOf(request)?.join("  \n") ?? null;
+/** The words typed as an answer; null for none. Several options have theirs beside them. */
+function typedOf({ answer }: AgentRequest): string | null {
+  const { text, optionIds } = (answer ?? {}) as Record<string, unknown>;
+  return typeof text === "string" && !Array.isArray(optionIds) ? text : null;
+}
+
+/** An answer's words in the chat: `plain` for options chosen, each on a line of its own. */
+export type AnswerWords = { text: string; plain?: true };
+
+export function answerWords(request: AgentRequest): AnswerWords | null {
+  const typed = typedOf(request);
+  if (typed !== null) return { text: typed };
+  const chosen = chosenOf(request);
+  return chosen && { text: chosen.join("\n"), plain: true };
+}
 
 export function questionCard(request: AgentRequest): QuestionCard {
-  const answers = request.status === "answered" ? answersOf(request) : null;
+  const typed = typedOf(request);
+  const given = typed === null ? chosenOf(request) : [typed];
+  const answers = request.status === "answered" ? given : null;
   const several = request.several === true;
   return {
     id: cardId(request),

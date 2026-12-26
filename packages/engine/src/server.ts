@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
-import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD, DECLINES } from "@clawtrate/agents";
+import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD } from "@clawtrate/agents";
 import { FOLLOW_LOOK_MS, type AgentWork } from "./agents/setup.ts";
 import {
   appSettingChange,
@@ -178,6 +178,7 @@ import {
   arrivingFromTwoLine,
   DECLINE,
   isInWords,
+  isNo,
   isOneForm,
   MAIL_SEND,
   NOT_AN_ANSWER,
@@ -2389,8 +2390,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ? record.view((state) => state.request(turnId, requestId))
             : undefined;
         const answer = request && answerOf(payload, request);
-        const declines =
-          answer !== undefined && "optionId" in answer && DECLINES.has(answer.optionId);
+        const declines = request !== undefined && answer !== undefined && isNo(answer, request);
         const approval = request?.kind === "approval";
         if (
           request?.status === "open" &&

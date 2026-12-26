@@ -1,7 +1,7 @@
 // Every request a task at work still has open, as the shell lists it (`openRequests`).
 import { describe, expect, it } from "vitest";
 import { OPEN_REQUESTS_MAX, type EngineRecord, type ShellTask } from "../src/index.ts";
-import { answerOf, isInWords } from "../src/turns/commands.ts";
+import { answerOf, isInWords, isNo } from "../src/turns/commands.ts";
 import { taskIdOf, testRecord } from "./helpers.ts";
 
 let commands = 0;
@@ -149,6 +149,33 @@ describe("open requests", () => {
     ]);
     const said = record.view((state) => state.messages(taskId)).filter(({ answers }) => answers);
     expect(said.map(({ text }) => text)).toEqual(["North, East", "South", "Decline"]);
+  });
+
+  it("#6256: a question's option counts as itself, whatever it is called", () => {
+    const record = testRecord();
+    const turnId = started(record, taskIdOf(run(record, "task.create", { botId: "bot-1" })));
+    // A question's options can go by their own words, as Codex's do.
+    const names = ["cancel", "reject", "denied", "abort", "reject_once"];
+    const named = (labels: string[]) => labels.map((label) => ({ id: label, label }));
+    const skip = { id: "decline", label: "Skip" };
+    const read = (kind: string, options: object[], optionId: string) => {
+      const requestId = `r-${(commands += 1)}`;
+      const card = { turnId, requestId, kind, prompt: "Which?", options, status: "open" };
+      run(record, "turn.request", card);
+      const request = record.view((state) => state.request(turnId, requestId))!;
+      const given = answerOf({ answer: { optionId } }, request);
+      expect(given, optionId).toEqual({ optionId });
+      return isNo(given!, request);
+    };
+    for (const name of [...names, "North"])
+      expect(read("question", [...named([...names, "North"]), skip], name), name).toBe(false);
+    expect(read("question", [...named(names), skip], "decline")).toBe(true);
+    // One the bot itself calls so is an answer too, and is told to it as one.
+    expect(read("question", [...named(["accept", "decline"]), skip], "decline")).toBe(false);
+    // An approval's options are its program's, which has more than one no.
+    for (const name of [...names, "decline"])
+      expect(read("approval", named([name, "accept"]), name), name).toBe(true);
+    expect(read("approval", named(["decline", "accept"]), "accept")).toBe(false);
   });
 
   it("#6256: an option with a comma in its own words goes as it is, and which were chosen is kept", () => {

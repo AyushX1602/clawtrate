@@ -656,6 +656,16 @@ export function answerOf(payload: Payload, request: AgentRequest): Answer | unde
   return typeof said === "string" && said.trim() !== "" ? { text: said } : undefined;
 }
 
+/**
+ * Whether an answer is a no. A question's is its own Decline alone: a bot can give an option any
+ * name, and one it named so too is an answer to it.
+ */
+export function isNo(answer: Answer, { kind, options }: AgentRequest): boolean {
+  if (!("optionId" in answer)) return false;
+  if (kind === "approval") return DECLINES.has(answer.optionId);
+  return answer.optionId === DECLINE && options.filter(({ id }) => id === DECLINE).length === 1;
+}
+
 /** Whether an answer is kept as words, not as what the request offers. */
 export const isInWords = (answer: Answer): boolean =>
   "text" in answer && answer.optionIds === undefined;
