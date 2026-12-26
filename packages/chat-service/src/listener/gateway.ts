@@ -42,8 +42,8 @@ export interface GatewayParts {
   session: Session | null;
   /** `session.seq` is the message's own number. Discord may send one again after a cut. */
   message(raw: Record<string, unknown>, session: Session): void;
-  /** One was deleted. Discord gives its id, and not whose it was. */
-  deleted(id: string): void;
+  /** One was deleted, `session.seq` as above. Discord gives its id, and not whose it was. */
+  deleted(id: string, session: Session): void;
 }
 
 type Next = "resume" | "new" | "stop";
@@ -208,7 +208,8 @@ export class Gateway {
       const seq = typeof s === "number" ? s : session.seq;
       if (seq > session.seq) this.#session = { ...session, seq };
       if (t === "MESSAGE_CREATE" && given) this.#parts.message(given, { ...session, seq });
-      if (t === "MESSAGE_DELETE" && snowflake(given?.id)) this.#parts.deleted(given.id);
+      if (t === "MESSAGE_DELETE" && snowflake(given?.id))
+        this.#parts.deleted(given.id, { ...session, seq });
     });
     return promise;
   }
