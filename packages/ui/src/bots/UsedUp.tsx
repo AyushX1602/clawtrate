@@ -154,6 +154,7 @@ export function UsedUp({
   retry,
   atReset = null,
   runNow,
+  askAgain = null,
 }: {
   runId: string;
   botName: string;
@@ -167,6 +168,8 @@ export function UsedUp({
   atReset?: AtReset | null;
   /** On a routine's run: Run now, where a person's message is sent again. */
   runNow?: RunNowParts | undefined;
+  /** On a question from Slack or Discord: where it is asked again, in place of Try again. */
+  askAgain?: string | null;
 }) {
   const bridge = useBridge();
   const now = useNow();
@@ -229,6 +232,11 @@ export function UsedUp({
         <WaitsForReset atReset={atReset} now={now} className="fr-line" />
       )}
       {canRetry && retry.atLimit}
+      {movedTo !== undefined && askAgain && (
+        <p className="fr-line" data-testid="ask-there">
+          {askAgain}
+        </p>
+      )}
       {runNow?.under}
       {((canRetry && !retry.refusing) || runs || other || movedTo === undefined) && (
         <div className="fr-acts">

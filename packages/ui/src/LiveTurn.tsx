@@ -67,6 +67,7 @@ import { useShowCommands } from "./preferences.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { requestRunModel } from "./task-model-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
+import { askThere } from "./cards/service-card-words.ts";
 import { WithLinkSites } from "./LinkSites.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { MessageWords } from "./MessageBoundary.tsx";
@@ -653,9 +654,12 @@ function RunEndingCard({
   // With a team, a message is sent again only by the one who sent it, in a chat of theirs, to a bot
   // that takes theirs.
   const elses = othersChat || isElses(transcript, run.anchorItemId) || !takesChats(bot);
-  // Only the person's own message goes again: never another bot's, nor its bot's own brief.
+  // Only the person's own message goes again: never another bot's, nor its bot's own brief. One
+  // asked in Slack or Discord is asked again there, by whoever asked it.
   const asked = transcript.items.find((item) => item.id === run.anchorItemId);
-  const persons = asked && isPersonsOwn(asked, []) ? asked.id : null;
+  const via = asked?.via;
+  const persons = asked && via === undefined && isPersonsOwn(asked, []) ? asked.id : null;
+  const askAgain = via !== undefined && !elses ? askThere(via) : null;
   // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
   // on it: a press then would be kept and go later, without a press.
   const behind =
@@ -706,6 +710,7 @@ function RunEndingCard({
             {again && runNow?.plain && <> {runNow.plain}</>}
           </p>
           {again && runNow?.under}
+          {again && askAgain && <p data-testid="ask-there">{askAgain}</p>}
           {restart?.lines.map((line) => (
             <p key={line} data-testid="restart-line">
               {line}
@@ -924,7 +929,6 @@ function RunEndingCard({
     connection?.sendsAtReset === true &&
     connection.canOperate &&
     resend !== null &&
-    asked?.via === undefined &&
     transcript.runs.at(-1)?.id === run.id;
   // One that waits stands until the engine says what became of it: by this clock its time may have
   // come while the engine still sends it.
@@ -1048,6 +1052,11 @@ function RunEndingCard({
           </p>
         )}
         {retries && refusedAtLimit}
+        {retries && askAgain && (
+          <p className="fr-line" data-testid="ask-there">
+            {askAgain}
+          </p>
+        )}
         {retries && runNow?.button && <div className="fr-acts">{runNow.button}</div>}
         {retries && runNow?.under}
         {(retries
@@ -1088,6 +1097,7 @@ function RunEndingCard({
         connection={connection}
         help={askHelp}
         runNow={runNow}
+        askAgain={askAgain}
         atReset={atReset}
         retry={
           resend
@@ -1296,6 +1306,11 @@ function RunEndingCard({
         <p className="turn-error-reason">{usageLimitReason(run.error!)}</p>
       ) : reasonInView && reason === REASON_UNDER_DETAILS ? null : (
         <p className="turn-error-reason">{short ?? reason}</p>
+      )}
+      {askAgain && (
+        <p className="turn-error-reason" data-testid="ask-there">
+          {askAgain}
+        </p>
       )}
       {limitResets !== null && (
         <p className="turn-error-reason">

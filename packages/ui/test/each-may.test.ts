@@ -708,6 +708,9 @@ describe("#3617: a chat says who wrote someone else's message, and who stopped a
     expect(buttons(theirs)).toEqual([]);
     expect(buttons(shelf({ from: SAM }, "Sam"))).toEqual(["Edit", "Tell it now", "Cancel"]);
     expect(buttons(shelf({}, null))).toEqual(["Edit", "Tell it now", "Cancel"]);
+    // The engine gives one from Slack or Discord a run of its own.
+    for (const via of ["slack", "discord"] as const)
+      expect(buttons(shelf({ via }, "Your account")), `#6418: ${via}`).toEqual(["Edit", "Cancel"]);
   });
 });
 

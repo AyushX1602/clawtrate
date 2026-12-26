@@ -3,7 +3,7 @@
 // engine's archive and restore.
 // Runs the real Rail and useSelection over a real in-process engine.
 import { createElement, useEffect } from "react";
-import { RailNoticeLine, useActionRunner } from "../src/RailActions.tsx";
+import { RailDialog, RailNoticeLine, useActionRunner } from "../src/RailActions.tsx";
 import { ACTIVE_RUN_MESSAGE, refusedActiveRun, type ClawtrateBridge } from "@clawtrate/core";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { keptFilesOf } from "../src/kept-files.ts";
@@ -11,6 +11,15 @@ import { quotesAt } from "../src/quotes.ts";
 import { takeBackBeforeSettling } from "../src/settle-waiting.ts";
 import { describe, expect, it } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
+import {
+  CHANNEL,
+  chatEngine,
+  chatService,
+  soon,
+  type Said,
+} from "../../engine/test/chat-service-stand-in.ts";
+import { SECRET } from "../../engine/test/socket.ts";
+import { Menu, type MenuEntry } from "../src/Menu.tsx";
 import {
   SETTLED_WORDS,
   SETTLE_BUSY,
@@ -302,4 +311,81 @@ describe("F-769: Settle in the rail's task block", () => {
       tree.unmount();
     });
   });
+});
+
+/** Presses `label` in the menu of a task's row. */
+async function choose(tree: Renderer, title: string, label: string) {
+  const [more] = tree.root.findAllByProps({ "aria-label": `More for ${title}`, type: "button" });
+  await press(more!, { detail: 1, currentTarget: { ...ROW, isConnected: true } });
+  const [menu] = tree.root.findAll((node) => node.type === Menu);
+  const entries = menu!.props.entries as MenuEntry[];
+  const entry = entries.find((each) => "label" in each && each.label === label);
+  await act(async () => (entry as { onSelect(): void }).onSelect());
+}
+
+it("#6418: a task with an answer that waits for Post stays where it is and says what comes first, from the circle and the menu, also while it works", async () => {
+  storage.clear();
+  const service = await chatService();
+  let answer: Said | Promise<Said> = "The light is on.";
+  const made = await chatEngine(service, { answer: () => answer });
+  const linkId = await made.link(CHANNEL.placeId);
+  service.deliver(linkId, { threadId: "100.1" });
+  const me = await peer(`ws://127.0.0.1:${made.engine.port}/ws`, {
+    credential: SECRET,
+    showsServiceWaits: true,
+  });
+  const task = () => me.client.state.tasksByBot.maple?.find(({ serviceWaits }) => serviceWaits);
+  const { key, title, serviceWaits } = await until(me.client, task);
+  const tree = await drawRail(me);
+  await pressBot(tree, "maple");
+  await waitUntil(() => rowOf(tree, key).length === 1, "the task's row");
+
+  const stays = async (label: string) => {
+    for (const from of ["circle", "menu"]) {
+      if (from === "menu") await choose(tree, title, label);
+      else await press(circleOf(tree, title)[0]!, { currentTarget: ROW });
+      await waitUntil(() => notice(tree) !== undefined, `the notice from the ${from}`);
+      expect(textOf(notice(tree)!)).toContain(
+        `Couldn't settle ${title}. An answer is waiting. Choose Post or Don’t post first.`,
+      );
+      expect(textOf(notice(tree)!)).not.toContain("Undo");
+      expect(tree.root.findAll((node) => node.type === RailDialog)).toEqual([]);
+      expect(rowOf(tree, key)).toHaveLength(1);
+      await press(notice(tree)!.findAllByProps({ "aria-label": "Dismiss notice" })[0]!);
+    }
+  };
+  await stays("Settle");
+
+  // The person asks something else in the same chat, and its bot works on that.
+  let release = () => {};
+  answer = new Promise((resolve) => (release = () => resolve("It is off.")));
+  await me.apply({
+    type: "sendMessage",
+    key,
+    text: "And the lamp?",
+    mode: "auto",
+    attachmentIds: [],
+  });
+  await until(me.client, () => task()?.status === "running");
+  await act(async () => {});
+  await stays("Stop and settle…");
+  expect(task()?.status).toBe("running");
+  release();
+  await until(me.client, () => task()?.status === "done");
+
+  // Once its person chose, it settles as any other.
+  const { gatewayId, hello, target } = me.client.state.connection;
+  await me.apply({
+    type: "decideServiceWait",
+    seq: serviceWaits![0]!.seq,
+    decision: "dismiss",
+    digest: null,
+    stamp: { gatewayId, hello, target },
+  });
+  await soon(() => expect(task()).toBeUndefined());
+  await act(async () => {});
+  await press(circleOf(tree, title)[0]!, { currentTarget: ROW });
+  await waitUntil(() => rowOf(tree, key).length === 0, "the settled row to leave");
+  expect(textOf(notice(tree)!)).toContain(`Settled “${title}”`);
+  expect(service.texts()).toEqual([]);
 });

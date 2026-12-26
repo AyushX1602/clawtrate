@@ -1149,6 +1149,7 @@ describe("a bot whose subscription is used up", () => {
     state: ClawtrateState,
     error: { kind: string; resetsAt?: number; subscription?: string; message?: string },
     now = NOW,
+    asked: { via?: "slack" } = {},
   ) => {
     const run = {
       ...newRun("run-1", { state: "running", origin: "local", bound: true }, NOW),
@@ -1163,7 +1164,7 @@ describe("a bot whose subscription is used up", () => {
       ...emptyActivity,
       sessionKey: "agent:juniper:task",
       status: "ready",
-      items: [{ id: "m1", role: "user", blocks: [] }],
+      items: [{ id: "m1", role: "user", blocks: [], ...asked }],
       runs: [run],
       outbox: [],
       error: null,
@@ -1383,6 +1384,28 @@ describe("a bot whose subscription is used up", () => {
     expect(buttons(html)).toEqual(["Try again"]);
     // The not-run card has no Try again for it: none here either.
     expect(buttons(card(state, { to: "claude:claude", retryOf: null }))).toEqual([]);
+  });
+
+  it("#6418: a question from Slack says to ask again there once its bot runs on another, never before, with no Try again", () => {
+    const error = { kind: "usage-limit", resetsAt: UNTIL, subscription: "work" };
+    const state = recordWith({ work: UNTIL });
+    const moved = {
+      ...state,
+      accounts: { ...state.accounts, bindings: [juniper(state, "claude:claude")] },
+    };
+    const line = "Ask again in Slack.";
+    for (const [of, lines] of [
+      [state, 0],
+      [moved, 1],
+    ] as const) {
+      const html = ordinaryCard(of, error, NOW, { via: "slack" });
+      expect(html).toContain('data-testid="used-up"');
+      expect(times(html, line)).toBe(lines);
+      expect(times(html, ">Try again<")).toBe(0);
+    }
+    const own = ordinaryCard(moved, error);
+    expect(times(own, ">Try again<")).toBe(1);
+    expect(times(own, line)).toBe(0);
   });
 
   it("with no reset time: used up for now, the same button rule", () => {

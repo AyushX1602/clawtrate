@@ -4556,23 +4556,31 @@ export function ShelfRow({
       </span>
       {message.attachments.length > 0 && <ShelfFiles files={message.attachments} />}
       {!going && canEdit && !message.cantChange && edit}
-      {!held && !message.cantChange && !stopping && !asking && steers && !closed && !waits && (
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          {...writing}
-          onFocus={() => {
-            steering.current = true;
-          }}
-          onBlur={() => {
-            steering.current = false;
-          }}
-          onClick={() => send("sendQueuedNow")}
-        >
-          Tell it now
-        </button>
-      )}
+      {!held &&
+        !message.cantChange &&
+        !stopping &&
+        !asking &&
+        steers &&
+        !closed &&
+        !waits &&
+        // Slack's and Discord's get a run of their own: the engine never joins them to another.
+        message.via === undefined && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            {...writing}
+            onFocus={() => {
+              steering.current = true;
+            }}
+            onBlur={() => {
+              steering.current = false;
+            }}
+            onClick={() => send("sendQueuedNow")}
+          >
+            Tell it now
+          </button>
+        )}
       {going && message.carried === "waiting" && !message.takingBack && (
         <button
           type="button"

@@ -215,3 +215,29 @@ export function forgetRemovedPeople(db: DatabaseSync): void {
     "DELETE FROM chat_links WHERE person_id IN (SELECT id FROM people WHERE removed_at IS NOT NULL)",
   ).run();
 }
+
+/** What waits in a task for a yes or no to Slack or Discord, and whose that is. */
+export interface ChatDecision {
+  stands: "post" | "start";
+  person: string;
+}
+
+/**
+ * The reply others would see that waits in a task for Post, else the message that came late and
+ * waits for Answer. Neither has a run or a request open while it waits.
+ */
+export function chatDecision(db: DatabaseSync, taskId: string): ChatDecision | undefined {
+  const row = db
+    .prepare(
+      `SELECT e.state, l.person_id FROM chat_events e
+         JOIN messages m ON m.id = e.message_id
+         JOIN chat_links l ON l.id = e.link_id
+       WHERE m.task_id = ? AND (e.state = 'asking' OR (e.state = 'waiting'
+         AND NOT EXISTS (SELECT 1 FROM chat_files f WHERE f.seq = e.seq AND f.begun <> 0)))
+       ORDER BY e.state = 'waiting' LIMIT 1`,
+    )
+    .get(taskId);
+  return (
+    row && { stands: row.state === "asking" ? "post" : "start", person: String(row.person_id) }
+  );
+}

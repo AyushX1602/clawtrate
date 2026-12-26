@@ -17,6 +17,9 @@ export const PUSH_WORDS = {
 } as const;
 export type PushKind = keyof typeof PUSH_WORDS;
 
+/** In place of "Finished.": the reply was for Slack or Discord, and nothing says it arrived. */
+export const UNCONFIRMED_WORDS = "This reply may not have arrived. Check it in Clawtrate.";
+
 /** The largest body either route reads. */
 export const MAX_BODY_BYTES = 4096;
 /** The longest id the engine's body may carry, for each of `engineId`, `botId` and `taskId`. */
@@ -107,11 +110,12 @@ export function apnsPayload(moment: {
   taskId: string;
   brief?: string;
   approval?: { turnId: string; requestId: string };
+  unconfirmed?: true;
 }): object {
-  const { kind, engineId, botId, taskId, brief, approval } = moment;
+  const { kind, engineId, botId, taskId, brief, approval, unconfirmed } = moment;
   const payload = {
     aps: {
-      alert: { title: "Clawtrate", body: PUSH_WORDS[kind] },
+      alert: { title: "Clawtrate", body: unconfirmed ? UNCONFIRMED_WORDS : PUSH_WORDS[kind] },
       sound: "default",
       // Lets the phone's Notification Service Extension open the brief before iOS shows the alert.
       ...(brief !== undefined && { "mutable-content": 1 }),
@@ -164,7 +168,8 @@ export function createHandler(options: HandlerOptions): Handler {
 
   const push = async (request: Request): Promise<Response> => {
     const body = await readJson(request);
-    const { address, kind, engineId, botId, taskId, brief, turnId, requestId } = body ?? {};
+    const { address, kind, engineId, botId, taskId, brief, turnId, requestId, unconfirmed } =
+      body ?? {};
     const approval = turnId !== undefined || requestId !== undefined;
     if (
       !printable(address, MAX_ADDRESS_CHARS) ||
@@ -180,7 +185,9 @@ export function createHandler(options: HandlerOptions): Handler {
       (approval &&
         (kind !== "approval" ||
           !printable(turnId, MAX_ID_CHARS) ||
-          !printable(requestId, MAX_ID_CHARS)))
+          !printable(requestId, MAX_ID_CHARS))) ||
+      (unconfirmed !== undefined &&
+        (unconfirmed !== true || kind !== "finished" || brief !== undefined))
     ) {
       return answer(400);
     }
@@ -197,6 +204,7 @@ export function createHandler(options: HandlerOptions): Handler {
         taskId,
         ...(brief !== undefined && { brief }),
         ...(approval && { approval: { turnId: turnId as string, requestId: requestId as string } }),
+        ...(unconfirmed && { unconfirmed }),
       }),
     );
     if (sent.status === 200) return answer(200);

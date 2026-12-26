@@ -8,7 +8,7 @@ import type { BotView } from "./bots/record.ts";
 import type { BotTeamChatView } from "./bots/team-chat.ts";
 import type { BotTeamView } from "./bots/teams.ts";
 import type { BriefView } from "./briefs/state.ts";
-import type { Outside } from "./chat/tables.ts";
+import type { ChatDecision, Outside } from "./chat/tables.ts";
 import type { RunLimitView } from "./turns/run-limit.ts";
 import type { WeekLimitView } from "./turns/week-limit.ts";
 import type { CallView } from "./calls/record.ts";
@@ -355,6 +355,8 @@ export interface StateView
   unreadOf(person: string): ReadonlyMap<string, number | null>;
   /** Those of these tasks that may be archived many at once at `now` (`tasks/at-rest.ts`), in order. */
   atRest(taskIds: readonly string[], now: number): string[];
+  /** What waits in the task for a person's yes or no to Slack or Discord (`chat/tables.ts`). */
+  chatDecision(taskId: string): ChatDecision | undefined;
   /** Everyone's reactions on each of these messages that has any, by its id, in the order given. */
   reactionsOn(messageIds: readonly string[]): ReadonlyMap<string, readonly KeptReaction[]>;
   /** Who started each chat, by its id, of those that keep someone (`chatFrom`). */

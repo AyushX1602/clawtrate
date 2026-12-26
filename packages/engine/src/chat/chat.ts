@@ -272,12 +272,12 @@ export interface ChatWaits {
 const TOLD_MAX = 50;
 
 /**
- * What the message's person is told of: that it waits for Start or its reply for an approval, or
- * that what came of it is only in Clawtrate, a run that finished without words too. Nothing of a
- * reply that was posted: they have it there.
+ * What the message's person is told of: that it waits for Start or its reply for an approval, that
+ * its reply is in Clawtrate and may not have got there (`here`), or that its run finished without
+ * words (`done`). Nothing of a reply that was posted: they have it there.
  */
 export interface ChatNotice {
-  what: "start" | "approval" | "here";
+  what: "start" | "approval" | "here" | "done";
   taskId: string;
   messageId: string;
 }
@@ -1029,7 +1029,8 @@ export class Chat {
 
   /**
    * What waits for the person whose command this is, oldest first. Of one task also each reply they
-   * were asked about that is going out or settled, while its link and its bot are still the same.
+   * were asked about that is going out or settled, and each whose time ran out, while its link and
+   * its bot are still the same.
    */
   waiting(from: From, taskId?: string): ChatWaiting[] {
     this.sweep();
@@ -1086,13 +1087,16 @@ export class Chat {
       });
   }
 
-  /** The events of a task that aren't running: all that are open and the last settled, by age. */
+  /**
+   * The events of a task that aren't running: all that are open and the last settled that its person
+   * was asked about or whose time ran out before that, by age.
+   */
   #decided(taskId: string): number[] {
     return this.#db
       .prepare(
         `SELECT e.seq FROM chat_events e JOIN messages m ON m.id = e.message_id
          WHERE m.task_id = ? AND (e.state IN ('waiting', 'asking', 'claimed')
-           OR (e.state = 'settled' AND e.answer_digest IS NOT NULL))
+           OR (e.state = 'settled' AND (e.answer_digest IS NOT NULL OR e.outcome = 'expired')))
          ORDER BY e.state = 'settled', e.seq DESC LIMIT ?`,
       )
       .all(taskId, TOLD_MAX)
@@ -1104,6 +1108,8 @@ export class Chat {
   #stands({ digest, outcome, state }: Live, seq: number): ChatStands | undefined {
     // One that only waits for its files starts by itself.
     if (state === "waiting") return this.#filesOf(seq)?.begun === true ? undefined : "start";
+    // The service would take it no more, whether or not they had been asked by then.
+    if (state === "settled" && outcome === "expired") return outcome;
     // A digest is only on what they were asked about: what others can see, or an answer to one that
     // they asked to read first.
     if (state === "running" || digest === null) return undefined;
@@ -1734,7 +1740,7 @@ export class Chat {
     if (turn === undefined || answer === undefined || live === undefined) {
       this.#settle(seq, "ended");
       // It finished without words: they would wait there for an answer that doesn't come.
-      if (live !== undefined && turn?.status === "finished") this.#tell("here", turn.messageId);
+      if (live !== undefined && turn?.status === "finished") this.#tell("done", turn.messageId);
       return;
     }
     if (this.#expired(live)) {

@@ -11,7 +11,7 @@ import {
   type NoticeView,
   type TaskNotice,
 } from "../src/notifications.ts";
-import { waitsForPerson } from "../src/service-waits.ts";
+import { settleAfter, waitsForPerson } from "../src/service-waits.ts";
 import {
   enforceState,
   initialState,
@@ -201,4 +201,15 @@ describe("#4187: what waits from Slack and Discord", () => {
     ])
       expect(() => parseBridgeCommand(wrong), JSON.stringify(wrong)).toThrow();
   });
+});
+
+it("#6418: a task is settled only after what waits in it for a yes or no, a reply first", () => {
+  const reply = "An answer is waiting. Choose Post or Don’t post first.";
+  const message = "A message is waiting. Choose Answer or Don’t answer first.";
+  expect(settleAfter(task())).toBeUndefined();
+  expect(settleAfter(task({ serviceWaits: [post] }))).toBe(reply);
+  expect(settleAfter(task({ serviceWaits: [late] }))).toBe(message);
+  expect(settleAfter(task({ serviceWaits: [late, post] }))).toBe(reply);
+  // One that is going out needs no choice.
+  expect(settleAfter(task({ serviceWaits: [{ ...post, stands: "posting" }] }))).toBeUndefined();
 });
