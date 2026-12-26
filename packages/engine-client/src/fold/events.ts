@@ -297,7 +297,7 @@ function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId
   const messages = change(
     record.messages,
     (message) => message.id === messageId && (forwarded || message.status === "steered"),
-    ({ callsBefore: _, handed: _handed, ...message }) => ({
+    ({ callsBefore: _, handed: _handed, taken: _taken, ...message }) => ({
       ...message,
       status: "sent",
       turnId: null,
@@ -869,7 +869,12 @@ export const PROJECT: Record<string, Projector> = {
         }),
       ),
       messages: change(
-        ended.messages,
+        // One its program hadn't said it took waits for nothing now, wherever it goes next.
+        change(
+          ended.messages,
+          (message) => message.turnId === turnId && message.taken === false,
+          ({ taken: _, ...message }) => message,
+        ),
         (message) =>
           message.turnId === turnId && message.role === "bot" && message.status === "streaming",
         (message) => ({ ...message, status: "whole" }),
@@ -933,13 +938,27 @@ export const PROJECT: Record<string, Projector> = {
       ),
     };
   },
-  // A steer given to the agent's program in its turn: from here it is part of that turn.
+  // A steer given to the agent's program in its turn: from here it is part of that turn. One that
+  // says when it takes it has yet to.
   "message.handed"(record, event) {
     const messageId = text(event.payload, "messageId");
     const messages = change(
       record.messages,
       (message) => message.id === messageId && message.status === "steered" && !message.handed,
-      (message) => ({ ...message, handed: true }),
+      (message) => ({
+        ...message,
+        handed: true,
+        ...(event.payload.taken === false && { taken: false as const }),
+      }),
+    );
+    return messages === record.messages ? record : { ...record, messages };
+  },
+  "message.taken"(record, event) {
+    const messageId = text(event.payload, "messageId");
+    const messages = change(
+      record.messages,
+      (message) => message.id === messageId && message.taken === false,
+      ({ taken: _, ...message }) => message,
     );
     return messages === record.messages ? record : { ...record, messages };
   },

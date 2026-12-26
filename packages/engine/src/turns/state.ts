@@ -58,6 +58,22 @@ const HANDED = `(EXISTS (SELECT 1 FROM messages
   OR EXISTS (SELECT 1 FROM items WHERE items.turn_id = turns.id)
   OR EXISTS (SELECT 1 FROM requests WHERE requests.turn_id = turns.id))`;
 
+/** A message being given to a running turn, until what came of it is written. */
+const OPEN_STEER = "kind = 'turn.steer' AND status IN ('pending', 'running')";
+
+const SQL_UNTAKEN = `SELECT json_extract(payload_json, '$.messageId') AS id FROM effects
+  WHERE ${OPEN_STEER} AND json_extract(payload_json, '$.taken') = 0
+    AND EXISTS (SELECT 1 FROM turns WHERE turns.status = 'running'
+      AND turns.id = json_extract(effects.payload_json, '$.turnId'))`;
+
+/** The messages their running turns' programs were given and have yet to say they took. */
+export const untakenOf = (db: DatabaseSync): ReadonlySet<string> =>
+  new Set(
+    stmt(db, SQL_UNTAKEN)
+      .all()
+      .map((row) => String(row.id)),
+  );
+
 /** What a Stop of the turn did to each run its `message_bot` calls started, in the order made. */
 const HANDOFFS = `(SELECT json_group_array(json_object('taskId', task_id, 'botId', bot_id,
     'stop', stop)) FROM (SELECT task_id, bot_id, stop FROM handoffs
@@ -803,7 +819,7 @@ export function turnView(db: DatabaseSync): TurnView {
           .prepare(
             `SELECT message_id AS id FROM turns WHERE task_id = ? AND status = 'queued'
              UNION SELECT json_extract(payload_json, '$.messageId') FROM effects
-               WHERE kind = 'turn.steer' AND status IN ('pending', 'running')
+               WHERE ${OPEN_STEER}
                  AND json_extract(payload_json, '$.taskId') = ?`,
           )
           .all(taskId, taskId)
@@ -1236,6 +1252,19 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.occurredAt,
       value(event, "messageId"),
     );
+    // Kept with the open steer alone (`untakenOf`): however that ends, nothing is left to clear.
+    if (event.payload.taken === false)
+      db.prepare(
+        `UPDATE effects SET payload_json = json_set(payload_json, '$.taken', json('false'))
+         WHERE ${OPEN_STEER} AND json_extract(payload_json, '$.messageId') = ?`,
+      ).run(value(event, "messageId"));
+  },
+  /** The program took it, which is written a moment before its steer is over. */
+  "message.taken"(db, event) {
+    db.prepare(
+      `UPDATE effects SET payload_json = json_remove(payload_json, '$.taken')
+       WHERE ${OPEN_STEER} AND json_extract(payload_json, '$.messageId') = ?`,
+    ).run(value(event, "messageId"));
   },
   /**
    * A waiting message sent now into the running turn. Its handover mark is cleared, as a steer's
