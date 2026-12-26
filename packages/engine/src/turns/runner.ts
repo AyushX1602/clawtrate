@@ -1450,13 +1450,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * closed again).
    */
   const opening = new Set<Promise<void>>();
-  /** Each session closing, until it has closed: `close()` waits for them. */
-  const ending = new Set<Promise<void>>();
+  /**
+   * By task: its session closing, until it has closed. The task's next turn waits for that before
+   * its conversation is opened again, and `close()` waits for all of them.
+   */
+  const ending = new Map<string, Promise<void>>();
   /** Each bot's last step on its skills, until it has ended: `close()` stops and waits for them. */
   const linking = new Map<string, Promise<void>>();
   const unlinked = new Map<string, Map<string, Set<string>>>();
   const stopLinks = new AbortController();
-
   /** By bot: how often its sessions were outdated (`TurnRunner.reopen`). */
   const outdatings = new Map<string, number>();
   const reopen = (botId: string) => {
@@ -1730,8 +1732,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       .close()
       .catch(() => {})
       .then(() => dropFolder(held.ownFolder));
-    ending.add(ended);
-    void ended.finally(() => ending.delete(ended));
+    ending.set(taskId, ended);
+    void ended.finally(() => {
+      if (ending.get(taskId) === ended) ending.delete(taskId);
+    });
     return ended;
   };
 
@@ -3058,7 +3062,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       kept.closeIdle = undefined;
       return kept;
     }
-    if (kept !== undefined) await closeSession(task.id, kept);
+    // One closed before, as idle or by a Stop, can still have its program in the conversation.
+    const closed = kept === undefined ? ending.get(task.id) : closeSession(task.id, kept);
+    if (closed !== undefined) await until(closed, off);
     // A settings edit during linking can miss the helper's list. Keep the skills it
     // started with so the next turn opens a fresh session for that edit.
     const openedWith = localSkills ? marksOf(machine, readSkills(task.botId)) : undefined;
@@ -3944,7 +3950,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * What came of each steer that isn't to be given again, by its effect, until that is written: a
    * write that fails runs the effect again, and the program may have the words.
    */
-  const steersOver = new Map<string, Payload>();
+  const steersOver = new Map<string, { said: Payload; later: UnansweredError["later"] }>();
 
   const handlers: Record<string, EffectHandler> = {
     "turn.start": startTurn,
@@ -3965,9 +3971,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Given to the program before this steer was sent (`queued.send-now`).
       const givenBefore = effect.payload.given === true;
       // What the program said of words it was given, when it said anything (`message.requeue`).
-      let said = steersOver.get(effect.effectId);
+      let { said, later } = steersOver.get(effect.effectId) ?? { said: {}, later: undefined };
       const turn = runningFor(effect.payload);
-      if (turn !== undefined && said === undefined) {
+      if (turn !== undefined && !steersOver.has(effect.effectId)) {
         await turn.whenStarted;
         const held = turn.session;
         const stirred = turn.stirred;
@@ -4019,8 +4025,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           // was, still waiting if it did. One it may have taken gets one that has failed.
           turn.stirred = stirred;
           if (!(error instanceof UnansweredError)) said = { refused: true };
-          else said = error.goesOn ? { silent: true } : { stopped: !closing };
-          steersOver.set(effect.effectId, said);
+          else {
+            later = error.later;
+            said = later ? { silent: true } : { stopped: !closing };
+          }
+          steersOver.set(effect.effectId, { said, later });
         }
       }
       waitsStill(String(effect.payload.taskId));
@@ -4030,6 +4039,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         ...(givenBefore && { given: true }),
       });
       steersOver.delete(effect.effectId);
+      const { taskId, turnId } = effect.payload;
+      void later?.then((answer) => {
+        const payload = { messageId, turnId, ...answer };
+        if (answer)
+          commitAs(String(taskId), `${effect.effectId}:late`, "message.answered-late", payload);
+      });
       return undefined;
     },
 
@@ -4188,7 +4203,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       );
       // A session a delete closed is closing already: it is waited for, not closed again.
       for (const [taskId, held] of [...sessions]) void closeSession(taskId, held);
-      await Promise.all(ending);
+      await Promise.all(ending.values());
       await Promise.race([Promise.all(opening), giveUp]);
       await Promise.all(linking.values());
       cancel();
