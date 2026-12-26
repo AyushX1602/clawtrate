@@ -537,6 +537,12 @@ export class EngineRoom implements EnginePort {
   #isOutdated(): boolean {
     return this.#host.kept.get("outdated") !== undefined;
   }
+  /** With the last link goes what is kept of an engine that is too old. */
+  #unlink(linkId: string): void {
+    const { kept } = this.#host;
+    kept.delete(`link:${linkId}`);
+    if (this.#isOutdated() && kept.list("link:").length === 0) kept.delete("outdated");
+  }
 
   // --- What runs -------------------------------------------------------------------------------
 
@@ -1104,8 +1110,7 @@ export class EngineRoom implements EnginePort {
     const { kept } = this.#host;
     const { linkId, why } = removed;
     if (!kept.get(`link:${linkId}`)) return [];
-    kept.delete(`link:${linkId}`);
-    if (this.#isOutdated() && kept.list("link:").length === 0) kept.delete("outdated");
+    this.#unlink(linkId);
     const held = this.#letGo((one) => one.linkId === linkId, "ended");
     this.#change((runs) => runs.filter((run) => run.linkId !== linkId));
     // Until the engine says it has it: `ready` tells one that is away now.
@@ -1137,7 +1142,7 @@ export class EngineRoom implements EnginePort {
         kept.put(`link:${linkId}`, link);
         const server = await this.#serverName(place);
         const stood = kept.get(`link:${linkId}`) !== undefined;
-        kept.delete(`link:${linkId}`);
+        this.#unlink(linkId);
         if (!stood) throw new Refused("expired");
         // What it is made of may have been given up meanwhile too.
         this.#toLink(frame);
@@ -1153,7 +1158,7 @@ export class EngineRoom implements EnginePort {
           })
           .catch(() => null);
         if (!linked) {
-          kept.delete(`link:${linkId}`);
+          this.#unlink(linkId);
           // It may have it and only the answer was lost: then it ends there too.
           if (linked === null) {
             kept.put(`ending:${linkId}`, link);
@@ -1183,7 +1188,7 @@ export class EngineRoom implements EnginePort {
         if (link) {
           // Nothing is delivered from now on, also when the installation can't be told yet.
           kept.put(`ending:${linkId}`, link);
-          kept.delete(`link:${linkId}`);
+          this.#unlink(linkId);
           this.#wake(this.#parts.now() + MINUTE);
         }
         await this.#end(linkId);

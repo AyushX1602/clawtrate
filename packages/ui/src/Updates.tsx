@@ -338,11 +338,15 @@ function focusResultOnRemoval(button: HTMLButtonElement | null) {
     };
 }
 
-// The same for a row that goes with its button, as after Cancel where it is only `offered`.
-function focusTitleOnRemoval(row: HTMLDivElement | null) {
-  if (row)
+/**
+ * The same for what goes for good: a row with its button, as after Cancel where it is only `offered`,
+ * or a button alone.
+ */
+export function focusTitleOnRemoval(node: HTMLElement | null) {
+  if (node)
     return () => {
-      if (row.contains(document.activeElement)) document.getElementById("b-section-title")?.focus();
+      if (node.contains(document.activeElement))
+        document.getElementById("b-section-title")?.focus();
     };
 }
 
