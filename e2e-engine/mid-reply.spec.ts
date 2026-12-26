@@ -1,6 +1,7 @@
 // A message a person sends while the bot replies, on the engine (#3735), through the screens as
 // they are. On an agent that can steer (steering-engine.ts) it joins the running turn, and says
-// "Telling it now…" until the engine records that the agent's program was given it. On one that
+// "Telling it now…" until the engine records that the agent's program was given it, and where the
+// program says when it takes a message, until it took it (#6228). On one that
 // can't (the shared web host's scripted agents) it waits on the shelf as "Sends when it's done", with Edit and
 // Cancel but no Tell it now, which the engine would refuse, and never shows in the reply. Stop, a quote held for the next message and the draft stay
 // as they are meanwhile. Sent just before Stop and followed by a retry, it reaches the agent once,
@@ -318,6 +319,43 @@ test.describe("on an agent that can steer", () => {
       "turn.queued",
       "message.steered",
       "message.handed",
+    ]);
+  });
+
+  test("#6228: a correction the agent has and takes late says Telling it now until it took it, after a reload too", async ({
+    page,
+  }) => {
+    await newBot(page, engine.url, "Lovage");
+    // Says a little, then works on until stopped.
+    await send(page, "Wait while you write up the long version.");
+    await expect(said(page, "Working on it.")).toHaveCount(1);
+    const stop = page.getByRole("button", { name: "Stop Lovage" });
+
+    const take = engine.takeNextSteerLate();
+    await send(page, CORRECTION);
+    await engine.steered(CORRECTION);
+    await expect(caption(page, CORRECTION)).toHaveText("Telling it now…");
+    await page.reload();
+    await botRow(page, "Lovage").click();
+    await expect(caption(page, CORRECTION)).toHaveText("Telling it now…");
+
+    take();
+    await expect(caption(page, CORRECTION)).toHaveCount(0);
+    await expect(mine(page, CORRECTION)).toHaveCount(1);
+    await expect(shelf(page)).toHaveCount(0);
+    await expect(stop).toBeVisible();
+
+    await stop.click();
+    await expect(transcript(page).getByText(/^Stopped/)).toHaveCount(1);
+    await expect(caption(page, CORRECTION)).toHaveCount(0);
+    expect(engine.steers).toEqual([CORRECTION]);
+    expect(engine.turns).toEqual(["Wait while you write up the long version."]);
+    await page.goto("about:blank");
+    await engine.close();
+    expect(messageOf(engine.events(), CORRECTION).kinds).toEqual([
+      "message.sent",
+      "message.handed",
+      "message.taken",
     ]);
   });
 

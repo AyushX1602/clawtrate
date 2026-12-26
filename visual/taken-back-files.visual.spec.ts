@@ -70,6 +70,8 @@ async function openAgain(page: Page): Promise<void> {
     });
   }, TASK);
   await expect(page.getByTestId("shelf-row")).toHaveCount(0);
+  // Said only once the message sent into the run has waited a while.
+  await expect(page.getByTestId("steer-waiting")).toBeAttached();
 }
 
 /** The next send is refused as the engine's client refuses one with a file that is gone. */

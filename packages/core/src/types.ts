@@ -1218,8 +1218,8 @@ export type TranscriptItem = {
   steered?: boolean;
   /**
    * On the engine, a person's steer of a running turn that its agent's program has not been given
-   * yet (`Message.handed` false): it is not part of the reply until it is. Present and true only
-   * then.
+   * yet (`Message.handed` false), or has and didn't take yet (`Message.taken` false): it is not part
+   * of the reply until then. Present and true only while it waits.
    */
   steerWaiting?: true;
   /**
