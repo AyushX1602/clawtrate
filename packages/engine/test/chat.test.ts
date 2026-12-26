@@ -1216,6 +1216,34 @@ it("#6418: what no longer waits for a yes or no holds no task open: an answer on
   expect(settling(f, left, SAM)).toBeNull();
 });
 
+it.each([true, false])(
+  "#6418: Stop and settle ends what was asked from Slack or Discord, and only what was written here goes back in the box (team: %s)",
+  async (team) => {
+    const f = await open({ team });
+    const link = f.link(SLACK, "maple", APP);
+    f.steps = [HOLD];
+    f.chat.receive(f.message(link));
+    await vi.waitFor(() => expect(f.given.length).toBe(1));
+    const taskId = f.taskOf(link);
+    const next = f.chat.receive(f.message(link, { text: "And tomorrow?" }));
+    expect(f.turns(taskId)).toContain("queued");
+    const back = () => f.record.readers()["task.waiting"]!({ taskId });
+    expect(back()).toEqual({ value: { count: 0, last: null } });
+
+    f.commit("message.send", { taskId, text: "Written here" }, APP);
+    const { id: messageId } = f.record.view((state) => state.messages(taskId)).at(-1)!;
+    expect(back()).toEqual({ value: { count: 1, last: messageId } });
+    expect(settling(f, taskId, APP)).toBe(
+      "You have a message waiting in this chat. Edit or cancel it first.",
+    );
+    f.commit("queued.take-back", { messageId }, APP);
+    expect(settling(f, taskId, APP)).toBeNull();
+    expect("seq" in next && f.chat.outcome(next.seq)).toBe("ended");
+    await f.idle();
+    expect([f.given.length, f.posts]).toEqual([1, []]);
+  },
+);
+
 it("#4187: a task deleted while its session opens leaves no session and no folder", async () => {
   const f = await open();
   const link = f.link();

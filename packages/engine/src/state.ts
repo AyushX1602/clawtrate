@@ -394,10 +394,11 @@ const SQL_RECEIPT =
 const SQL_START_OF = `SELECT made_json FROM receipts WHERE kind = 'task.start' AND status = 'accepted'
              AND json_extract(made_json, '$[1]') = ?`;
 const SQL_PERSON_WROTE = `SELECT 1 FROM messages WHERE id = ? AND ${PERSON_WROTE}`;
+// Not one from Slack or Discord: in a draft here it would be asked, and answered, here alone.
 const SQL_QUEUED_FOR_SETTLE = `SELECT messages.id FROM turns
   JOIN messages ON messages.id = turns.message_id
   WHERE turns.task_id = ? AND turns.status = 'queued' AND ${PERSON_WROTE}
-    AND messages.answers_json IS NULL
+    AND messages.answers_json IS NULL AND messages.via IS NULL
     AND NOT EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)
   ORDER BY messages.ordinal DESC`;
 const SQL_GIVEN = "SELECT handed_at FROM messages WHERE id = ?";
