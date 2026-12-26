@@ -159,6 +159,31 @@ async function engine() {
 }
 
 describe("#3617: each person has their own read marks", () => {
+  it.each(["step", "question"])(
+    "#6366: a delayed read from a member after a new %s",
+    async (what) => {
+      const e = await engine();
+      e.team();
+      const taskId = e.chat(FROM.sam);
+      const turnId = e.running(taskId, FROM.sam);
+      e.say(turnId);
+      const readThrough = e.record.snapshot(taskId).sequence;
+      if (what === "question") e.ask(turnId, "question");
+      else
+        e.done("turn.item", {
+          turnId,
+          itemId: "step",
+          kind: "command",
+          title: "List files",
+          status: "completed",
+        });
+      const payload = { taskId, unread: false, ifMarkedAt: null, readThrough };
+      const read = e.done("task.mark", payload, FROM.sam);
+      expect(read.events).toHaveLength(what === "question" ? 0 : 1);
+      expect(await e.unreadFor(taskId)).toEqual(what === "question" ? ["sam"] : []);
+    },
+  );
+
   it.each(["me", "sam"] as const)(
     "#6366: an older read in flight preserves a newer unread mark for %s",
     async (who) => {

@@ -115,43 +115,57 @@ describe("the task list on the engine", () => {
     expect(row(me, botId, key)?.unread).toBe(false);
   });
 
-  it("#6366: a lost automatic read cannot clear a later reply on reconnect", async () => {
-    const { address } = await engine([
-      [{ type: "say", pieces: ["Monday."] }],
-      [{ type: "say", pieces: ["Tuesday."] }],
-    ]);
-    const other = await peer(address);
-    const botId = await bot(other);
-    const key = other.client.state.tasksByBot[botId]![0]!.key;
-    await other.apply({ type: "openSession", key, preview: true });
-    await sendAll(other, key, ["When?"]);
-    const withheld = Promise.withResolvers<void>();
-    const me = await peer(address, {
-      withhold: (frame) => {
-        if (frame.kind !== "task.mark" || me.sockets.length > 1) return false;
-        withheld.resolve();
-        return true;
-      },
-    });
-    await until(me.client, () => row(me, botId, key)?.unread);
-    const read = me
-      .apply({ type: "markTask", key, opened: true, unread: false })
-      .catch((error: unknown) => error);
-    await withheld.promise;
-    me.sockets[0]!.socket.terminate();
-    await until(me.client, (state) => state.connection.status === "reconnecting");
-    await sendAll(other, key, ["And the day after?"]);
-    await until(
-      other.client,
-      (state) => state.transcripts[key]?.runs.length === 2 && row(other, botId, key)?.unread,
-    );
-    me.client.retry();
-    await connected(me.client);
-    const result = await read;
-    expect(row(me, botId, key)?.unread).toBe(true);
-    expect(me.sockets[1]!.sent.some((frame) => frame.kind === "task.mark")).toBe(false);
-    expect(result).toBeInstanceOf(OutcomeUnknownError);
-  });
+  it.each(["connected", "reconnecting"])(
+    "#6366: an automatic read in flight leaves the next reply unread while %s",
+    async (connection) => {
+      const { address } = await engine([
+        [{ type: "say", pieces: ["Monday."] }],
+        [{ type: "say", pieces: ["Tuesday."] }],
+      ]);
+      const other = await peer(address);
+      const botId = await bot(other);
+      const key = other.client.state.tasksByBot[botId]![0]!.key;
+      await other.apply({ type: "openSession", key, preview: true });
+      await sendAll(other, key, ["When?"]);
+      const held = Promise.withResolvers<Record<string, unknown>>();
+      let waiting = true;
+      const me = await peer(address, {
+        withhold(frame) {
+          if (!waiting || frame.kind !== "task.mark") return false;
+          waiting = false;
+          held.resolve(frame);
+          return true;
+        },
+      });
+      await until(me.client, () => row(me, botId, key)?.unread);
+      const read = me
+        .apply({ type: "markTask", key, opened: true, unread: false })
+        .catch((error: unknown) => error);
+      const frame = await held.promise;
+      const { socket } = me.sockets[0]!;
+      if (connection === "reconnecting") {
+        socket.terminate();
+        await until(me.client, (state) => state.connection.status === "reconnecting");
+      }
+      await sendAll(other, key, ["And the day after?"]);
+      await until(
+        other.client,
+        (state) => state.transcripts[key]?.runs.length === 2 && row(other, botId, key)?.unread,
+      );
+      if (connection === "connected") socket.send(JSON.stringify(frame));
+      else {
+        me.client.retry();
+        await connected(me.client);
+      }
+      const result = await read;
+      expect(row(me, botId, key)?.unread).toBe(true);
+      if (connection === "connected") expect(result).toBeUndefined();
+      else {
+        expect(me.sockets[1]!.sent.some((frame) => frame.kind === "task.mark")).toBe(false);
+        expect(result).toBeInstanceOf(OutcomeUnknownError);
+      }
+    },
+  );
 
   it("archives a task out of the list and into Archived, and restores it", async () => {
     const { address } = await engine([

@@ -225,6 +225,17 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (!unread && command.payload.ifMarkedAt !== undefined) {
       const at = marks === null ? (task.markedUnreadAt ?? null) : marks.get(task.id);
       if (at !== command.payload.ifMarkedAt) return NOTHING;
+      const { readThrough } = command.payload;
+      if (readThrough !== undefined) {
+        if (
+          typeof readThrough !== "number" ||
+          !Number.isSafeInteger(readThrough) ||
+          readThrough < 0
+        )
+          return NOTHING;
+        if (readThrough < task.lastSequence && state.newsAfter(task.id, readThrough))
+          return NOTHING;
+      }
     }
     if (unread && task.archivedAt !== null) return { refused: "That task is archived." };
     const speaker = person === null ? { owner: true } : { person };

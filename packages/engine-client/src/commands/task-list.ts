@@ -162,7 +162,12 @@ export const TASK_LIST_COMMANDS = {
       // A reply can arrive after this device leaves. Never replay the old read on reconnect.
       await client.commandOnce(
         "task.mark",
-        { taskId: command.key, unread: command.unread, ifMarkedAt: command.unreadMarker ?? null },
+        {
+          taskId: command.key,
+          unread: command.unread,
+          ifMarkedAt: command.unreadMarker ?? null,
+          readThrough: client.shellSequence,
+        },
         `read:${randomHex()}`,
       );
       return;

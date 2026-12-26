@@ -211,7 +211,9 @@ describe("F-022 on the engine: opening a task reads it", () => {
       for (const held of me.hold.frames.splice(0)) held.deliver();
     });
     expect(asked).toEqual([{ type: "markTask", key, unread: false, opened: true, unreadMarker }]);
-    expect(reads(me)).toEqual([{ taskId: key, unread: false, ifMarkedAt: unreadMarker }]);
+    expect(reads(me)).toEqual([
+      { taskId: key, unread: false, ifMarkedAt: unreadMarker, readThrough: expect.any(Number) },
+    ]);
     // Away and back with nothing new: no second read.
     await appGoes("background");
     await appGoes("active");
@@ -268,7 +270,9 @@ describe("F-022 on the engine: opening a task reads it", () => {
       await until(me.client, () => row()?.unread === false);
     });
     expect(asked).toHaveLength(2);
-    expect(reads(me)).toEqual([{ taskId: key, unread: false, ifMarkedAt: unreadMarker }]);
+    expect(reads(me)).toEqual([
+      { taskId: key, unread: false, ifMarkedAt: unreadMarker, readThrough: expect.any(Number) },
+    ]);
   });
 
   it("asks once on opening a task that isn't unread, and the engine's client sends the engine nothing for it", async () => {
