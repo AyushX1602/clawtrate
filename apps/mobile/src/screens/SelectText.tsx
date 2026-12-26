@@ -17,6 +17,7 @@ import { passageAt, QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
 import { CloseIcon } from "../components/icons.tsx";
+import { passageFill } from "../components/ReplyQuotes.tsx";
 import { Button, lineHeight, RoundButton, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { MESSAGE_ACTION_WORDS as W, selectedText } from "../presentation/message-actions.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
@@ -68,8 +69,8 @@ export function SelectText({
     bot: string;
     /** The composer holds nothing else: Send may go with the passage alone. */
     offersSend: () => boolean;
-    /** False when the draft can't take another. */
-    onAdd: (passage: Passage, comment: string) => boolean;
+    /** Why the draft didn't take it, or null once added. */
+    onAdd: (passage: Passage, comment: string) => string | null;
     /** Where an unsent comment and its passage wait once the sheet goes. */
     keep: (passage: Passage, comment: string) => void;
     /** Why it didn't go, or null once sent; `shown` says whether this sheet is still there. */
@@ -144,11 +145,7 @@ export function SelectText({
                 testID="quote-excerpt"
                 accessible
                 accessibilityLabel={`${quote.bot}: ${quoting.passage.text}`}
-                style={{
-                  borderLeftWidth: 2,
-                  borderLeftColor: c["accent-line"],
-                  paddingLeft: S["space-2"],
-                }}
+                style={passageFill(c)}
               >
                 <Txt size={S["text-sm"]} weight="medium" color="text-muted">
                   {quote.bot}
@@ -199,8 +196,8 @@ export function SelectText({
                   style={{ minHeight: TOUCH.taskRow }}
                   onPress={() => {
                     if (canUse?.() === false) return;
-                    if (!quote.onAdd(quoting.passage, comment))
-                      return setQuoteNote(QUOTE_WORDS.full);
+                    const refused = quote.onAdd(quoting.passage, comment);
+                    if (refused !== null) return setQuoteNote(refused);
                     unsent.current = null;
                     onClose();
                   }}

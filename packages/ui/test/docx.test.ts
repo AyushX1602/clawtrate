@@ -30,6 +30,8 @@ import {
 import { DOCX_WORDS } from "../src/work/docx/words.ts";
 import { parseXml, XmlRefused } from "../src/work/docx/xml.ts";
 import { openZip, ZipRefused } from "../src/work/docx/zip.ts";
+import { PPTX_WORDS } from "../src/work/pptx/words.ts";
+import { XLSX_WORDS } from "../src/work/xlsx/words.ts";
 import {
   annotatedDocx,
   docxFiles,
@@ -438,6 +440,24 @@ describe("a Word document read into plain kinds", () => {
       ["Old mill", "South"],
     ]);
     expect(doc.left).toContain("changes");
+  });
+
+  it("#1517: a Word table drops a column deleted with Track Changes and keeps cells deleted only in earlier properties", async () => {
+    const cell = (text: string, properties = "") =>
+      `<w:tc><w:tcPr>${properties}</w:tcPr>${para(run(text))}</w:tc>`;
+    const deleted = (id: number) => `<w:cellDel w:id="${id}" w:author="Editor"/>`;
+    const previous = `<w:tcPrChange w:id="3" w:author="Editor"><w:tcPr>${deleted(4)}</w:tcPr></w:tcPrChange>`;
+    const body = `<w:tbl>
+      <w:tr>${cell("Trail")}${cell("Crew", deleted(1))}${cell("Day")}</w:tr>
+      <w:tr>${cell("Ridge loop")}${cell("North", deleted(2))}${cell("Monday", previous)}</w:tr>
+    </w:tbl>`;
+    const doc = await readDocx(zip(docxFiles({ body, deflate })));
+    const table = doc.blocks.find((block) => block.kind === "table");
+    expect(table?.rows.map((row) => row.cells.map((each) => textOf(each.blocks)))).toEqual([
+      ["Trail", "Day"],
+      ["Ridge loop", "Monday"],
+    ]);
+    expect(DOCX_WORDS.left(doc.left)).toBe("Tracked changes are shown as accepted.");
   });
 
   it("F-650: a paragraph set to start a page starts one, except the document's first", async () => {
@@ -958,6 +978,25 @@ describe("a Word document in the reader", () => {
     // Any other file with no preview keeps the general sentence.
     const other = contentPhase(file("track.bin"), "application/x-msdownload", notZip);
     expect(other.status === "content" && other.why).toBeFalsy();
+  });
+
+  it("#1558: an unreadable Office file uses its served type before its name", () => {
+    const notZip = new TextEncoder().encode("not a zip");
+    const sheet = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    const deck = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+    expect(contentPhase(file("budget.docx"), sheet, notZip)).toMatchObject({
+      body: "none",
+      why: XLSX_WORDS.unreadable,
+    });
+    expect(contentPhase(file("minutes.xlsx"), word, notZip)).toMatchObject({
+      body: "none",
+      why: DOCX_WORDS.unreadable,
+    });
+    expect(contentPhase(file("slides.docx"), deck, notZip)).toMatchObject({
+      body: "none",
+      why: PPTX_WORDS.unreadable,
+    });
   });
 
   it("F-650: a read answered after the reader moved on is dropped; one that can't be read says so", async () => {
