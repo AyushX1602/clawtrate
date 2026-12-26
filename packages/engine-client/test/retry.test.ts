@@ -8,6 +8,8 @@ import {
   AttachmentStore,
   CHANGED_WHILE_CHOOSING,
   parseBridgeCommand,
+  sendAgainId,
+  sendAgainPrefix,
   validateAttachmentMeta,
   type BridgeSession,
 } from "@clawtrate/core";
@@ -86,6 +88,17 @@ const answered = (me: Peer, key: string) =>
   until(me.client, () =>
     me.client.record(key)?.messages.some((each) => each.role === "bot" && each.text === "Done."),
   );
+
+/** The run of the message `messageId`, as its card reads it. */
+const runOf = (me: Peer, key: string, messageId: string) =>
+  me.client.state.transcripts[key]?.runs.find((each) => each.anchorItemId === messageId);
+/** The app opened anew, or another device: a client of its own, with the chat open. */
+async function opened(address: string, key: string, messageId: string): Promise<Peer> {
+  const me = await peer(address);
+  await me.apply({ type: "openSession", key });
+  await until(me.client, () => runOf(me, key, messageId)?.state === "failed");
+  return me;
+}
 
 describe("Try again on a turn that failed, on the engine", () => {
   it("sends one new message with the same words, link and file bytes, and its turn answers", async () => {
@@ -225,16 +238,14 @@ describe("Try again on a turn that failed, on the engine", () => {
       sentAgain: true,
       error: { message: "no active turn to steer" },
     });
-    // As its card would send it, and as another view's might.
+    // As another view's card might send it, and as its own would: that takes the refused one away.
+    const { messageId: copy } = await session.apply({ type: "sendAgain", key, messageId });
     await session.apply({ type: "retryNotRun", key, runId: refused.id, stamp: stamp(me.client) });
-    await session.apply({ type: "sendAgain", key, messageId });
     expect(frames(me, "message.send")).toHaveLength(3);
     expect(steers).toHaveLength(2);
-    expect(persons(me, key).map(({ text }) => text)).toEqual([
-      "Go on",
-      "And the beds",
-      "And the beds",
-    ]);
+    await until(me.client, () => persons(me, key).length === 2);
+    expect(persons(me, key).map(({ text }) => text)).toEqual(["Go on", "And the beds"]);
+    expect(persons(me, key)[1]!.id).toBe(copy);
   });
 
   it("leaves out a link the person took back", async () => {
@@ -254,13 +265,117 @@ describe("Try again on a turn that failed, on the engine", () => {
     const { me, session, key, messageId } = await sent([FAIL, ANSWER]);
     const command = me.client.command.bind(me.client);
     // The file named is one the engine doesn't hold in the task.
-    me.client.command = (kind, payload) =>
-      command(kind, kind === "message.send" ? { ...payload, files: [randomUUID()] } : payload);
+    me.client.command = (kind, payload, outgoing) =>
+      command(
+        kind,
+        kind === "message.send" ? { ...payload, files: [randomUUID()] } : payload,
+        outgoing,
+      );
     await expect(session.apply({ type: "sendAgain", key, messageId })).rejects.toThrow(
       "That file is not in this task.",
     );
     expect(persons(me, key)).toHaveLength(1);
     expect(frames(me, "file.put.begin")).toHaveLength(1);
+  });
+
+  it("#6310: isn't offered again after the app is opened anew, and a press by hand sends nothing", async () => {
+    const { started, me, session, key, messageId } = await sent([FAIL, ANSWER]);
+    const first = await session.apply({ type: "sendAgain", key, messageId });
+    await answered(me, key);
+    me.client.stop();
+
+    const next = await opened(started.address, key, messageId);
+    expect(runOf(next, key, messageId)!.sentAgain).toBe(true);
+    expect(await next.apply({ type: "sendAgain", key, messageId })).toEqual(first);
+    expect(frames(next, "message.send")).toHaveLength(0);
+    expect(persons(next, key).map(({ id }) => id)).toEqual([messageId, first.messageId]);
+  });
+
+  it("#6310: pressed on two devices at the same time, it goes once and neither offers it again", async () => {
+    const { started, me, key, messageId } = await sent([FAIL, ANSWER]);
+    const other = await opened(started.address, key, messageId);
+    expect(runOf(other, key, messageId)!.sentAgain).toBeUndefined();
+    const [here, there] = await Promise.all(
+      [me, other].map((each) => each.apply({ type: "sendAgain", key, messageId })),
+    );
+    expect(there).toEqual(here);
+    // Both sent it, neither knowing of the other: the engine took one.
+    expect(frames(me, "message.send")).toHaveLength(2);
+    expect(frames(other, "message.send")).toHaveLength(1);
+    for (const each of [me, other]) {
+      await until(each.client, () => runOf(each, key, messageId)?.sentAgain);
+      expect(persons(each, key)).toHaveLength(2);
+      expect(each.client.state.transcripts[key]!.outbox).toEqual([]);
+    }
+  });
+
+  it.each(["queued.cancel", "queued.take-back"])(
+    "#6310: goes out again after its copy was taken away with %s, also from an app opened anew",
+    async (kind) => {
+      const HOLD: ScriptStep[] = [{ type: "ask", id: "q", kind: "question", prompt: "Which bed?" }];
+      const { started, me, session, key, messageId } = await sent([FAIL, HOLD, ANSWER]);
+      await me.client.command("message.send", { taskId: key, text: "Wait" });
+      await until(me.client, () =>
+        me.client.record(key)?.turns.some((turn) => turn.status === "running"),
+      );
+      const takenAway = async (copy: string) => {
+        await me.client.command(kind, { messageId: copy });
+        await until(me.client, () => runOf(me, key, messageId)?.sentAgain === undefined);
+      };
+      const under = (each: Peer, id: string) =>
+        until(each.client, () => persons(each, key).find((message) => message.id === id));
+      const first = (await session.apply({ type: "sendAgain", key, messageId })).messageId;
+      expect((await under(me, first)).commandId).toBe(sendAgainId(messageId, 1));
+      await takenAway(first);
+      const second = (await session.apply({ type: "sendAgain", key, messageId })).messageId;
+      expect((await under(me, second)).commandId).toBe(sendAgainId(messageId, 2));
+      await takenAway(second);
+
+      const next = await opened(started.address, key, messageId);
+      expect(runOf(next, key, messageId)!.sentAgain).toBeUndefined();
+      const third = (await next.apply({ type: "sendAgain", key, messageId })).messageId;
+      expect((await under(next, third)).commandId).toBe(sendAgainId(messageId, 3));
+      await until(next.client, () => runOf(next, key, messageId)?.sentAgain);
+    },
+  );
+
+  it.each([false, true])(
+    "#6310: goes out after the engine refused every press before it (app opened anew: %s)",
+    async (anew) => {
+      const { started, me, key, messageId } = await sent([FAIL, ANSWER]);
+      const command = me.client.command.bind(me.client);
+      me.client.command = (kind, payload, outgoing) =>
+        command(
+          kind,
+          kind === "message.send" ? { ...payload, files: [randomUUID()] } : payload,
+          outgoing,
+        );
+      for (let press = 0; press < 2; press += 1)
+        await expect(me.apply({ type: "sendAgain", key, messageId })).rejects.toThrow(
+          "That file is not in this task.",
+        );
+      expect(runOf(me, key, messageId)!.sentAgain).toBeUndefined();
+      me.client.command = command;
+      const next = anew ? await opened(started.address, key, messageId) : me;
+      const { messageId: again } = await next.apply({ type: "sendAgain", key, messageId });
+      await until(next.client, () => runOf(next, key, messageId)?.sentAgain);
+      expect(persons(next, key).map(({ id }) => id)).toEqual([messageId, again]);
+      expect(persons(next, key)[1]!.commandId).toContain(sendAgainPrefix(messageId));
+    },
+  );
+
+  it("#6310: a copy that fails too is offered again itself, and the first one isn't", async () => {
+    const { started, me, session, key, messageId } = await sent([FAIL, FAIL, ANSWER]);
+    const copy = (await session.apply({ type: "sendAgain", key, messageId })).messageId;
+    await until(me.client, () => runOf(me, key, copy)?.state === "failed");
+    me.client.stop();
+    const next = await opened(started.address, key, copy);
+    expect(runOf(next, key, messageId)!.sentAgain).toBe(true);
+    expect(runOf(next, key, copy)!.sentAgain).toBeUndefined();
+    const { messageId: last } = await next.apply({ type: "sendAgain", key, messageId: copy });
+    await until(next.client, () => runOf(next, key, copy)?.sentAgain);
+    expect(persons(next, key).map(({ id }) => id)).toEqual([messageId, copy, last]);
+    await answered(next, key);
   });
 });
 
@@ -412,12 +527,12 @@ describe("a message whose turn never started, on the engine", () => {
   });
 
   it("never sends again when the removal after its copy didn't go", async () => {
-    const { me, session, key, messageId, turn } = await sent([ANSWER], false);
+    const { started, me, session, key, messageId, turn } = await sent([ANSWER], false);
     const command = me.client.command.bind(me.client);
-    me.client.command = (kind, payload) =>
+    me.client.command = (kind, payload, outgoing) =>
       kind === "message.delete"
         ? Promise.reject(new OutcomeUnknownError())
-        : command(kind, payload);
+        : command(kind, payload, outgoing);
     const press = () =>
       session.apply({ type: "retryNotRun", key, runId: turn.id, stamp: stamp(me.client) });
     await expect(press()).rejects.toThrow();
@@ -425,6 +540,13 @@ describe("a message whose turn never started, on the engine", () => {
     expect(frames(me, "message.send")).toHaveLength(2);
     await until(me.client, () => persons(me, key).length === 2);
     expect(persons(me, key).map((each) => each.id)).toContain(messageId);
+
+    // #6310: the app opened anew only tries the removal again.
+    const next = await opened(started.address, key, messageId);
+    await next.apply({ type: "retryNotRun", key, runId: turn.id, stamp: stamp(next.client) });
+    expect(frames(next, "message.send")).toHaveLength(0);
+    await until(next.client, () => persons(next, key).length === 1);
+    expect(persons(next, key)[0]!.id).not.toBe(messageId);
   });
 
   it("#5899: closing its card keeps the message, its link and its file, also after a restart", async () => {
