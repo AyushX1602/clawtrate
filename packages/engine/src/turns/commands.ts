@@ -1783,12 +1783,19 @@ const PERSON: Record<string, Decider> = {
     // its id and its order, and gets a new start behind this one's. One event, so a follower
     // never sees the turns half reordered.
     const queued = state.activeTurns(taskId).filter((each) => each.status === "queued");
-    if (queued[0]?.id === turn.id) return NOTHING;
-    const behind = queued.filter((each) => each.id !== turn.id);
-    const payload = { turnId: turn.id, behind: behind.map((each) => each.id) };
+    const first = queued[0]?.id === turn.id;
+    // Kept with its start (`now`): a message can still come back from the run before (`inPlace`).
+    const waiting = state.waitingTurns({ ...message, turnId: turn.id });
+    if (first && waiting.find((each) => each.id === turn.id)?.now !== false) return NOTHING;
+    const behind = first ? [] : queued.filter((each) => each.id !== turn.id);
+    const payload = { turnId: turn.id, behind: behind.map((each) => each.id), now: true };
     return {
       events: [{ kind: "turn.moved-first", taskId, payload }],
-      effects: behind.map((each) => startOf(taskId, each.id, each.messageId)),
+      effects: behind.map((each) => {
+        const start = startOf(taskId, each.id, each.messageId);
+        const now = waiting.find(({ id }) => id === each.id)?.now === true;
+        return now ? { ...start, payload: { ...start.payload, now } } : start;
+      }),
     };
   },
 
@@ -2149,7 +2156,10 @@ const RUNNER: Record<string, Decider> = {
       if (events) return { events, effects: [] };
     }
     const detail =
-      (failureKind === "model-refused" || failureKind === "busy" || failureKind === "other") &&
+      (failureKind === "model-refused" ||
+        failureKind === "busy" ||
+        failureKind === "process-ended" ||
+        failureKind === "other") &&
       typeof failureDetail === "string"
         ? { failureDetail }
         : {};
@@ -2830,7 +2840,13 @@ function woken(state: StateView, waits: (turn: Turn) => boolean): Decided {
   for (const taskId of new Set(waiting.map((turn) => turn.taskId))) {
     const queued = state.activeTurns(taskId).filter(waits);
     events.push({ kind: "turns.woken", taskId, payload: { turnIds: queued.map(({ id }) => id) } });
-    effects.push(...queued.map((turn) => startOf(taskId, turn.id, turn.messageId)));
+    for (const { id, messageId } of queued) {
+      const start = startOf(taskId, id, messageId);
+      // One that came back from a run it was sent into with Send now stays marked so (`inPlace`).
+      const before = state.waitingTurns({ id: messageId, taskId, turnId: id });
+      const now = before.some((each) => each.id === id && each.now);
+      effects.push(now ? { ...start, payload: { ...start.payload, now } } : start);
+    }
   }
   return { events, effects };
 }
@@ -2927,12 +2943,14 @@ function maybeGivenLine(state: StateView, turn: Turn, answer: boolean): string {
 /**
  * The waiting turn `own` of a message that comes back from the run it was sent into, put where the
  * message belongs: ahead of what was accepted after it. One sent with Send now (`now`) goes ahead of
- * all that waits, but behind one that came back so before it.
+ * all that waits, but behind one that came back so before it. Either goes behind that run, should it
+ * wait to go again.
  */
 function inPlace(state: StateView, message: Message, own: Decided, now: boolean): Decided {
   const { taskId } = message;
   const waiting = state.waitingTurns(message);
-  const first = waiting.findIndex((each) => !each.now && (now || each.later));
+  const into = waiting.findIndex(({ id }) => id === message.turnId);
+  const first = waiting.findIndex((each, at) => at > into && !each.now && (now || each.later));
   const behind = first === -1 ? [] : waiting.slice(first);
   const start = own.effects[0]!;
   const { turnId } = start.payload;
