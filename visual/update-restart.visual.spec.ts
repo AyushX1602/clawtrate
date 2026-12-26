@@ -75,7 +75,7 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       });
     }
 
-    test(`#NNNN: an update that didn't take says that the record of the quit couldn't be read, ${size.name}`, async ({
+    test(`#6315: an update that didn't take says that the record of the quit couldn't be read, ${size.name}`, async ({
       page,
     }) => {
       await openFixture(

@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 it.each(["EBUSY", "EACCES", "EPERM"])(
-  "#NNNN: a record of the quit that stays unreadable (%s) is told as not read, not as a quit that didn't finish",
+  "#6315: a record of the quit that stays unreadable (%s) is told as not read, not as a quit that didn't finish",
   async (code) => {
     store().markQuit({ attempt: time, ms: 4000 });
     vi.mocked(open).mockRejectedValue(failed(code));
@@ -54,7 +54,7 @@ it.each(["EBUSY", "EACCES", "EPERM"])(
   },
 );
 
-it("#NNNN: a start that can't read the record of the quit says so in the update's last result", async () => {
+it("#6315: a start that can't read the record of the quit says so in the update's last result", async () => {
   await store().set("attempt", JSON.stringify(attempt));
   store().markQuit({ attempt: time, ms: 4000 });
   const real = vi.mocked(open).getMockImplementation()!;
@@ -79,7 +79,7 @@ it("#NNNN: a start that can't read the record of the quit says so in the update'
   expect(preferenceIssue).toBeNull();
 });
 
-it("#NNNN: a record of the quit held for a moment is read at a second look", async () => {
+it("#6315: a record of the quit held for a moment is read at a second look", async () => {
   store().markQuit({ attempt: time, ms: 4000 });
   vi.mocked(open).mockRejectedValueOnce(failed("EBUSY"));
   const quit = await store().readQuit();
@@ -87,7 +87,7 @@ it("#NNNN: a record of the quit held for a moment is read at a second look", asy
   expect(attemptOutcome(attempt, "1.0.0", quit)).toMatchObject({ quit: "finished", quitMs: 4000 });
 });
 
-it("#NNNN: a record of the quit that opens but fails to be read gets the second look too", async () => {
+it("#6315: a record of the quit that opens but fails to be read gets the second look too", async () => {
   store().markQuit({ attempt: time });
   const file = await open(record());
   const close = vi.spyOn(file, "close");
@@ -98,7 +98,7 @@ it("#NNNN: a record of the quit that opens but fails to be read gets the second 
   expect(close).toHaveBeenCalledOnce();
 });
 
-it("#NNNN: no record of the quit, or one that makes no sense, is still a quit that didn't finish, at the first look", async () => {
+it("#6315: no record of the quit, or one that makes no sense, is still a quit that didn't finish, at the first look", async () => {
   const none = async () => {
     vi.mocked(open).mockClear();
     const quit = await store().readQuit();

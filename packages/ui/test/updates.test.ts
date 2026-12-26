@@ -715,7 +715,7 @@ it.each([
   },
 );
 
-it("#NNNN: after an update that didn't take, says that the record of the quit couldn't be read, and nothing about the quit", () => {
+it("#6315: after an update that didn't take, says that the record of the quit couldn't be read, and nothing about the quit", () => {
   const attempt = {
     kind: "old-version-running",
     target: "1.1.0",
