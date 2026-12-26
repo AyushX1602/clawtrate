@@ -324,6 +324,7 @@ export class ChatServices {
       origin: config.origin,
       key,
       clock,
+      at: () => this.#served(),
       uploads,
       bytes,
       reach: (ms) => this.#socket.within(ms),
@@ -331,6 +332,7 @@ export class ChatServices {
     this.#out = new ChatOut({
       db,
       clock,
+      at: () => this.#served(),
       socket: this.#socket,
       files,
       token: (seq) => this.#tokens.get(seq),
@@ -352,7 +354,7 @@ export class ChatServices {
     const signs = db
       .prepare(
         `SELECT seq, link_id, thread_id, event_id, reply_until,
-           iif(c.seq IS NULL, NULL, received_at) AS unsure
+           iif(c.seq IS NULL, NULL, provider_at) AS unsure
          FROM chat_signs JOIN chat_events USING (seq) LEFT JOIN chat_cards c USING (seq)`,
       )
       .all();
@@ -401,6 +403,11 @@ export class ChatServices {
   }
 
   // --- What the service still has ---------------------------------------------------------------
+
+  /** What the service's clock reads: it takes nothing that says it is from another time. */
+  #served(): number {
+    return this.#options.clock.now() + this.#ahead;
+  }
 
   /** The links the service may have. */
   #held(): string[] {
@@ -771,11 +778,11 @@ export class ChatServices {
    */
   #tell(to: Sign, alone: boolean, card: string, text: string, until?: number): void {
     const what: ChatSend["what"] = alone ? { as: "post", text } : { as: "offer", card, text };
-    const at = this.#options.clock.now();
+    const at = this.#served();
+    const over = until ?? this.#options.clock.now() + CHAT_HOLD_MS;
     const send = () => this.#send(to, what, fixedId("new chat", to), at);
     void send().then(async () => {
       if (this.#closed || this.#socket.reachable) return;
-      const over = until ?? at + CHAT_HOLD_MS;
       if (await this.#socket.within(over - this.#options.clock.now())) void send();
     });
   }
@@ -957,7 +964,7 @@ export class ChatServices {
             ? { as: "status", status: "waiting", why: "too-long" }
             : card;
       // The same id and time each time it goes, so it stands there once.
-      const at = unsure ?? this.#options.clock.now();
+      const at = unsure ?? this.#served();
       const sendId = fixedId("card", { ...to, eventId: digest });
       void this.#send(to, what, sendId, at).then((sent) => {
         const signed = this.#signs.get(seq);
@@ -1145,7 +1152,7 @@ export class ChatServices {
     to: Sign,
     what: ChatSend["what"],
     sendId: string = randomUUID(),
-    at = this.#options.clock.now(),
+    at = this.#served(),
   ) {
     const send = { sendId, at, what };
     return this.#out.send({ ...addressOf(to), ...send });
