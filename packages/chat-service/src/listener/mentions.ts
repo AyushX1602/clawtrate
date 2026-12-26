@@ -211,6 +211,11 @@ export class Mentions {
       const content = server === null ? LINES.busy(bot) : LINES.serverCouldnt();
       return void (await this.#call({ call: "post", channel, content, hourly: user }));
     }
+    const attached = message.text.trim() === "" ? this.#room.named(message.files) : undefined;
+    if (attached?.length === 0) {
+      const content = LINES.askQuestion();
+      return void (await this.#call({ call: "post", channel, content, hourly: user }, link));
+    }
     if (server !== null && !inThread) {
       // Everyone reads its name too, so it says nothing of the bot.
       const name = LINES.threadName();
@@ -233,7 +238,10 @@ export class Mentions {
       const others = !quoted?.own && { others: true as const };
       return { id, name: filename, type: "", size: 0, ...others, unreadable: true };
     });
-    const files = [...this.#room.named(message.files), ...only].slice(0, CHAT_FILES_MAX);
+    const files = [...(attached ?? this.#room.named(message.files)), ...only].slice(
+      0,
+      CHAT_FILES_MAX,
+    );
     const words = { text: message.text, files };
     const delivery: Omit<ChatDelivery, "service"> = {
       t: "event",
