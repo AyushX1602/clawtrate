@@ -361,15 +361,25 @@ describe("a place on another computer", () => {
   });
 
   it("#6050: that doesn't answer in time has the call refused, and holds nothing else up", async () => {
-    const own = new OwnSettings(BOT);
-    const what = { path: "\\\\off.example\\docs\\a.txt", cwds: [BOT] };
-    const never = { look: () => new Promise<never>(() => {}), ms: 30 };
-    let ticks = 0;
-    const timer = setInterval(() => (ticks += 1), 5);
-    expect(await own.checkThere(what, ["off.example"], never)).toBe("silent");
-    clearInterval(timer);
-    expect(ticks).toBeGreaterThan(1);
-    expect(SETTINGS_UNKNOWN).toMatch(/didn't answer/u);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const own = new OwnSettings(BOT);
+      const what = { path: "\\\\off.example\\docs\\a.txt", cwds: [BOT] };
+      const never = { look: () => new Promise<never>(() => {}), ms: 30 };
+      let answered = false;
+      const answer = own.checkThere(what, ["off.example"], never).finally(() => (answered = true));
+      let other = false;
+      setTimeout(() => (other = true), 29);
+      await vi.advanceTimersByTimeAsync(29);
+      expect(other).toBe(true);
+      expect(answered).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(answered).toBe(true);
+      expect(await answer).toBe("silent");
+      expect(SETTINGS_UNKNOWN).toMatch(/didn't answer/u);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("#6050: has no yes go out for a call that was stopped while it was looked at", async () => {
