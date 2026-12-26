@@ -2,7 +2,7 @@
 //
 //   client -> server  hello (first, once), command, read, call, follow, unfollow, ping, leave, work
 //   server -> client  welcome or refused (then the socket closes), result, answer, shell,
-//                     task.events, task.snapshot, task.live, pong, work
+//                     task.events, task.snapshot, task.live, pong, part, work
 //
 // `task.live` carries a reply's text so far while it streams, to sockets following its task; it is
 // never stored and a piece may be dropped. A client drops what it holds from `task.live` for a
@@ -445,6 +445,8 @@ export interface ShellServiceLinks {
   offered: ChatService[];
   /** Whether the engine and the channel service reach each other now. */
   reachable: boolean;
+  /** The channel service doesn't take this engine before it is updated. Not said: nothing of that. */
+  outdated?: true;
   links: ServiceLink[];
   /** Each bot that can't be linked. An agent's id: that agent can't be held to only answering. */
   cannotLink: { botId: string; why: BotAgent | "other" }[];
@@ -1854,9 +1856,9 @@ export interface Turn {
   /**
    * For `model-refused` or `busy`, the program's own words beside `failureMessage`, which is the line a person
    * reads: one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS`. Not there
-   * when it gave none. For `other` it is there only when `failureMessage` is such a line, which says
+   * when it gave none. For `other` or `process-ended` it is there only when `failureMessage` is such a line, which says
    * what to do instead of sending the same again: a conversation too long to go on, rules of the
-   * bot's to change, or a model to change (`google`). An app that doesn't read it there shows that line under its Details.
+   * bot's to change, a model to change (`google`), or to check first what the bot did. An app that doesn't read it there shows that line under its Details.
    */
   failureDetail?: string;
   /**
@@ -4992,6 +4994,11 @@ export type ServerFrame =
   /** The same way, to the one app the person's message came from (`app-settings.ts`). */
   | ({ t: "app-settings.request" } & AppSettingsRequest)
   | { t: "pong" }
+  /**
+   * A piece of the text of a long frame, only to an app that joins them (`connection.understands`
+   * with `parts`): they come in order with nothing between them, and the one with `last` ends it.
+   */
+  | { t: "part"; text: string; last?: true }
   /** Only to a machine's session: what the home asks of the turns it runs there (`work.ts`). */
   | { t: "work"; body: Payload };
 
