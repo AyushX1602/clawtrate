@@ -432,6 +432,7 @@ describe("a Word document read into plain kinds", () => {
           docxFiles({
             body:
               link(run(url.href)) +
+              link(run(url.href.replace("https:", "HTTPS:"))) +
               link(run(`Map: ${url.href} (${url.href})`)) +
               link(
                 run(url.href.slice(0, split), ["b"]) +
@@ -446,6 +447,7 @@ describe("a Word document read into plain kinds", () => {
       const masked = "https://…@trails.example/map";
       expect(doc.blocks.map((block) => textOf([block]))).toEqual([
         masked,
+        masked.replace("https:", "HTTPS:"),
         `Map: ${masked} (${masked})`,
         "https://…",
         "",
@@ -752,6 +754,8 @@ describe("a Word document's tree, bounded", () => {
       expect(doc.cut).toBe(true);
       expect(textOf(doc.blocks.slice(-1))).toBe("Map: https://…");
     }
+    const upper = await read(url.href.replace("https:", "HTTPS:"), "Map: HTTPS://ra".length);
+    expect(textOf(upper.blocks.slice(-1))).toBe("Map: HTTPS://…");
     const other = await read("https://river.example", "Map: https://riv".length);
     expect(textOf(other.blocks.slice(-1))).toBe("Map: https://riv");
     const whole = await read("https://ra", "Map: https://ra".length);

@@ -311,14 +311,22 @@ function maskLinkLogin(target: string, label: Inline[], cut: boolean) {
   if (!match) return;
   const runs = label.filter((piece) => piece.kind === "text");
   const words = runs.map((run) => run.text).join("");
+  const scheme = match[1]!.toLowerCase();
+  const login = match[2]! + "@";
   const nextLogin = (from: number) => {
-    let at = words.indexOf(match[0], from);
-    // The character limit may have cut the last address before its @.
-    if (at < 0 && cut) {
-      const tail = words.lastIndexOf(match[1]!);
-      if (tail >= from && match[0].startsWith(words.slice(tail))) at = tail;
+    for (let i = words.indexOf("://", from); i >= 0; i = words.indexOf("://", i + 3)) {
+      const start = i + 3;
+      if (
+        start < scheme.length ||
+        words.slice(start - scheme.length, start).toLowerCase() !== scheme
+      )
+        continue;
+      if (words.startsWith(login, start)) return start;
+      // The character limit may have cut the last address before its @.
+      if (cut && start + login.length > words.length && login.startsWith(words.slice(start)))
+        return start;
     }
-    return at < 0 ? -1 : at + match[1]!.length;
+    return -1;
   };
   let at = nextLogin(0);
   if (at < 0) return;
