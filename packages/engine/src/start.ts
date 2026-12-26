@@ -856,7 +856,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         } catch (notBack) {
           if (notBack instanceof HeldStart) {
             blocked = true;
-            if (!(failure instanceof NoSpaceError)) failure = notBack;
+            // A stopped service must release the home, leaving the restore for its next start.
+            if (!options.stop?.aborted && !(failure instanceof NoSpaceError)) failure = notBack;
           } else if (isFull(notBack)) failure = noSpaceOr(notBack);
         }
         if (!noted || !blocked) {

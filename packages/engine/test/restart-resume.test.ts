@@ -29,7 +29,7 @@ import {
 import { ACTIVATION_LOOK_MS } from "../src/activation.ts";
 import { askControl } from "../src/control.ts";
 import { SWITCH_FILE } from "../src/record-copy.ts";
-import { retireSwitch, writeSwitch } from "../src/record-switch.ts";
+import { readAttempt, retireSwitch, writeSwitch } from "../src/record-switch.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import { HISTORY_OPEN } from "../src/turns/handoff.ts";
 import { MAX_RECOVERIES } from "../src/turns/recovery.ts";
@@ -972,7 +972,7 @@ async function closedThenStopped(
   await onFor(clock, 2 * 60_000);
   meanwhile();
   stop.abort();
-  await expect(starting).rejects.toThrow();
+  await expect(starting).rejects.toThrow("stopped before it opened");
 }
 
 const schemaOfHome = (home: string): number => {
@@ -1029,6 +1029,7 @@ describe("a start that does not end up the engine", () => {
       chmodSync(join(home, copyOf()!), 0o000);
     });
     chmodSync(join(home, copyOf()!), 0o600);
+    expect(readAttempt(home)).toMatchObject({ restore: true, copy: copyOf(), failures: 1 });
     expect(schemaOfHome(home)).toBe(SCHEMA_VERSION);
     expect(agent.counts).toEqual({ opened: 0, started: 0 });
     expect(checkInRuns(home)).toBe(0);
