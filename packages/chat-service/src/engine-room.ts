@@ -280,17 +280,13 @@ const laneOf = ({ linkId, threadId }: { linkId: string; threadId: string }) =>
 /** Those whose sign stands where this one's does. A command has a place of its own. */
 const besides = (run: { linkId: string; threadId: string }) => (one: Run) =>
   laneOf(one) === laneOf(run) && !one.alone;
-/** A new chat, typed or pressed for. In Slack the app's own name may come first. */
+/** A new chat, typed or pressed for. */
 const asksNew = (delivery: ChatDelivery): boolean =>
   delivery.kind === "press"
     ? delivery.press === "new-chat"
     : delivery.kind === "message" &&
       delivery.files.every((file) => file.unreadable) &&
-      wantsNewChat(
-        delivery.service === "slack"
-          ? delivery.text.replace(/^(?:\s*<@[A-Z0-9]+(?:\|[^<>]*)?>)+/, "")
-          : delivery.text,
-      );
+      wantsNewChat(delivery.text);
 
 const DONE = { as: "status", status: "done" } as const;
 const signGone = ({ at, linkId, threadId }: Run): ChatSend => ({
