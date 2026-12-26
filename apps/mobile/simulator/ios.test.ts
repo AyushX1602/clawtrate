@@ -4854,11 +4854,15 @@ describe("the iOS app", () => {
       });
       const whole = (text: string) => new RegExp(`^(?:${text})$`);
       const join = async (tag: string, { url, credential }: (typeof engines)[number]) => {
+        // The code is good for five minutes, so it's made once the screen for it is up.
+        await steps(`two-engines-paste-${tag}`, [
+          waitFor({ id: "paste-setup-code" }, 120_000),
+          tap({ id: "paste-setup-code" }),
+          waitFor({ id: "setup-code-field" }),
+        ]);
         const link = await engineLink(url, credential);
         await withSetupCode(`two-engines-join-${tag}`, link, () =>
           steps(`two-engines-join-${tag}`, [
-            waitFor({ id: "paste-setup-code" }, 120_000),
-            tap({ id: "paste-setup-code" }),
             typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
             { pressKey: "Enter" },
             waitFor({ id: "setup-code-review" }),
