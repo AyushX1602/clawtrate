@@ -14,7 +14,7 @@ import {
   reviewOf,
 } from "@clawtrate/core";
 import { ScriptedAgent } from "@clawtrate/agents";
-import { mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -312,6 +312,43 @@ describe("a bot's files on the engine", () => {
       }),
     ).rejects.toThrow();
     expect(await texts()).toEqual(["Likes milk."]);
+  });
+
+  it("#6382: an edit of a memory names what it was read from, and is sent once and to that engine alone", async () => {
+    const { address, home } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada", "Helps with the garden.");
+    const file = join(home, "bots", botId, "MEMORY.md");
+    writeFileSync(file, "- See [the plan](https://example.com/plan).\n- Likes tea.\n");
+    const [plan] = (await me.apply({ type: "listMemoryItems", botId })).items;
+    const about = { botId, id: plan!.id, revision: plan!.revision!, stamp: stamp(me.client) };
+    expect(await me.apply({ type: "readMemoryItemSource", ...about })).toEqual({
+      text: "See [the plan](https://example.com/plan).",
+      revision: about.revision,
+    });
+    const text = "See [the plan](https://example.com/plan-2).";
+    const edit = { type: "editMemoryItemSource", ...about, text } as const;
+    const other = { ...about.stamp, gatewayId: "other" };
+    await expect(me.apply({ ...edit, stamp: other })).rejects.toThrow();
+    await me.apply(edit);
+    expect(readFileSync(file, "utf8")).toBe(`- ${text}\n- Likes tea.\n`);
+    await expect(me.apply({ ...edit, text: "See it." })).rejects.toThrow(
+      "That memory changed since it was listed.",
+    );
+
+    // An engine that doesn't know the call is never asked the older way.
+    const sent: string[] = [];
+    const older = {
+      client: {
+        state: me.client.state,
+        call: async (kind: string) => {
+          sent.push(kind);
+          throw new Error("unknown call");
+        },
+      },
+    } as unknown as Parameters<typeof BOT_COMMANDS.editMemoryItemSource>[1];
+    await expect(BOT_COMMANDS.editMemoryItemSource(edit, older)).rejects.toThrow("unknown call");
+    expect(sent).toEqual(["bot.memory.edit"]);
   });
 
   it("F-627: a short edit cannot overwrite a full personality, even with its current digest", async () => {
