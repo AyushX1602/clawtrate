@@ -78,6 +78,23 @@ export const plainly = (name: unknown, plain = /^[\p{L}\p{N}_./@ -]+$/u): string
         );
 
 /**
+ * `path` as a person is shown it: in short, from their own folder `home`, on Windows in either kind
+ * of slash and any case. Any other path stays whole. Only for words: what opens it needs the path.
+ */
+export function fromHome(path: string, home: string): string {
+  const windows = /^(?:[a-z]:[\\/]|\\\\)/iu.test(home);
+  const own = home.replace(windows ? /[\\/]+$/u : /\/+$/u, "");
+  // The top of a disk is nobody's own folder.
+  if (own === "" || own.endsWith(":")) return path;
+  const same = (part: string) => (windows ? part.replaceAll("/", "\\").toLowerCase() : part);
+  const rest = path.slice(own.length);
+  // A folder beside it can begin with the same letters.
+  const inside = rest === "" || same(rest).startsWith(windows ? "\\" : "/");
+  if (!inside || same(path.slice(0, own.length)) !== same(own)) return path;
+  return `${windows ? "%USERPROFILE%" : "~"}${rest}`;
+}
+
+/**
  * What an approval says is asked of the tool server `server` for what it offers: the list of it,
  * or with an `address` that one thing. The address is made one line, and a long one is cut in the
  * middle, as a path is; none where nothing of it is left to show.
