@@ -219,8 +219,8 @@ export type DeviceJoined = {
 /** The most marks, and the most devices joined, kept while nothing listens yet. */
 const MAX_MARKED_UNHEARD = 16;
 /**
- * A frame that comes in pieces is at most this long, as long as `ws` takes one that comes whole: past
- * it the socket is closed, so an engine can't make the app keep pieces without end.
+ * A frame that comes in pieces is at most this long, counted in characters, not bytes: past it the
+ * socket is closed, so an engine can't make the app keep pieces without end.
  */
 export const MAX_LONG_FRAME_CHARS = 100 * 1024 * 1024;
 /** Do not cache tasks that loaded extra history pages (`loadEarlier`) past a single follow page. */
@@ -962,6 +962,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     // the welcome too, that comes once the socket's time is up never takes it back.
     if (stillWatched?.() === false) return;
     if (frame.t === "part") {
+      // Asked for only after the welcome: one before it is none of this app's, and keeps no socket.
+      if (!ready) return;
       arriving?.();
       long.text += frame.text;
       if (long.text.length > MAX_LONG_FRAME_CHARS) {

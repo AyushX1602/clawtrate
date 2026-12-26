@@ -565,6 +565,18 @@ describe("silence is counted by the watch, and only a welcome starts the count o
     expect(sentBy(me, isPing)[1]).toEqual([]);
   });
 
+  it("#5913: a piece before the welcome does not count: a warm dial is let go 45 s from the dial, and it is joined to nothing", async () => {
+    const me = await warmDial();
+    await pass(me, 40_000);
+    me.hold.when = (frame) => frame.t !== "part";
+    inject(me, { t: "part", text: '{"t":' });
+    await settle();
+    expect(dialOpen(me, 1)).toBe(true);
+    await pass(me, 5_000);
+    expect(dialOpen(me, 1)).toBe(false);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+  });
+
   it("the wall clock stepped back 60 s during a warm dial: let go at 45 s of elapsed time", async () => {
     const me = await warmDial();
     await pass(me, 20_000);
