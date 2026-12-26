@@ -2471,6 +2471,13 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   botHomeId: ID,
   // A partial list could hide the focused home. Keep the sidebar collection whole or omit it.
   botHomes: json(8_388_608),
+  pendingRemovals: list(
+    100,
+    object<NonNullable<ClawtrateState["pendingRemovals"]>[number]>()({
+      homeId: ID,
+      computer: NAME,
+    }),
+  ),
   newEngine: object<NonNullable<ClawtrateState["newEngine"]>>()({ id: ID, name: NAME }),
   deviceMarked: object<NonNullable<ClawtrateState["deviceMarked"]>>()({
     id: ID,
