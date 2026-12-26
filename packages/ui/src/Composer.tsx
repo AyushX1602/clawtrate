@@ -1,5 +1,6 @@
 import {
   atMenuRows,
+  computerOn,
   isPersonsOwn,
   isSpeechService,
   isStopNow,
@@ -107,12 +108,15 @@ import {
 import { asPressed, cameBack, inOrder } from "./came-back.ts";
 import {
   attachedAs,
-  isLostOnQuit,
+  heldOf,
+  holdFilesOf,
+  isHere,
   isOnlyHere,
   keepFiles,
   keepsFilesAway,
   keptFilesOf,
   letGoFiles,
+  letGoIds,
   limitPreviews,
   onFilesChanged,
   type Attached,
@@ -126,10 +130,12 @@ import {
   useNoRoom,
   type Became,
   type KeptSend,
+  type KeptSendFile,
 } from "./kept-sends.ts";
 import { onLinkWords, takeLinkWords } from "./link-words.ts";
-import { holdFiles, holdRecording } from "./unsent-here.ts";
+import { holdRecording } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
+import { atStart } from "./format.ts";
 import {
   ArrowUpIcon,
   CallIcon,
@@ -506,6 +512,17 @@ export const MISSING_CHIP = {
   gone: "Wasn't kept. Add it again.",
   sent: "Already sent. Add it again to send it twice.",
 };
+
+/** The computer the app runs on, by what its browser says of it. */
+const here = () => {
+  const system = globalThis.navigator?.platform ?? "";
+  return computerOn(isMac() ? "darwin" : system.startsWith("Win") ? "win32" : undefined);
+};
+/** What a file says of itself that a restart would lose, though it can still be sent. */
+export const unkeptNote = (why: Attached["unkept"]): string | null =>
+  why === undefined
+    ? null
+    : `Won't be kept if Clawtrate closes.${why === "full" ? ` ${atStart(here())} is full.` : ""}`;
 
 /** Why a message waits for the files nothing is left of, by name; null when it has none. */
 export function missingFilesReason(
@@ -978,14 +995,14 @@ export function Composer({
       }),
     [draftKey, setFiles],
   );
-  // Files only added here live in this window: a restart asks first while any wait, also while this
-  // composer is away and an engine draft's files are kept for its return. Those the engine keeps
-  // are there after it, as the words are.
-  const onlyHere = files.filter(isLostOnQuit).length;
-  useEffect(() => {
-    holdFiles(draftKey, onlyHere);
-    return () => holdFiles(draftKey, keptFilesOf(gateway, draftTask).filter(isLostOnQuit).length);
-  }, [draftKey, gateway, draftTask, onlyHere]);
+  // A restart waits for files added here, and asks first while one lives in this window alone, also
+  // while this composer is away and an engine draft's files are kept for its return. Those the
+  // engine keeps are there after it, as the words are.
+  useEffect(() => holdFilesOf(draftKey, files), [draftKey, files]);
+  useEffect(
+    () => () => holdFilesOf(draftKey, keptFilesOf(gateway, draftTask)),
+    [draftKey, gateway, draftTask],
+  );
   // Passages from "Ask about this", sent above the words; they stay with this task and gateway.
   // The task's session, once its history named one: a task that later takes this key is another.
   const sessionId = transcript?.sessionId || undefined;
@@ -1171,15 +1188,15 @@ export function Composer({
     read();
     return stop;
   }, [draftKey]);
-  // Of a file only added here, its name alone survives a reload. Returning to a task in this window
-  // can still recover it.
+  // Of a file that lives in this window alone, its name survives a reload. Returning to a task in
+  // this window can still recover it.
   const namesKey = `clawtrate.draft-files.${draftKey}`;
-  // A file the engine keeps with the draft is there to send without a word.
+  // A file kept with the draft is there to send without a word.
   const hasDraft =
     text.length > 0 ||
     tokens.length > 0 ||
     taskKeys.length > 0 ||
-    files.some((file) => file.onEngine === true);
+    files.some((file) => !isOnlyHere(file));
   const [missingFiles, setMissingFiles] = useState(() => {
     if (files.some(isOnlyHere) || !hasDraft) return [];
     const names = readDraftList(namesKey);
@@ -1462,11 +1479,12 @@ export function Composer({
         stillHolds(home, send.text) &&
         readDraftHandTo(home)?.botId === send.handTo?.botId;
       if (became.found === "sent") {
+        letGoIds(heldOf(send.files), bridge);
         if (!there) return null;
         const at = { from: 0, to: 0 };
         setText(withoutSent(home, send.text), { answers: null, sent: send.text, at });
         setHandTo(null);
-        const files = send.files.map(({ info }) => info?.id);
+        const files = send.files.map(({ info, held }) => (info ?? held)?.id);
         changeFiles((current) => current.filter(({ info }) => !info || !files.includes(info.id)));
         const chips = send.chips.map(({ insert }) => insert);
         setTokens((current) => current.filter(({ insert }) => !chips.includes(insert)));
@@ -1487,8 +1505,24 @@ export function Composer({
       }
       if (queuedOn !== null) queueAgain(queuedOn);
       const files = send.files.map(
-        ({ info, name, mimeType, bytes, missing = "gone" }): Attached => {
+        ({
+          info,
+          held,
+          besideSecret,
+          unkept,
+          name,
+          mimeType,
+          bytes,
+          missing = "gone",
+        }): Attached => {
           if (info) return { ...attachedAs(info), onEngine: true };
+          // The host says right after whether it is there still.
+          if (held)
+            return {
+              ...attachedAs(held),
+              ...(besideSecret && { besideSecret }),
+              ...(unkept && { unkept }),
+            };
           const lost = { id: randomId(), fileName: name, mimeType, sizeBytes: bytes };
           return { ...attachedAs(lost), info: null, missing };
         },
@@ -1527,6 +1561,7 @@ export function Composer({
       setTaskKeys,
       place,
       onNotice,
+      bridge,
     ],
   );
   // Whether an answer is out that may come back to the box.
@@ -1846,7 +1881,9 @@ export function Composer({
   // A picture is a tile: its thumbnail, with its name and size read, not printed. One refused says
   // why, so it stays a chip, as does one that can't be drawn.
   const asTile = (file: Attached) =>
-    (file.preview !== null || file.drawing !== null) && refusalOf(file) === null;
+    (file.preview !== null || file.drawing !== null) &&
+    refusalOf(file) === null &&
+    unkeptNote(file.unkept) === null;
   const uploading = files.some(pending);
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
@@ -2175,10 +2212,13 @@ export function Composer({
       const withIt = how === "new-task" ? null : (reading?.file ?? null);
       // Meant as a message, it doesn't come back as an answer.
       const queuedOn = how === "hold" ? null : view.queueQuestion;
-      const asKept = ({ name, mimeType, bytes, info, onEngine, missing }: Attached) => ({
-        ...{ name, mimeType, bytes },
-        info: onEngine && !missing ? info : null,
-        ...(missing && { missing }),
+      const asKept = (file: Attached): KeptSendFile => ({
+        ...{ name: file.name, mimeType: file.mimeType, bytes: file.bytes },
+        info: file.onEngine && !file.missing ? file.info : null,
+        ...(isHere(file) && file.info && { held: file.info }),
+        ...(file.besideSecret && { besideSecret: true as const }),
+        ...(isHere(file) && file.unkept && { unkept: file.unkept }),
+        ...(file.missing && { missing: file.missing }),
       });
       const keptSend =
         engine && keepsFilesAway(gateway) && !secretly
@@ -2264,7 +2304,8 @@ export function Composer({
       tookOut.current = { text: was, files: taken, chips, tasks: sentKeys };
       setText(left, { answers: null, sent: words, at: { from: 0, to: 0 } });
       setQueueFor(null);
-      // By its key: a file is another object once its preview gave way (`limitPreviews`) or came.
+      // By its key: a file is another object once its preview came or gave way
+      // (`limitPreviews`), or it was lost.
       const isTaken = ({ key }: Attached) => taken.some((each) => each.key === key);
       changeFiles((current) => current.filter((file) => !isTaken(file)));
       setTokens((current) => current.filter((token) => !chips.includes(token)));
@@ -2311,11 +2352,8 @@ export function Composer({
         const asBefore = partLeft && readDraft(home) === left && readDraftHandTo(home) === null;
         const full = asBefore ? boxAnswers(queuedOn) : boxTaken(goingTo, queuedOn);
         const { title, reason } = said;
-        if (full && keptSend?.waits({ title, reason }, back.map(asKept))) {
-          // It waits with the files its engine keeps. The host's copies can't be sent from there.
-          letGoFiles(back, bridge);
-          return false;
-        }
+        // It waits with its files, those the engine keeps and those held here.
+        if (full && keptSend?.waits({ title, reason }, back.map(asKept))) return false;
         if (asBefore) {
           asPressed(home, pressed, before);
           const at = { from: 0, to: before.length - left.length };
@@ -3114,6 +3152,8 @@ export function Composer({
   const room = Math.max(0, fileLimit - files.length);
   const addFiles = useCallback(
     (list: FileList | File[]) => {
+      // Added while a secret is asked for, or typed: it may be part of that.
+      const beside = secretNow.current !== null || isSecretDraft(draftHome(draftNow.current));
       // Take the files while the event still owns them. Never copy an oversized list.
       const added =
         list.length > fileLimit
@@ -3129,6 +3169,7 @@ export function Composer({
               preview: null,
               drawing: drawable(file) ? file : null,
               picture: null,
+              ...(beside && { besideSecret: true as const }),
             }));
       // Check against the latest draft, even for two pastes before a render. A file added
       // again replaces one missing file of the same name, only if the whole batch fits.
@@ -3844,6 +3885,7 @@ export function Composer({
                     key={file.key}
                     className="chip"
                     data-tone={refusalOf(file) ? "danger" : undefined}
+                    data-note={!refusalOf(file) && file.unkept ? "" : undefined}
                     data-preview={asTile(file) ? "" : undefined}
                     aria-busy={pending(file) || undefined}
                   >
@@ -3881,7 +3923,9 @@ export function Composer({
                       <>
                         <FileIcon />
                         <b>{file.name}</b>
-                        <span>{refusalOf(file) ?? size(file.bytes)}</span>
+                        <span>
+                          {refusalOf(file) ?? unkeptNote(file.unkept) ?? size(file.bytes)}
+                        </span>
                       </>
                     )}
                     <button
