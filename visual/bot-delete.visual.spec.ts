@@ -1014,7 +1014,8 @@ for (const [beside, size] of [
       page,
     }) => {
       await deleteHeld(page);
-      await page.keyboard.press("Tab");
+      // Back, to Attach files: beside a drawer nothing after the composer takes the focus.
+      await page.keyboard.press("Shift+Tab");
       const reached = await page.evaluateHandle(() => document.activeElement);
       expect(await reached.evaluate((at) => at !== null && at !== document.body)).toBe(true);
       await drawn(page);
