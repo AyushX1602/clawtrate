@@ -695,7 +695,11 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   if (process.platform === "darwin" && app.dock?.isVisible() === false) void app.dock.show();
   win.once("ready-to-show", async () => {
     if (hostReady) await hostReady;
-    if (!quitting && !win.isDestroyed() && !process.env.CLAWTRATE_SCREENSHOT) win.show();
+    if (quitting || win.isDestroyed() || process.env.CLAWTRATE_SCREENSHOT) return;
+    if (isInFront()) return win.show();
+    // Who went on in another app meanwhile goes on typing there, and the Dock says it is ready.
+    win.showInactive();
+    app.dock?.bounce("informational");
   });
 
   void win.loadURL(APP_PAGE);
@@ -1609,8 +1613,7 @@ async function startInterface(): Promise<void> {
         "record.sqlite",
       ),
     ),
-    // On Windows the system decides which app may come to the front.
-    () => process.platform !== "darwin" || app.isActive(),
+    isInFront,
   );
   const starting = startOnEngine();
   // Opened by macOS at login (#4123), or again by its updater after a quit with no window (#4317):
@@ -2475,6 +2478,14 @@ app.on("before-quit", (event) => {
     setImmediate(() => app.quit());
   });
 });
+
+/**
+ * Whether a window that comes up by itself may take the keyboard: the person is in Clawtrate. On
+ * Windows the system decides which app may come to the front.
+ */
+function isInFront(): boolean {
+  return process.platform !== "darwin" || app.isActive();
+}
 
 /** Bring the window forward, for a second launch or a link. */
 function bringForward(): void {
