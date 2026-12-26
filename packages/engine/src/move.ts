@@ -18,7 +18,7 @@ import { existsSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { checkAskFirst, checkRules } from "@clawtrate/agents";
-import { ANOTHER_COMPUTER, botMovedLine } from "./bots/ask-words.ts";
+import { ANOTHER_COMPUTER, botMovedLine, type CantAskYet } from "./bots/ask-words.ts";
 import { BOT_FOLDER } from "./bots/bot.ts";
 import { BotError, hashText, isDeviceName, isOwnName, PLAIN_NAME } from "./bots/files.ts";
 import {
@@ -1481,22 +1481,28 @@ export function moveLander(options: {
 /**
  * `move.said`: said once in the bot's main chat, as the bot stands with its routines turned on
  * again. On an agent that decides by itself when it asks (`asksFirst`, `canAskFirst` in
- * `agents/setup.ts`) it says that, whatever the bot is set to. Only the line names the computer:
+ * `agents/setup.ts`) it says that, whatever the bot is set to. Where its runs don't start yet
+ * (`cantAskYet`), it says so and what to do. Only the line names the computer:
  * its text goes to every reader (`movedLineFor`).
  */
 export const moveSaid =
-  (asksFirst: (agent: unknown) => boolean): Decider =>
+  (asksFirst: (agent: unknown) => boolean, cantAskYet: CantAskYet = () => false): Decider =>
   (state, command, newId) => {
     const { botId, from } = command.payload;
     const row = state.bot(String(botId));
     const main = row && state.mainTask(row.id);
     if (row === undefined || main === undefined) return { events: [], effects: [] };
+    const cant = cantAskYet(row.agent, row.worksOn);
     const shown = {
       ...(typeof from === "string" && { from }),
       permissions: row.permissions,
       ...(!asksFirst(row.agent) && { decides: AGENT_NAMES[row.agent] }),
       ...((row.rules !== null || row.askFirst.length > 0) && { rules: true as const }),
       routines: state.checkInsOn(row.id),
+      ...((cant === "limited" || (cant && row.permissions === "ask")) && {
+        notYet: AGENT_NAMES[row.agent],
+        ...(cant === "limited" && { limited: true as const }),
+      }),
     };
     const text = botMovedLine(row.name, {
       ...shown,

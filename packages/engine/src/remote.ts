@@ -6,8 +6,11 @@
 // through `tool` frames, which this side answers with the session's token, kept here.
 import { createHash, randomUUID } from "node:crypto";
 import { request } from "node:http";
+import { isDeepStrictEqual } from "node:util";
 import {
+  asksNotYet,
   blockedBy,
+  AsksNotYetError,
   CantAskEveryTimeError,
   RULES_NOT_TAKEN,
   RulesNotTakenError,
@@ -78,7 +81,13 @@ import {
   NAME_CHARS,
 } from "./tools/server.ts";
 import type { Payload } from "./types.ts";
-import { isOffered, type AgentState, type BotAgent, type MachineModels } from "./wire/frames.ts";
+import {
+  isOffered,
+  type AgentState,
+  type AsksNotYetThere,
+  type BotAgent,
+  type MachineModels,
+} from "./wire/frames.ts";
 
 /** A machine's socket, as the server holds it: what it says, and its end. */
 export interface MachineLink {
@@ -145,6 +154,8 @@ export interface MachineHub {
    * With `first`, one linked that has said none yet is waited for too, as just after it linked.
    */
   look(machineId: string, first?: boolean): Promise<boolean>;
+  /** Which agents' bots can't ask before changes there yet, as it last said, also while it is away. */
+  asksNotYet(machineId: string): AsksNotYetThere | undefined;
   /** Drops what a machine said, once it no longer works for this engine. */
   forget(machineId: string): void;
   /**
@@ -836,6 +847,10 @@ export interface MachineHubOptions {
   twoConnected?(machineId: string): boolean;
   /** Keeps that they have. */
   foundTwo?(machineId: string): void;
+  /** What is kept of which agents' bots can't ask before changes there yet. */
+  asksNotYet?(machineId: string): AsksNotYetThere | undefined;
+  /** Keeps what it says of that now, which replaces what it said before. */
+  keepAsksNotYet?(machineId: string, said: AsksNotYetThere | undefined): void;
   /** The bot's own name now, for a card of its own settings: sent with each turn that has tools. */
   name?(botId: string): string | undefined;
   /** What a person here calls the machine. */
@@ -889,6 +904,21 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   const bringing = (link: Link | undefined): boolean =>
     link?.moves?.landed === true && link.moves.until >= Date.now();
   const twoConnected = (machineId: string): boolean => options.twoConnected?.(machineId) === true;
+  /** Keeps which agents' bots can't ask first there yet, written only once that changes. */
+  const keepAsksNotYet = (
+    machineId: string,
+    says: Readonly<Record<string, AgentCapabilities>>,
+    limited: boolean,
+  ): void => {
+    const agents = Object.keys(says)
+      .filter(isOffered)
+      .filter((agent) => asksNotYet(says[agent]))
+      .toSorted();
+    const said =
+      agents.length === 0 ? undefined : { agents, ...(limited && { limited: true as const }) };
+    if (isDeepStrictEqual(said, options.asksNotYet?.(machineId))) return;
+    options.keepAsksNotYet?.(machineId, said);
+  };
   /**
    * Each computer joins with a code of its own, and its `work` closes one link before it dials the
    * next. So an older link that answers a ping sent once a newer one is ready is another computer's.
@@ -1490,6 +1520,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                 }),
               );
               if (links.get(machineId) === link) {
+                keepAsksNotYet(machineId, link.agents, body.fullNotAllowed === true);
                 const lists = listed.get(machineId) ?? new Map<string, readonly KeptModel[]>();
                 const given = isObject(body.models) ? body.models : {};
                 const looked = isObject(body.signIns) ? body.signIns : {};
@@ -1550,18 +1581,20 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                     )
                   : body.cantAsk === true
                     ? new CantAskEveryTimeError()
-                    : notTaken !== undefined
-                      ? new RulesNotTakenError(notTaken, reason)
-                      : refusal !== undefined
-                        ? new FolderSettingsError(refusal)
-                        : (notCarriedOf(body.notCarried) ??
-                          (needs !== undefined
-                            ? new ProgramNeedsError(reason, needs)
-                            : noFile !== undefined
-                              ? new NoStartFileError(reason, noFile)
-                              : untried !== undefined
-                                ? new UntriedVersionError(reason, untried)
-                                : new Error(reason))),
+                    : body.asksNotYet === true
+                      ? new AsksNotYetError(reason, body.fullNotAllowed === true)
+                      : notTaken !== undefined
+                        ? new RulesNotTakenError(notTaken, reason)
+                        : refusal !== undefined
+                          ? new FolderSettingsError(refusal)
+                          : (notCarriedOf(body.notCarried) ??
+                            (needs !== undefined
+                              ? new ProgramNeedsError(reason, needs)
+                              : noFile !== undefined
+                                ? new NoStartFileError(reason, noFile)
+                                : untried !== undefined
+                                  ? new UntriedVersionError(reason, untried)
+                                  : new Error(reason))),
               );
               return;
             }
@@ -1632,6 +1665,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     },
     models: (machineId, agent) => listed.get(machineId)?.get(agent),
     allModels: (machineId) => shownLists.get(machineId),
+    asksNotYet: (machineId) => options.asksNotYet?.(machineId),
     look(machineId, first = false) {
       const link = links.get(machineId);
       if (link?.ready !== true || (link.signIns === undefined && !first))

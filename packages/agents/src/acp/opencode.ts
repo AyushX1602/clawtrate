@@ -776,6 +776,7 @@ export const OPENCODE: AcpAgent = {
   majors: [TRIED.opencode],
   bind: openCodeBinding,
   permissionModes: ["ask", "full-access"],
+  asksNotOn: ["win32"],
   sessionModes: { ask: OPENCODE_ASKING_AGENT },
   rulesInForce: {
     paths: (cwd, id) => [
