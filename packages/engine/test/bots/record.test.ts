@@ -2582,6 +2582,33 @@ describe("a copy of a bot", () => {
     expect(readdirSync(w.root).sort()).toEqual([...folders, "later"].sort());
   });
 
+  it("refuses a source that works on another computer and leaves nothing, and copies it once it is back", async () => {
+    const w = worked();
+    await w.source();
+    const there = {
+      ...{ known: true, name: "studio", runs: true, two: false },
+      ...{ connected: true, reported: true, ready: ["codex"] },
+    };
+    const move = (worksOn: string | null) => {
+      const payload = { botId: "notes", worksOn, subscription: "codex", there };
+      return commit(w.record, "bot.relocate", payload, `move-${worksOn ?? "back"}`);
+    };
+    expect(move("machine-1").receipt.status).toBe("accepted");
+    const bots = () => w.record.shell().bots.map((bot) => bot.id);
+    const before = [bots(), readdirSync(w.root).sort()];
+    expect(w.duplicate({ botId: "notes", name: "Copy" }).receipt).toMatchObject({
+      status: "refused",
+      error: `${NOTES.name} works on another computer, so Clawtrate can't duplicate it yet.`,
+    });
+    await w.worker.drain();
+    expect([bots(), readdirSync(w.root).sort()]).toEqual(before);
+
+    expect(move(null).receipt.status).toBe("accepted");
+    expect(w.duplicate({ botId: "notes", name: "Copy" }).receipt.status).toBe("accepted");
+    await w.worker.drain();
+    expect(w.status("copy")).toEqual(["ready", null]);
+  });
+
   it("refuses a source while a turn of its tasks is queued or running", async () => {
     const w = worked();
     await w.source();
