@@ -275,6 +275,10 @@ const UNHEARD = new Set<Delivered>(["away", "silent", "ended", "taken-back"]);
 /** A question with one of these doesn't run. */
 const WONT = new Set<Delivered>(["away", "silent", "full", "spent"]);
 const named = ({ eventId, linkId }: { eventId: string; linkId: string }) => `${linkId} ${eventId}`;
+const deletionKey = (linkId: string, question: Question) =>
+  "eventId" in question
+    ? `${linkId} event ${question.eventId}`
+    : `${linkId} time ${question.sentAt}`;
 const laneOf = ({ linkId, threadId }: { linkId: string; threadId: string }) =>
   `${linkId} ${threadId}`;
 /** Those whose sign stands where this one's does. A command has a place of its own. */
@@ -328,6 +332,8 @@ export class EngineRoom implements EnginePort {
   /** What the engine has said it took, for a `got` that comes twice. */
   readonly #taken = new Set<string>();
   readonly #sending = new Map<string, Promise<ChatSendOutcome>>();
+  /** A deletion can reach this room before the question. It never keeps the room awake. */
+  readonly #deleted = new Map<string, number>();
   /** The questions that wait for this computer, by link and event. A room that rests forgets them. */
   readonly #held = new Map<string, Held>();
   /** Their ids as they are in the store, once read: every question looks at them. */
@@ -836,13 +842,30 @@ export class EngineRoom implements EnginePort {
           .catch(() => {}),
       );
   }
+  #deletions(now: number): Map<string, number> {
+    for (const [key, until] of this.#deleted) if (until <= now) this.#deleted.delete(key);
+    return this.#deleted;
+  }
+  #takenBack(delivery: ChatDelivery, now: number): boolean {
+    if (this.#deleted.size === 0 || !("text" in delivery)) return false;
+    const { linkId, sentAt } = delivery;
+    const deleted = this.#deletions(now);
+    return (
+      deleted.has(deletionKey(linkId, delivery)) ||
+      (delivery.service === "slack" &&
+        delivery.kind === "message" &&
+        deleted.has(deletionKey(linkId, { sentAt })))
+    );
+  }
   async takeBack(linkId: string, question: Question): Promise<void> {
+    const now = this.#parts.now();
+    this.#deletions(now).set(deletionKey(linkId, question), now + HOLD_MS + CHAT_GOT_MS);
     const gone = this.#letGo(
       (one, delivery) =>
         one.linkId === linkId &&
         ("eventId" in question
           ? one.eventId === question.eventId
-          : delivery?.sentAt === question.sentAt),
+          : delivery?.kind === "message" && delivery.sentAt === question.sentAt),
       "taken-back",
     );
     // Slack or Discord may be slow to take a line away, and nobody waits for that.
@@ -897,9 +920,14 @@ export class EngineRoom implements EnginePort {
   async deliver(delivery: ChatDelivery): Promise<Delivered> {
     const at = this.#parts.now();
     const { kind, linkId, threadId } = delivery;
+    if (this.#takenBack(delivery, at)) return "taken-back";
     if (kind === "stop" || asksNew(delivery)) this.#endHeld(delivery);
     const result = await this.#hand(delivery);
     const gone = result === "away" || result === "silent";
+    if (gone && this.#takenBack(delivery, this.#parts.now())) {
+      if (result === "silent") this.#tooLate(delivery);
+      return "taken-back";
+    }
     const outdated = gone && this.#isOutdated();
     if (gone && !outdated && this.#hold(delivery, at, result === "silent")) return "held";
     // It may run there all the same, so its answer has to be known from any other.

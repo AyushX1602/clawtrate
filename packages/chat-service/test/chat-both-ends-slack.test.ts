@@ -9,6 +9,33 @@ import { BOT } from "./stand-ins.ts";
 
 talks(SLACK);
 
+it("#5896: Slack can report a deleted direct message before the message itself", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  const { world } = ends;
+  await ends.link(person, "own");
+  await person.types("Is the light on?");
+  await soon(() => expect(person.sees()).toEqual([ANSWER]));
+  await ends.quiet();
+  const ts = (world.now() / 1000).toFixed(6);
+  const message = world.direct("Which one?", { ts });
+  await world.post(
+    world.event({
+      type: "message",
+      subtype: "message_deleted",
+      channel: message.channel,
+      deleted_ts: ts,
+      previous_message: message,
+    }),
+  );
+  await world.host.settled();
+  await world.post(world.event(message));
+  await ends.quiet();
+  expect(ends.given).toHaveLength(1);
+  expect(person.sees()).toEqual([ANSWER]);
+  expect(world.waiting()).toEqual([]);
+});
+
 it("#4187: unlinked at Slack, the row stays until Slack confirms that the app's sign-in there ended", async () => {
   const ends = await bothEnds();
   const { engine, world } = ends;
