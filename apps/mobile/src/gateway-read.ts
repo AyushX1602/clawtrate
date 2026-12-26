@@ -88,7 +88,11 @@ export function useGatewayRead(
   const visit = useContext(TaskVisit);
   const foreground = useSyncExternalStore(onAppState, inForeground);
   const openedOn = useOpenedOn(connection);
-  const readingHere = ready && foreground && sameStamp(openedOn, gatewayStamp(connection));
+  const readingHere =
+    ready &&
+    foreground &&
+    connection.status === "connected" &&
+    sameStamp(openedOn, gatewayStamp(connection));
   const may = readingHere && gatewayOwnsUnread(connection);
   const marker = task.unreadMarker ?? null;
   const local = useRef({ marker, read: false });

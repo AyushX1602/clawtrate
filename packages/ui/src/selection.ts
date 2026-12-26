@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useState, type SetStateAction } from "
 import { taskInSync } from "./live-flags.ts";
 import { readIdSet, readPreference, writeIdSet, writePreference } from "./preferences.ts";
 import { rosterScope } from "./arrangement.ts";
-import { isUnread, markSeen, unreadSeenOf, type SeenMap } from "./unread.ts";
+import { isUnread, markSeen, unreadSeenOf, unseen, type SeenMap } from "./unread.ts";
 
 export { unreadSeenOf };
 
@@ -63,12 +63,6 @@ export type BotSummary = {
    */
   state: RunState | null;
 };
-
-/** Not opened since its latest activity. */
-function unseen(task: Task, seen: SeenMap): boolean {
-  const lastSeen = seen[task.key];
-  return lastSeen === undefined || (task.updatedAt ?? 0) > lastSeen;
-}
 
 /** A task's own state, as its row's mark says it. Opening a task clears done with failures. */
 export function taskState(task: Task, seen: SeenMap, onScreenKey: string | null): RunState | null {
