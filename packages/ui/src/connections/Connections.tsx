@@ -943,6 +943,7 @@ export function useConnectionsSection({
           <BotPage
             bot={pageBot}
             accounts={listedAccounts}
+            none={noAccountWords(state)}
             busy={busy}
             answerOn={(of) => answerOn(of, pageBot)}
             notRemoved={notRemoved.filter((each) => each.botId === pageBot.id)}
@@ -1058,7 +1059,7 @@ export function useConnectionsSection({
             {!t3Alone && <ByChoice by={by} onChoose={setBy} />}
             {by === "bot" && !t3Alone ? (
               <ByBot
-                accounts={listedAccounts}
+                accounts={state.connections?.accounts}
                 loading={loadingAccounts}
                 bots={bots}
                 offer={offer}
