@@ -41,7 +41,7 @@ export function unreadReplies(
         task.key === onScreenKey ||
         !isUnread(task, seen) ||
         (task.unreadMarker == null && (task.status !== "done" || task.noMessages)) ||
-        task.cantWrite ||
+        (task.cantWrite && (!task.whose || task.unreadMarker == null)) ||
         task.waitsForOthers ||
         waitsForPerson(task)
       )

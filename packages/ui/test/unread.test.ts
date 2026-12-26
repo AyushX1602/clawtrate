@@ -13,7 +13,7 @@ const task = (updatedAt: number, unread = true): Task => ({
   unread,
 });
 
-it("#6366: Unread skips read-only chats and decisions, including a post on a finished chat", () => {
+it("#6366: Unread includes my marks in shared chats and keeps decisions separate", () => {
   const bot = {
     id: "otto",
     name: "Otto",
@@ -32,12 +32,16 @@ it("#6366: Unread skips read-only chats and decisions, including a post on a fin
   };
   const empty = { ...task(4), key: "agent:otto:empty", noMessages: true as const };
   const marked = { ...empty, key: "agent:otto:marked", unreadMarker: 4 };
-  const tasks = { otto: [marked, empty, other, mine, post] };
+  const shared = { ...other, key: "shared", whose: { name: "Robin" }, unreadMarker: 5 };
+  const tasks = { otto: [marked, empty, other, mine, post, shared] };
   expect(unreadReplies([bot], tasks, {}, null)).toEqual([
+    { bot, task: shared },
     { bot, task: mine },
     { bot, task: marked },
   ]);
-  expect(unreadReplies([bot], tasks, {}, mine.key)).toEqual([{ bot, task: marked }]);
+  expect(unreadReplies([bot], tasks, markSeen({}, shared), mine.key)).toEqual([
+    { bot, task: marked },
+  ]);
 });
 
 describe("unread dots (C7)", () => {
