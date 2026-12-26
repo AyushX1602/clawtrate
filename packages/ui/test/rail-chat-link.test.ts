@@ -23,7 +23,7 @@ import { Rail } from "../src/Rail.tsx";
 import { useSelection } from "../src/selection.ts";
 import { IDENTITY_WAIT_MS } from "../src/stamp.ts";
 import type { NeedsYouRow } from "../src/needs-you/words.ts";
-import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
+import { act, create, setUpRailWorld, storage, textOf, type Renderer } from "./rail-harness.ts";
 
 // No page here: what goes over the window is drawn in place, in a "portal" of its own.
 vi.mock("react-dom", async (actual) => ({
@@ -95,6 +95,7 @@ function windowOn(
             ...(machine === "ended" && { ended: true as const }),
             bots: machine === "connected" ? [ottoStudio] : [],
             tasksByBot: machine === "connected" ? studioTasks : {},
+            ...(machine === "connected" && { tasksRead: true as const }),
           },
         ];
   return {
@@ -129,6 +130,7 @@ function windowOn(
         gatewayId: HERE,
         bots: [ottoHere],
         tasksByBot: hereTasks,
+        tasksRead: true,
       },
       ...other("studio", "Studio", STUDIO, studio),
       ...(lab ? other("lab", "Lab", LAB, lab) : []),
@@ -196,6 +198,10 @@ function scriptedHost(first: ClawtrateState) {
 
 /** The tasks a link to what waits for the person cleared the way to, or null for the list. */
 const waitingShown: (string | null)[] = [];
+/** The tasks on another computer a link asked for first, with nothing shown yet. */
+const waitingAsked: (string | null)[] = [];
+/** Whether the window gives way to what waits: not where the person would lose something by it. */
+let givesWay = true;
 /** The sidebar is inert, as under the Work drawer or a whole-window file. Read as Rail draws. */
 let railInert = false;
 /** The window shows one pane at a time, as on a phone. */
@@ -219,9 +225,9 @@ function RailOnState() {
     onePane: railOnePane,
     onOpen: () => {},
     onShowList: () => {},
-    onShowWaiting: (only: NeedsYouRow | null) => {
-      waitingShown.push(only?.taskKey ?? null);
-      return true;
+    onShowWaiting: (only: NeedsYouRow | null, may?: "may") => {
+      (may ? waitingAsked : waitingShown).push(only?.taskKey ?? null);
+      return givesWay;
     },
     onOpenSettings: () => {},
     onNewBot: () => {},
@@ -325,20 +331,38 @@ const hereOffline = (studio: Machine): ClawtrateState => {
   };
 };
 
+const MAIN = "agent:otto:main";
+/** Otto's task `key` asks the person something: the same request, whichever computer it is on. */
+const asked = (tasks: Record<string, Task[]>, key: string, requestId: string) => ({
+  otto: (tasks.otto ?? []).map((each) =>
+    each.key === key
+      ? {
+          ...each,
+          status: "waiting" as const,
+          asking: { requestId, kind: "question" as const, prompt: "Done?", createdAt: 1 },
+        }
+      : each,
+  ),
+});
 /** Otto's main task asks the person something: the one thing that waits. */
 const asking = (state: ClawtrateState): ClawtrateState => ({
   ...state,
-  tasksByBot: {
-    otto: state.tasksByBot.otto!.map((each) =>
-      each.isMain
-        ? {
-            ...each,
-            status: "waiting" as const,
-            asking: { requestId: "q-1", kind: "question" as const, prompt: "Done?", createdAt: 1 },
-          }
-        : each,
-    ),
-  },
+  tasksByBot: asked(state.tasksByBot, MAIN, "q-1"),
+});
+/** Otto asks on each computer of `on`, and nothing waits on any other. */
+const asksOn = (
+  state: ClawtrateState,
+  on: readonly string[],
+  key = MAIN,
+  requestId = "q-1",
+): ClawtrateState => ({
+  ...state,
+  tasksByBot: on.includes(state.botHomeId!)
+    ? asked(state.tasksByBot, key, requestId)
+    : state.tasksByBot,
+  botHomes: state.botHomes!.map((home) =>
+    on.includes(home.id) ? { ...home, tasksByBot: asked(home.tasksByBot, key, requestId) } : home,
+  ),
 });
 
 describe("A chat link taken while another computer connects", () => {
@@ -346,6 +370,8 @@ describe("A chat link taken while another computer connects", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     page.clear();
     waitingShown.length = 0;
+    waitingAsked.length = 0;
+    givesWay = true;
     railInert = false;
     railOnePane = false;
     vi.spyOn(window, "addEventListener").mockImplementation((type: string, listener: unknown) => {
@@ -365,6 +391,7 @@ describe("A chat link taken while another computer connects", () => {
     delete (window as { dispatchEvent?: unknown }).dispatchEvent;
     keyboardIn(null);
     stopListening();
+    moved = (state) => state;
   });
 
   it("#103: a link for a computer still connecting at launch opens on it once it connects, once and unsent", async () => {
@@ -673,7 +700,7 @@ describe("A chat link taken while another computer connects", () => {
     expect(only.notices()).toEqual([LINK_WORDS.offline("This computer")]);
   });
 
-  it("#103: a link to what waits replaces a chat link that waits or is offered: only what waits opens, and no notice stays", async () => {
+  it("#103: a link to what waits replaces a chat link that waits or is offered: only what waits shows, and no notice stays", async () => {
     for (const offered of [false, true]) {
       const app = await launch(asking(windowOn("here", "connecting")));
       const listening = listenersOn();
@@ -688,7 +715,8 @@ describe("A chat link taken while another computer connects", () => {
       }
       await app.link(2, OPEN_LINK);
       await app.settle();
-      expect(waitingShown, "what waits opens").toEqual(["agent:otto:main"]);
+      // While Studio is away more may wait there: the list shows, and nothing opens by itself.
+      expect(waitingShown, "what waits shows").toEqual([offered ? MAIN : null]);
       expect(app.notices(), "the chat link's notice goes with it").toEqual([]);
 
       await app.step(asking(windowOn("here", "connected")));
@@ -700,6 +728,226 @@ describe("A chat link taken while another computer connects", () => {
       app.tree.unmount();
       waitingShown.length = 0;
     }
+  });
+
+  /** What Needs you lists, in the order it does. */
+  const listedNeeds = (tree: Renderer) =>
+    tree.root.findAll(
+      (node) => node.type === "button" && node.props["data-testid"] === "rail-need",
+    );
+  const needsFrom = (tree: Renderer) =>
+    listedNeeds(tree).map((row) => textOf(row.findAllByProps({ className: "rail-need-from" })[0]!));
+  /** The chat on screen, by its row in the sidebar. */
+  const onScreen = (tree: Renderer) =>
+    tree.root
+      .findAll((node) => typeof node.type === "string" && node.props["aria-current"] === "true")
+      .map(textOf)
+      .join("\n");
+  const reading = (state: ClawtrateState, id: string): ClawtrateState => ({
+    ...state,
+    botHomes: state.botHomes!.map((home) => {
+      if (home.id !== id) return home;
+      const { tasksRead: _, ...rest } = home;
+      return rest;
+    }),
+  });
+
+  it("#6432: the one request that waits is on another computer: it opens there, once that computer is on screen", async () => {
+    moved = (next) => asksOn(next, ["studio"], STUDIO_TASK);
+    const app = await launch(asksOn(windowOn("here", "connected"), ["studio"], STUDIO_TASK));
+    await app.link(1, OPEN_LINK);
+    await app.settle();
+    expect(app.commands).toContainEqual({ type: "useBotHome", homeId: "studio" });
+    expect(moves(app.commands)).toBe(1);
+    expect(onlyMoves(app.commands)).toEqual([]);
+    expect(waitingAsked, "nothing here gave way before it").toEqual([STUDIO_TASK]);
+    expect(waitingShown, "it was cleared the way to there").toEqual([STUDIO_TASK]);
+    expect(onScreen(app.tree)).toContain("Studio storage");
+    expect(app.notices()).toEqual([]);
+  });
+
+  it("#6432: a request answered, or another in its place, before its computer is on screen opens nothing", async () => {
+    const waits = () => asksOn(windowOn("here", "connected"), ["studio"], STUDIO_TASK);
+    for (const since of [
+      (next: ClawtrateState) => next,
+      (next: ClawtrateState) => asksOn(next, ["studio"], STUDIO_TASK, "q-2"),
+      (next: ClawtrateState) => asksOn(next, ["studio"], MAIN),
+    ]) {
+      moved = since;
+      waitingShown.length = 0;
+      // Studio comes on screen at its bot, not at a task opened there before.
+      storage.clear();
+      const app = await launch(waits());
+      await app.link(1, OPEN_LINK);
+      await app.settle();
+      expect(app.state().botHomeId).toBe("studio");
+      expect(waitingShown).toEqual([]);
+      expect(onScreen(app.tree)).not.toContain("Studio storage");
+      app.tree.unmount();
+    }
+  });
+
+  it("#6432: where the person would lose something by it, no other computer is opened", async () => {
+    givesWay = false;
+    const app = await launch(asksOn(windowOn("here", "connected"), ["studio"], STUDIO_TASK));
+    await app.link(1, OPEN_LINK);
+    await app.settle();
+    expect(waitingAsked).toEqual([STUDIO_TASK]);
+    expect(moves(app.commands)).toBe(0);
+    expect(waitingShown).toEqual([]);
+  });
+
+  it("#6432: with a request on each computer both are listed with their computer, and only a press opens one", async () => {
+    // The same bot, task and request ids on both: neither is taken for the other.
+    moved = (next) => asksOn(next, ["here", "studio"]);
+    const app = await launch(asksOn(windowOn("here", "connected"), ["here", "studio"]));
+    expect(needsFrom(app.tree), "without a link, this one's alone").toEqual(["Otto · Main"]);
+    await app.link(1, OPEN_LINK);
+    await app.settle();
+    expect(waitingShown).toEqual([null]);
+    expect(needsFrom(app.tree)).toEqual(["Otto on this PC · Main", "Otto on Studio · Main"]);
+    await app.wait(IDENTITY_WAIT_MS * 2);
+    expect(moves(app.commands), "nothing opens by itself").toBe(0);
+
+    await act(async () => (listedNeeds(app.tree)[1]!.props.onClick as () => void)());
+    await app.settle();
+    expect(app.state().botHomeId).toBe("studio");
+    expect(moves(app.commands)).toBe(1);
+    expect(onlyMoves(app.commands), "nothing is answered").toEqual([]);
+    expect(needsFrom(app.tree), "the list is that computer's own again").toEqual(["Otto · Main"]);
+  });
+
+  it("#6432: a press on this computer's own row opens it here", async () => {
+    const app = await launch(asksOn(windowOn("here", "connected"), ["here", "studio"]));
+    await app.link(1, OPEN_LINK);
+    await app.settle();
+    await act(async () => (listedNeeds(app.tree)[0]!.props.onClick as () => void)());
+    await app.settle();
+    expect(moves(app.commands)).toBe(0);
+    expect(needsFrom(app.tree)).toEqual(["Otto · Main"]);
+  });
+
+  it("#6432: a computer that is away never makes a request elsewhere look like the only one", async () => {
+    const state = windowOn("here", "connected", "connecting");
+    for (const on of ["here", "studio"]) {
+      waitingShown.length = 0;
+      const app = await launch(asksOn(state, [on]));
+      await app.link(1, OPEN_LINK);
+      await app.settle();
+      expect(waitingShown, on).toEqual([null]);
+      expect(needsFrom(app.tree)).toEqual([
+        on === "here" ? "Otto on this PC · Main" : "Otto on Studio · Main",
+      ]);
+      // Once it is back, what waits there joins the list, and still nothing opens by itself.
+      await app.step(asksOn(windowOn("here", "connected", "connected"), [on, "lab"]));
+      await app.wait(IDENTITY_WAIT_MS * 2);
+      expect(needsFrom(app.tree)).toContain("Otto on Lab · Main");
+      expect(waitingShown).toEqual([null]);
+      expect(moves(app.commands)).toBe(0);
+      app.tree.unmount();
+    }
+  });
+
+  it("#6432: a computer whose session ended isn't waited for, and what waits opens", async () => {
+    const app = await launch(asksOn(windowOn("here", "ended"), ["here"]));
+    await app.link(1, OPEN_LINK);
+    await app.settle();
+    expect(waitingShown).toEqual([MAIN]);
+  });
+
+  it("#6432: a computer still reading what it has is waited for, no longer than a press waits for one", async () => {
+    const state = asksOn(windowOn("here", "connected"), ["here"]);
+    // It has nothing that waits: the one here opens.
+    const app = await launch(reading(state, "studio"));
+    await app.link(1, OPEN_LINK);
+    await app.wait(IDENTITY_WAIT_MS - 1000);
+    expect(waitingShown).toEqual([]);
+    await app.step(state);
+    await app.settle();
+    expect(waitingShown).toEqual([MAIN]);
+    app.tree.unmount();
+
+    // It never says: the list shows, and nothing opens by itself.
+    waitingShown.length = 0;
+    const late = await launch(reading(state, "studio"));
+    await late.link(1, OPEN_LINK);
+    await late.wait(IDENTITY_WAIT_MS);
+    expect(waitingShown).toEqual([null]);
+    await late.step(state);
+    await late.settle();
+    expect(waitingShown, "it is shown once").toEqual([null]);
+  });
+
+  it("#6432: with nothing waiting on the computers that answer, one that connects in time is still looked at", async () => {
+    moved = (next) => asksOn(next, ["studio"], STUDIO_TASK);
+    const there = asksOn(windowOn("here", "connected"), ["studio"], STUDIO_TASK);
+    const app = await launch(windowOn("here", "connecting"));
+    await app.link(1, OPEN_LINK);
+    await app.wait(IDENTITY_WAIT_MS - 1000);
+    expect([...waitingShown, ...waitingAsked]).toEqual([]);
+    await app.step(there);
+    await app.settle();
+    expect(waitingShown).toEqual([STUDIO_TASK]);
+    expect(app.state().botHomeId).toBe("studio");
+    app.tree.unmount();
+
+    // Later than that nothing opens: the person has gone on.
+    waitingShown.length = 0;
+    waitingAsked.length = 0;
+    const late = await launch(windowOn("here", "connecting"));
+    await late.link(1, OPEN_LINK);
+    await late.wait(IDENTITY_WAIT_MS);
+    await late.step(there);
+    await late.wait(IDENTITY_WAIT_MS * 2);
+    expect([...waitingShown, ...waitingAsked]).toEqual([]);
+    expect(moves(late.commands)).toBe(0);
+  });
+
+  it("#6432: with the computer on screen offline, a request on another is listed and doesn't open by itself", async () => {
+    const app = await launch(asksOn(hereOffline("connected"), ["studio"]));
+    await app.link(1, OPEN_LINK);
+    await app.settle();
+    expect(waitingShown).toEqual([null]);
+    expect(needsFrom(app.tree)).toEqual(["Otto on Studio · Main"]);
+    expect(moves(app.commands)).toBe(0);
+    app.tree.unmount();
+
+    // What this one had waiting when it was last read may wait no longer.
+    waitingShown.length = 0;
+    const kept = await launch(asksOn(hereOffline("connected"), ["here"]));
+    await kept.link(1, OPEN_LINK);
+    await kept.wait(IDENTITY_WAIT_MS * 2);
+    expect(waitingShown).toEqual([]);
+  });
+
+  it("#6432: what a yes allows on another computer is said of that one by its name", async () => {
+    const consent = (state: ClawtrateState): ClawtrateState => ({
+      ...state,
+      botHomes: state.botHomes!.map((home) => ({
+        ...home,
+        tasksByBot: {
+          otto: home.tasksByBot.otto!.map((each) =>
+            each.asking
+              ? {
+                  ...each,
+                  asking: {
+                    ...{ ...each.asking, kind: "approval" as const },
+                    action: { kind: "access" as const, computer: "consent" as const },
+                  },
+                }
+              : each,
+          ),
+        },
+      })),
+    });
+    const state = asksOn(windowOn("here", "connected"), ["here", "studio"]);
+    const app = await launch(consent(state));
+    await app.link(1, OPEN_LINK);
+    await app.settle();
+    const changes = listedNeeds(app.tree).flatMap((row) =>
+      row.findAllByProps({ className: "rail-need-change" }).map(textOf),
+    );
+    expect(changes).toContain("Allowing lets Otto use Studio.");
   });
 
   it("#103: a chat link replaces a link to what waits that is still held, and only the chat link opens", async () => {

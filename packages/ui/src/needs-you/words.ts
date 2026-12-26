@@ -4,6 +4,7 @@
 
 import {
   approvalHeadline,
+  type BotHome,
   fileName,
   ownersLines,
   toolUse,
@@ -31,6 +32,8 @@ export type NeedsYouRow = {
   taskKey: string;
   /** The task's name as the rail lists it (`railTaskTitle`). */
   taskTitle: string;
+  /** The other computer it waits on, whose ids say nothing of this one's. */
+  home?: BotHome;
 };
 
 /** That computer after the bot's own name, where "the bot" would read as another one. */
@@ -110,9 +113,10 @@ const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
 /**
  * A row's words: its kind, the decision, what answering changes, and where it came from. `on`, on a
  * device that isn't the owner's: the computer the bots live on, where what only the owner may
- * allow is allowed (`allowedOn`).
+ * allow is allowed (`allowedOn`). `computer`, in a list of more than one's: the row's own, as a
+ * sentence names it.
  */
-export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
+export function needsYouWords(row: NeedsYouRow, settled = false, on?: string, computer?: string) {
   const { asking, botName } = row;
   const kind = asking.kind === "approval" ? "Approval" : "Question";
   // The engine's own question: the question, then what a yes allows.
@@ -133,7 +137,7 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
         : allows.length > 0
           ? oneLine(allows.join(" "))
           : allowing(asking, botName, on);
-  const from = `${botName} · ${row.taskTitle}`;
+  const from = `${botName}${computer === undefined ? "" : ` on ${computer}`} · ${row.taskTitle}`;
   return {
     kind: settled ? NO_LONGER_WAITING : kind,
     // It names a site, so the row shows it to its end.
