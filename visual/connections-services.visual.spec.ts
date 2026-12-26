@@ -949,14 +949,15 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const list = page.getByRole("region", { name: "Connections" });
         await expect(list.getByRole("alert")).toHaveText(unfinished);
         await service(page, "slack", "Slack");
-        await expect(list).toContainText(unfinished);
-        await expect(list).not.toContainText(PRESS_ALLOW);
+        const card = page.getByTestId("service-slack");
+        await expect(card).toContainText(unfinished);
+        await expect(card).not.toContainText(PRESS_ALLOW);
         await picture(page, name("unfinished"));
-        await page.getByRole("button", { name: "Cancel" }).click();
-        await expect(list).not.toContainText(unfinished);
-        await page.getByRole("button", { name: "Add to Slack" }).click();
-        await expect(list).toContainText(PRESS_ALLOW);
-        await expect(list).not.toContainText(unfinished);
+        await card.getByRole("button", { name: "Cancel" }).click();
+        await expect(card).not.toContainText(unfinished);
+        await card.getByRole("button", { name: "Add to Slack" }).click();
+        await expect(card).toContainText(PRESS_ALLOW);
+        await expect(card).not.toContainText(unfinished);
       });
 
       test("#6401: another engine's services open on their list, with nothing open over it", async ({
