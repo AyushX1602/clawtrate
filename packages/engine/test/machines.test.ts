@@ -1108,25 +1108,72 @@ describe("what the machine keeps for itself", () => {
     expect(program.opened).toHaveLength(MAX_SESSIONS);
   });
 
-  it("#2531: a restart fails an unhanded steer in an archived machine task", () => {
+  /** A chat of a bot on another computer: a message its running turn wasn't given, then an archive. */
+  function archivedWithSteer() {
     const path = recordPath();
     const record = testRecord(path);
     const taskId = taskIdOf(createTask(record));
     const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
     db.exec("UPDATE bots SET works_on = 'machine-1', subscription = 'codex' WHERE id = 'bot-1'");
-    db.close();
     let n = 0;
     const commit = (kind: string, payload: Frame) =>
       record.commit({ id: `c-${++n}`, kind, payload, at: 1000 });
     const turnId = commit("message.send", { taskId, text: "First" }).events[0]!.payload.startsTurn;
     commit("turn.begin", { turnId, canSteer: true, subscriptionId: "codex" });
-    const [id] = commit("message.send", { taskId, text: "Steered" }).receipt.made;
-    const message = () => record.view((state) => state.message(id!));
-    expect(message()?.status).toBe("steered");
+    const id = commit("message.send", { taskId, text: "Steered" }).receipt.made[0]!;
+    expect(record.view((state) => state.message(id))?.status).toBe("steered");
     commit("task.archive", { taskId, stop: true });
+    return { record, db, taskId, id, commit };
+  }
+
+  const STEPS = {
+    "the engine restarts": ["turns.recover", { remoteTurns: true }],
+    "its computer is back": ["machine.back", { machineId: "machine-1" }],
+  } as const;
+  it.each([
+    ["the engine restarts", "its computer is back", "the chat is restored"],
+    ["the engine restarts", "the chat is restored", "its computer is back"],
+    ["the chat is restored", "the engine restarts", "its computer is back"],
+  ] as const)(
+    "#2531: a message a bot on another computer wasn't given before its chat was archived stays and starts nothing: %s, %s, %s",
+    (...order) => {
+      const { record, db, taskId, id, commit } = archivedWithSteer();
+      for (const step of order) {
+        const [kind, payload] =
+          step === "the chat is restored" ? (["task.restore", { taskId }] as const) : STEPS[step];
+        expect(commit(kind, payload).receipt.status, step).toBe("accepted");
+      }
+      const { task, turns, messages } = record.snapshot(taskId);
+      expect(task).toMatchObject({ archivedAt: null });
+      expect(messages.filter(({ text }) => text === "Steered")).toMatchObject([{ id }]);
+      const own = turns.filter(({ messageId }) => messageId === id);
+      expect(own).toMatchObject([{ status: "stopped", startedAt: null, handed: false }]);
+      expect(turns.every(({ status }) => status === "stopped")).toBe(true);
+      expect(record.view((state) => state.given(id))).toBe(false);
+      // No start of its run waits for the computer.
+      const starts = db
+        .prepare(
+          "SELECT payload_json FROM effects WHERE kind = 'turn.start' AND status = 'pending'",
+        )
+        .all()
+        .map((row) => JSON.parse(String(row.payload_json)) as Frame);
+      expect(starts.filter(({ turnId }) => turnId === own[0]!.id)).toEqual([]);
+      // Sent again it runs, and this one makes way for that.
+      const again = commit("message.send", { taskId, text: "Steered" });
+      expect(again.events[0]!.payload.startsTurn).toEqual(expect.any(String));
+      expect(commit("message.delete", { messageId: id }).receipt.status).toBe("accepted");
+      expect(record.snapshot(taskId).turns.at(-1)).toMatchObject({ status: "queued" });
+    },
+  );
+
+  it("#2531: a restart fails such a message where the archive was an earlier engine's, and says why", () => {
+    const { record, db, id, commit } = archivedWithSteer();
+    // That one kept no mark on the turn it stopped.
+    db.exec("UPDATE events SET payload_json = json_remove(payload_json, '$.keepsSaid')");
     commit("turns.recover", { remoteTurns: true });
-    expect(message()?.text).toBe("Steered");
-    expect(record.view((state) => state.turnOfMessage(id!))).toMatchObject({
+    expect(record.view((state) => state.message(id))?.text).toBe("Steered");
+    expect(record.view((state) => state.turnOfMessage(id))).toMatchObject({
       status: "failed",
       handed: false,
       failureMessage: ARCHIVED,
