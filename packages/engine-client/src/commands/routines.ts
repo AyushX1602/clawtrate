@@ -394,7 +394,7 @@ function lister(client: EngineClient) {
     try {
       const listed = await listAll(client);
       const now = `${on}\n${JSON.stringify(listed)}`;
-      if (now === seen && client.state.routines.status === "loaded") return settle(on);
+      if (now === seen && client.state.routines.status === "loaded") return await settle(on);
       const { routines, omitted } = await wholeOf(client, listed);
       if (listedOn(client) !== on) return;
       // A list with one it could not read whole is not kept as seen: the next read reads all again.
