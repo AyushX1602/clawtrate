@@ -863,7 +863,7 @@ it.each(["writer", "link"])(
   },
 );
 
-it.each(["pin", "step"])(
+it.each(["pin", "step", "reaction"])(
   "#5913: a reconnect after a %s and a role change replaces old words before advancing the cursor",
   async (what) => {
     const { me, chat, send, db, joins, port, commit } = await engine();
@@ -880,6 +880,8 @@ it.each(["pin", "step"])(
     sam.peer.socket.terminate();
     await ask(me, "command", "person.role.set", { personId: sam.person, role: "member" });
     if (what === "pin") commit("task.pin", { taskId, pinned: true }, OWNERS);
+    else if (what === "reaction")
+      commit("message.react", { messageId, emoji: "\u{1f44d}" }, OWNERS);
     else
       commit("turn.item", {
         turnId,
@@ -898,6 +900,8 @@ it.each(["pin", "step"])(
       upToDate: true,
     });
     expect(JSON.stringify(first)).toContain("another computer");
+    if (what === "reaction")
+      expect(first.messages).toMatchObject([{ reactedBy: [{ emoji: "\u{1f44d}" }] }]);
   },
 );
 

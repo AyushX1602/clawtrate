@@ -306,9 +306,9 @@ it("#5913: deleting a running chat delivers its stop before its deletion while a
     expect(await next()).toMatchObject({ t: "task.events", taskId: a, events: [{ kind }] });
 });
 
-it.each([false, true])(
-  "#5913: large steps leave earlier pages in place unless something there changed (reaction: %s)",
-  async (react) => {
+it.each(["step", "pin", "earlier reaction"])(
+  "#5913: large steps leave earlier pages in place unless something there changed (%s)",
+  async (what) => {
     const record = testRecord();
     const first = chat(record, ...steps(1));
     const taskId = chat(record);
@@ -324,12 +324,14 @@ it.each([false, true])(
       const item = { turnId, itemId, kind: "command", status: "completed", title: "ls" };
       run(record, "turn.item", { ...item, detail: "x".repeat(600 * 1024) });
     }
-    if (react) run(record, "message.react", { messageId: messages[0]!.id, emoji: "\u{1f44d}" });
+    if (what === "pin") run(record, "task.pin", { taskId, pinned: true });
+    if (what === "earlier reaction")
+      run(record, "message.react", { messageId: messages[0]!.id, emoji: "\u{1f44d}" });
     drain();
     const page = await next();
     expect(page).toMatchObject({ t: "task.snapshot", taskId, earlier: true });
     expect(page.items).toHaveLength(2);
-    expect(page.upToDate).toBe(react ? undefined : true);
+    expect(page.upToDate).toBe(what === "earlier reaction" ? undefined : true);
   },
 );
 

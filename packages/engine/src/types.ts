@@ -763,4 +763,4 @@ export type Reader = (
 
 export type FollowResult =
   | { mode: "events"; events: StoredEvent[] }
-  | { mode: "snapshot"; snapshot: Snapshot; onlySteps?: true };
+  | { mode: "snapshot"; snapshot: Snapshot; keepsEarlier?: true };

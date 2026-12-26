@@ -3263,7 +3263,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       frame.after === undefined
         ? { mode: "snapshot", snapshot: record.snapshot(taskId, limit) }
         : record.follow({ taskId, after: frame.after, limit });
-    if (result.mode === "events" || result.onlySteps) {
+    if (result.mode === "events" || result.keepsEarlier) {
       const { deviceId } = connection;
       const person = deviceId === undefined ? null : devices.person(deviceId);
       const byRole = record.view((state) =>
@@ -3277,7 +3277,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const sent = new Set([...now.messages, ...now.turns].map(({ id }) => id));
         const current =
           (result.mode === "snapshot" ||
-            result.events.every(({ kind }) => kind === "task.pinned" || kind === "item.changed")) &&
+            result.events.every(
+              ({ kind, payload }) =>
+                kind === "task.pinned" ||
+                kind === "item.changed" ||
+                (kind === "message.reacted" && sent.has(String(payload.messageId))),
+            )) &&
           (byRole ?? []).every((id) => sent.has(id));
         return sendSnapshot(connection, taskId, now, current);
       }
