@@ -1,0 +1,401 @@
+// The permanent deletions that didn't finish: what the engine lists, to whom, and what Delete and
+// Dismiss do with one. A stand-in holds the files, and the jobs of an earlier version are played on
+// the closed record, as its worker settled them.
+import { reviewOf } from "@clawtrate/core";
+import { botEffectHandlers, openRecord, type EffectHandler } from "@clawtrate/engine";
+import type * as Fs from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { addDevice, addPerson } from "../../engine/test/helpers.ts";
+import { bot, connected, engine, peer, type Peer } from "./engine.ts";
+
+const disk = vi.hoisted(() => ({ held: "", code: "EBUSY" }));
+vi.mock("node:fs", async (load) => {
+  const fs = await load<typeof Fs>();
+  const rmSync: typeof fs.rmSync = (path, options) => {
+    if (disk.held && path === disk.held)
+      throw Object.assign(new Error(disk.code), { code: disk.code });
+    fs.rmSync(path, options);
+  };
+  return { ...fs, rmSync };
+});
+
+const list = (me: Peer) => me.apply({ type: "listUnfinishedDeletions" });
+const finish = (me: Peer, id: string) => me.apply({ type: "finishDeletion", id });
+
+async function remove(me: Peer, botId: string, name: string, deleteFiles: boolean) {
+  const read = await me.apply({ type: "readBotDelete", botId });
+  const { stamp } = read;
+  const typed = { botId, stamp, reviewed: reviewOf(read), typed: name, deleteFiles };
+  return me.apply({ type: "deleteBot", ...typed });
+}
+
+async function setup() {
+  const first = await engine([[{ type: "say", pieces: ["Done."] }]]);
+  const { home } = first;
+  const me = await peer(first.address);
+  const botId = await bot(me, "Notes");
+  const bots = join(home, "bots");
+  writeFileSync(join(bots, botId, "sheet.csv"), "Mine");
+  const folder = join(bots, ".removed", `${botId}-${first.clock.now()}`);
+  onTestFinished(() => void Object.assign(disk, { held: "", code: "EBUSY" }));
+  const again = async () => {
+    const next = await engine([], { home });
+    const them = await peer(next.address);
+    await connected(them.client);
+    return { next, me: them };
+  };
+  return { first, home, me, botId, bots, folder, again };
+}
+
+/** Everything the record holds under `meta`, to look for a name in. */
+function meta(home: string): string {
+  const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+  try {
+    return JSON.stringify(db.prepare("SELECT key, value FROM meta").all());
+  } finally {
+    db.close();
+  }
+}
+
+function counted(home: string, table: "bots" | "tasks"): number {
+  const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+  try {
+    return Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n);
+  } finally {
+    db.close();
+  }
+}
+
+function mainTask(home: string): string {
+  const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+  try {
+    return String(db.prepare("SELECT id FROM tasks").get()!.id);
+  } finally {
+    db.close();
+  }
+}
+
+/** Work an engine from before did on the closed record: `kinds` in turn, those of `fails` in vain. */
+async function before(
+  home: string,
+  jobs: readonly { kind: string; botId: string; payload?: object }[],
+  fails: readonly string[] = ["bot.purge", "bot.restore"],
+  handlers?: (own: Record<string, EffectHandler>) => Record<string, EffectHandler>,
+) {
+  const bots = join(home, "bots");
+  const record = openRecord(join(home, "record.sqlite"), { botsRoot: bots });
+  try {
+    const fail: EffectHandler = async ({ kind, payload }) => ({
+      kind: "bot.settle",
+      payload: {
+        botId: String(payload.botId),
+        work: kind.slice("bot.".length),
+        ok: false,
+        failure: "unavailable",
+      },
+    });
+    const own = botEffectHandlers(record, bots);
+    const worker = record.startWorker({
+      now: () => 2_000_000 + jobs.length,
+      handlers: {
+        ...own,
+        ...Object.fromEntries(fails.map((kind) => [kind, fail])),
+        ...handlers?.(own),
+      },
+    });
+    for (const [index, { kind, botId, payload }] of jobs.entries()) {
+      // No two removals at one time, which alone would leave a deletion untold.
+      const at = 2_000_000 + index;
+      const id = `${kind}:${botId}:${Math.random()}`;
+      const { receipt } = record.commit({ id, kind, payload: { botId, ...payload }, at });
+      expect(receipt.error).toBeNull();
+      if (handlers === undefined) await worker.drain();
+    }
+    await worker.drain();
+  } finally {
+    record.close();
+  }
+}
+
+it("#6133: a deletion that left files is listed with the bot's folder, and Delete finishes it", async () => {
+  const { first, me, botId, folder } = await setup();
+  expect(await list(me)).toEqual([]);
+  disk.held = folder;
+  expect(await remove(me, botId, "Notes", true)).toMatchObject({ filesLeft: "busy" });
+  const [left, ...rest] = await list(me);
+  expect(rest).toEqual([]);
+  const triedAt = first.clock.now();
+  expect(left).toEqual({
+    ...{ id: expect.any(String), name: "Notes", path: folder, filesLeft: "busy", triedAt },
+  });
+  // Still held: it says why again, and when it was last tried.
+  first.clock.advance(60_000);
+  disk.code = "EACCES";
+  expect(await finish(me, left!.id)).toEqual({ filesLeft: "unavailable" });
+  expect(await list(me)).toEqual([
+    { ...left, filesLeft: "unavailable", triedAt: triedAt + 60_000 },
+  ]);
+  expect(readFileSync(join(folder, "sheet.csv"), "utf8")).toBe("Mine");
+  disk.held = "";
+  expect(await finish(me, left!.id)).toEqual({});
+  expect(existsSync(folder)).toBe(false);
+  expect(await list(me)).toEqual([]);
+  // Pressed in another window too: it is done.
+  expect(await finish(me, left!.id)).toEqual({});
+});
+
+it("#6133: Delete leaves another folder in its place alone, and says so from then on", async () => {
+  const { me, botId, folder } = await setup();
+  disk.held = folder;
+  await remove(me, botId, "Notes", true);
+  disk.held = "";
+  renameSync(folder, `${folder}-old`);
+  mkdirSync(folder);
+  writeFileSync(join(folder, "keep"), "New");
+  const [left] = await list(me);
+  expect(await finish(me, left!.id)).toEqual({ filesLeft: "changed" });
+  expect(await finish(me, left!.id)).toEqual({ filesLeft: "changed" });
+  expect(readFileSync(join(folder, "keep"), "utf8")).toBe("New");
+  expect(await list(me)).toMatchObject([{ id: left!.id, name: "Notes", filesLeft: "changed" }]);
+});
+
+it("#6133: Dismiss takes the bot's name from the record, and a later start still finishes quietly", async () => {
+  const { first, home, me, botId, folder, again } = await setup();
+  disk.held = folder;
+  await remove(me, botId, "Notes", true);
+  const [left] = await list(me);
+  await me.apply({ type: "dismissDeletion", id: left!.id });
+  expect(await list(me)).toEqual([]);
+  await first.close();
+  expect(meta(home)).not.toContain("Notes");
+  const { next, me: them } = await again();
+  expect(await list(them)).toEqual([]);
+  expect(existsSync(folder)).toBe(true);
+  await next.close();
+  expect(meta(home)).not.toContain("Notes");
+  disk.held = "";
+  const last = await again();
+  expect(existsSync(folder)).toBe(false);
+  expect(await list(last.me)).toEqual([]);
+});
+
+for (const gone of ["bots", ".removed"]) {
+  it(`#6133: a ${gone} folder that isn't there at one start is tried again at the next`, async () => {
+    const { first, me, botId, bots, folder, again } = await setup();
+    disk.held = folder;
+    await remove(me, botId, "Notes", true);
+    await first.close();
+    disk.held = "";
+    const place = gone === "bots" ? bots : join(bots, gone);
+    renameSync(place, `${place}-away`);
+    const without = await again();
+    expect(await list(without.me)).toMatchObject([{ name: "Notes", filesLeft: "unavailable" }]);
+    await without.next.close();
+    // The engine made an empty bots folder meanwhile.
+    rmSync(place, { recursive: true, force: true });
+    renameSync(`${place}-away`, place);
+    const back = await again();
+    expect(existsSync(folder)).toBe(false);
+    expect(await list(back.me)).toEqual([]);
+  });
+}
+
+it("#6133: a removed bot whose folder was deleted by hand goes with nothing left to say", async () => {
+  const { first, home, me, botId, folder, again } = await setup();
+  await remove(me, botId, "Notes", false);
+  await first.close();
+  rmSync(folder, { recursive: true });
+  await before(home, [{ kind: "bot.purge", botId }], []);
+  const { next, me: them } = await again();
+  expect(await list(them)).toEqual([]);
+  await next.close();
+  expect(counted(home, "bots")).toBe(0);
+});
+
+it("#6133: a deletion that failed before is listed with its bot, whose chats and files go at Delete alone", async () => {
+  const { first, home, me, botId, folder, again } = await setup();
+  await remove(me, botId, "Notes", false);
+  // Removed alone, it isn't listed.
+  expect(await list(me)).toEqual([]);
+  await first.close();
+  await before(home, [{ kind: "bot.purge", botId }]);
+  expect(counted(home, "tasks")).toBe(1);
+  const taskId = mainTask(home);
+  const { next, me: them } = await again();
+  const listed = [{ id: basename(folder), name: "Notes", botId, path: folder }];
+  expect(await list(them)).toEqual(listed);
+  // It is no bot to talk to meanwhile, and a start deletes nothing.
+  expect(them.client.state.bots).toEqual([]);
+  const text = "Hello?";
+  await expect(them.client.command("message.send", { taskId, text })).rejects.toThrow(
+    "That bot is not ready.",
+  );
+  await expect(them.client.command("task.create", { botId })).rejects.toThrow(
+    "That bot is not ready.",
+  );
+  expect(readFileSync(join(folder, "sheet.csv"), "utf8")).toBe("Mine");
+  // One file held: the chats go, and what stays is listed as any other.
+  disk.held = folder;
+  expect(await finish(them, listed[0]!.id)).toEqual({ filesLeft: "busy" });
+  const [left] = await list(them);
+  expect(left).toMatchObject({ name: "Notes", path: folder, filesLeft: "busy" });
+  expect(left).not.toHaveProperty("botId");
+  disk.held = "";
+  expect(await finish(them, left!.id)).toEqual({});
+  expect(readdirSync(join(home, "bots", ".removed"))).toEqual([]);
+  await next.close();
+  expect(counted(home, "tasks")).toBe(0);
+});
+
+it("#6133: dismissed, a deletion that failed before stays as it is and is listed no more", async () => {
+  const { first, home, me, botId, folder, again } = await setup();
+  await remove(me, botId, "Notes", false);
+  await first.close();
+  await before(home, [{ kind: "bot.purge", botId }]);
+  const { next, me: them } = await again();
+  await them.apply({ type: "dismissDeletion", id: basename(folder) });
+  expect(await list(them)).toEqual([]);
+  await next.close();
+  const last = await again();
+  expect(await list(last.me)).toEqual([]);
+  await last.next.close();
+  expect(existsSync(join(folder, "sheet.csv"))).toBe(true);
+  expect(counted(home, "tasks")).toBe(1);
+});
+
+it("#6133: a failed Undo isn't taken for a deletion, nor one that any bot's Undo followed", async () => {
+  const { first, home, me, botId, again } = await setup();
+  first.clock.advance(1000);
+  const other = await bot(me, "Pens");
+  await remove(me, botId, "Notes", false);
+  first.clock.advance(1000);
+  await remove(me, other, "Pens", false);
+  await first.close();
+  await before(home, [
+    { kind: "bot.restore", botId },
+    { kind: "bot.purge", botId: other },
+    { kind: "bot.purge", botId },
+    { kind: "bot.restore", botId: other },
+  ]);
+  const { me: them } = await again();
+  expect(await list(them)).toEqual([]);
+});
+
+it("#6133: a removed bot with no failure of its own isn't listed for another's, nor one with no deletion since", async () => {
+  const { first, home, me, botId, bots, again } = await setup();
+  first.clock.advance(1000);
+  const other = await bot(me, "Pens");
+  const folder = join(bots, ".removed", `${botId}-${first.clock.now()}`);
+  await remove(me, botId, "Notes", false);
+  first.clock.advance(1000);
+  await remove(me, other, "Pens", false);
+  await first.close();
+  const path = join(home, "record.sqlite");
+  const failing = (id: string, failure: string | null) => {
+    const db = new DatabaseSync(path);
+    db.prepare("UPDATE bots SET failure = ? WHERE id = ?").run(failure, id);
+    db.close();
+  };
+  failing(botId, "unavailable");
+  const { next, me: them } = await again();
+  expect(await list(them)).toEqual([]);
+  await next.close();
+  failing(botId, null);
+  await before(home, [{ kind: "bot.purge", botId: other }]);
+  const last = await again();
+  expect(await list(last.me)).toMatchObject([{ name: "Pens", botId: other }]);
+  expect(existsSync(folder)).toBe(true);
+});
+
+it("#6133: a change that failed after the removal isn't taken for a deletion", async () => {
+  const { first, home, me, botId, again } = await setup();
+  first.clock.advance(1000);
+  const other = await bot(me, "Pens");
+  await first.close();
+  const { promise: removed, resolve } = Promise.withResolvers<void>();
+  await before(
+    home,
+    [
+      { kind: "bot.picture", botId, payload: { picture: null } },
+      { kind: "bot.remove", botId },
+      { kind: "bot.remove", botId: other },
+    ],
+    [],
+    (own) => ({
+      "bot.picture": async () => {
+        await removed;
+        const report = { botId, work: "change", ok: false, failure: "unavailable" };
+        return { kind: "bot.settle", payload: report };
+      },
+      "bot.remove": async (effect) => {
+        const report = await own["bot.remove"]!(effect);
+        // Once both removals are settled.
+        if (effect.payload.botId === other) setTimeout(resolve, 50);
+        return report;
+      },
+    }),
+  );
+  // Another bot's deletion settled since, so only the order of the jobs tells.
+  await before(home, [{ kind: "bot.purge", botId: other }], []);
+  const { next, me: them } = await again();
+  expect(await list(them)).toEqual([]);
+  await next.close();
+  const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+  try {
+    const rows = db.prepare("SELECT status, failure FROM bots").all();
+    expect(rows).toEqual([{ status: "removed", failure: "unavailable" }]);
+  } finally {
+    db.close();
+  }
+});
+
+it("#6133: only the people who may delete a bot see what is left of one, or may finish it", async () => {
+  const { first, home, me, botId, folder } = await setup();
+  disk.held = folder;
+  await remove(me, botId, "Notes", true);
+  const [left] = await list(me);
+  await first.close();
+  const path = join(home, "record.sqlite");
+  const record = openRecord(path, { botsRoot: join(home, "bots") });
+  const db = new DatabaseSync(path);
+  const all = ["read", "operate", "manage"] as const;
+  const devices = { manager: "", member: "", nobody: "" };
+  addPerson(db, "kit", "manager");
+  addPerson(db, "sam", "member");
+  devices.manager = addDevice(record, db, "kit", [...all]);
+  devices.member = addDevice(record, db, "sam", [...all]);
+  devices.nobody = addDevice(record, db, null, [...all]);
+  db.close();
+  record.close();
+  const next = await engine([], { home });
+  const as = async (credential: string) => {
+    const them = await peer(next.address, { credential });
+    await connected(them.client);
+    return them;
+  };
+  disk.held = "";
+  const id = left!.id;
+  const member = await as(devices.member);
+  await expect(member.client.read("bots.unfinished", {})).rejects.toThrow();
+  await expect(member.client.call("bots.unfinished.delete", { id })).rejects.toThrow();
+  const nobody = await as(devices.nobody);
+  expect(await nobody.client.read("bots.unfinished", {})).toEqual([]);
+  await expect(nobody.client.call("bots.unfinished.delete", { id })).rejects.toThrow();
+  await expect(nobody.client.call("bots.unfinished.dismiss", { id })).rejects.toThrow();
+  expect(existsSync(folder)).toBe(true);
+  const manager = await as(devices.manager);
+  expect(await list(manager)).toMatchObject([{ name: "Notes", path: folder }]);
+  expect(await finish(manager, id)).toEqual({});
+  expect(existsSync(folder)).toBe(false);
+});

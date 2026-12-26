@@ -12,7 +12,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -528,9 +528,9 @@ for (const change of [
     }
     const next = await engine([], { home });
     await next.close();
-    expect(unfinished(home)).toMatchObject([
-      { notice: { filesLeft: change === "read error" ? "busy" : "changed" } },
-    ]);
+    // One that isn't there may be back at the next start; one replaced never is.
+    const why = { "read error": "busy", "missing parent": "unavailable" }[change] ?? "changed";
+    expect(unfinished(home)).toMatchObject([{ notice: { filesLeft: why } }]);
     expect(history(home)).toEqual([]);
   });
 }
@@ -580,7 +580,7 @@ it("#6116: an older retry keeps the recorded name and purge date despite replace
 });
 
 it("#6116: a file left behind keeps one reference and the latest reason until cleanup succeeds", async () => {
-  const { first, home, purge } = await setup(Infinity);
+  const { first, home, folder, purge } = await setup(Infinity);
   const at = first.clock.now();
   expect(await purge()).toMatchObject({ filesLeft: "busy" });
   await first.close();
@@ -588,7 +588,7 @@ it("#6116: a file left behind keeps one reference and the latest reason until cl
   expect(pending).toEqual([
     {
       key: expect.stringMatching(/^purge-left:[0-9]+$/),
-      notice: { name: "Notes", at, filesLeft: "busy" },
+      notice: { name: "Notes", at, triedAt: at, entry: basename(folder), filesLeft: "busy" },
     },
   ]);
   disk.code = "EACCES";
@@ -597,7 +597,13 @@ it("#6116: a file left behind keeps one reference and the latest reason until cl
   expect(unfinished(home)).toEqual([
     {
       key: pending[0]!.key,
-      notice: { name: "Notes", at, filesLeft: "unavailable" },
+      notice: {
+        name: "Notes",
+        at,
+        triedAt: again.clock.now(),
+        entry: basename(folder),
+        filesLeft: "unavailable",
+      },
     },
   ]);
   disk.held = 0;
@@ -620,7 +626,11 @@ it("#6116: a changed folder keeps only the notice even when the original later r
   const changed = await engine([], { home });
   await changed.close();
   expectNoRemoval(home);
-  const stopped = [{ key: pending!.key, notice: { name: "Notes", at, filesLeft: "changed" } }];
+  const triedAt = changed.clock.now();
+  const entry = basename(folder);
+  const stopped = [
+    { key: pending!.key, notice: { name: "Notes", at, triedAt, entry, filesLeft: "changed" } },
+  ];
   expect(unfinished(home)).toEqual(stopped);
   renameSync(folder, folder + "-new");
   renameSync(folder + "-old", folder);
@@ -716,7 +726,13 @@ it("#6116: a retry stops when another folder takes the removed folder's place", 
   expect(unfinished(home)).toEqual([
     {
       key: expect.stringMatching(/^purge-left:[0-9]+$/),
-      notice: { name: "Notes", at: first.clock.now(), filesLeft: "changed" },
+      notice: {
+        name: "Notes",
+        at: first.clock.now(),
+        triedAt: first.clock.now(),
+        entry: basename(folder),
+        filesLeft: "changed",
+      },
     },
   ]);
   expectNoRemoval(home);

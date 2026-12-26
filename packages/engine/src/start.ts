@@ -36,6 +36,7 @@ import {
 } from "./bots/record.ts";
 import { settingChangeBot } from "./setting-changes.ts";
 import { finishPurges } from "./bots/purge.ts";
+import { unfinishedRequests } from "./bots/unfinished.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
   BOT_WORK_POOLS,
@@ -930,6 +931,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       store: createFileStore(folder, { under: "library", log: log ?? fileNotRemovedToStderr }),
       now: clock.now,
     });
+    const unfinished = unfinishedRequests({
+      ...{ record, botsRoot, now: clock.now },
+      ...(options.trash && { trash: options.trash }),
+    });
     const ownSkills = createOwnSkills({
       ...{ record, botsRoot, shared: library.copies },
       moved: (botId, name) => runner?.skillMoved(botId, name),
@@ -1070,6 +1075,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           unusedSkills: (folder) => unusedSkills(folder, env),
         }),
         ...taskFileReaders({ record, botsRoot }),
+        ...unfinished.readers,
         ...library.readers,
         ...tools.readers(),
         ...t3CodeReaders(t3Code),
@@ -1084,6 +1090,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           reopen: (botId) => runner?.reopen(botId),
           skillMoved: (botId, name) => runner?.skillMoved(botId, name),
         }),
+        ...unfinished.callers,
         ...library.callers,
         // A host may come without a view, so one that has it, or a virtual screen, takes this over.
         ...VIEW_UNAVAILABLE_CALLERS,
@@ -1213,7 +1220,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       // First, before anything here writes to a bot's folder.
       keepCutOff(record, botsRoot);
       removeHalfMade(botsRoot);
-      finishPurges(opened.db, botsRoot, options.trash);
+      finishPurges(opened.db, botsRoot, clock.now(), options.trash);
       if (!checked) checkFolders(record);
       retireGatewayGuides(record, botsRoot, clock.now());
       // Nothing it meets stops a start: what it left, the next one tries again.

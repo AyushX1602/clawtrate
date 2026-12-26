@@ -192,6 +192,7 @@ import type {
   ImportResult,
   ClawtrateState,
   DeletedBots,
+  UnfinishedDeletion,
   GatewayStamp,
   MacLevel,
   PhoneStamp,
@@ -1520,6 +1521,12 @@ export type BridgeCommand =
   | { type: "listDeletedBots" }
   /** The owner was told of these deleted bots, by their ids. */
   | { type: "deletedBotsSaid"; ids: number[] }
+  /** On the engine: the permanent deletions that didn't finish. None from an engine from before. */
+  | { type: "listUnfinishedDeletions" }
+  /** Delete what one of them left, once. */
+  | { type: "finishDeletion"; id: string }
+  /** Show one of them no more. */
+  | { type: "dismissDeletion"; id: string }
   /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
   | { type: "listBotSkills"; botId: string }
   /** On the engine: the names of the bot's skills it works without while it asks first. */
@@ -2365,6 +2372,9 @@ export type BridgeResultByType = {
   listBotChangers: BotChanger[];
   listDeletedBots: DeletedBots;
   deletedBotsSaid: void;
+  listUnfinishedDeletions: UnfinishedDeletion[];
+  finishDeletion: { filesLeft?: UnfinishedDeletion["filesLeft"] };
+  dismissDeletion: void;
   listBotSkills: BotSkills;
   listUnusedSkills: { names: string[] };
   readBotSkill: BotSkillRead;
@@ -4745,11 +4755,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: command.type, botId: botId(command.botId) };
     case "listBotChangers":
     case "listDeletedBots":
+    case "listUnfinishedDeletions":
       return { type: command.type };
     case "deletedBotsSaid":
       if (!Array.isArray(command.ids) || !command.ids.every(Number.isSafeInteger))
         throw new Error("Deleted bots go by their ids.");
       return { type: command.type, ids: command.ids };
+    case "finishDeletion":
+    case "dismissDeletion":
+      return { type: command.type, id: id(command.id, "deletion") };
     case "listBotSkills":
     case "listUnusedSkills":
       return { type: command.type, botId: botId(command.botId) };

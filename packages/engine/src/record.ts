@@ -6,7 +6,8 @@ import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
 import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
-import { purgeFolder, rememberRemoval } from "./bots/purge.ts";
+import { purgeFolder, rememberRemoval, retryPurge } from "./bots/purge.ts";
+import { dismissUnfinished, unfinishedDeletions } from "./bots/unfinished.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
 import { macLevelOf } from "./bots/mac-access.ts";
@@ -856,6 +857,17 @@ export class EngineRecord {
     return purgeFolder(this.#db, root, entry, bot, trash);
   }
 
+  /** The permanent deletions that didn't finish (`bots/unfinished.ts`). */
+  unfinishedDeletions(root: string) {
+    return unfinishedDeletions(this.#db, root);
+  }
+  retryPurge(root: string, ref: string, now: () => number, trash?: TrashPlace) {
+    return retryPurge(this.#db, root, ref, now, trash);
+  }
+  dismissUnfinished(id: string): void {
+    dismissUnfinished(this.#db, id);
+  }
+
   /** Starts the one worker that runs this record's effects. */
   startWorker(options: WorkerOptions): Worker {
     if (this.#worker !== undefined) throw new Error("This record already has a worker.");
@@ -1060,7 +1072,12 @@ export class EngineRecord {
     // Keep the folder identity and capture affected accounts before the projector clears grants.
     if (event.kind === "bot.settled" && event.payload.status === "removed") {
       if (typeof command.payload.identity === "string")
-        rememberRemoval(this.#db, String(event.payload.botId), command.payload.identity);
+        rememberRemoval(
+          this.#db,
+          this.#botsRoot,
+          String(event.payload.botId),
+          command.payload.identity,
+        );
       access.logRemoval(
         this.#db,
         String(event.payload.botId),

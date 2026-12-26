@@ -1177,6 +1177,21 @@ export interface DeletedBot {
   told?: true;
 }
 
+/** One of `bots.unfinished`: a permanent deletion someone asked for that didn't finish. */
+export interface UnfinishedDeletion {
+  /** For `bots.unfinished.delete` and `bots.unfinished.dismiss`. */
+  id: string;
+  /** The bot's name then. */
+  name?: string;
+  /** The bot, whose chats are still in the record too: a delete takes both. */
+  botId?: string;
+  /** Its folder, while something is there. */
+  path?: string;
+  /** Why files stayed. After `changed` nothing tries again; the others are tried at each start. */
+  filesLeft?: "busy" | "unavailable" | "changed";
+  triedAt?: number;
+}
+
 /** `bots.deleted`, newest first, to the original owner; no bots to anyone else. */
 export interface DeletedBots {
   bots: DeletedBot[];

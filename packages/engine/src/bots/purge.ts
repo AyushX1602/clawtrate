@@ -19,14 +19,27 @@ const PENDING = "purge-folder:";
 // A notice identifies one deletion, never the path or the file number used to retry it.
 const LEFT = "purge-left:";
 
+const RETRY_MS = [50, 100, 150];
+
 export function folderId(path: string): string | undefined {
   const found = idAt(path);
   return found?.isDirectory() ? madeIdentityOf(found) : undefined;
 }
 
 /** Called in the same commit as the move, Undo or purge. Only a purge can schedule cleanup. */
-export function rememberRemoval(db: DatabaseSync, botId: string, identity: string): void {
-  writeMeta(db, REMOVED + botId, identity);
+export function rememberRemoval(
+  db: DatabaseSync,
+  root: string | undefined,
+  botId: string,
+  identity: string,
+): void {
+  let parents: string | undefined;
+  try {
+    if (root !== undefined) parents = parentIds(root);
+  } catch {
+    // Nothing is known of the parents then, and the purge looks at them itself.
+  }
+  writeMeta(db, REMOVED + botId, parents ? JSON.stringify({ identity, parents }) : identity);
 }
 
 interface Removal {
@@ -47,7 +60,13 @@ export function forgetRemoval(db: DatabaseSync, botId: string, purge?: StoredEve
       .prepare("SELECT name, removed_entry, created_at FROM bots WHERE id = ?")
       .get(botId);
     const ref = String(purge.sequence);
-    writeMeta(db, LEFT + ref, JSON.stringify({ name: row?.name, at: purge.occurredAt, filesLeft }));
+    const at = purge.occurredAt;
+    const entry = row?.removed_entry ?? undefined;
+    writeMeta(
+      db,
+      LEFT + ref,
+      JSON.stringify({ name: row?.name, at, triedAt: at, filesLeft, entry }),
+    );
     const { identity, parents } = savedRemoval(db, key);
     if (filesLeft !== "changed" && typeof row?.removed_entry === "string" && identity) {
       // Use the purge's own sequence so an owner who saw the removal hears of completion too.
@@ -71,6 +90,9 @@ interface Target extends Removal {
   recover?: { id: string; seen?: string };
 }
 
+/** Not there now, as on a disk that isn't connected yet. Something else in its place isn't that. */
+const parentsGone = (root: string): boolean => !idAt(root) || !idAt(join(root, ".removed"));
+
 function parentIds(root: string): string | undefined {
   const bots = folderId(root);
   if (!bots) return undefined;
@@ -87,6 +109,7 @@ function attempt(
 ): Result {
   try {
     const parents = parentIds(root);
+    if (!parents && parentsGone(root)) return { filesLeft: "unavailable" };
     if (!parents || (target.parents && parents !== target.parents)) return { filesLeft: "changed" };
     let moved;
     try {
@@ -145,6 +168,7 @@ function attempt(
     };
   } catch (error) {
     const code = codeOf(error);
+    if (code === "not-found" && parentsGone(root)) return { filesLeft: "unavailable" };
     if (code === "not-found" || code === "invalid") return { filesLeft: "changed" };
     // Windows can also report a sharing violation as EPERM, just like a permission refusal.
     const busy =
@@ -170,7 +194,7 @@ export async function purgeFolder(
   const run = () =>
     attempt(root, entry, target, trash, (verified) => writeMeta(db, key, JSON.stringify(verified)));
   let result = run();
-  for (const ms of [50, 100, 150]) {
+  for (const ms of RETRY_MS) {
     if (!result.filesLeft || result.filesLeft === "changed") break;
     await delay(ms);
     result = run();
@@ -183,6 +207,8 @@ interface PendingPurge extends Removal {
   createdAt: number;
   deletion?: Deletion;
   ref?: string;
+  /** The person dismissed its notice: cleanup goes on, and says nothing any more. */
+  dismissed?: true;
 }
 
 function pendingPurge(value: string): PendingPurge {
@@ -193,22 +219,29 @@ function pendingPurge(value: string): PendingPurge {
   return { createdAt: Number(createdAt), identity: identity.join(":") };
 }
 
-/** One try per start. Never infer what to delete from the contents of .removed. */
-export function finishPurges(db: DatabaseSync, root: string, trash?: TrashPlace): void {
-  const pending = db.prepare("SELECT key, value FROM meta WHERE key GLOB ?").all(PENDING + "*");
-  for (const { key, value } of pending) {
-    const entry = String(key).slice(PENDING.length);
-    const target = pendingPurge(String(value));
-    const { filesLeft } = attempt(root, entry, target, trash, (verified) =>
-      writeMeta(db, String(key), JSON.stringify({ ...target, ...verified })),
-    );
-    transaction(db, () => {
-      if (!filesLeft) {
-        if (target.deletion) recordDeletion(db, target.deletion);
-        if (target.ref) db.prepare("DELETE FROM meta WHERE key = ?").run(LEFT + target.ref);
-      } else {
-        // Older retries have no notice yet. Give them a stable reference without naming a path.
-        const ref = target.ref ?? randomUUID();
+/** One try at a pending purge, and what it came to, kept with it. */
+function finishPurge(
+  db: DatabaseSync,
+  root: string,
+  key: string,
+  now: number,
+  trash?: TrashPlace,
+): Result["filesLeft"] {
+  const value = readMeta(db, key);
+  if (value === undefined) return undefined;
+  const entry = key.slice(PENDING.length);
+  const target = pendingPurge(value);
+  const { filesLeft } = attempt(root, entry, target, trash, (verified) =>
+    writeMeta(db, key, JSON.stringify({ ...target, ...verified })),
+  );
+  transaction(db, () => {
+    if (!filesLeft) {
+      if (target.deletion) recordDeletion(db, target.deletion);
+      if (target.ref) db.prepare("DELETE FROM meta WHERE key = ?").run(LEFT + target.ref);
+    } else {
+      // Older retries have no notice yet. Give them a stable reference without naming a path.
+      const ref = target.ref ?? randomUUID();
+      if (!target.dismissed) {
         const previous = readMeta(db, LEFT + ref);
         writeMeta(
           db,
@@ -217,16 +250,90 @@ export function finishPurges(db: DatabaseSync, root: string, trash?: TrashPlace)
             name: target.deletion?.payload.name,
             at: target.deletion?.occurredAt,
             ...(previous && JSON.parse(previous)),
+            entry,
+            triedAt: now,
             filesLeft,
           }),
         );
-        if (filesLeft !== "changed") {
-          if (!target.ref) writeMeta(db, String(key), JSON.stringify({ ...target, ref }));
-          return;
-        }
       }
-      // Once ownership is in doubt, even seeing the original folder again cannot restart cleanup.
-      db.prepare("DELETE FROM meta WHERE key = ?").run(String(key));
-    });
+      if (filesLeft !== "changed") {
+        if (!target.ref) writeMeta(db, key, JSON.stringify({ ...target, ref }));
+        return;
+      }
+    }
+    // Once ownership is in doubt, even seeing the original folder again cannot restart cleanup.
+    db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+  });
+  return filesLeft;
+}
+
+const pendingKeys = (db: DatabaseSync): string[] =>
+  db
+    .prepare("SELECT key FROM meta WHERE key GLOB ?")
+    .all(PENDING + "*")
+    .map(({ key }) => String(key));
+
+/** One try per start. Never infer what to delete from the contents of .removed. */
+export function finishPurges(
+  db: DatabaseSync,
+  root: string,
+  now: number,
+  trash?: TrashPlace,
+): void {
+  for (const key of pendingKeys(db)) finishPurge(db, root, key, now, trash);
+}
+
+const pendingOf = (db: DatabaseSync, ref: string): string | undefined =>
+  pendingKeys(db).find((key) => pendingPurge(readMeta(db, key)!).ref === ref);
+
+/** The person pressed Delete on the notice `ref`: the same checks as at a start, tried briefly. */
+export async function retryPurge(
+  db: DatabaseSync,
+  root: string,
+  ref: string,
+  now: () => number,
+  trash?: TrashPlace,
+): Promise<Result["filesLeft"]> {
+  let filesLeft: Result["filesLeft"];
+  for (const ms of [0, ...RETRY_MS]) {
+    if (ms > 0) await delay(ms);
+    const key = pendingOf(db, ref);
+    // Finished meanwhile, or given up on: its notice says which.
+    if (key === undefined) return leftOf(readMeta(db, LEFT + ref))?.filesLeft;
+    filesLeft = finishPurge(db, root, key, now(), trash);
+    if (!filesLeft || filesLeft === "changed") break;
   }
+  return filesLeft;
+}
+
+export interface PurgeLeft {
+  ref: string;
+  name?: string;
+  at?: number;
+  triedAt?: number;
+  entry?: string;
+  filesLeft: NonNullable<Result["filesLeft"]>;
+}
+
+const leftOf = (value: string | undefined): Omit<PurgeLeft, "ref"> | undefined =>
+  value === undefined ? undefined : JSON.parse(value);
+
+/** What a permanent deletion left on this computer. */
+export const purgesLeft = (db: DatabaseSync): PurgeLeft[] =>
+  db
+    .prepare("SELECT key, value FROM meta WHERE key GLOB ?")
+    .all(LEFT + "*")
+    .map(({ key, value }) => ({
+      ref: String(key).slice(LEFT.length),
+      ...leftOf(String(value))!,
+    }));
+
+/** The bot's name goes with the notice. Files still there are tried again at each start, quietly. */
+export function dismissPurge(db: DatabaseSync, ref: string): void {
+  transaction(db, () => {
+    db.prepare("DELETE FROM meta WHERE key = ?").run(LEFT + ref);
+    const key = pendingOf(db, ref);
+    if (key === undefined) return;
+    writeMeta(db, key, JSON.stringify({ ...pendingPurge(readMeta(db, key)!), dismissed: true }));
+  });
 }

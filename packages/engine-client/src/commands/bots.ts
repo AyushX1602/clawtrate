@@ -24,6 +24,7 @@ import {
   type BotChange,
   type BotChanger,
   type DeletedBots,
+  type UnfinishedDeletion,
   type BotReferences,
   type BotRuns,
   type BotWeek,
@@ -579,6 +580,22 @@ export const BOT_COMMANDS = {
   },
   async deletedBotsSaid({ ids }, { client }) {
     await client.call("bots.deleted.said", { ids });
+  },
+  async listUnfinishedDeletions(_command, { client }) {
+    try {
+      return (await client.read("bots.unfinished", {})) as UnfinishedDeletion[];
+    } catch (error) {
+      if (error instanceof NotAvailable) return [];
+      throw error;
+    }
+  },
+  async finishDeletion({ id }, { client }) {
+    return (await client.call("bots.unfinished.delete", { id })) as {
+      filesLeft?: UnfinishedDeletion["filesLeft"];
+    };
+  },
+  async dismissDeletion({ id }, { client }) {
+    await client.call("bots.unfinished.dismiss", { id });
   },
   // The bot's own skills from its folder: one in `skills/`, or one its agent wrote where its program
   // looks (`.claude/skills`, `.agents/skills`), which only the agent changes.
