@@ -608,6 +608,16 @@ export interface StateView
    * which has no run here, nor a bot's answer.
    */
   stoppedUngiven(taskId: string): Set<string>;
+  /** Whether the turn was stopped with all that was said into it (`stopKeeping`). */
+  keepsSaid(turnId: string): boolean;
+  /**
+   * The turns waiting in the task of `message`, for the computer its run was on, in the order they
+   * go, but for one being started already. `later`: that turn's message was accepted after `message`. `now`: it came back from a run
+   * the person sent it into with Send now, and goes ahead of the rest.
+   */
+  waitingTurns(
+    message: Pick<Message, "id" | "taskId" | "turnId">,
+  ): { id: string; messageId: string; later: boolean; now: boolean }[];
   /** Whether the turn's `turn.start` is waiting, or was taken by a process that ended. */
   turnStart(turnId: string): "pending" | "running" | undefined;
   canUseMac(botId: string, taskId: string): boolean;

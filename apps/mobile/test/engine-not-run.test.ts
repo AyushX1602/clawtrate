@@ -201,7 +201,7 @@ describe("a failed turn's card in the engine's words, on iPhone", () => {
     ...fields,
   });
 
-  it("words a turn stopped at the time limit as the engine's, and a gateway's as its own", () => {
+  it("keeps each connection's existing title and reason for turns stopped at the time limit", () => {
     const run = ended({ state: "stopped", turnLimit: 30 });
     expect(alone(run, true)).toMatchObject({
       title: "Ada's turn reached the time limit",
