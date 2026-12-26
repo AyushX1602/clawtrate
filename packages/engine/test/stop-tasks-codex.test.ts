@@ -132,6 +132,8 @@ it("#4312: a message sent while a Stop waits for Codex runs afterwards, never in
   await until(() => programs[0]?.asked("turn/start").length === 1);
   const first = programs[0]!;
   await until(() => statuses()[0] === "running");
+  // After Codex's own word that the turn started: a Stop before it ends the start (#6335).
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
   commit("turn.stop", { turnId: record.snapshot(taskId).turns[0]!.id });
   await until(() => first.asked("turn/interrupt").length === 1);
   first.answer("turn/interrupt", {});

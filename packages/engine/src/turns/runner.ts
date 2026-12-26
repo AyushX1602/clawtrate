@@ -2794,8 +2794,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         turn.started = true;
         if (turn.told !== undefined) held.told = turn.told;
         turn.markStarted();
-        // A stop sent before the agent had the turn is given once it has it.
-        if (turn.stopRequested) interrupt(turn);
         return;
       case "message": {
         markAnswered(turn);
@@ -4038,6 +4036,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       turn.opening.abort();
       // Its program has ended already: nothing is there to answer.
       if (endsLater?.has(turn)) return void finish(turn, "stopped");
+      // Given its message, its program hasn't said the turn began: it may still be starting, and
+      // may never say so. Every program, here or on a machine, takes a close at once, and a closed
+      // one is given nothing more: the run ends stopped now, and the next opens a new session.
+      const held = turn.session;
+      if (held !== undefined && turn.sending && !turn.started) {
+        finish(turn, "stopped");
+        return void closeSession(turn.taskId, held);
+      }
       awaitStop(turn);
       if (turn.started) interrupt(turn);
       return undefined;

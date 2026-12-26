@@ -1740,7 +1740,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await settle(() => expect(ended).toEqual(["closed"]));
   });
 
-  it("#2531: a Stop asked before the program there says its turn started still ends it in time, and closes its session", async () => {
+  it("#2531 #6335: a Stop asked before the program there says its turn started ends it stopped at once, and closes its session", async () => {
     const program = scripted([{ type: "say", pieces: ["Never said."] }]);
     let closed = false;
     const agent: AgentAdapter = {
@@ -1765,12 +1765,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
     const [turn] = await at.turns();
     expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
-    at.clock.advance(STOP_CONFIRM_MS);
-    await settle(async () =>
-      expect(await at.turns()).toMatchObject([
-        { status: "failed", failureMessage: STOP_UNCONFIRMED },
-      ]),
-    );
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "stopped" }]));
     await settle(() => expect(closed).toBe(true));
   });
 
@@ -1991,7 +1986,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(await at.turns()).toHaveLength(1);
   });
 
-  it("#2531: a start the machine never confirms frees the task's lane once its Stop ends the turn", async () => {
+  it("#2531 #6335: a start the machine never confirms frees the task's lane once its Stop ends the turn stopped", async () => {
     let starts = 0;
     const program = scripted(
       [{ type: "say", pieces: ["One."] }],
@@ -2020,15 +2015,10 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await settle(() => expect(starts).toBe(1));
     const [turn] = await at.turns();
     expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
-    at.clock.advance(STOP_CONFIRM_MS);
-    await settle(async () =>
-      expect(await at.turns()).toMatchObject([
-        { status: "failed", failureMessage: STOP_UNCONFIRMED },
-      ]),
-    );
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "stopped" }]));
     await at.send("Try again.");
     await settle(async () =>
-      expect(await at.turns()).toMatchObject([{ status: "failed" }, { status: "finished" }]),
+      expect(await at.turns()).toMatchObject([{ status: "stopped" }, { status: "finished" }]),
     );
   });
 
