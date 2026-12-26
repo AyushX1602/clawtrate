@@ -97,6 +97,7 @@ export function useLanding(): (accountId: string | null) => void {
 
 export function AccountPage({
   account,
+  none,
   accounts,
   bots,
   bot,
@@ -116,6 +117,8 @@ export function AccountPage({
 }: {
   /** None while no account is listed, as on a reconnect. */
   account: GoogleAccount | undefined;
+  /** Why there is none, said in the page's place. */
+  none: string;
   accounts: readonly GoogleAccount[];
   bots: readonly Bot[];
   /** None while there is no bot, or once the one chosen is gone. */
@@ -137,7 +140,14 @@ export function AccountPage({
   onDisconnect: () => void;
 }) {
   const id = useId();
-  if (!account) return <div className="sp-page" data-testid="connections-account" />;
+  if (!account)
+    return (
+      <SettingsPage>
+        <p className="cx-none" data-testid="connections-account">
+          {none}
+        </p>
+      </SettingsPage>
+    );
 
   const state = accountState(account, offer);
   const step = nextStep(account, offer);

@@ -82,9 +82,15 @@ export const ACCESS_WORDS = {
   botGone: "That bot is gone. Choose another.",
   notConnected: "An account that isn't connected",
   notConnectedIn: "an account that isn't connected",
+  /** In the page's place while it has no account to show. */
+  loadingAccounts: "Loading…",
+  shownOn: (computer: string) => `Google accounts are only shown on ${computer}.`,
+  notShown: "Google accounts aren't shown here.",
   noActivity: "No activity today",
   noActivityLine: "Allowed and refused actions will appear here.",
   loading: "Reading today's activity…",
+  /** Beside Today: when all of it was last read. */
+  updatedAt: (time: string) => `Updated at ${time}.`,
   readFailed: (addresses: readonly string[]) =>
     `Today's activity on ${listed(addresses)} couldn't be read.`,
   tryAgain: "Try again",
