@@ -51,7 +51,8 @@ async function opened(
       resume,
       ends,
       answer: () => start.resolve({ commands: [] }),
-      says: (frame) => out.push({ session_id: "s1", uuid: "u1", ...frame } as SDKMessage),
+      says: (frame) =>
+        out.push({ session_id: "s1", uuid: "u1", ...frame } as unknown as SDKMessage),
       goesQuiet: (words) => {
         stderr?.(words);
         out.end();
