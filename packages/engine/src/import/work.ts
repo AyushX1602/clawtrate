@@ -240,7 +240,8 @@ const roleOf = (message: OpenClawMessage) => (message.role === "user" ? "person"
  * The source each message of a Hermes chat is known by in its task, asked in the order they are
  * read. Hermes can write a whole chat again, each message under a new number. One whose number the
  * task doesn't have keeps the source of a message with its role, time and words that came before,
- * each of those once: two alike stay two, and a third is new.
+ * each of those once: two alike stay two, and a third is new. Hermes can write words again without
+ * the spaces and line breaks at their edges, so those don't tell two messages apart.
  */
 function writtenAgain(
   record: EngineRecord,
@@ -262,14 +263,22 @@ function writtenAgain(
     const index = alike.findIndex(is);
     return index < 0 ? undefined : alike.splice(index, 1)[0];
   };
+  // The words of each message of a moment, read once however many are compared with them.
+  const words = new Map<string, string>();
+  const said = (source: string): string => {
+    const known = words.get(source);
+    if (known !== undefined) return known;
+    const read = hash(record.view((state) => state.broughtWords(taskId, source) ?? "").trim());
+    words.set(source, read);
+    return read;
+  };
   return (message) => {
     const source = messageSource(message);
     const when = numbers.get(source);
     if (when !== undefined) taken(when, (each) => each === source);
     if (when !== undefined || message.role === "toolResult") return source;
-    const says = (each: string) =>
-      record.view((state) => state.broughtWords(taskId, each)) === message.text;
-    return taken(`${roleOf(message)} ${message.at}`, says) ?? source;
+    const own = hash(message.text.trim());
+    return taken(`${roleOf(message)} ${message.at}`, (each) => said(each) === own) ?? source;
   };
 }
 

@@ -1477,6 +1477,26 @@ describe("bringing bots over", () => {
       expect(await cameNow()).toEqual({ messages: 1 });
       expect(long(e)).toEqual([...LINES, ...yes(4), "person: No"]);
     });
+
+    it("#6249: words written again without the spaces and line breaks at their edges come once", async () => {
+      const made = makeHermesHome();
+      const add = (role: string, text: string) =>
+        `INSERT INTO messages (session_id, role, content, timestamp)
+          VALUES ('s-plain', '${role}', '${text}', ${T0 + 300});`;
+      hermesWrites(
+        made.dir,
+        `${add("user", "  hello there\n")} ${add("assistant", "answer\n")} ${add("user", "hello")}`,
+      );
+      const e = await engine({ home: made.root, env: {} });
+      await importAll(e);
+      const before = tasksOf(e);
+      expect(long(e)).toHaveLength(253);
+
+      const trimmed = "UPDATE messages SET content = trim(content, char(32, 10))";
+      hermesWrites(made.dir, `${REWRITTEN}; ${trimmed}`);
+      expect((await importAll(e)).bots[0]?.came).toEqual({});
+      expect(tasksOf(e)).toEqual(before);
+    });
   });
 
   it("runs no import queued before a restart, and a stop reaches an import not begun", async () => {
