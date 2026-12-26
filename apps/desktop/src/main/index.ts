@@ -156,7 +156,7 @@ import {
   caughtUp,
   menuBarOf,
   quitAsker,
-  workingBotIds,
+  stoppedBotIds,
   worksWithoutWindow,
 } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
@@ -1349,11 +1349,11 @@ const moveHost = (): MoveHost => {
     ending: () => quitting || endingSession,
     mayGo(asks) {
       if (quitting || endingSession) return false;
-      const working = thisMac ? workingBotIds(thisMac.state) : [];
-      if (working.every((id) => agreed.includes(id))) return true;
+      const stops = thisMac ? stoppedBotIds(thisMac.state) : [];
+      if (stops.every((id) => agreed.includes(id))) return true;
       asks?.();
       const choice = confirmQuit(true);
-      agreed = working;
+      agreed = stops;
       return choice !== "keep" && choice !== "cancel";
     },
     moving() {
