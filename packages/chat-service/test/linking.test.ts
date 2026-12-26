@@ -708,10 +708,6 @@ describe("linking", () => {
       expect(engine.deliveries.filter(({ kind }) => kind === "removed")).toEqual([]);
     };
     expect(await (await asks({}))()).toMatchObject({ ok: false, why: "used" });
-    expect(await (await asks({ keeps: true, linkId: "link-2" }))()).toMatchObject({
-      ok: false,
-      why: "refused",
-    });
     await answers("still there?");
 
     const lost = await asks({ keeps: true });
@@ -730,6 +726,46 @@ describe("linking", () => {
     expect(world.host.everything()).not.toContain("hold:");
     await answers("the last one");
     expect((await world.engine({}, own)).ready.links).toEqual(["link-1"]);
+  });
+
+  it("#6414: an engine keeps a link only in its own place, and no longer than it stands", async () => {
+    const refused = { ok: false, why: "refused" };
+    const links = async (engine: StandInEngine, linkId: string, placeId: string, more = {}) => {
+      const { request } = await world.signIn(engine, placeId === "U0OTHER" ? placeId : ANA);
+      if (placeId === "C0GENERAL") {
+        await world.post(world.event(world.mention("here")));
+        await engine.seen("place", (one) => one.request === request);
+      }
+      return engine.call({ kind: "link", linkId, request, placeId, face: FACE, ...more });
+    };
+    const first = await world.engine();
+    await world.link(first);
+    // Another engine has a link of that name too, in a channel, and one more.
+    const second = await world.engine();
+    expect(await links(second, "link-1", "C0GENERAL")).toMatchObject({ ok: true });
+    expect(await links(second, "link-2", "U0OTHER")).toMatchObject({ ok: true });
+    for (const [linkId, placeId] of [
+      ["link-1", ANA],
+      ["link-2", "C0GENERAL"],
+      ["link-3", ANA],
+    ] as const)
+      expect(await links(second, linkId, placeId, { keeps: true })).toMatchObject(refused);
+    await world.post(world.event(world.direct("who gets it?")));
+    expect(await first.seen("event")).toMatchObject({ linkId: "link-1", text: "who gets it?" });
+    expect(second.deliveries).toEqual([]);
+
+    // One it gave up is over, also while the installation still has it. A new one takes its place.
+    world.host.lost.add("end");
+    await first.call({ kind: "end", linkId: "link-1" });
+    expect(await links(first, "link-1", ANA, { keeps: true })).toMatchObject(refused);
+    expect(await links(first, "link-3", ANA)).toMatchObject({ ok: true });
+    world.host.lost.delete("end");
+    world.pass(2 * 60_000);
+    await world.host.tick();
+    await world.host.settled();
+    await world.post(world.event(world.direct("and now?")));
+    const now = await first.seen("event", (one) => "text" in one && one.text === "and now?");
+    expect(now).toMatchObject({ linkId: "link-3" });
   });
 
   it("#4187: an address Slack didn't sign is refused", async () => {

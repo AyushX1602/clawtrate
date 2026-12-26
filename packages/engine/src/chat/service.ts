@@ -1622,8 +1622,7 @@ export class ChatServices {
     if (there !== undefined && there.personId !== personId) return { refused: REFUSED };
     // The service has it for this account: it stays the same link, and its bot answers until this
     // engine has written down which one does now. Another account's there is another link.
-    const stands =
-      there?.installationId === place.installationId && there.senderId === place.senderId;
+    const stands = there?.senderId === place.senderId;
     const linkId = stands ? there.id : randomUUID();
     const name = named(chosen.name);
     const shown = this.#shownPlace(place, attempt.workspace, name);

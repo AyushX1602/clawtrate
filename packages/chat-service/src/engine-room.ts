@@ -1395,9 +1395,8 @@ export class EngineRoom implements EnginePort {
       throw new Refused("expired");
     const place = [request.private, request.shared?.place].find((one) => one?.placeId === placeId);
     if (request.stage !== "finished" || !place) throw new Refused("refused");
-    const there = kept.get<Link>(`link:${linkId}`);
-    if (keeps && there?.installationId !== place.installationId) throw new Refused("refused");
-    if (!keeps && there) throw new Refused("used");
+    const there = kept.get(`link:${linkId}`) !== undefined;
+    if (there !== keeps) throw new Refused(there ? "used" : "refused");
     return { keeps, linkId, place, shown };
   }
   /** What a Discord server is called, where the app was added to it. Passed on and kept nowhere here. */
