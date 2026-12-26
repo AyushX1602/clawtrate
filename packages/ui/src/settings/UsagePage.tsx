@@ -33,6 +33,7 @@ import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { focusNextFrame } from "../chat-focus.ts";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { canChangeBots } from "../bots/line-words.ts";
 import { LOW_LEFT, providerName, providerPlan, subscriptionGroups } from "../bots/runs-on-words.ts";
@@ -1521,12 +1522,11 @@ export function useUsagePage({
   const show = (next: string | null) => {
     const from = bot;
     setBot(next);
-    requestAnimationFrame(() =>
-      (
+    focusNextFrame(
+      () =>
         (next === null && from !== null
           ? document.querySelector<HTMLElement>(`.u-bot[data-bot="${CSS.escape(from)}"]`)
-          : null) ?? document.querySelector<HTMLElement>("#b-section-title")
-      )?.focus(),
+          : null) ?? document.querySelector<HTMLElement>("#b-section-title"),
     );
   };
 
