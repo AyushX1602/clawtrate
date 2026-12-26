@@ -3262,8 +3262,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       frame.after === undefined
         ? { mode: "snapshot", snapshot: record.snapshot(taskId, limit) }
         : record.follow({ taskId, after: frame.after, limit });
-    if (result.mode === "events") {
-      const { events } = result;
+    if (result.mode === "events" || result.onlySteps) {
       const { deviceId } = connection;
       const person = deviceId === undefined ? null : devices.person(deviceId);
       const byRole = record.view((state) =>
@@ -3273,12 +3272,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       );
       // A disconnect after a replay could advance the cursor past the role change,
       // leaving an old page readable without ever receiving the new wording.
-      if (byRole.length) {
-        const now = record.snapshot(taskId, limit);
+      if (result.mode === "snapshot" || byRole.length) {
+        const now = result.mode === "snapshot" ? result.snapshot : record.snapshot(taskId, limit);
         const sent = new Set([...now.messages, ...now.turns].map(({ id }) => id));
-        const current = !events.length && byRole.every((id) => sent.has(id));
+        const current =
+          (result.mode === "snapshot" ||
+            result.events.every((event) => event.kind === "task.pinned")) &&
+          byRole.every((id) => sent.has(id));
         return sendSnapshot(connection, taskId, now, current);
       }
+      const { events } = result;
       connection.tasks.set(taskId, events.at(-1)?.sequence ?? frame.after ?? 0);
       const visible = events.filter(
         (event) => sentTo(event, connection) && isSent(event, connection),
@@ -3317,7 +3320,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
 
   /**
    * The task as it is now. One that is gone is followed no more, as after its deletion. `upToDate`:
-   * the connection was sent every event of it before.
+   * nothing the app holds above this page needs replacing.
    */
   const sendSnapshot = (
     connection: Connection,

@@ -829,7 +829,7 @@ it("#5913: a reconnect can't advance the cursor past a role change before replac
   peer.send({ t: "follow", stream: "task", taskId, after: sequence });
   // The socket can close after this first reply and reconnect from its cursor.
   const first = await until(peer, (frame) => frame.taskId === taskId);
-  expect(first).toMatchObject({ t: "task.snapshot", task: { pinned: true } });
+  expect(first).toMatchObject({ t: "task.snapshot", task: { pinned: true }, upToDate: true });
   expect(JSON.stringify(first)).toContain("another computer");
 });
 

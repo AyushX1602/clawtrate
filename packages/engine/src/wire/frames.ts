@@ -4970,7 +4970,7 @@ export type ServerFrame =
       earlier: boolean;
       /** The calls of the messages it carries, and any call on; absent from an engine before calls. */
       calls?: Call[];
-      /** The connection was sent every event before it: the older messages it holds are as they were. */
+      /** The older messages the app holds are still current. */
       upToDate?: true;
     }
   | ({ t: "task.live" } & LivePiece)
