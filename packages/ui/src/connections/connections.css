@@ -49,6 +49,13 @@
   font-size: var(--text-md);
 }
 
+/* A long bot's name shows whole where the keyboard is. */
+.b-select.cx-bot-pick:focus-visible span {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 /* Activity's bot, as wide as its name, never as the longest one. */
 .sp-title-action > .cx-pick {
   flex: none;
@@ -603,6 +610,19 @@ ul.cx-rows {
     overflow: hidden;
     max-width: 100%;
     text-overflow: ellipsis;
+  }
+
+  /* A long name shows whole on the tab with the keyboard. */
+  .cx-tabs [role="tab"]:focus-visible {
+    height: auto;
+    min-height: 66px;
+    padding-block: 6px;
+  }
+
+  .cx-tabs [role="tab"]:focus-visible > span:last-child {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 
   .cx-tabs .cx-avatar {

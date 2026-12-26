@@ -109,12 +109,15 @@ export function GoogleRow({
           <span className="visually-hidden">{`${ACCESS_WORDS.google}, ${account.address}`}</span>
         </>
       }
+      // The row's name has said the address: its line adds only what the account needs.
       line={
         <>
-          {account.address}
+          <span aria-hidden="true">
+            {account.address}
+            {needs && " · "}
+          </span>
           {needs && (
             <>
-              {" · "}
               <span className="cx-needs" data-tone={needs.amber ? "warn" : undefined}>
                 {needs.word}
               </span>

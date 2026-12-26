@@ -487,7 +487,7 @@ export function useConnectionsSection({
 
   const toggle = (of: GoogleAccount, who: Bot, ability: GoogleAbility, on: boolean) => {
     if (busy) return;
-    const { id: connectionId } = of;
+    const { id: connectionId, address } = of;
     const { id: to, name } = who;
     // Off for drafts takes sending with it: ask first, on what the owner sees now.
     if (ability === "draft" && on && sendOf(of, to) === "ask") {
@@ -506,7 +506,7 @@ export function useConnectionsSection({
           reviewed,
           stamp,
         }),
-      `${ABILITY_WORDS[ability].name} ${on ? "off" : "allowed"} for ${name}`,
+      `${ABILITY_WORDS[ability].name} ${on ? "off" : "allowed"} for ${name} on ${address}.`,
       { accountId: connectionId, botId: to },
     ).then(() =>
       // A switch that can't come back on is disabled as it goes off, and lets the keyboard go. One
@@ -519,7 +519,7 @@ export function useConnectionsSection({
     );
   };
   const draftsOff = () => {
-    if (busy || !draftsAsked) return;
+    if (busy || !draftsAsked || !draftsAccount) return;
     const { accountId, botId: to, reviewed: seen } = draftsAsked;
     const name = bots.find((each) => each.id === to)?.name ?? ACCESS_WORDS.removedBot;
     setOver(null);
@@ -534,13 +534,13 @@ export function useConnectionsSection({
           reviewed: seen,
           stamp,
         }),
-      `${ABILITY_WORDS.draft.name} and ${ACCESS_WORDS.send} off for ${name}`,
+      `${ABILITY_WORDS.draft.name} and ${ACCESS_WORDS.send} off for ${name} on ${draftsAccount.address}.`,
       { accountId, botId: to },
     );
   };
   const chooseSend = (of: GoogleAccount, who: Bot, mode: "off" | "ask", seen: number) => {
     if (busy) return;
-    const { id: connectionId } = of;
+    const { id: connectionId, address } = of;
     const { id: to, name } = who;
     void run(
       () =>
@@ -552,13 +552,14 @@ export function useConnectionsSection({
           reviewed: seen,
           stamp,
         }),
-      `${ACCESS_WORDS.send} ${mode === "ask" ? "set to Ask" : "off"} for ${name}`,
+      `${ACCESS_WORDS.send} ${mode === "ask" ? "set to Ask" : "off"} for ${name} on ${address}.`,
       { accountId: connectionId, botId: to },
     );
   };
   const remove = () => {
     if (busy || !removeAsked) return;
     const { accountId, botId: to } = removeAsked;
+    const address = accounts.find((each) => each.id === accountId)?.address ?? "";
     const name = bots.find((each) => each.id === to)?.name ?? ACCESS_WORDS.removedBot;
     setOver(null);
     // The question gives the keyboard back to what opened it on the next frame; once that and the
@@ -573,7 +574,7 @@ export function useConnectionsSection({
           reviewed,
           stamp,
         }),
-      ACCESS_WORDS.removed(name),
+      BY_WORDS.removedFrom(name, [address]),
       { accountId, botId: to },
     );
   };
@@ -952,6 +953,11 @@ export function useConnectionsSection({
             onPlace={openService}
             onToggle={(of, ability, on) => toggle(of, pageBot, ability, on)}
             onRemove={(of) => setOver({ remove: { accountId: of.id, botId: pageBot.id } })}
+            onSignInAgain={(of) => {
+              // Back from there leads to the account's row, which the list by app has.
+              setBy("app");
+              showOn(of, pageBot);
+            }}
             onRemoveAll={(of) =>
               setOver({
                 removeAll: {
@@ -988,9 +994,10 @@ export function useConnectionsSection({
   // Only T3 Code is here, which is one switch for every bot: there is no access to show by bot, and
   // nothing for Activity to read.
   const t3Alone = accounts.length === 0 && !adds && t3.row !== null;
-  // Other services can be linked, and no Google account can.
+  // Other services can be linked, and no Google account can, as the engine tells its owner. Someone
+  // it shows no accounts is told nothing of Google.
   const notHere =
-    offersServices && accounts.length === 0 && !connects
+    offersServices && state.connections?.accounts.length === 0 && offer?.groups.length === 0
       ? (state.connection.computer ?? "this computer")
       : undefined;
   // Its chat opens with the question begun, in a message box that holds nothing; nothing is sent.
