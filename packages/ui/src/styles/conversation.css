@@ -1899,6 +1899,31 @@ button.status-line[data-tool]:hover > .status-meter {
   }
 }
 
+@container main (max-width: 560px) {
+  /* No room for a waiting message's words beside its buttons: a line for each, its files between. */
+  .shelf-row[data-kind] {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding: 9px 8px 8px 14px;
+  }
+
+  .shelf-row[data-kind] > .shelf-text {
+    flex: 1 1 calc(100% - 28px);
+  }
+
+  .shelf-row[data-kind] > .shelf-files {
+    padding-block: 0;
+  }
+
+  .shelf-row[data-kind] > .button {
+    order: 2;
+  }
+
+  .shelf-row[data-kind] > :is(.shelf-text, .shelf-files) + .button {
+    margin-left: auto;
+  }
+}
+
 /* Motion ------------------------------------------------------------------------ */
 
 @keyframes breathe {
