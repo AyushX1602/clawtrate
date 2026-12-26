@@ -1556,7 +1556,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             signal?.removeEventListener("abort", giveUp);
             reject(
               error instanceof OutcomeUnknownError
-                ? new OutcomeUnknownError(error.message, committed.made)
+                ? new OutcomeUnknownError(error.message, committed.made, committed.at)
                 : error,
             );
           };
