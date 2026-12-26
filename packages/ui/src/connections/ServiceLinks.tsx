@@ -281,15 +281,6 @@ export function useServiceLinks({
   );
 
   // Another engine has its own links: their list, with nothing open or chosen on the one before.
-  useMachineChange(useLastVerified(state.connection), () => {
-    setPage(null);
-    setOver(null);
-    setChoice(null);
-    setClosed(null);
-    setAnswer(null);
-    setUnlinked(null);
-    setChannelFrom(null);
-  });
 
   const offered = links?.offered ?? [];
   const linking = links?.linking && offered.includes(links.linking.service) ? links.linking : null;
@@ -581,7 +572,7 @@ export function useServiceLinks({
     if (linking?.service !== service) return null;
     if (step !== null && step !== closed) {
       if (linking.step === "browser")
-        return unfinished && unfinished.id === links.linkingId
+        return unfinished && unfinished.id === "never"
           ? SERVICE_WORDS.unfinished[service]
           : SERVICE_WORDS.waitBrowser[service];
       if (linking.step === "command") return SERVICE_WORDS.waitCommand[service];
