@@ -306,7 +306,7 @@ test("#6366: on a read-only connection a reply seen before opening Search stays 
             if (task.key !== "agent:pip:week") return task;
             return kind === "mark"
               ? { ...task, unreadMarker: (task.updatedAt ?? 0) + 1 }
-              : { ...task, unreadMarker: null, updatedAt: task.unreadMarker! };
+              : { ...task, updatedAt: task.unreadMarker! };
           }),
         },
       }));
