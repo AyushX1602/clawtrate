@@ -867,6 +867,66 @@ describe("opening a task on the engine that waits for an answer", () => {
     expect(all(drawn, "jump-to-latest")).toHaveLength(1);
   });
 
+  /**
+   * The card measured while the rows above it are still at the list's estimate, with all of
+   * them in the 600 points of the chat, so the content allows no move yet.
+   */
+  async function laidOutEarly(drawn: Drawn) {
+    const scroller = one(drawn, "transcript");
+    const row = laidOutAbove(
+      drawn.renderer.root.find((node) => isHost(node) && node.props.testID === "question-card"),
+    );
+    await act(async () => {
+      scroller.props.onLayout(layout(0, 600));
+      scroller.props.onContentSizeChange(390, 450);
+      row.props.onLayout(layout(240, 150));
+    });
+    await act(() => sleep(5));
+    expect(moves()).toEqual([{ y: 0, animated: false }]);
+    /** The rows above the card taking their real heights. */
+    const measured = async (card: number, content: number) => {
+      await act(async () => {
+        scroller.props.onContentSizeChange(390, content);
+        row.props.onLayout(layout(60 + card, 300));
+      });
+      await act(() => sleep(5));
+    };
+    return { scroller, measured };
+  }
+
+  it("#6298: rows above the card that take their real heights after it don't leave it out of view", async () => {
+    const drawn = await opened();
+    const { scroller, measured } = await laidOutEarly(drawn);
+    await measured(1_500, 3_000);
+    expect(moves()).toEqual([
+      { y: 0, animated: false },
+      { y: 60 + 1_500 - S["space-2"], animated: false },
+    ]);
+    // Once the reader scrolls, rows that grow after that leave the chat where the reader took it.
+    await act(async () => scroller.props.onScrollBeginDrag());
+    await measured(1_900, 3_400);
+    expect(moves()).toHaveLength(2);
+  });
+
+  it("#6298: a reader who scrolls before the real heights come stays put, and Jump to latest shows", async () => {
+    const drawn = await opened();
+    const { scroller, measured } = await laidOutEarly(drawn);
+    await act(async () => {
+      scroller.props.onScrollBeginDrag();
+      scroller.props.onScroll({
+        nativeEvent: {
+          contentOffset: { y: 0 },
+          contentSize: { height: 450 },
+          layoutMeasurement: { height: 600 },
+        },
+      });
+    });
+    expect(all(drawn, "jump-to-latest")).toHaveLength(0);
+    await measured(1_500, 3_000);
+    expect(moves()).toHaveLength(1);
+    expect(all(drawn, "jump-to-latest")).toHaveLength(1);
+  });
+
   it("goes no further than the end of the content", async () => {
     const drawn = await opened();
     await laidOut(drawn, 2_800);
