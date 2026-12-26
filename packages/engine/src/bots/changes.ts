@@ -367,7 +367,13 @@ export function finishLate(
         const told = isOutside(late.by) ? changes.filter(({ what }) => OUTSIDE.has(what)) : changes;
         keepFound(record, botId, told, late.by, at);
       }
-      notInRuns(record, botId, paths, now);
+      // A skill, the memory or a given file isn't told as changed outside the runs, so it stays with
+      // the run that goes: that may have changed it, and it would be told nowhere else.
+      const partAt = (path: string) => (now.files.get(path) ?? before.files.get(path))!.part;
+      const said = isOutside(late.by)
+        ? paths.filter((path) => OUTSIDE.has(partOf(partAt(path)).what))
+        : paths;
+      notInRuns(record, botId, said, now);
       const last = lastRead(record, botId);
       if (last !== undefined && paths.length > 0)
         setLast(record, botId, withPaths(last, paths, now.files));
@@ -505,15 +511,15 @@ export function keepChanges(
   if (before === undefined) return;
   const { botId } = before;
   const found = lookAt(record, root, botId);
-  const now = found && withRead(before.files, found.files);
+  const read = found && withRead(before.files, found.files);
   const filled = new Set(isRuns(by) ? [] : before.files.filled);
   const theirs = new Set(wrote === undefined ? [] : [wrote]);
-  const older = pathsChanged(before.files, now ?? before.files).filter(
+  const older = pathsChanged(before.files, read ?? before.files).filter(
     (path) => isIn(path, filled) && !isIn(path, theirs),
   );
-  const from = now && withPaths(before.files, older, now.files);
-  keepLast(record, now && { botId, files: withPaths(now, older, before.files.files) });
-  const changes = from === undefined ? [] : changedIn(from, now!);
+  const now = read && withPaths(read, older, before.files.files);
+  keepLast(record, now && { botId, files: now });
+  const changes = now === undefined ? [] : changedIn(before.files, now);
   const unseen =
     sure !== undefined && !changes.some(({ what, name }) => what === "skill" && name === sure.name);
   if (unseen) {
@@ -522,8 +528,8 @@ export function keepChanges(
   }
   const told = unseen ? sure.name : undefined;
   keepFound(record, botId, changes, by, at, told);
-  if (now === undefined || from === undefined) return;
-  if (!isRuns(by)) notInRuns(record, botId, pathsChanged(from, now), now);
+  if (now === undefined) return;
+  if (!isRuns(by)) notInRuns(record, botId, pathsChanged(before.files, now), now);
   keepForLater(record, before, now, by, at, { wrote, told });
 }
 

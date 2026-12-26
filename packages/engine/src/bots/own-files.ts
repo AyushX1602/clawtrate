@@ -182,7 +182,8 @@ export function ownFiles(root: string, botId: string): OwnFiles {
     if (path === "memory/tasks" || writtenByProgram(path)) return;
     if (LEFTOVERS.has(name) || isUnfinishedName(name)) return;
     const place = SKILL_PLACES.find((each) => each.join("/") === below);
-    if (place && isEngineSkillEntry(at.at(-1)!.path, place, name)) return;
+    const isEngines = () => place && isEngineSkillEntry(at.at(-1)!.path, place, name);
+    if (isEngines()) return;
     const file = join(at.at(-1)!.path, name);
     const part = partAt(path);
     // A folder that is none of the parts counts as the instructions, as anything not told apart does.
@@ -201,14 +202,18 @@ export function ownFiles(root: string, botId: string): OwnFiles {
     }
     if (entry === undefined) return;
     if (!takes(1, 0)) return void unseen.push(path);
-    if (entry.isDirectory()) {
-      const seen = `${entry.mtimeNs}:${entry.ctimeNs}`;
-      let names: string[];
+    let names: string[] | undefined;
+    if (entry.isDirectory())
       try {
         names = listUpTo(file, left.entries + 1).sort();
       } catch {
-        return folder({ seen, hidden: true });
+        // It can't be opened now.
       }
+    // On Windows a link of the engine's is a folder first, so what was one may be the link by now.
+    if (isEngines()) return;
+    if (entry.isDirectory()) {
+      const seen = `${entry.mtimeNs}:${entry.ctimeNs}`;
+      if (names === undefined) return folder({ seen, hidden: true });
       // Which names a cut list holds is chance, so none of them is looked at.
       if (names.length > left.entries) {
         takes(names.length, 0);

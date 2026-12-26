@@ -6,9 +6,12 @@ import {
   chmodSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
+  rmdirSync,
   rmSync,
   statSync,
   symlinkSync,
+  unlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -24,6 +27,7 @@ import {
   lookKept,
 } from "../src/bots/changes.ts";
 import { linkBotSkills } from "../src/bots/index.ts";
+import { junctionsEnded } from "../src/bots/junctions.ts";
 import { engine, instructs, KITS, ME, OWNERS, skill, THEOS } from "./changed-bots.ts";
 import type { Frame } from "./socket.ts";
 
@@ -31,9 +35,11 @@ import type { Frame } from "./socket.ts";
  * Files and folders another program has open, so they can't be opened: a stand-in for Windows' refusal. Each is
  * named as the engine opens it, with this system's separators, and `refused` says that it was.
  */
-const { open, refused } = vi.hoisted(() => ({
+const { open, refused, turning } = vi.hoisted(() => ({
   open: new Set<string>(),
   refused: new Set<string>(),
+  /** What happens at a path once it was looked up so many times more. */
+  turning: new Map<string, { lookups: number; turn: () => void }>(),
 }));
 /** The path, let go again after the test. */
 const holds = (path: string): string => {
@@ -67,7 +73,16 @@ vi.mock("node:fs", async (importOriginal) => {
     refuses(path);
     return original.opendirSync(path, ...rest);
   };
-  const calls = { ...original, openSync, opendirSync };
+  const lstatSync = ((path: string, options?: fs.StatSyncOptions) => {
+    const entry = original.lstatSync(path, options);
+    const at = turning.get(path);
+    if (at !== undefined && --at.lookups === 0) {
+      turning.delete(path);
+      at.turn();
+    }
+    return entry;
+  }) as typeof fs.lstatSync;
+  const calls = { ...original, openSync, opendirSync, lstatSync };
   return { ...calls, default: calls };
 });
 
@@ -340,6 +355,73 @@ it("#3617: a link in a bot's folder is told apart by where it leads, and the eng
   });
   expect((await e.changes(e.me))[0]).toMatchObject({ what: "skill", run: { by: { name: "kit" } } });
 });
+
+it.each(["a skill's folder can't be opened", "a skill's SKILL.md can't be looked up"])(
+  "#6174: only the file a run changed is told, also when %s for a moment",
+  async (how) => {
+    const e = await engine();
+    await skill(e, e.me, "invoices");
+    // On Windows a program of the engine's still makes the skill's links after the answer.
+    await junctionsEnded(join(e.botsRoot, e.otto));
+    const { turnId } = e.begins(KITS);
+    const told = await e.changes(e.me);
+    const folder = holds(e.file("skills/invoices"));
+    const busy = () => {
+      throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    };
+    e.itself(turnId, () => {
+      e.write(".mcp.json", "{}");
+      if (how.includes("folder")) open.add(folder);
+      else turning.set(join(folder, "SKILL.md"), { lookups: 1, turn: busy });
+    });
+    expect([refused.has(folder), turning.size]).toEqual([open.has(folder), 0]);
+    const now = [expect.objectContaining({ what: "allowed" }), ...told];
+    expect(await e.changes(e.me)).toEqual(now);
+    // Nor once it can be looked at again.
+    open.clear();
+    e.itself(turnId, () => {});
+    expect(await e.changes(e.me)).toEqual(now);
+  },
+);
+
+it.each([
+  ["a folder nobody else can open as the run begins", "before", 0],
+  ["a folder nobody else can open as the run ends", "after", 0],
+  ["made a link right after it was looked up first", "after", 1],
+  ["made a link right before it is opened", "after", 2],
+])(
+  "#6174: a link the engine is making to a new skill is no change of a run: %s",
+  async (_how, look, lookups) => {
+    const e = await engine();
+    await skill(e, e.me, "invoices");
+    // On Windows a program of the engine's makes the links after the answer, each as a folder that
+    // it alone has open and then makes a link. Here the test does so, in a look it chooses.
+    await junctionsEnded(join(e.botsRoot, e.otto));
+    const link = e.file(".claude/skills/invoices");
+    const target = readlinkSync(link);
+    unlinkSync(link);
+    const turn = () => {
+      open.delete(link);
+      rmdirSync(link);
+      symlinkSync(target, link, "junction");
+    };
+    const begins = () => {
+      mkdirSync(link);
+      if (lookups === 0) open.add(holds(link));
+      else turning.set(link, { lookups, turn });
+    };
+    if (look === "before") begins();
+    const { turnId } = e.begins(KITS);
+    const told = await e.changes(e.me);
+    e.itself(turnId, () => {
+      if (look === "before") turn();
+      e.write(".mcp.json", "{}");
+      if (look === "after") begins();
+    });
+    expect([refused.has(link), turning.size]).toEqual([lookups === 0, 0]);
+    expect(await e.changes(e.me)).toEqual([expect.objectContaining({ what: "allowed" }), ...told]);
+  },
+);
 
 it("#6170: a file that can't be read for a moment, and is as it was, is no change of a run", async () => {
   const e = await engine();
@@ -826,7 +908,6 @@ it.each([
     e.write(".claude/commands/go.md", "Go.\n");
     e.looks();
     await skill(e, e.me, "invoices");
-    const before = await e.changes(e.me);
     const folders = [holds(e.file(".claude/commands")), holds(e.file("skills/invoices"))];
     for (const folder of folders) {
       await later(folder);
@@ -838,18 +919,66 @@ it.each([
     run.ends();
     e.later(61_000);
     e.looks();
-    const told = await e.changes(e.me);
-    // A skill changed by hand is told no more than when it can be looked at.
-    expect(told).toEqual([expect.objectContaining({ what: "instructions" }), ...before]);
-    expect(told[0]).toMatchObject({ outside: true });
+    const outside = (await e.changes(e.me)).find(({ what }) => what === "instructions");
+    expect(outside).toMatchObject({ outside: true });
     e.runs(THEOS).ends();
     e.later(61_000);
     open.clear();
     e.looks();
+    const told = await e.changes(e.me);
+    expect(told).toHaveLength(2);
+    expect(told).toContainEqual(outside);
+    // A skill changed by hand is found in the run, which may have changed it as well.
+    expect(told.find(({ what }) => what === "skill")).toMatchObject({
+      run: { by: { name: "theo" } },
+    });
     e.runs(KITS).ends();
     expect(await e.changes(e.me)).toEqual(told);
   },
 );
+
+it.each([
+  ["skills/invoices", "skills/invoices/SKILL.md", { what: "skill", name: "invoices" }],
+  ["memory", "memory/house.md", { what: "memory" }],
+  ["references", "references/prices.md", { what: "file", name: "prices.md" }],
+])(
+  "#6174: what a run changes in %s is that run's, also when the folder had changed before it began and was shut then",
+  async (name, file, part) => {
+    const e = await engine();
+    await skill(e, e.me, "invoices");
+    mkdirSync(e.file(name), { recursive: true });
+    e.write(file, "Before.\n");
+    e.looks();
+    const folder = holds(e.file(name));
+    await later(folder);
+    // Something that is no part of what the bot goes by moves the folder's times and no more.
+    mkdirSync(join(folder, "empty"));
+    open.add(folder);
+    const run = e.runs(THEOS);
+    open.clear();
+    e.write(file, "By the run.\n");
+    run.ends();
+    expect((await e.changes(e.me))[0]).toMatchObject({ ...part, run: { by: { name: "theo" } } });
+  },
+);
+
+it("#6174: instructions changed by hand in a folder that was shut as other instructions were saved are told as outside the runs", async () => {
+  const e = await engine();
+  mkdirSync(e.file(".claude/commands"), { recursive: true });
+  e.write(".claude/commands/go.md", "Go.\n");
+  e.looks();
+  const folder = holds(e.file(".claude"));
+  e.write(".claude/commands/go.md", "By hand.\n");
+  open.add(folder);
+  const save = () => {
+    open.clear();
+    e.write("AGENTS.md", "Be kind.\n");
+  };
+  e.saves(KITS, save, undefined, { wrote: "AGENTS.md" });
+  expect(await e.changes(e.me)).toMatchObject([{ what: "instructions", by: { name: "kit" } }]);
+  e.runs(THEOS).ends();
+  expect(await e.changes(e.me)).toMatchObject([{ what: "instructions", outside: true }]);
+});
 
 it("#6174: however many runs end while a folder can't be opened, what waits stays small, and nobody is named for it", async () => {
   const e = await engine();
