@@ -510,3 +510,22 @@ it("#4187: the working line is ended once at most, and by the card itself where 
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(sent("status")).toEqual([]);
 });
+
+it("#5897: a server command begins a new chat with one private confirmation for its event", async () => {
+  const { at, linkId, service, seen } = await linked(DISCORD_CHANNEL.placeId);
+  const asked = at.interaction({
+    data: { name: "ask", options: [{ name: "question", value: "new chat" }] },
+  });
+  service.deliver(linkId, asked);
+  expect(await service.got(asked.eventId)).toBe("duplicate");
+  await soon(() =>
+    expect(service.sends).toMatchObject([
+      {
+        eventId: asked.eventId,
+        reply: asked.reply.token,
+        what: { as: "offer", card: asked.eventId, text: "New chat. What should Maple do?" },
+      },
+    ]),
+  );
+  expect(seen).toEqual([]);
+});

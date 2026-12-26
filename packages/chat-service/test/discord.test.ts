@@ -962,3 +962,25 @@ describe("Discord", () => {
     expect(world.host.everything() + world.lines.join()).not.toContain("canary");
   });
 });
+
+it("#5897: a server command confirms a new chat in the private original without a button", async () => {
+  const engine = await world.engine({}, own);
+  await shared(engine);
+  expect((await said(ask("new chat"))).value).toEqual({ type: 5, data: { flags: 64 } });
+  const delivery = await engine.seen("event");
+  const eventId = delivery.eventId;
+  const text = "New chat. What should Otto do?";
+  await send(engine, delivery, { as: "offer", card: eventId, text }, { eventId });
+  expect(answers()).toMatchObject([
+    { call: EDIT, body: { content: text, allowed_mentions: { parse: [] }, components: [] } },
+  ]);
+  await send(
+    engine,
+    delivery,
+    { as: "offer", card: "new-chat-1", text: "Begin again?" },
+    { eventId },
+  );
+  expect(answers()[1]?.body.components).toMatchObject([
+    { components: [{ label: "Start a new chat" }] },
+  ]);
+});

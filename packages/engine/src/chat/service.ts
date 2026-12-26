@@ -787,7 +787,7 @@ export class ChatServices {
     if (had === undefined && this.chat.hourFull(linkId)) return "full";
     // Kept by the event, so one handed over twice counts once.
     if (this.#offer(eventId, to, line, null)) this.chat.newChat(linkId, place.threadId);
-    const alone = link.audience === "private" || reply !== undefined;
+    const alone = link.audience === "private" || (place.service === "slack" && reply !== undefined);
     // After this engine's word of it: before that it would count as one that runs. Each time, as it
     // may not have arrived.
     queueMicrotask(() => this.#tell(to, alone, eventId, line, fixedId("new chat", to)));
