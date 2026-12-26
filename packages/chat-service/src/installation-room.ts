@@ -499,15 +499,21 @@ export abstract class InstallationRoom implements InstallationPort {
   /** The same send with its address. Null when it has none: it never goes to everyone instead. */
   #addressed(send: ChatSend): ChatSend | null {
     const { linkId, what } = send;
+    // An answer's card that goes was the last of it. One with a text is an offer, whose press began
+    // something anew.
+    if (what.as === "card-gone" && what.text === undefined) this.#used(send.reply);
     if (what.as !== "status" || what.status === "working" || what.status === "waiting") return send;
     const event = "alone" in what ? `${linkId} ${what.alone}` : undefined;
     const address = event === undefined ? undefined : this.#addresses.get(event);
     const reply = address && address.until > this.parts.now() ? address.token : send.reply;
-    // Nothing more comes for it.
-    for (const [open, { token }] of this.#addresses)
-      if (token === reply) this.#addresses.delete(open);
+    this.#used(reply);
     if (event === undefined) return send;
     return reply === undefined ? null : { ...send, reply };
+  }
+  /** Nothing more comes for it. */
+  #used(reply: string | undefined): void {
+    for (const [open, { token }] of this.#addresses)
+      if (token === reply) this.#addresses.delete(open);
   }
   /** Begins once everything before it in this lane is done. */
   protected turn<T>(lane: string, work: () => Promise<T>): Promise<T> {

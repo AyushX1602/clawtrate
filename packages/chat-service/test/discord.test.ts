@@ -1103,3 +1103,28 @@ it("#5897: a command handed over twice keeps its address, as it may run since th
     deliver.mockRestore();
   }
 });
+
+it.each(["posted", "not posted", "an offer beside it"])(
+  "#5897: a command's address is forgotten once its answer's card is settled (%s)",
+  async (how) => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("Where?"));
+    const delivery = await engine.seen("event");
+    await send(engine, delivery, { as: "card", card: "card-1", text: "On the pier." });
+    // Only an answer's own card is the last of it.
+    const offer = how === "an offer beside it";
+    const gone = offer ? { card: "offer-1", text: "New chat." } : { card: "card-1", posted: false };
+    await send(engine, delivery, {
+      as: "card-gone",
+      ...gone,
+      ...(how === "posted" && { posted: true }),
+    });
+    const before = answers().length;
+    const what = { as: "status", status: "restarted", alone: delivery.eventId };
+    expect(await send(engine, delivery, what, { reply: undefined })).toMatchObject({
+      value: offer ? { outcome: "posted" } : { outcome: "failed", why: "too-late" },
+    });
+    expect(answers()).toHaveLength(before + (offer ? 1 : 0));
+  },
+);

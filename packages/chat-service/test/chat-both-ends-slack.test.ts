@@ -443,3 +443,35 @@ describe("a bot that may read its linked Slack channel", () => {
     );
   });
 });
+
+it("#5897: an Ask that fails while the line is cut says so once at its own address", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  const { world } = ends;
+  await ends.link(person, "own");
+  const release = ends.holds([
+    { type: "end", outcome: "failed", failure: { kind: "not_signed_in", message: "signed out" } },
+  ]);
+  await world.post(
+    world.slackAction({
+      type: "message_action",
+      callback_id: "ask",
+      trigger_id: "trigger-1",
+      response_url: "https://hooks.slack.com/actions/T0/1/abc",
+      channel: { id: "C0GENERAL" },
+      message: { user: "U0OTHER", text: "Is the light on?", ts: world.stamp() },
+    }),
+  );
+  await soon(() => expect(ends.given).toHaveLength(1));
+  await ends.offline();
+  release();
+  await soon(async () => {
+    const [task] = ends.engine.tasks();
+    expect((await ends.engine.snapshot(task!.id)).turns).toMatchObject([{ status: "failed" }]);
+  });
+  await world.restart();
+  await ends.online();
+  await ends.quiet();
+  const said = world.slack.of("respond").map(({ body }) => body.text);
+  expect(said.filter((text) => text === SLACK.failed.own[0])).toHaveLength(1);
+});

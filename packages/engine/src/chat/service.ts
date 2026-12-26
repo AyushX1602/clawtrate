@@ -762,9 +762,19 @@ export class ChatServices {
 
   // --- A new chat -------------------------------------------------------------------------------
 
-  /** One line to the person alone. In a place others read, only an offer can be that. */
-  #tell(to: Sign, alone: boolean, card: string, text: string, sendId?: string): void {
-    void this.#send(to, alone ? { as: "post", text } : { as: "offer", card, text }, sendId);
+  /**
+   * One line to the person alone. In a place others read, only an offer can be that. Cut off on the
+   * way it may not have arrived, so it goes once more as the same one, while its address holds.
+   */
+  #tell(to: Sign, alone: boolean, card: string, text: string, until?: number): void {
+    const what: ChatSend["what"] = alone ? { as: "post", text } : { as: "offer", card, text };
+    const at = this.#options.clock.now();
+    const send = () => this.#send(to, what, fixedId("new chat", to), at);
+    void send().then(async () => {
+      if (this.#closed || this.#socket.reachable) return;
+      const over = until ?? at + CHAT_HOLD_MS;
+      if (await this.#socket.within(over - this.#options.clock.now())) void send();
+    });
   }
 
   #offer(card: string, to: Sign, line: string, seq: number | null): boolean {
@@ -794,7 +804,7 @@ export class ChatServices {
     const alone = link.audience === "private" || (place.service === "slack" && reply !== undefined);
     // After this engine's word of it: before that it would count as one that runs. Each time, as it
     // may not have arrived.
-    queueMicrotask(() => this.#tell(to, alone, eventId, line, fixedId("new chat", to)));
+    queueMicrotask(() => this.#tell(to, alone, eventId, line, reply?.until));
     // Nothing runs, so its place shows no sign of work.
     return "duplicate";
   }
@@ -884,7 +894,7 @@ export class ChatServices {
     }
   }
 
-  /** The final line has taken its address by now, if it still had one. */
+  /** Lets go of each address that has nothing more to take. */
   #retireAddresses(): void {
     for (const seq of [...this.#tokens.keys(), ...this.#copies.keys()]) {
       const outcome = this.chat.outcome(seq);
@@ -911,8 +921,9 @@ export class ChatServices {
       kept.length === 0 ? () => {} : clock.after(next - now, () => this.#addresses());
   }
 
-  /** Nothing more goes to an answer's addresses. */
+  /** Nothing more goes to an answer's addresses, once its last line is there. */
   #forget(seq: number): void {
+    if (this.#db.prepare("SELECT 1 FROM chat_signs WHERE seq = ?").get(seq) !== undefined) return;
     this.#tokens.delete(seq);
     this.#copies.delete(seq);
   }
@@ -1101,8 +1112,9 @@ export class ChatServices {
       void this.#send(to, what, fixedId("last", sign)).then(() => {
         if (this.#closed) return;
         // Cut off on the way, it may not have arrived.
-        if (this.#socket.reachable) this.#signOver(seq);
-        else this.#signs.set(seq, sign);
+        if (!this.#socket.reachable) return void this.#signs.set(seq, sign);
+        this.#signOver(seq);
+        this.#retireAddresses();
       });
     }
   }
