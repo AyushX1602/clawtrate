@@ -226,21 +226,24 @@ describe("Try again beside a message no person wrote", () => {
         },
         engineAgents: [{ agent: "claude", state: "ready", lookedAt: 20 }],
       } as unknown as Partial<ClawtrateState>;
+      const said = { blocks: [{ kind: "text", text: "Is the plan done?" }] };
       for (const [run, more] of [
         [failed, {}],
+        // Its message known by its key, as the engine tells it: its words aren't sent again either.
+        [{ ...failed, anchorKeyed: true as const }, {}],
         [stopped, {}],
         [usedUp, {}],
         [neverRan, {}],
         [neverRan, ready],
       ] as const) {
-        const own = await drawn([], true, run, [], more);
+        const own = await drawn([], said, run, [], more);
         expect(own.names()).toContain("Try again");
         expect(own.words().join(" ")).not.toContain("Ask again");
-        const card = await drawn([], { via }, run, [], more);
+        const card = await drawn([], { ...said, via }, run, [], more);
         expect(card.names()).not.toContain("Try again");
         expect(card.words().filter((each) => each === line)).toHaveLength(1);
         // Whoever asked it is told that, nobody else.
-        const theirs = await drawn([], { via, from: SAM }, run, [], more);
+        const theirs = await drawn([], { ...said, via, from: SAM }, run, [], more);
         expect(theirs.names()).not.toContain("Try again");
         expect(theirs.words()).not.toContain(line);
       }
