@@ -111,6 +111,10 @@ import {
   type MemoryPlace,
   profileHidden,
   profileItemSource,
+  putItemBack,
+  putProfileItemBack,
+  removeItem,
+  removeProfileItem,
   profileShut,
   restore,
   revert,
@@ -1299,6 +1303,7 @@ function botReferences(
     return [
       {
         id: item.id,
+        ...(item.revision === undefined ? {} : { revision: item.revision }),
         scope: item.scope,
         ...(item.taskId === undefined ? {} : { taskId: item.taskId }),
         ...(item.cantChange && { cantChange: item.cantChange }),
@@ -1421,6 +1426,27 @@ export function botCallers(options: {
       }
       return {};
     }),
+    // One item removed as it was listed, with what its Undo sends back (#6390).
+    "bot.memory.remove": aboutReadyBot(record, (botId, payload, caller) => {
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      const place = placeFor(options, caller);
+      const revision = payloadText(payload, "revision");
+      const cut = removeItem(place, botId, payloadText(payload, "id"), revision, Date.now());
+      itemWritten(botId);
+      return cut;
+    }),
+    "bot.memory.put-back": aboutReadyBot(record, (botId, payload, caller) => {
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      const place = placeFor(options, caller);
+      if (putItemBack(place, botId, payloadText(payload, "undo"), payloadText(payload, "text"))) {
+        itemWritten(botId);
+      }
+      return {};
+    }),
     "bot.memory.restore": aboutReadyBot(record, (botId, payload, caller) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
@@ -1467,6 +1493,18 @@ export function botCallers(options: {
       const revision = payloadText(payload, "revision");
       const text = payloadText(payload, "text");
       editProfileItem(place, payloadText(payload, "id"), text, Date.now(), revision);
+      return {};
+    }),
+    "profile.memory.remove": aboutProfile(options, profileShut, (place, payload) =>
+      removeProfileItem(
+        place,
+        payloadText(payload, "id"),
+        payloadText(payload, "revision"),
+        Date.now(),
+      ),
+    ),
+    "profile.memory.put-back": aboutProfile(options, profileShut, (place, payload) => {
+      putProfileItemBack(place, payloadText(payload, "undo"), payloadText(payload, "text"));
       return {};
     }),
     "profile.memory.add": aboutProfile(options, profileShut, (place, payload) => {

@@ -205,6 +205,28 @@ export function editMemoryItem(
   return at !== -1 && same && after.length === before.length ? next : undefined;
 }
 
+/**
+ * The file without one item, taken out with its own line ending, or undefined when another item
+ * would then not read as it did: the two around it would run together.
+ */
+export function cutMemoryItem(content: string, item: MemoryItem): string | undefined {
+  const next = changeMemoryItem(content, item, null);
+  const cut = content.length - next.length;
+  const rest = memoryItems(content).filter((each) => each.start !== item.start);
+  const after = memoryItems(next);
+  const same = rest.every((was, index) => {
+    const now = after[index];
+    const by = was.start > item.start ? cut : 0;
+    return (
+      now?.start === was.start - by &&
+      now.end === was.end - by &&
+      now.lead === was.lead &&
+      now.text === was.text
+    );
+  });
+  return same && after.length === rest.length ? next : undefined;
+}
+
 /** The file with a new item at its end; what is already there stays as it was. */
 export function addMemoryItem(content: string, text: string): string {
   const gap = (content && !content.endsWith("\n") ? "\n" : "") + (content.trim() ? "\n" : "");
