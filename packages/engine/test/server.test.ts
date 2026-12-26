@@ -121,6 +121,47 @@ describe("the engine's server", () => {
     ).toBe(true);
   });
 
+  it("#6256: an answer that isn't in one form is refused before it reaches the record, and one that is goes on", async () => {
+    const record = testRecord();
+    const run = (kind: string, payload: Record<string, unknown>) =>
+      record.commit({ id: `${kind}-1`, kind, payload, at: 1 });
+    const taskId = taskIdOf(run("task.create", { botId: "bot-1" }));
+    const [begun] = run("message.send", { taskId, text: "Go" }).events;
+    const turnId = String(begun?.payload.startsTurn);
+    run("turn.begin", { turnId, canSteer: false });
+    const options = ["North", "South", "East"].map((label, at) => ({ id: `${at + 1}`, label }));
+    options.push({ id: "decline", label: "Decline" });
+    const question = { kind: "question", prompt: "Which beds?", options, several: true };
+    run("turn.request", { turnId, requestId: "q1", ...question, status: "open" });
+    const peer = await owner((await serve(record)).port);
+    const kept = () => record.view((state) => state.request(turnId, "q1"));
+    let sent = 0;
+    const give = async (answer: unknown) => {
+      const id = `answer-${(sent += 1)}`;
+      const payload = { taskId, turnId, requestId: "q1", answer };
+      peer.send({ t: "command", id, kind: "request.answer", payload });
+      return { id, said: await peer.next() };
+    };
+    for (const answer of [
+      { optionId: "decline", optionIds: ["1", "3"] },
+      { optionId: "decline", text: "North" },
+      { optionId: "decline", optionIds: ["1", "3"], text: "North, East" },
+      { optionIds: ["1", "3"], text: "North, East" },
+      {},
+      null,
+    ]) {
+      const { id, said } = await give(answer);
+      const reason = "That is not an answer to the question.";
+      expect(said, JSON.stringify(answer)).toEqual({ t: "result", id, ok: false, reason });
+      expect(kept(), JSON.stringify(answer)).toMatchObject({ status: "open", answer: null });
+      // Nothing was written under the id.
+      const task = { id, kind: "task.create", payload: { botId: "bot-1" }, at: 1 };
+      expect(record.commit(task).committed).toBe(true);
+    }
+    expect((await give({ optionIds: ["3", "1"] })).said).toMatchObject({ ok: true });
+    expect(kept()).toMatchObject({ answer: { text: "North, East", optionIds: ["1", "3"] } });
+  });
+
   it("follows the shell, and a task by events for a small gap or a snapshot for a large one", async () => {
     const record = testRecord();
     const taskId = taskIdOf(createTask(record)); // 1

@@ -2840,54 +2840,6 @@ describe("#3617: a Member's question on a bot that has moved", () => {
     expect(await request(sam, "command", "request.answer", answer)).toMatchObject({ ok: false });
   });
 
-  it("#6256: an answer takes one form at a time and is checked and kept as the same choice", async () => {
-    const e = engine();
-    const { turnId } = e.working(e.ada, MEMBERS);
-    const requestId = randomUUID();
-    const options = [
-      { id: "1", label: "North" },
-      { id: "2", label: "East" },
-      { id: "decline", label: "Decline" },
-    ];
-    const card = {
-      kind: "question",
-      prompt: "Which beds?",
-      options,
-      several: true,
-      status: "open",
-    };
-    e.commit("turn.request", { turnId, requestId, ...card });
-    e.end(turnId);
-    const credential = deviceOf(e, "sam", DEVICES);
-    addPerson(e.db);
-    const { port } = await serve(e.record, { canAskEveryTime: () => "needs-update" });
-    const { peer: sam } = await welcomed(port, { credential });
-    const give = (answer: unknown) =>
-      request(sam, "command", "request.answer", { turnId, requestId, answer });
-    const now = () => e.record.view((state) => state.request(turnId, requestId));
-    const messages = () => e.db.prepare("SELECT count(*) AS n FROM messages").get()!.n;
-    const before = messages();
-    for (const answer of [
-      { optionId: "decline", optionIds: ["1", "2"] },
-      { optionId: "decline", text: "Friday" },
-      { optionId: "decline", optionIds: ["1", "2"], text: "Friday" },
-      { optionIds: ["1", "2"], text: "Friday" },
-      { optionId: "1", text: "Friday" },
-      { optionIds: ["1", "2"] },
-      { optionId: "1" },
-      { text: "Friday" },
-      {},
-      null,
-    ]) {
-      const said = JSON.stringify(answer);
-      expect(await give(answer), said).toMatchObject({ ok: false });
-      expect(now(), said).toMatchObject({ status: "open", answer: null });
-      expect(messages(), said).toBe(before);
-    }
-    expect(await give({ optionId: "decline" })).toMatchObject({ ok: true });
-    expect(now()).toMatchObject({ status: "answered", answer: { optionId: "decline" } });
-  });
-
   it("#3617: a Member's late answer asks a program not known yet first, and its question shows that they can answer meanwhile", async () => {
     const e = engine();
     const program: { known?: boolean; can: boolean; asked: number } = { can: false, asked: 0 };

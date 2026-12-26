@@ -124,6 +124,8 @@ describe("open requests", () => {
     // One form at a time, in every way they can be put together.
     for (const mixed of [
       { optionId: "decline", optionIds: ["1", "3"] },
+      { optionId: "decline", text: "North" },
+      { optionId: "decline", optionIds: ["1", "3"], text: "North, East" },
       { optionId: "1", text: "North" },
       { optionIds: ["1", "3"], text: "North, East" },
       { optionId: null, text: "North" },
@@ -134,6 +136,7 @@ describe("open requests", () => {
         status: "refused",
         error: "That is not an answer to the question.",
       });
+    expect(answers()).toEqual([null, null, null, null]);
     give("q1", { optionIds: ["3", "1"] });
     // One of them, and what an older app gives: one option, or words.
     give("q3", { optionIds: ["2"] });
