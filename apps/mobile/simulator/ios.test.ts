@@ -4848,7 +4848,10 @@ describe("the iOS app", () => {
         { ...at.app, tag: "app", bot: "Moss", label: open },
       ];
       /** A computer's row: its name, then more, and never the other engine's. */
-      const row = (label: string) => `${lit(label)}(?!, ${lit(WHILE_OPEN)}), [\\s\\S]*`;
+      const row = (label: string) => ({
+        id: "machine-open-.*",
+        text: `[\\s\\S]*${lit(label)}(?!, ${lit(WHILE_OPEN)})[\\s\\S]*`,
+      });
       const whole = (text: string) => new RegExp(`^(?:${text})$`);
       const join = async (tag: string, { url, credential }: (typeof engines)[number]) => {
         const link = await engineLink(url, credential);
@@ -4940,11 +4943,19 @@ describe("the iOS app", () => {
           await steps(step("choose-home", posture), home);
           await duoPosture(posture);
           await pressDuo({ id: "new-bot-open" }, /^New bot$/);
-          await waitForDuoLabels(whole(lit(newBotTitle)), ...choices.map(({ text }) => whole(text)));
+          await waitForDuoLabels(
+            whole(lit(newBotTitle)),
+            ...choices.map(({ text }) => whole(text)),
+          );
           await shoot(step("choose", posture), "dark");
           await duoPosture("folded");
           launch({ engine: "joined" });
-          await steps(step("menu-settings", posture), [...home, ...openSettings, waitFor(menu), still]);
+          await steps(step("menu-settings", posture), [
+            ...home,
+            ...openSettings,
+            waitFor(menu),
+            still,
+          ]);
           await duoPosture(posture);
           await pressDuo(menu, /^Settings for\b/);
           await waitForDuoLabels(...choices.map(({ text }) => whole(text)));
@@ -4959,14 +4970,14 @@ describe("the iOS app", () => {
           scrollTo(computers, "DOWN", SETTINGS_SCROLL_MS),
           still,
           tap(computers),
-          ...engines.map(({ label }) => waitFor({ text: row(label) }, 20_000)),
+          ...engines.map(({ label }) => waitFor(row(label), 20_000)),
           still,
         ]);
-        await everywhere("computers", ...engines.map(({ label }) => whole(row(label))));
+        await everywhere("computers", ...engines.map(({ label }) => whole(row(label).text)));
         // The open Duo has the list beside the page: it goes back only once folded.
         await steps(step("page-background"), [
           still,
-          tap({ text: row(name) }),
+          tap(row(name)),
           waitFor(page, 20_000),
           notSee(fullName),
           still,
@@ -4975,9 +4986,9 @@ describe("the iOS app", () => {
         await steps(step("page-app"), [
           still,
           navBack(),
-          waitFor({ text: row(open) }, 20_000),
+          waitFor(row(open), 20_000),
           still,
-          tap({ text: row(open) }),
+          tap(row(open)),
           waitFor(page, 20_000),
           see({ id: fullName.id, text: lit(open) }),
           still,
@@ -5013,7 +5024,10 @@ describe("the iOS app", () => {
           // A chat's title is tall only until its first message.
           await everywhere(`title-${bot.tag}`, whole(title));
           await engineSend(bot.url, bot.credential, bot.key, "Water the beds");
-          await steps(step(`title-compact-${bot.tag}`), [waitFor(said(ENGINE_REPLY), 60_000), still]);
+          await steps(step(`title-compact-${bot.tag}`), [
+            waitFor(said(ENGINE_REPLY), 60_000),
+            still,
+          ]);
           await everywhere(`title-compact-${bot.tag}`, whole(title));
         }
       } finally {
