@@ -197,7 +197,7 @@ export const STOP_UNCONFIRMED =
 export const INPUT_UNCONFIRMED =
   "The machine this bot works on didn't confirm it took that, so the run was stopped. Nothing was sent again.";
 /** How long a chat's next run waits at most for a message that comes back from the one before. */
-const RETURNED_WAIT_MS = 5_000;
+export const RETURNED_WAIT_MS = 5_000;
 /** A Stop that hasn't ended its turn in this long is taken as not confirmed. */
 export const STOP_CONFIRM_MS = 30_000;
 
