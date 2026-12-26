@@ -681,7 +681,7 @@ function NeedsYouCard({
     !chat.startsInRun &&
     transcriptInSync(connection, chat) &&
     !chat.error &&
-    !(answerItem?.messageId && answerItem.intoRun === single.answer.turnId);
+    !answerItem?.messageId;
   const details = check && (elsewhere || reply || earlier || expanded);
   const opened =
     elsewhere ??
