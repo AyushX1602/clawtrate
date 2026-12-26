@@ -85,6 +85,8 @@ interface Untold extends Posted, Last {
 /** A thread the app answers in, and the channel it stands in, or itself when that isn't known. */
 interface Thread {
   placeId: string;
+  opened?: true;
+  told?: true;
   at: number;
 }
 /** The line that offers a new chat, in the person's direct conversation. */
@@ -216,6 +218,7 @@ export class Mentions {
       const content = LINES.askQuestion();
       return void (await this.#call({ call: "post", channel, content, hourly: user }, link));
     }
+    let opened = false;
     if (server !== null && !inThread) {
       // Everyone reads its name too, so it says nothing of the bot.
       const name = LINES.threadName();
@@ -226,8 +229,9 @@ export class Mentions {
           made.why === "permission-missing" ? LINES.noThread() : LINES.serverCouldnt();
         return void (await this.#call({ call: "post", channel, content }));
       }
+      opened = idOf(made) === thread;
     }
-    this.#keepThread(thread, known?.placeId ?? link.placeId);
+    this.#keepThread(thread, known ?? { placeId: link.placeId, ...(opened && { opened: true }) });
     const says = (content: string) =>
       this.#room.turn(lane(linkId, thread), () => this.#say(linkId, thread, content));
     if (utf8Length(message.text) > CHAT_TEXT_MAX_BYTES)
@@ -314,8 +318,8 @@ export class Mentions {
     await this.#turnTo(link, thread, waits ? "held" : "working");
   }
 
-  #keepThread(thread: string, placeId: string): void {
-    this.#kept.put(threadKey(thread), { placeId, at: this.#now() } satisfies Thread);
+  #keepThread(thread: string, where: Omit<Thread, "at">): void {
+    this.#kept.put(threadKey(thread), { ...where, at: this.#now() } satisfies Thread);
     const all = this.#kept.list<Thread>("thread:");
     if (all.length <= MAX_THREADS) return;
     const [oldest] = all.toSorted(([, a], [, b]) => a.at - b.at);
@@ -421,7 +425,23 @@ export class Mentions {
     // One asked for before may stand there, whatever became of this one.
     if (answer.ok === false && !before) this.#kept.delete(key);
     this.#keepId(key, answer);
+    if (answer.ok === false && answer.why === "permission-missing" && link.audience === "shared")
+      await this.#tellParent(link, one.thread);
     return answer;
+  }
+  /** Only the app's own thread, once, while the channel still has this link. */
+  async #tellParent(link: Link, thread: string): Promise<void> {
+    const key = threadKey(thread);
+    const where = this.#kept.get<Thread>(key);
+    if (!where?.opened || where.told || where.placeId !== link.placeId || thread === link.placeId)
+      return;
+    const live = this.#room.link(where.placeId, link.senderId);
+    if (live?.linkId !== link.linkId || live.engineId !== link.engineId) return;
+    this.#kept.put(key, { ...where, told: true } satisfies Thread);
+    await this.#call(
+      { call: "post", channel: where.placeId, content: LINES.noThreadWrite() },
+      link,
+    );
   }
   /** What to ask for a message with, while Discord still knows it. */
   #open({ message, asked }: Posted): Posted["asked"] {

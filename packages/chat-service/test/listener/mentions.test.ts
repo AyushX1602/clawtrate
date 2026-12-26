@@ -1666,3 +1666,84 @@ it("#5897: a prompt in a thread leaves its working line in place", async () => {
   );
   expect(engine.deliveries).toHaveLength(1);
 });
+
+const denied = () => new Response("{}", { status: 403 });
+const threadNotice =
+  "Clawtrate can't write in threads here. Someone who runs this server can allow it.";
+
+it.each(["line", "card", "parent"])(
+  "#5897: a denied thread write gets one notice attempt in its parent, even after a restart (%s)",
+  async (where) => {
+    const own = engineKey();
+    const engine = await server.world.engine({}, own);
+    await server.link(engine, "channel");
+    const listener = server.listen();
+    await server.ready(listener);
+    const { gateway, world } = server;
+    const first = server.message();
+    gateway.next.push(null, where === "card" ? new Response("{}", { status: 404 }) : denied());
+    if (where === "parent") gateway.next.push(denied());
+    gateway.happen("MESSAGE_CREATE", first);
+    const delivery = await engine.seen("event");
+    await world.host.settled();
+    const notice = where === "parent" ? [] : [threadNotice];
+    expect(gateway.texts(CHANNEL)).toEqual(where === "card" ? [] : notice);
+    gateway.next.push(denied());
+    const card = { as: "card", card: "card-1", text: "canary-answer" };
+    expect(await server.send(engine, delivery, card)).toMatchObject({
+      value: { outcome: "failed", why: "permission-missing" },
+    });
+    expect(gateway.next).toEqual([]);
+    expect(gateway.texts(CHANNEL)).toEqual(notice);
+    expect(gateway.texts(first.id)).toEqual([]);
+    if (where !== "parent")
+      expect(gateway.asked.at(-1)?.body).toMatchObject({
+        content: threadNotice,
+        components: [],
+        allowed_mentions: { parse: [] },
+      });
+    const before = server.opened.length;
+    await world.restart();
+    await soon(() => expect(server.opened.length).toBeGreaterThan(before));
+    await server.ready(listener);
+    const again = await world.engine({}, own);
+    gateway.next.push(denied());
+    gateway.happen("MESSAGE_CREATE", server.message({ channel_id: first.id, channel_type: 11 }));
+    await again.seen("event");
+    await world.host.settled();
+    expect(gateway.next).toEqual([]);
+    expect(gateway.texts(CHANNEL)).toEqual(notice);
+    expect(gateway.texts(first.id)).toEqual([]);
+  },
+);
+
+it.each(["unknown", "existing", "missing", "edit", "answer"])(
+  "#5897: only a denied line or card post in a thread the app opened gets a notice (%s)",
+  async (which) => {
+    const { gateway } = server;
+    const opened =
+      which === "existing"
+        ? Response.json({ code: 160004 }, { status: 400 })
+        : which === "unknown"
+          ? "drop"
+          : null;
+    const write =
+      which === "missing"
+        ? new Response("{}", { status: 404 })
+        : which === "edit" || which === "answer"
+          ? null
+          : denied();
+    gateway.next.push(opened, write);
+    const { engine, delivery } = await mentioned();
+    await server.world.host.settled();
+    if (which === "edit" || which === "answer") {
+      gateway.next.push(denied());
+      const as = which === "edit" ? "card" : "post";
+      expect(
+        await server.send(engine, delivery, { as, card: "card-1", text: "canary-answer" }),
+      ).toMatchObject({ value: { outcome: "failed", why: "permission-missing" } });
+    }
+    expect(gateway.next).toEqual([]);
+    expect(gateway.texts(CHANNEL)).toEqual([]);
+  },
+);

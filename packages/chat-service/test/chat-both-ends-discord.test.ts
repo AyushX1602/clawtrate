@@ -135,3 +135,22 @@ it("#5897: a new chat by mention shows only a fixed confirmation in the thread",
   await ends.quiet();
   expect(ends.given).toEqual([]);
 });
+
+it("#5897: when Discord refuses thread writes the answer waits in Clawtrate and only the permission notice appears", async () => {
+  const ends = await bothEnds();
+  const person = WRITTEN.at(ends);
+  await ends.link(person, "channel");
+  const before = person.sees("channel");
+  const release = ends.holds(ANSWER);
+  const { gateway } = ends.server;
+  const denied = () => new Response("{}", { status: 403 });
+  gateway.next.push(null, denied(), null, denied(), denied());
+  await person.types("Is the light on?", "channel");
+  const only = [...before, LINES.noThreadWrite()];
+  await soon(() => expect(person.sees("channel")).toEqual(only));
+  release();
+  await soon(() => expect(gateway.next).toEqual([]));
+  await ends.world.host.settled();
+  expect(await ends.engine.waiting()).toMatchObject([{ reply: { text: ANSWER } }]);
+  expect(person.sees("channel")).toEqual(only);
+});
