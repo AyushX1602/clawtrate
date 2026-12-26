@@ -51,6 +51,8 @@ import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { Chat, NoChat } from "../src/screens/Chat.tsx";
 import { ThreadLinksContext } from "../src/thread-links.ts";
 import { homeThreadList, openHomeThread } from "../src/lists.ts";
+import { loadReads, readsOn, readTask } from "../src/reads.ts";
+import { isUnread } from "../../../packages/ui/src/unread.ts";
 import { dismissSheet, showSheet } from "../src/system-sheet.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
@@ -495,6 +497,53 @@ it.each(["active", "inactive"])(
     expect(sent("markTask")).toEqual([]);
   },
 );
+
+it("#6366: a local read of a repeated mark survives restarting the phone", () => {
+  const marked = task({
+    key: KEY,
+    botId: "otto",
+    sessionId: "s-disk",
+    title: "Saturday",
+    updatedAt: 100,
+    unread: true,
+    unreadMarker: 101,
+  });
+  const previous = { home: { usedAt: 10, seen: { [BACKUPS]: 10 } } };
+  const saved = JSON.stringify(readTask(previous, "home", marked, 101));
+  const seen = readsOn(loadReads({ get: () => saved, set: vi.fn() }), "home");
+  expect(seen[BACKUPS]).toBe(10);
+  expect(isUnread(marked, seen)).toBe(false);
+  expect(isUnread({ ...marked, unreadMarker: null, updatedAt: 101 }, seen)).toBe(true);
+});
+
+it("#6366: opening cached history while reconnecting leaves the latest reply unread", async () => {
+  const { client, sent } = await phone();
+  client.store.update((now) => ({
+    ...now,
+    connection: {
+      ...now.connection,
+      engine: true,
+      status: "reconnecting",
+      canOperate: false,
+      onlyReads: true,
+      connectedAt: null,
+    },
+  }));
+  client.task("otto", KEY, (now) => ({ ...now, unread: true, updatedAt: 20 }));
+  client.transcript(KEY, (now) => ({ ...now, loadedAt: 10 }));
+  const { onRead } = await draw(client);
+  expect(onRead).not.toHaveBeenCalled();
+  await act(async () =>
+    client.store.update((now) => ({
+      ...now,
+      connection: { ...now.connection, status: "connected", connectedAt: 30 },
+    })),
+  );
+  expect(onRead).not.toHaveBeenCalled();
+  await act(async () => client.transcript(KEY, (now) => ({ ...now, loadedAt: 31 })));
+  expect(onRead).toHaveBeenCalledTimes(1);
+  expect(sent("markTask")).toEqual([]);
+});
 
 it("#6366: a read-only phone keeps a newer manual mark when history arrives", async () => {
   const { client, sent } = await phone();

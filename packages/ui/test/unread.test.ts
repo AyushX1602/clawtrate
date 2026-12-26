@@ -36,6 +36,14 @@ describe("unread dots (C7)", () => {
     expect(isUnread(task(140), readAgain)).toBe(true);
   });
 
+  it("#6366: a local read of a repeated mark does not hide the next reply at that time", () => {
+    const marked = { ...task(100), unreadMarker: 101 };
+    const seen = markSeen({}, marked);
+    expect(isUnread(marked, seen)).toBe(false);
+    expect(markSeen(seen, marked)).toBe(seen);
+    expect(isUnread(task(101), seen)).toBe(true);
+  });
+
   it("never shows a dot the gateway does not report", () => {
     expect(isUnread(task(100, false), {})).toBe(false);
   });
