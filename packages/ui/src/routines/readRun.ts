@@ -9,7 +9,7 @@ export type Reading = {
   /** The chats marked as unread in this window, which stay so until they are opened again. */
   kept: ReadonlySet<string>;
   /** Reads a chat, where this window may. */
-  read: (key: string, mark: number | null) => void;
+  read: (key: string, mark: number | null, through: number) => void;
 };
 
 /**
@@ -42,8 +42,9 @@ export function useReadRun(
   const unseen = useRef<Read<RunConversation> | null>(null);
   const seen = connected && reading.shown;
   useEffect(() => {
-    const whole = read.status === "ready" && read.value.status === "kept" && read.value.readsChat;
-    if (!whole || done.current) return;
+    const through =
+      read.status === "ready" && read.value.status === "kept" ? read.value.readThrough : undefined;
+    if (through === undefined || done.current) return;
     if (!seen) {
       unseen.current = read;
       return;
@@ -51,7 +52,7 @@ export function useReadRun(
     if (unseen.current !== read) {
       done.current = true;
       const { chat, reading, stays } = latest.current;
-      if (chat !== null && !stays) reading.read(chat.key, chat.mark);
+      if (chat !== null && !stays) reading.read(chat.key, chat.mark, through);
       return;
     }
     let live = true;

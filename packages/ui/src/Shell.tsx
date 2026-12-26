@@ -1488,14 +1488,13 @@ export function Shell({
   // A read the gateway refused, or that failed, leaves the task unread here too, as the gateway has it.
   const forgetRead = selection.forgetReadHere;
   const readNow = useCallback(
-    (key: string, unreadMarker: number | null) => {
+    (key: string, unreadMarker: number | null, readThrough?: number) => {
       if (
         bridge.getState().botHomeId !== botHomeId ||
         savedRef.current ||
         bridge.getState().connection.onlyReads
       )
         return;
-      const readThrough = listedRef.current[key]?.readThrough;
       void send({
         type: "markTask",
         key,
@@ -1511,13 +1510,14 @@ export function Shell({
     (key: string, explicitToo: boolean) => {
       const mark = listedRef.current[key]?.unreadMarker ?? null;
       if (keptRef.current.has(key) || (!explicitToo && mark !== null)) return;
-      readNow(key, mark);
+      readNow(key, mark, listedRef.current[key]?.readThrough);
     },
     [readNow],
   );
   // One effect, so opening a task makes one read however its row changes meanwhile: the
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
-  const openedChat = useRef<typeof visit>(null);
+  const through = task?.readThrough ?? 0;
+  const openedChat = useRef<{ visit: typeof visit; through: number } | null>(null);
   useEffect(() => {
     if (
       !taskKey ||
@@ -1528,11 +1528,13 @@ export function Shell({
       conversationFailedRef.current
     )
       return;
-    if (openedChat.current !== visit) {
-      openedChat.current = visit;
+    // A new reply can leave the opening mark in place. A different mark stays unread.
+    const last = openedChat.current;
+    if (last?.visit !== visit || (taskUnread && through > last.through)) {
+      openedChat.current = { visit, through };
       readTask(taskKey, marker === visit.marker);
     } else if (taskUnread && marker === null) readTask(taskKey, false);
-  }, [taskKey, visit, taskUnread, marker, connectedNow, savedView, readTask, readingChat]);
+  }, [taskKey, visit, taskUnread, marker, through, connectedNow, savedView, readTask, readingChat]);
   // Only the engine knows whether another window is still reading the chat we left.
   const leftChat =
     leftKey === null || state.connection.engine ? undefined : state.transcripts[leftKey];

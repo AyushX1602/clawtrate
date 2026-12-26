@@ -730,7 +730,7 @@ export const ROUTINE_COMMANDS = {
       items,
       waiting: turn?.state === "waiting" && !onlyOthers(turn, transcript),
       actions,
-      ...(readsChat && { readsChat }),
+      ...(readsChat && { readThrough: record.sequence }),
       omitted: 0,
     };
   },
