@@ -51,6 +51,8 @@ export interface OwnFiles {
   files: ReadonlyMap<string, OwnFile>;
   /** Where the look ended as the folder holds too much: nothing at or below these was seen whole. */
   unseen: readonly string[];
+  /** Places that couldn't be looked at, and are here as an earlier look knew them (`changes.ts`). */
+  filled?: readonly string[];
 }
 
 /** The state of a folder, or of a place that couldn't be looked at, which counts as none (`stateOf`). */
@@ -132,7 +134,7 @@ const isNoPath = (error: unknown): boolean =>
 
 /** What a look goes through, as a later one is told apart from it: the number goes up with how it does. */
 export const LOOKED_AT = hashText(
-  JSON.stringify([1, PLACES, LAST_PLACES, PULLS, LOADED_BELOW, BELOW_DEPTH, BELOW_MAX]),
+  JSON.stringify([2, PLACES, LAST_PLACES, PULLS, LOADED_BELOW, BELOW_DEPTH, BELOW_MAX]),
 );
 
 /** The part a path in the bot's folder is of; none for one that is no part of what it goes by. */

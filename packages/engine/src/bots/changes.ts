@@ -112,16 +112,20 @@ function withRead<Look extends OwnFiles>(before: OwnFiles, now: Look): Look {
 
 /**
  * The look `now`, where what it couldn't look at is as the look `before` knew it, so a later look can
- * still be compared with what is there.
+ * still be compared with what is there. A change of it may be older than this look (`filled`). A
+ * folder's own times are as they are now.
  */
 function withKnown(before: OwnFiles, now: OwnFiles): OwnFiles {
   const unknown = new Set([...before.unseen, ...hiddenIn(before)]);
   const places = new Set(hiddenIn(now).filter((place) => !isIn(place, unknown)));
   if (places.size === 0) return now;
   const files = new Map([...now.files].filter(([path]) => !places.has(path)));
-  for (const [path, file] of before.files)
-    if (isIn(path, places) && !files.has(path)) files.set(path, file);
-  return { ...now, files };
+  for (const [path, file] of before.files) {
+    if (!isIn(path, places) || files.has(path)) continue;
+    const seen = (places.has(path) && now.files.get(path)?.seen) || file.seen;
+    files.set(path, { ...file, ...(seen !== undefined && { seen }) });
+  }
+  return { ...now, files, filled: [...(now.filled ?? []), ...places] };
 }
 
 /** Looks at a bot's files, with a team; undefined without one, or when they can't be read now. */
@@ -215,14 +219,16 @@ function withPaths<Look extends OwnFiles>(look: Look, paths: readonly string[], 
 interface Late {
   files: [string, OwnFile][];
   places: string[];
-  by: By;
+  /** `outside`: it had changed before a run began, while none went. */
+  by: By | { outside: true };
   at: number;
   /** A skill the save is kept with already. */
   told?: string;
 }
 
-const isRuns = (by: By): by is Extract<By, { turnId: unknown }> & { found: true } =>
+const isRuns = (by: Late["by"]): by is Extract<By, { turnId: unknown }> & { found: true } =>
   "found" in by && by.found === true;
+const isOutside = (by: Late["by"]): by is { outside: true } => "outside" in by;
 
 const lateRead = (record: EngineRecord, botId: string): Late[] =>
   JSON.parse(record.lateLooks(botId) ?? "[]");
@@ -236,7 +242,7 @@ const looksOf = (record: EngineRecord, botId: string) =>
     .map(({ turnId, look }) => ({ turnId, before: lookRead(look) }))
     .filter(({ before }) => before.botId === botId);
 
-/** What someone saved is theirs, not found in a run that goes on or that is looked at again later. */
+/** What is told of these paths isn't found in a run that goes on, or that is looked at again later. */
 function notInRuns(
   record: EngineRecord,
   botId: string,
@@ -247,9 +253,10 @@ function notInRuns(
   for (const { turnId, before } of looksOf(record, botId))
     record.keepLook(turnId, lookKept({ botId, files: withPaths(before.files, paths, now.files) }));
   const late = lateRead(record, botId);
-  if (!late.some(({ by }) => isRuns(by))) return;
+  const found = ({ by }: Late) => isRuns(by) || isOutside(by);
+  if (!late.some(found)) return;
   const others = late.map((each) => {
-    if (!isRuns(each.by)) return each;
+    if (!found(each)) return each;
     const places = new Set(each.places);
     const files = withPaths(
       { files: new Map(each.files), unseen: [] },
@@ -286,8 +293,15 @@ function keepForLater(
     return isRuns(each.by) && places.every((place) => isIn(place, all));
   });
   if (isRuns(by) && waits !== undefined && isRuns(waits.by)) {
-    const beside = [waits.by.turnId, ...(waits.by.beside ?? []), by.turnId, ...(by.beside ?? [])];
-    waits.by = { ...waits.by, beside: [...new Set(beside.slice(1))] as string[] };
+    // One of someone else is enough: then nobody is named.
+    const { turnId: first, beside = [] } = waits.by;
+    const other = record.view((state) => {
+      const of = (turnId: unknown) => JSON.stringify(turnSpeaker(state, String(turnId)));
+      const others = [by.turnId, ...(by.beside ?? [])].filter((each) => of(each) !== of(first));
+      return beside.some((each) => of(each) !== of(first)) ? undefined : others[0];
+    });
+    if (other === undefined) return;
+    waits.by = { ...waits.by, beside: [...beside, other] };
     return keepLate(record, botId, late);
   }
   const all = new Set(places);
@@ -300,7 +314,8 @@ function keepForLater(
 
 /**
  * Looks again at what couldn't be looked at after a save or as a run ended, and keeps what changed
- * of it with whom it is from. Saves come first, so what they changed is not found in a run too.
+ * of it with whom it is from. Saves come first and runs last, so what someone saved, or what had
+ * changed before a run began, is not found in the run too.
  */
 export function finishLate(
   record: EngineRecord,
@@ -313,9 +328,10 @@ export function finishLate(
   if (now === undefined) return;
   const hidden = hiddenIn(now);
   const left: Late[] = [];
-  for (const runs of [false, true]) {
-    // Read again for the runs, as the saves changed what they are compared with.
-    for (const late of lateRead(record, botId).filter(({ by }) => isRuns(by) === runs)) {
+  const order = ({ by }: Late) => (isRuns(by) ? 2 : isOutside(by) ? 1 : 0);
+  for (const turn of [0, 1, 2]) {
+    // Read again each time, as those before changed what these are compared with.
+    for (const late of lateRead(record, botId).filter((each) => order(each) === turn)) {
       const places = new Set(late.places);
       const before: OwnFiles = { files: new Map(late.files), unseen: [] };
       const paths = pathsChanged(before, now).filter((path) => isIn(path, places));
@@ -341,13 +357,16 @@ export function finishLate(
           paths.push(...[...before.files.keys()].filter((path) => isIn(path, new Set([place]))));
           return false;
         });
-      if (runs) {
+      if (isRuns(late.by)) {
         // Any run since may have made it as well.
-        const { turnId, beside = [] } = late.by as Extract<By, { turnId: unknown }>;
+        const { turnId, beside = [] } = late.by;
         const going = looksOf(record, botId).map((each) => each.turnId);
         const others = [...new Set([...beside, ...going])].filter((each) => each !== turnId);
         keepFound(record, botId, changes, { turnId, beside: others, found: true }, at);
-      } else keepFound(record, botId, changes, late.by, at);
+      } else {
+        const told = isOutside(late.by) ? changes.filter(({ what }) => OUTSIDE.has(what)) : changes;
+        keepFound(record, botId, told, late.by, at);
+      }
       notInRuns(record, botId, paths, now);
       const last = lastRead(record, botId);
       if (last !== undefined && paths.length > 0)
@@ -366,7 +385,7 @@ function keepFound(
   record: EngineRecord,
   botId: string,
   changes: readonly Change[],
-  by: By,
+  by: Late["by"],
   at: number,
   sure?: string,
 ): void {
@@ -402,13 +421,36 @@ export function lookOutside(
     const changes = changedIn(forOutside(last), forOutside(look.files)).filter(
       ({ state }) => state !== "cut",
     );
-    const payload = { botId: look.botId, changes, outside: true };
-    const id = `bot-changed:${randomUUID()}`;
-    if (changes.length > 0) record.commit({ id, kind: "bot.files.changed", payload, at });
+    keepFound(record, look.botId, changes, { outside: true }, at);
   }
+  if (here && last?.all) keepMoved(record, last, look, at);
   if (here) keepLast(record, look);
   else record.keepLastLook(look.botId, null);
   return here ? knownOf(last, look) : look;
+}
+
+/**
+ * A folder that couldn't be opened, and whose own times aren't those of the last look, changed while
+ * no run went: that waits as such, to be told once it can be looked at (`finishLate`).
+ */
+function keepMoved(
+  record: EngineRecord,
+  last: OwnFiles,
+  { botId, files }: NonNullable<ReturnType<typeof lookAt>>,
+  at: number,
+): void {
+  const late = lateRead(record, botId);
+  const waits = new Set(late.flatMap(({ by, places }) => (isOutside(by) ? places : [])));
+  const places = hiddenIn(files).filter((place) => {
+    const [was, is] = [last.files.get(place), files.files.get(place)];
+    return was?.seen !== undefined && !was.hidden && is?.seen !== undefined && was.seen !== is.seen
+      ? !isIn(place, waits)
+      : false;
+  });
+  if (places.length === 0) return;
+  const all = new Set(places);
+  const kept = [...last.files].filter(([path]) => isIn(path, all));
+  keepLate(record, botId, [...late, { files: kept, places, by: { outside: true }, at }]);
 }
 
 /** `look`, with what it couldn't look at as the bot's last look knew it. */
@@ -446,7 +488,10 @@ export type By =
  * bot that ran meanwhile, as either may have written what an agent wrote to the files itself.
  * `found`: only that it changed during the turn is known, not who or what wrote it.
  * `sure`: a skill someone added, removed or put back, a change also where the look didn't reach.
- * `wrote`: the path in the bot's folder that a save wrote to, where it is known.
+ * `wrote`: the path in the bot's folder that a save wrote to, where it is known. Of what couldn't be
+ * looked at before a save, or before a call of the bot's own tool, only a change there is theirs. Any
+ * other may be older, so the bot's last look stays as it was there, and the run that goes, or the
+ * next look with none, finds it.
  */
 export function keepChanges(
   record: EngineRecord,
@@ -461,8 +506,14 @@ export function keepChanges(
   const { botId } = before;
   const found = lookAt(record, root, botId);
   const now = found && withRead(before.files, found.files);
-  keepLast(record, now && { botId, files: now });
-  const changes = now === undefined ? [] : changedIn(before.files, now);
+  const filled = new Set(isRuns(by) ? [] : before.files.filled);
+  const theirs = new Set(wrote === undefined ? [] : [wrote]);
+  const older = pathsChanged(before.files, now ?? before.files).filter(
+    (path) => isIn(path, filled) && !isIn(path, theirs),
+  );
+  const from = now && withPaths(before.files, older, now.files);
+  keepLast(record, now && { botId, files: withPaths(now, older, before.files.files) });
+  const changes = from === undefined ? [] : changedIn(from, now!);
   const unseen =
     sure !== undefined && !changes.some(({ what, name }) => what === "skill" && name === sure.name);
   if (unseen) {
@@ -471,8 +522,8 @@ export function keepChanges(
   }
   const told = unseen ? sure.name : undefined;
   keepFound(record, botId, changes, by, at, told);
-  if (now === undefined) return;
-  if (!isRuns(by)) notInRuns(record, botId, pathsChanged(before.files, now), now);
+  if (now === undefined || from === undefined) return;
+  if (!isRuns(by)) notInRuns(record, botId, pathsChanged(from, now), now);
   keepForLater(record, before, now, by, at, { wrote, told });
 }
 

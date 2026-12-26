@@ -15,7 +15,14 @@ import {
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { keepBefore, keepChanges, keepCutOff, lookAt, lookKept } from "../src/bots/changes.ts";
+import {
+  keepBefore,
+  keepChanges,
+  keepCutOff,
+  lookAt,
+  lookBefore,
+  lookKept,
+} from "../src/bots/changes.ts";
 import { linkBotSkills } from "../src/bots/index.ts";
 import { engine, instructs, KITS, ME, OWNERS, skill, THEOS } from "./changed-bots.ts";
 import type { Frame } from "./socket.ts";
@@ -723,4 +730,141 @@ it("#6174: what a run that a restart cut off changed in a folder that can't be o
   expect(told[0]).toMatchObject({ what: "skill", run: { by: { name: "kit" } } });
   e.runs(THEOS).ends();
   expect(await e.changes(e.me)).toEqual(told);
+});
+
+it("#6174: what a run changed in a folder that couldn't be opened as someone's save began stays that run's, and what the save wrote is its saver's", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  e.write("AGENTS.md", "Be brief.\n");
+  mkdirSync(e.file("references"));
+  e.looks();
+  const run = e.runs(THEOS);
+  e.write("skills/invoices/SKILL.md", "By Theo's run.\n");
+  const folders = [holds(e.file("skills")), holds(e.file("references"))];
+  const map = "references/map.txt";
+  for (const [wrote, text] of [
+    ["AGENTS.md", "Be kind.\n"],
+    [map, "North.\n"],
+  ] as const) {
+    for (const folder of folders) open.add(folder);
+    const save = () => {
+      open.clear();
+      e.write(wrote, text);
+    };
+    e.saves(KITS, save, undefined, { wrote });
+  }
+  const of = async (what: string) => (await e.changes(e.me)).filter((each) => each.what === what);
+  expect(await of("skill")).toMatchObject([{ by: ME }]);
+  expect(await of("instructions")).toMatchObject([{ by: { name: "kit" } }]);
+  expect(await of("file")).toMatchObject([{ name: "map.txt", by: { name: "kit" } }]);
+  run.ends();
+  expect((await of("skill"))[0]).toMatchObject({
+    name: "invoices",
+    run: { by: { name: "theo" } },
+  });
+  e.looks();
+  e.runs(KITS).ends();
+  expect((await of("skill"))[0]).toMatchObject({ run: { by: { name: "theo" } } });
+  expect(await of("file")).toMatchObject([{ name: "map.txt", by: { name: "kit" } }]);
+});
+
+it("#6174: what was changed by hand in a folder that couldn't be opened as a save began is told as outside the bot's runs", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  mkdirSync(e.file(".claude/commands"), { recursive: true });
+  e.write(".claude/commands/go.md", "Go.\n");
+  e.looks();
+  const before = await e.changes(e.me);
+  const folders = [holds(e.file("skills")), holds(e.file(".claude"))];
+  e.write("skills/invoices/SKILL.md", "By hand.\n");
+  e.write(".claude/commands/go.md", "By hand.\n");
+  for (const folder of folders) open.add(folder);
+  const save = () => {
+    open.clear();
+    e.write("SOUL.md", "Helps with bills.\n");
+  };
+  e.saves(KITS, save, undefined, { wrote: "SOUL.md" });
+  const told = await e.changes(e.me);
+  expect(told).toHaveLength(before.length + 1);
+  expect(told[0]).toMatchObject({ what: "job", by: { name: "kit" } });
+  e.runs(THEOS).ends();
+  const later = await e.changes(e.me);
+  expect(later[0]).toMatchObject({ what: "instructions", outside: true });
+  expect(later.filter((each) => each.what === "skill")).toEqual(
+    before.filter((each) => each.what === "skill"),
+  );
+});
+
+it("#6174: what a bot's own tool wrote to is all that is its turn's of a folder that couldn't be opened as it began", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  const run = e.runs(THEOS);
+  e.write("skills/invoices/SKILL.md", "By Theo's run.\n");
+  const folder = holds(e.file("skills"));
+  open.add(folder);
+  const before = lookBefore(e.record, e.botsRoot, e.otto);
+  open.delete(folder);
+  e.write("MEMORY.md", "Bills are due on the 1st.\n");
+  keepChanges(e.record, e.botsRoot, before, { turnId: e.begins(KITS).turnId });
+  const made = await e.changes(e.me);
+  expect(made[0]).toMatchObject({ what: "memory", by: { name: "kit" } });
+  expect(made.filter((each) => each.what === "skill")).toMatchObject([{ by: ME }]);
+  run.ends();
+  expect((await e.changes(e.me)).find((each) => each.what === "skill")).toMatchObject({
+    run: { by: { name: "theo" } },
+  });
+});
+
+it.each([
+  ["stays shut for more than a minute", true],
+  ["opens again", false],
+])(
+  "#6174: a folder that had changed before a run began and %s is told as changed outside the runs, once",
+  async (_how, shut) => {
+    const e = await engine();
+    mkdirSync(e.file(".claude/commands"), { recursive: true });
+    e.write(".claude/commands/go.md", "Go.\n");
+    e.looks();
+    expect(await e.changes(e.me)).toEqual([]);
+    const folder = holds(e.file(".claude/commands"));
+    await later(folder);
+    e.write(".claude/commands/more.md", "More.\n");
+    open.add(folder);
+    const run = e.runs(THEOS);
+    if (!shut) open.delete(folder);
+    run.ends();
+    e.later(61_000);
+    e.looks();
+    const told = await e.changes(e.me);
+    expect(told).toMatchObject([{ what: "instructions", outside: true }]);
+    e.runs(THEOS).ends();
+    e.later(61_000);
+    open.delete(folder);
+    e.looks();
+    e.runs(KITS).ends();
+    expect(await e.changes(e.me)).toEqual(told);
+  },
+);
+
+it("#6174: however many runs end while a folder can't be opened, what waits stays small, and nobody is named for it", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  const folder = holds(e.file("skills"));
+  open.add(folder);
+  const waits = () => JSON.parse(e.record.lateLooks(e.otto)!) as { by: { beside: string[] } }[];
+  const run = (from: typeof KITS) => {
+    e.runs(from).ends();
+    e.later(61_000);
+  };
+  for (let runs = 0; runs < 4; runs++) run(KITS);
+  expect(waits()).toMatchObject([{ by: { beside: [] } }]);
+  for (let runs = 0; runs < 4; runs++) run(runs % 2 === 0 ? THEOS : KITS);
+  expect(waits()).toHaveLength(1);
+  expect(waits()[0]!.by.beside).toHaveLength(1);
+  open.delete(folder);
+  e.write("skills/invoices/SKILL.md", "At last.\n");
+  e.looks();
+  const [told] = await e.changes(e.me);
+  expect(told).toMatchObject({ what: "skill", run: {} });
+  expect(told!.run).not.toHaveProperty("by");
 });
