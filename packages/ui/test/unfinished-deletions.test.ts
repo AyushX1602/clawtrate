@@ -213,6 +213,48 @@ it("#6133: one that another window deletes now says so, can't be pressed, and is
   expect(sent).toHaveLength(reads);
 });
 
+it("#6133: a refused Delete whose row went meanwhile is said in its place, not shown as deleted", async () => {
+  engine([OLD, BUSY]);
+  await draw();
+  // Another window dismissed it.
+  left = [BUSY];
+  outcome = new Error("It isn't on this list any more, and nothing was deleted.");
+  await press("Delete");
+  await press("Yes, Delete");
+  const words = "Couldn't do that: It isn't on this list any more, and nothing was deleted.";
+  expect(text()).toContain(`Unfinished deletionsAda${words}`);
+  expect(text()).not.toContain("is deleted");
+  expect(said).toEqual([words]);
+  // The last row too: a list that is empty now says nothing of it being finished.
+  left = [];
+  outcome = new Error("It's being deleted.");
+  await press("Delete");
+  expect(text()).toBe("Unfinished deletionsOttoIt was already being deleted.");
+  expect(said.at(-1)).toBe("It was already being deleted.");
+});
+
+it("#6133: what was said or asked of one computer's deletions goes with a switch to another", async () => {
+  const other = () =>
+    act(async () => {
+      state = { ...state, connection: { ...state.connection, gatewayId: "other" } };
+      view!.update(createElement(UnfinishedDeletions, { announce: () => {} }));
+    });
+  engine([OLD, BUSY]);
+  await draw();
+  await press("Delete", 1);
+  expect(text()).toContain("Otto is deleted");
+  left = [];
+  await other();
+  expect(text()).toBe("");
+  engine([OLD]);
+  await act(() => view!.unmount());
+  await draw();
+  await press("Delete");
+  expect(text()).toContain("Delete Ada's chats and files?");
+  await other();
+  expect(text()).not.toContain("Delete Ada's chats and files?");
+});
+
 it("#6133: a file still held is said on its row, and so is a request that failed", async () => {
   engine([BUSY]);
   await draw();
@@ -242,7 +284,7 @@ it("#6133: Dismiss asks first where the deletion can't be finished here afterwar
 it("#6133: nobody who may not delete a bot is shown any, nor is it asked for", async () => {
   engine([OLD], { canManage: false });
   await draw();
-  expect(view!.root.children).toEqual([]);
+  expect(text()).toBe("");
   expect(sent).toEqual([]);
   await act(() => view!.unmount());
   engine(new Error("The connection closed."));

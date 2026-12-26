@@ -29,6 +29,8 @@ export const UNFINISHED_WORDS = {
     line: folder === "trash" ? `Its folder is in the Trash on ${on}.` : undefined,
   }),
   deleting: "It's being deleted.",
+  /** Said in the row's place once another window's own Delete took it away: it may have ended since. */
+  already: "It was already being deleted.",
   none: "Nothing is left to finish.",
   failed: (message: string): string => `Couldn't do that: ${message}`,
   /** Asked before the chats of a bot still in the record go. */

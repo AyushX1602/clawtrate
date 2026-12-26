@@ -7,7 +7,7 @@ import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./sch
 import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
 import { purgeFolder, rememberRemoval, retryPurge } from "./bots/purge.ts";
-import { dismissUnfinished, unfinishedDeletions } from "./bots/unfinished.ts";
+import { dismissUnfinished, unfinishedDeletions, unlisted } from "./bots/unfinished.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
 import { macLevelOf } from "./bots/mac-access.ts";
@@ -860,6 +860,9 @@ export class EngineRecord {
   /** The permanent deletions that didn't finish (`bots/unfinished.ts`). */
   unfinishedDeletions(root: string) {
     return unfinishedDeletions(this.#db, root);
+  }
+  unlistedDeletion(entry: string) {
+    return unlisted(this.#db, entry);
   }
   retryPurge(root: string, ref: string, now: () => number, trash?: TrashPlace) {
     return retryPurge(this.#db, root, ref, now, trash);

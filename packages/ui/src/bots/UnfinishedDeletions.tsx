@@ -58,7 +58,12 @@ function useUnfinished() {
   return { left, ask };
 }
 
-export function UnfinishedDeletions({ announce }: { announce: (text: string) => void }) {
+/** Another engine has its own, so nothing said or asked about one computer's stays for the next. */
+export function UnfinishedDeletions(props: { announce: (text: string) => void }) {
+  return <Unfinished key={useClawtrateState().connection.gatewayId} {...props} />;
+}
+
+function Unfinished({ announce }: { announce: (text: string) => void }) {
   const { left, ask } = useUnfinished();
   const bridge = useBridge();
   const on = machineName(useClawtrateState().connection);
@@ -95,7 +100,10 @@ export function UnfinishedDeletions({ announce }: { announce: (text: string) => 
         else gone = W.done(each, folder, on);
       }
     } catch (error) {
-      text = W.failed(error instanceof Error ? error.message : String(error));
+      const why = error instanceof Error ? error.message : String(error);
+      text = W.failed(why);
+      // Its row can be gone by now: without a word it would look deleted.
+      gone = { title: each.name ?? "The bot", line: why === W.deleting ? W.already : text };
     }
     const after = await ask();
     setBusy(null);
@@ -108,7 +116,9 @@ export function UnfinishedDeletions({ announce }: { announce: (text: string) => 
     } else {
       // What a deletion left may go by another id than the bot's.
       setSaid({ id, text });
-      announce(text);
+      const without = after !== "failed" && after.every((other) => other.id !== id);
+      if (without) setDone(gone);
+      announce((without && gone?.line) || text);
     }
   };
   const question =
