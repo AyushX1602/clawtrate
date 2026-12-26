@@ -2,7 +2,7 @@
 // place in its task's lane; one whose input may have gone ends stopped, as before. The cuts are
 // real: an engine of its own process, killed by its handle at each point (`resume-child.ts`).
 import { spawn } from "node:child_process";
-import {
+import fs, {
   chmodSync,
   existsSync,
   mkdirSync,
@@ -11,6 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -28,14 +29,25 @@ import {
 } from "../src/index.ts";
 import { ACTIVATION_LOOK_MS } from "../src/activation.ts";
 import { askControl } from "../src/control.ts";
-import { SWITCH_FILE } from "../src/record-copy.ts";
-import { retireSwitch, writeSwitch } from "../src/record-switch.ts";
-import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
+import { NO_SPACE_LINE, SWITCH_FILE } from "../src/record-copy.ts";
+import {
+  ATTEMPT_FILE,
+  backFromNewer,
+  CLOSED_MS,
+  openedFor,
+  openForStart,
+  readAttempt,
+  retireSwitch,
+  takeHomeLock,
+  writeAttempt,
+  writeSwitch,
+} from "../src/record-switch.ts";
+import { openDatabase, RecordTooNewError, SCHEMA_VERSION } from "../src/schema.ts";
 import { HISTORY_OPEN } from "../src/turns/handoff.ts";
 import { MAX_RECOVERIES } from "../src/turns/recovery.ts";
 import { processStartedAt, UPDATE_LOCK } from "../src/update.ts";
 import { addPerson, BEFORE_LAST_MIGRATION } from "./helpers.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { freePort, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const CHILD = fileURLToPath(new URL("./resume-child.ts", import.meta.url));
 const ENV = { ENGINE_TEST: "yes" };
@@ -985,6 +997,108 @@ const schemaOfHome = (home: string): number => {
 };
 
 describe("a start that does not end up the engine", () => {
+  for (const next of ["older", "same"]) {
+    it(`#5672: with no room to record a restore, the ${next} version starts next`, async () => {
+      const clock = manualClock();
+      clock.jump(1_000_000);
+      const { home, taskId } = await fromBefore(clock);
+      const port = await freePort();
+      const committed = vi.fn();
+      const agent = scripted([say("First back"), say("Second back")], async () => {
+        expect(committed).toHaveBeenCalledOnce();
+      });
+      const options = {
+        version: "2.0.0",
+        clock,
+        port,
+        committed,
+        control: { platform: process.platform },
+      };
+      const starting = start(home, agent.agents, options);
+      await untilControl(home, "settling");
+      await expect(owner(port)).rejects.toThrow();
+      const attempt = readAttempt(home)!;
+      const older = { version: "1.0.0", reads: SCHEMA_VERSION - 1, now: clock.now() };
+      const full = { code: "NO_SPACE", message: NO_SPACE_LINE };
+      const noSpace = () => {
+        throw Object.assign(new Error("full"), { code: "ENOSPC" });
+      };
+      const { prepare } = DatabaseSync.prototype;
+      const meta = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
+        this: DatabaseSync,
+        sql: string,
+      ) {
+        if (sql.startsWith("INSERT INTO meta"))
+          throw Object.assign(new Error("full"), { errcode: 13 });
+        return prepare.call(this, sql);
+      });
+      const rename = fs.renameSync;
+      const note = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        if (to === join(home, ATTEMPT_FILE)) noSpace();
+        else rename(from, to);
+      });
+      const copy = vi.spyOn(fs, "copyFileSync").mockImplementation(noSpace);
+      syncBuiltinESMExports();
+      try {
+        clock.advance(CLOSED_MS);
+        await expect(starting).rejects.toMatchObject(full);
+        expect(meta.mock.calls.filter(([sql]) => sql.startsWith("INSERT INTO meta"))).toHaveLength(
+          2,
+        );
+        expect(note.mock.calls.filter(([, to]) => to === join(home, ATTEMPT_FILE))).toHaveLength(2);
+        expect(copy).toHaveBeenCalledOnce();
+        if (next === "older")
+          expect(() => openForStart(home, older)).toThrow(expect.objectContaining(full));
+      } finally {
+        meta.mockRestore();
+        note.mockRestore();
+        copy.mockRestore();
+        syncBuiltinESMExports();
+      }
+      expect(committed).not.toHaveBeenCalled();
+      expect(agent.counts).toEqual({ opened: 0, started: 0 });
+      expect(readAttempt(home)).toEqual(attempt);
+      const checkRecord = (mark: number) => {
+        const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+        try {
+          expect(db.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+          expect(openedFor(db)).toBe(mark);
+        } finally {
+          db.close();
+        }
+        expect(schemaOfHome(home)).toBe(SCHEMA_VERSION);
+      };
+      checkRecord(older.reads);
+      expect(kept(home).people).toEqual([{ text: "First" }]);
+      const goBack = () => {
+        const lock = takeHomeLock(home);
+        try {
+          return backFromNewer(home, older, lock);
+        } finally {
+          lock.release();
+        }
+      };
+      if (next === "older") {
+        expect(goBack()).toBe("restored");
+        expect(schemaOfHome(home)).toBe(older.reads);
+        expect(kept(home).people).toEqual([{ text: "First" }]);
+        return;
+      }
+      const engine = await start(home, agent.agents, { ...options, closedMs: 0 });
+      expect(committed).toHaveBeenCalledOnce();
+      await allEnded(engine, taskId, 1);
+      await command(await owner(engine.port), "message.send", { taskId, text: "Second" });
+      await allEnded(engine, taskId, 2);
+      await engine.close();
+      checkRecord(SCHEMA_VERSION);
+      // Even if the original start note survives cleanup, the mark forbids a restore.
+      writeAttempt(home, attempt);
+      expect(() => goBack()).toThrow(RecordTooNewError);
+      expect(kept(home).people).toEqual([{ text: "First" }, { text: "Second" }]);
+      expect(kept(home).bots).toEqual([{ text: "First back" }, { text: "Second back" }]);
+    });
+  }
+
   it("closed after its migration and stopped before it commits, its copy put back, three times, then held: never calls an agent or fires a check-in", async () => {
     const clock = manualClock();
     clock.jump(1_000_000);

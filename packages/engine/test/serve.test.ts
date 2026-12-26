@@ -41,6 +41,7 @@ import {
   MAX_CONTROL_REQUEST_BYTES,
 } from "../src/control.ts";
 import {
+  closedLine,
   defaultServeHome,
   personCommandUnavailable,
   pairLink,
@@ -323,6 +324,21 @@ const portTaken = (port: number) =>
 const codeOf = (text: string): string => /^Code: (\S+)$/m.exec(text)?.[1] ?? "";
 
 describe("serve", () => {
+  it("#5672: when an older service reports EIO, status explains how to restart it", () => {
+    const held = {
+      ok: false,
+      reason: "held",
+      why: "no-copy",
+      version: "1.0.0",
+      service: true,
+    } as const;
+    const words = closedLine({ ...held, detail: "EIO" });
+    expect(words).toContain("Check the disk");
+    expect(words).toContain("clawtrate-engine service install");
+    expect(words).not.toContain("automatically");
+    expect(closedLine({ ...held, detail: "note:EIO" })).toContain("automatically");
+  });
+
   it("#5672: a background service opens on its next retry when a blocked note becomes readable", async () => {
     const { personHome, home } = homes();
     const { readFileSync } = fs;

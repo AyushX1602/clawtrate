@@ -1180,7 +1180,10 @@ export function closedLine(
   if (said.why === "no-copy") {
     const blocked = startBlocked(told, home);
     if (blocked !== undefined) {
-      return `The engine ${String(version)} is not open to apps. ${blocked}${service === true ? " Clawtrate will try again automatically." : ""}\n`;
+      // Older services report EIO alone and have no retry timer.
+      const retry =
+        service === true && told !== "EIO" ? " Clawtrate will try again automatically." : again;
+      return `The engine ${String(version)} is not open to apps. ${blocked}${retry}\n`;
     }
     return `The engine ${String(version)} is not open to apps. It could not keep a copy of its record before changing it (${told}), so it is staying closed and has changed nothing.${again}${back}\n`;
   }
