@@ -4,6 +4,7 @@ import { DECIDERS } from "./commands.ts";
 import { enqueueEffect, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
+import { keepOffered } from "./bots/arriving-chats.ts";
 import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
@@ -559,6 +560,11 @@ export class EngineRecord {
   keepLastLook(botId: string, look: string | null): void {
     if (look === null) forgetLastLook(this.#db, botId);
     else writeMeta(this.#db, lastLookOf(botId), look);
+  }
+
+  /** What each chat of a bot still arriving holds in the try that begins (`bots/arriving-chats.ts`). */
+  keepOffered(botId: string, chats: Parameters<typeof keepOffered>[2]): void {
+    transaction(this.#db, () => keepOffered(this.#db, botId, chats));
   }
 
   /** The owner was told of these deleted bots (`bots/deleted.ts`). */

@@ -13,7 +13,7 @@
 // engine keeps that it did. A move stopped part way is moved again from the start: every part lands
 // once, and a drop a stop cut short is finished, after a restart too. One whose bot a person at
 // home removed meanwhile ends there.
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, type Hash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -307,6 +307,12 @@ export interface MovingTask {
   others?: true;
   /** What was read of a Google account in it, when anything, as the bot's own (`MovingBot`). */
   googleRead?: GoogleRead[];
+  /**
+   * A hash of its conversation and its notes, by which a home tells whether anything was written in
+   * it since the last try. Its title, a read mark and a reaction aren't in it. An engine from before
+   * doesn't say.
+   */
+  words?: string;
 }
 
 export interface MovingRoutine {
@@ -715,11 +721,19 @@ export function ownBots(options: {
       digest.update(text);
     };
     goes(JSON.stringify({ bot, tasks, routines }));
+    /** What each chat holds, but for the names of who wrote it: those change with nothing written. */
+    const holds = new Map<string, Hash>();
     for (const task of tasks) {
+      const words = createHash("sha256");
+      holds.set(task.from, words);
       const entries = entriesOf(record, task.from);
       if (typeof entries === "string") return entries;
       for (const entry of entries) {
-        goes(JSON.stringify(entry));
+        const { by, ...said } = entry.type === "message" ? entry : { ...entry, by: undefined };
+        const text = JSON.stringify(said);
+        bytes += Buffer.byteLength(text);
+        words.update(`${text}\n`);
+        goes(JSON.stringify(by ?? null));
         if (bytes > MOVE_BYTES_MAX) return BOT_TOO_LARGE;
       }
       // Where one chat ends and the next begins.
@@ -759,10 +773,16 @@ export function ownBots(options: {
     digest.update(
       JSON.stringify([files, references.map(({ name, hash, imported }) => [name, hash, imported])]),
     );
+    const notes = new Map(files.map(({ name, hash }) => [name, hash]));
+    const offered = tasks.map((task) => {
+      const note = notes.get(`memory/tasks/${task.from}.md`) ?? "";
+      return { ...task, words: holds.get(task.from)!.update(note).digest("hex") };
+    });
+    digest.update(JSON.stringify(offered.map(({ words }) => words)));
     return {
       born: row.createdAt,
       bot,
-      tasks,
+      tasks: offered,
       routines,
       dropped,
       weekLimited: row.weekLimit !== null && now() < (row.weekLimit.until ?? Infinity),
@@ -1242,7 +1262,7 @@ export function moveLander(options: {
     const source = `${MACHINE_SOURCE}${machineId}:${from}:${born}`;
     const taskSource = (task: string) => `${source}:${task}`;
     const taskOf = (task: string) => record.view((state) => state.taskOfSource(taskSource(task)));
-    /** A chat deleted here while its bot still arrives: nothing more of it is taken. */
+    /** A chat deleted here while its bot still arrives: nothing more of it is taken in this try. */
     const deletedHere = (botId: string, task: string) =>
       record.view((state) => state.deletedArriving(botId, taskSource(task)));
     // Keep a fixed-size key even for a chat or a file name the home will refuse.
@@ -1278,6 +1298,7 @@ export function moveLander(options: {
             isTime(task.createdAt) &&
             (task.main === undefined || task.main === true) &&
             (task.archived === undefined || task.archived === true) &&
+            (task.words === undefined || isText(task.words, 64)) &&
             (task.googleRead === undefined || isGoogleReads(task.googleRead)),
         );
         // Only an agent both engines offer: the bot runs on the machine's own program of it.
@@ -1326,7 +1347,13 @@ export function moveLander(options: {
         if (dropped) return { botId: row.id };
         const { model, effort, fast } = bot;
         taken("bot.update", { botId: row.id, model, effort, fast });
-        for (const task of tasks as unknown as MovingTask[]) {
+        const chats = tasks as unknown as MovingTask[];
+        // Before any of it lands: one deleted here with new words there since comes back whole.
+        record.keepOffered(
+          row.id,
+          chats.map((task) => ({ source: taskSource(task.from), words: task.words })),
+        );
+        for (const task of chats) {
           if (deletedHere(row.id, task.from)) continue;
           taken("import.task", {
             botId: row.id,
