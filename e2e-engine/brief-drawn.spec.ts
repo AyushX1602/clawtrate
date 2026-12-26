@@ -212,16 +212,20 @@ test("#6368: a brief answers once (#3534) and shows that reply after a later run
   const viewer = await openViewer(url());
   const unread = () => viewer.state().tasksByBot[asking]?.find((task) => task.key === key)?.unread;
   try {
-    // Push the answer beyond the 100 newest messages a fresh preview receives.
+    // With 99 newer messages, the first page has the reply and choice but not the answer message.
     await viewer.call({ type: "openSession", key });
-    for (let n = 1; n <= 51; n++) await sendFrom(viewer, key, `Entry ${n}`);
+    for (let n = 1; n <= 49; n++) await sendFrom(viewer, key, `Entry ${n}`);
     await expect
       .poll(
         () =>
           viewer.state().transcripts[key]?.items.filter((item) => item.role === "assistant").length,
         { timeout: 30_000 },
       )
-      .toBe(52);
+      .toBe(50);
+    await sendFrom(viewer, key, "Ask me a question");
+    await expect
+      .poll(() => viewer.state().transcripts[key]?.questions.some((q) => q.status === "pending"))
+      .toBe(true);
     await viewer.call({ type: "closeSession", key });
     await viewer.call({
       type: "markTask",

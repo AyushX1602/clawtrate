@@ -671,8 +671,9 @@ function NeedsYouCard({
   );
   // A closed task row alone doesn't tell us whether anyone answered.
   const chat = task && state.transcripts[task.key];
-  const recorded =
-    single && chat?.items.some((item) => item.answers?.id === cardIdOf(single.answer));
+  const answerItem =
+    single && chat?.items.find((item) => item.answers?.id === cardIdOf(single.answer));
+  // A question can carry the choice before we have its answer message.
   const earlier =
     single &&
     chat?.hasMore &&
@@ -680,9 +681,12 @@ function NeedsYouCard({
     !chat.startsInRun &&
     transcriptInSync(connection, chat) &&
     !chat.error &&
-    !recorded;
+    !(answerItem?.messageId && answerItem.intoRun === single.answer.turnId);
   const details = check && (elsewhere || reply || earlier || expanded);
-  const opened = elsewhere ?? others ?? (details || recorded ? task : undefined);
+  const opened =
+    elsewhere ??
+    others ??
+    (details || answerItem || chat?.earlierLimit || chat?.startsInRun ? task : undefined);
   const label = reply ? "reply" : "details";
   const readOnly = env !== null && readsOnly(env.connected, env.connection.canAnswer);
   const opens = opened
