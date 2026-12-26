@@ -334,9 +334,9 @@ describe("#5467: each OpenCode run", () => {
   );
 
   it.each([
-    ["with bash", (path: string) => path === "/bin/bash", "#!/bin/bash --posix"],
-    ["without it", () => false, "#!/bin/sh"],
-  ])("#5591: on a computer %s, the file starts with %3$s", (_, exists, line) => {
+    ["with bash", "#!/bin/bash --posix", (path: string) => path === "/bin/bash"],
+    ["without it", "#!/bin/sh", () => false],
+  ])("#5591: on a computer %s, the file starts with %s", (_, line, exists) => {
     const host = { platform: "linux" as const, exists };
     for (const permissionMode of ["ask", "full-access"] as const) {
       const { words } = OPENCODE.ownFile!({ env: {}, permissionMode }, host)!;

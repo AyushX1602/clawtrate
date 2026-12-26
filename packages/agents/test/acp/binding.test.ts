@@ -66,7 +66,7 @@ const failureOf = (event: unknown) =>
 
 describe("the program", () => {
   it("is started held to the session's model for every call: its agents, one provider, one model", async () => {
-    const { launched } = await open({ env: { PATH: "/bin" } });
+    const { launched } = await open({ env: { PATH: "/bin" }, startsFolder: tempDir("binding-") });
     const binding = JSON.parse(launched[0]!.env[OPENCODE_BINDING_VARIABLE]!) as Record<
       string,
       unknown
@@ -91,7 +91,7 @@ describe("the program", () => {
         ]),
       ),
       // The start's own file.
-      shell: expect.stringMatching(/clawtrate-start-.*zsh$/u),
+      shell: expect.stringMatching(/start-.*zsh$/u),
     });
     expect(OPENCODE_AGENTS).toEqual(
       expect.arrayContaining(["build", "plan", "title", "summary", "compaction"]),
