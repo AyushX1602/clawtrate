@@ -415,6 +415,51 @@ describe("a Word document read into plain kinds", () => {
     expect(safeHref("https://trails.example/map")).toBe("https://trails.example/map");
   });
 
+  it("#1558: Word masks a refused address across runs and pages and keeps a descriptive label", async () => {
+    const type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+    const link = (label: string) => para(`<w:hyperlink r:id="map">${label}</w:hyperlink>`);
+    for (const [name, password] of [
+      ["ranger", "ridge"],
+      ["ranger", ""],
+      ["", "ridge"],
+    ] as const) {
+      const url = new URL("https://trails.example/map");
+      url.username = name;
+      url.password = password;
+      const split = url.href.indexOf("@") - 2;
+      const doc = await readDocx(
+        zip(
+          docxFiles({
+            body:
+              link(run(url.href)) +
+              link(run(`Map: ${url.href} (${url.href})`)) +
+              link(
+                run(url.href.slice(0, split), ["b"]) +
+                  '<w:r><w:br w:type="page"/></w:r>' +
+                  run(url.href.slice(split)),
+              ) +
+              link(run("Trail map: trailranger@trails.example")),
+            rels: [["map", type, url.href, true]],
+          }),
+        ),
+      );
+      const masked = "https://…@trails.example/map";
+      expect(doc.blocks.map((block) => textOf([block]))).toEqual([
+        masked,
+        `Map: ${masked} (${masked})`,
+        "https://…",
+        "",
+        "@trails.example/map",
+        "Trail map: trailranger@trails.example",
+      ]);
+      expect(
+        inlinesOf(doc.blocks)
+          .filter((each) => each.kind === "link")
+          .every((each) => each.href === null),
+      ).toBe(true);
+    }
+  });
+
   it("F-650: a table's rows and cells inside content controls show; a row deleted by a tracked change doesn't", async () => {
     const cell = (text: string) => `<w:tc>${para(run(text))}</w:tc>`;
     const body = `<w:tbl>
@@ -507,6 +552,17 @@ describe("a Word document read into plain kinds", () => {
       "page",
       "paragraph",
     ]);
+  });
+
+  it("#1558: an inline page break uses one block and leaves room for the last paragraph", async () => {
+    const body =
+      para(run("x")).repeat(MAX_DOCX_BLOCKS - 2) +
+      para('<w:r><w:br w:type="page"/></w:r>' + run("Last"));
+    const doc = await readDocx(zip(docxFiles({ body, deflate })));
+    expect(doc.blocks).toHaveLength(MAX_DOCX_BLOCKS);
+    expect(doc.blocks.at(-2)?.kind).toBe("page");
+    expect(textOf(doc.blocks.slice(-1))).toBe("Last");
+    expect(doc.cut).toBe(false);
   });
 
   it("F-650: a page break is charged once: one at the bound still leaves room for its paragraph", async () => {
