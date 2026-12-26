@@ -107,7 +107,13 @@ export type HereEngine =
   /** Starting, or settling after an update: it opens by itself. */
   | { state: "starting"; version: string | null }
   /** A blocked note or restore can leave a record the previous version can't open. */
-  | { state: "held"; version: string | null; why: "failing" | "no-copy" | null; blocked?: string }
+  | {
+      state: "held";
+      version: string | null;
+      why: "failing" | "no-copy" | null;
+      blocked?: string;
+      service?: true;
+    }
   /**
    * The app joined one before, and nothing listens now: installed, but stopped. `service`: whether
    * this Mac has the service that starts it at login. `launcher`: whether Start can work, with the
@@ -426,7 +432,7 @@ const unspokenAs = (version: string | null, app: string): HereEngine =>
     ? { state: "too-new", version }
     : { state: "too-old", version };
 
-/** What the windows are told of it: nothing of where it is, or of the app's session there. */
+/** The windows get the local folder only in a file error, never the app's session there. */
 function shownOf(
   { engine, offer }: HereStatus,
   on: boolean,
@@ -441,6 +447,7 @@ function shownOf(
   if (engine.state === "held") {
     if (engine.why !== null) shown.why = engine.why;
     if (engine.blocked !== undefined) shown.blocked = engine.blocked;
+    if (engine.service) shown.service = true;
   }
   if (engine.state === "open") shown.sharing = engine.sharing;
   if (engine.state === "stopped") {
@@ -461,7 +468,7 @@ function shownOf(
 }
 
 /** What an answer other than the one asked for says. */
-function closedAs(answer: ControlAnswer): Look {
+function closedAs(answer: ControlAnswer, home: string): Look {
   if (answer.ok) return { state: "too-old", version: versionOf(answer) };
   const version = versionOf(answer);
   switch (answer.reason) {
@@ -471,8 +478,15 @@ function closedAs(answer: ControlAnswer): Look {
     case "held": {
       const { why, detail } = answer;
       if (why === "no-copy" && typeof detail === "string") {
-        const blocked = startBlocked(detail);
-        if (blocked !== undefined) return { state: "held", version, why, blocked };
+        const blocked = startBlocked(detail, home);
+        if (blocked !== undefined)
+          return {
+            state: "held",
+            version,
+            why,
+            blocked,
+            ...(answer.service === true && { service: true }),
+          };
       }
       return { state: "held", version, why: why === "failing" || why === "no-copy" ? why : null };
     }
@@ -494,7 +508,7 @@ async function lookAt(home: string, platform: NodeJS.Platform, waitMs: number): 
     folder = isEngineFolder(home);
     if (!folder) return { state: "none", folder };
     const answer = await ask(home, platform, waitMs, { request: "status" });
-    if (!answer.ok) return closedAs(answer);
+    if (!answer.ok) return closedAs(answer, home);
     const { engineId, port } = answer;
     const version = versionOf(answer);
     return typeof engineId === "string" &&
@@ -951,7 +965,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     if (answer === null) return void (status.engine = { state: "no-answer" });
     const { code, port } = answer;
     if (!answer.ok || typeof code !== "string") {
-      const as = closedAs(answer);
+      const as = closedAs(answer, home);
       if (as.state !== "none") status.engine = as;
       return;
     }

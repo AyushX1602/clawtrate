@@ -260,9 +260,9 @@ describe("what shows of this Mac's background engine", () => {
 
   it("#5672: a blocked update explains the file problem without claiming the record is unchanged", () => {
     const blocked = "Another program is using a file.";
-    const row = at({ state: "held", app: "on", why: "no-copy", blocked });
+    const row = at({ state: "held", app: "on", why: "no-copy", service: true, blocked });
     expect(row).toMatchObject({
-      line: `${blocked} Restart this Mac, then press Try again.`,
+      line: `${blocked} Clawtrate will try again automatically.`,
       main: { send: "look", label: "Try again" },
     });
   });

@@ -3122,25 +3122,28 @@ describe("starting and updating this Mac's background engine", () => {
   });
 
   it("#5672: a blocked restore withdraws Go back even from a page already open", async () => {
-    const { here, now, ran } = await heldClosed(mac());
+    const at = mac();
+    const { here, now, ran } = await heldClosed(at);
     const shown = drawn(here);
     now.said = {
       ok: false,
       reason: "held",
       version: "2.0.0",
       why: "no-copy",
+      service: true,
       detail: "restore:EBUSY",
     };
     expect(await here.press.back(shown, "1.9.0")).toEqual({ kind: "changed" });
     expect(here.shown()).toMatchObject({
       state: "held",
-      blocked: expect.stringContaining("read the copy"),
+      blocked: expect.stringContaining(at.home),
+      service: true,
     });
     expect(here.shown()).not.toHaveProperty("back");
     expect(await here.press.back(drawn(here), null)).toMatchObject({ kind: "refused" });
     now.said = { ...now.said, detail: "note:EACCES" };
     await here.press.look();
-    expect(here.shown()).toMatchObject({ blocked: expect.stringContaining("Another program") });
+    expect(here.shown()).toMatchObject({ blocked: expect.stringContaining("read and write") });
     expect(ran()).toEqual([]);
   });
 

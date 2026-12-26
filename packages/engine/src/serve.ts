@@ -41,7 +41,7 @@ import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
 import { KEY_GONE, KEY_UNREADABLE } from "./key-words.ts";
 import type { ComputerHost } from "./computer.ts";
-import { logTo, startEngine, SYSTEM_CLOCK, type Engine } from "./start.ts";
+import { logTo, startEngine, SYSTEM_CLOCK, type Engine, type StartEngineOptions } from "./start.ts";
 import type { StartUpdate } from "./update-calls.ts";
 import { startBlocked } from "./update-words.ts";
 import { lastUpdateJson, lastUpdateLine, type UpdateSaid } from "./update-status.ts";
@@ -319,7 +319,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   const program = servedProgram(options.programRoot, home, options.personHome);
   const google = options.google?.(home);
   const typed = typedProgram(options.programRoot, options.personHome);
-  const engine = await startEngine({
+  const config: StartEngineOptions = {
     home,
     program: typed,
     ...(google && { google }),
@@ -355,12 +355,26 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ...(options.programRoot === undefined ? {} : { programRoot: options.programRoot }),
     // A line its output can't take, as once that output's reader has closed, ends nothing.
     log: logTo(options.stdout),
-  });
-  const closed = new Promise<void>((resolve, reject) => {
-    const close = (): void => void engine.close().then(resolve, reject);
-    if (options.stop.aborted) return close();
-    options.stop.addEventListener("abort", close, { once: true });
-  });
+  };
+  let engine = await startEngine(config);
+  const closed = (async () => {
+    for (;;) {
+      const retry = engine.held?.retry && config.runsOnItsOwn;
+      await new Promise<void>((resolve) => {
+        if (options.stop.aborted) return resolve();
+        const wake = () => {
+          cancel?.();
+          options.stop.removeEventListener("abort", wake);
+          resolve();
+        };
+        const cancel = retry ? SYSTEM_CLOCK.after(30_000, wake) : undefined;
+        options.stop.addEventListener("abort", wake, { once: true });
+      });
+      await engine.close();
+      if (options.stop.aborted) return;
+      engine = await startEngine(config);
+    }
+  })();
   options.stdout.write(
     engine.held !== undefined
       ? // Held closed: it listens nowhere, and no device can be let in.
@@ -372,7 +386,12 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
           "",
         ].join("\n"),
   );
-  return { engine, closed };
+  return {
+    get engine() {
+      return engine;
+    },
+    closed,
+  };
 }
 
 /** The line for a command that is not available on `platform`; undefined where it is. */
@@ -1083,7 +1102,7 @@ export async function runStatus(
     options.stdout.write(
       json
         ? `${JSON.stringify({ ...closedStatus(home, closed), lastUpdate })}\n`
-        : closedLine(closed, options.program),
+        : closedLine(closed, options.program, home),
     );
     return 1;
   }
@@ -1140,7 +1159,11 @@ function closedStatus(home: string, said: ControlAnswer & { ok: false }): object
 }
 
 /** What `status` says of an engine not open to apps. */
-export function closedLine(said: ControlAnswer & { ok: false }, program = PROGRAM_NAME): string {
+export function closedLine(
+  said: ControlAnswer & { ok: false },
+  program = PROGRAM_NAME,
+  home?: string,
+): string {
   const { version, failures, detail, service, copyGone } = said as Record<string, unknown>;
   if (said.reason === "settling") {
     return `The engine ${String(version)} is starting. It has changed its record for the new version and opens to apps in a few seconds.\n`;
@@ -1155,9 +1178,9 @@ export function closedLine(said: ControlAnswer & { ok: false }, program = PROGRA
       : "";
   const back = ` To go back to the version before, run \`${program} update --back\`.`;
   if (said.why === "no-copy") {
-    const blocked = startBlocked(told);
+    const blocked = startBlocked(told, home);
     if (blocked !== undefined) {
-      return `The engine ${String(version)} is not open to apps. ${blocked}${again}\n`;
+      return `The engine ${String(version)} is not open to apps. ${blocked}${service === true ? " Clawtrate will try again automatically." : ""}\n`;
     }
     return `The engine ${String(version)} is not open to apps. It could not keep a copy of its record before changing it (${told}), so it is staying closed and has changed nothing.${again}${back}\n`;
   }

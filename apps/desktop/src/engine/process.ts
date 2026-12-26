@@ -61,7 +61,7 @@ export interface EngineProcessOptions<Port> {
    * A restart found the engine holding its record closed (`EngineHeld`): true starts it again at
    * once, which tries again; false leaves it down for the app to leave. Without it, it stays down.
    */
-  held?(held: Omit<EngineHeld, "type" | "code">): boolean;
+  held?(held: HeldDetails): boolean;
   clock?: EngineClock;
 }
 
@@ -127,14 +127,14 @@ export class EngineHeldError extends Error {
   readonly code = "HELD";
   readonly why: EngineHeld["why"];
   /** What the engine said of it by its fields, for the app's own words (`heldDetail`). */
-  readonly held: Omit<EngineHeld, "type" | "code">;
-  constructor(why: EngineHeld["why"], held: Omit<EngineHeld, "type" | "code" | "why"> = {}) {
+  readonly held: HeldDetails;
+  constructor(why: EngineHeld["why"], held: Omit<HeldDetails, "why"> = {}) {
     super(
       why === "failing"
         ? `The engine failed to start after changing its record, and ${held.copyGone ? "could not put it back" : "put it back as it was"}.`
         : why === "no-space"
           ? "The engine had no room to change its record or to put it back."
-          : (startBlocked(held.reason) ??
+          : (startBlocked(held.reason, held.home) ??
             "The engine could not keep a copy of its record before changing it."),
     );
     this.name = "EngineHeldError";
@@ -142,6 +142,8 @@ export class EngineHeldError extends Error {
     this.held = { why, ...held };
   }
 }
+
+type HeldDetails = Omit<EngineHeld, "type" | "code"> & { home?: string };
 
 const isHeld = (data: unknown): data is EngineHeld => {
   const failed = data as Partial<EngineHeld> | null;
@@ -160,7 +162,8 @@ const isHeld = (data: unknown): data is EngineHeld => {
 };
 
 /** What the held engine's fields carry on, past its code. */
-const heldFields = ({ failures, reason, needed, free, copyGone }: EngineHeld) => ({
+const heldFields = ({ failures, reason, needed, free, copyGone }: EngineHeld, home: string) => ({
+  ...(startBlocked(reason) && { home }),
   ...(failures !== undefined && { failures }),
   ...(reason !== undefined && { reason }),
   ...(needed !== undefined && free !== undefined && { needed, free }),
@@ -270,7 +273,8 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       }
       // Nor one that found it held: it would only hold again, so the person is asked.
       if (heldWhy !== undefined) {
-        if (options.held?.({ why: heldWhy.why, ...heldFields(heldWhy) }) === true) start();
+        if (options.held?.({ why: heldWhy.why, ...heldFields(heldWhy, options.home) }) === true)
+          start();
         return;
       }
       // Unasked: again, in the same home with a secret of its own, after a wait that grows to a
@@ -292,7 +296,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       if ((data as Partial<RunsPaused> | null)?.type === "runs-paused") return paused();
       if (isHeld(data) && child?.process === forked) {
         heldWhy = data;
-        if (!listened) first.reject(new EngineHeldError(data.why, heldFields(data)));
+        if (!listened) first.reject(new EngineHeldError(data.why, heldFields(data, options.home)));
         // Its process waits for this to end, as for a taken port.
         return port1.postMessage({ type: "stop" });
       }
@@ -493,7 +497,7 @@ const clause = (reason: string): string => reason.trim().replace(/[.]+$/, "");
 
 /** What the app says when its engine holds its record closed, from what the engine said of it. */
 export function heldDetail(
-  held: Omit<EngineHeld, "type" | "code">,
+  held: HeldDetails,
   platform: NodeJS.Platform = process.platform,
 ): string {
   if (held.why === "no-space") {
@@ -504,7 +508,7 @@ export function heldDetail(
       const here = platform === "darwin" ? "this Mac" : "this computer";
       return `Clawtrate needs ${megabytes(held.needed)} MB free to keep a copy of its records before this update changes them, and ${here} has ${megabytes(held.free)} MB. Nothing was changed. Free some space, then try again.`;
     }
-    const blocked = startBlocked(held.reason);
+    const blocked = startBlocked(held.reason, held.home);
     if (blocked !== undefined) return `${blocked} Try again.`;
     const detail = held.reason === undefined ? "" : ` (${clause(held.reason)})`;
     return `Clawtrate couldn't keep a copy of its records before this update changes them${detail}, so nothing was changed. Try again, or reinstall the version of Clawtrate you had before.`;
@@ -530,7 +534,7 @@ export function heldDetail(
  */
 export function tryAgainWhenHeld(
   dialog: StartFailureDialog,
-  held: Omit<EngineHeld, "type" | "code">,
+  held: HeldDetails,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   const choice = dialog.showMessageBoxSync({

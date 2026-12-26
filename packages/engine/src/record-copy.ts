@@ -29,7 +29,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { readIfPresent } from "./update-files.ts";
+import { readForStart, retryFile } from "./update-files.ts";
 import { TWO_CONNECTED } from "./devices/rows.ts";
 import { flushToDrive } from "./schema.ts";
 import { birthTimesOwn } from "./subscriptions/home.ts";
@@ -117,7 +117,7 @@ function ofForm(name: string, kind: Kind): boolean {
 function readWritten(home: string, required = true): Written[] | undefined {
   let said: unknown;
   try {
-    const text = readIfPresent(() => readFileSync(join(home, WRITTEN_FILE), "utf8"));
+    const text = readForStart(() => readFileSync(join(home, WRITTEN_FILE), "utf8"));
     if (text === undefined) return undefined;
     said = JSON.parse(text);
   } catch (error) {
@@ -159,7 +159,7 @@ function saveWritten(home: string, list: readonly Written[]): void {
     } finally {
       closeSync(fd);
     }
-    renameSync(fresh, join(home, WRITTEN_FILE));
+    retryFile(() => renameSync(fresh, join(home, WRITTEN_FILE)));
     flushFolder(home);
   } catch (error) {
     rmSync(fresh, { force: true });
@@ -183,7 +183,7 @@ function noteWritten(home: string, added: readonly Written[], dropped: readonly 
  * were written where the system gives a freed inode out again. Undefined for none, or not a file.
  */
 function idOf(home: string, name: string): string | undefined {
-  const found = readIfPresent(() => lstatSync(join(home, name), { bigint: true }));
+  const found = readForStart(() => lstatSync(join(home, name), { bigint: true }));
   return found?.isFile() ? `${found.dev}:${found.ino}:${found.mtimeNs}:${found.size}` : undefined;
 }
 
@@ -195,7 +195,7 @@ function idOf(home: string, name: string): string | undefined {
  * (`birthTimesOwn`).
  */
 function tempIdOf(home: string, name: string, alone = true): string | undefined {
-  const found = readIfPresent(() => lstatSync(join(home, name), { bigint: true }));
+  const found = readForStart(() => lstatSync(join(home, name), { bigint: true }));
   if (
     !found?.isFile() ||
     (alone && found.nlink !== 1n) ||
@@ -222,8 +222,8 @@ const stillMade = (home: string, entry: Written): boolean =>
  * 2^53 round as Numbers, and two files can come out as one.
  */
 function oneFile(home: string, a: string, b: string): boolean {
-  const first = readIfPresent(() => lstatSync(join(home, a), { bigint: true }));
-  const second = readIfPresent(() => lstatSync(join(home, b), { bigint: true }));
+  const first = readForStart(() => lstatSync(join(home, a), { bigint: true }));
+  const second = readForStart(() => lstatSync(join(home, b), { bigint: true }));
   return (
     first?.isFile() === true &&
     second?.isFile() === true &&
@@ -413,8 +413,8 @@ export class NoSpaceError extends Error {
 export const noSpaceOr = (error: unknown): unknown =>
   isFull(error) ? new NoSpaceError(error) : error;
 
-const sizeOf = (path: string): number => readIfPresent(() => statSync(path))?.size ?? 0;
-const exists = (path: string): boolean => readIfPresent(() => lstatSync(path)) !== undefined;
+const sizeOf = (path: string): number => readForStart(() => statSync(path))?.size ?? 0;
+const exists = (path: string): boolean => readForStart(() => lstatSync(path)) !== undefined;
 
 /**
  * The room a copy of the record in `home` needs and the room there is, looked at without opening
@@ -645,7 +645,7 @@ function holdMade(made: number, path: string): Made {
 
 /** Whether `name` in `home`, not followed if a link, is the file `made` holds. */
 function ofMade(home: string, made: Made, name: string): boolean {
-  const found = readIfPresent(() => lstatSync(join(home, name), { bigint: true }));
+  const found = readForStart(() => lstatSync(join(home, name), { bigint: true }));
   return found?.isFile() === true && found.dev === made.dev && found.ino === made.ino;
 }
 

@@ -1098,10 +1098,10 @@ const LEFTOVER = /^\.(?:update|current|previous)-/;
  * the ones `current` and `previous` name. What it can't remove is tried again at the next run.
  */
 function tidy(root: string): void {
-  const current = identity(join(root, CURRENT_LINK));
-  const kept = [current, identity(join(root, PREVIOUS_LINK))];
+  let kept: ReturnType<typeof identity>[];
   let names: string[];
   try {
+    kept = [identity(join(root, CURRENT_LINK)), identity(join(root, PREVIOUS_LINK))];
     names = readdirSync(root);
   } catch {
     return;
@@ -1110,7 +1110,7 @@ function tidy(root: string): void {
     const path = join(root, name);
     try {
       if (LEFTOVER.test(name)) removeTree(path);
-      if (current === undefined || !VERSION_PATTERN.test(name)) continue;
+      if (kept[0] === undefined || !VERSION_PATTERN.test(name)) continue;
       const found = lstatSync(path);
       if (!found.isDirectory()) continue;
       if (kept.some((each) => each?.dev === found.dev && each.ino === found.ino)) continue;
@@ -2044,7 +2044,8 @@ async function goBack(
     service === undefined ? undefined : await options.ask(service.home).catch(() => undefined);
   let schema = options.schema;
   if (held?.ok === false && held.reason === "held") {
-    const blocked = typeof held.detail === "string" ? startBlocked(held.detail) : undefined;
+    const blocked =
+      typeof held.detail === "string" ? startBlocked(held.detail, service?.home) : undefined;
     if (blocked || !Number.isSafeInteger(held.schema)) {
       throw refuse(
         "failed",
@@ -2063,6 +2064,8 @@ async function goBack(
       `Can't go back to ${to}: the update changed the engine's record, and ${to} can't read it now. Nothing is changed; the engine stays on ${from}. To move off ${from}, update when a newer version is out.${kept}`,
     );
   }
+  if (service !== undefined && !held?.ok && held?.reason !== "held")
+    throw refuse("failed", "Clawtrate couldn't check its records. Try again before going back.");
   note.goesBack(to);
   const { running } = await switchTo(options, root, from, to, waits, { back: true });
   note.ended(running ? "updated" : "installed");

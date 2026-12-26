@@ -14,8 +14,8 @@
   - button "Settings"
 - separator "Sidebar width"
 - status:
-  - heading "Your bots on this Mac couldn't finish updating" [level=2]
-  - paragraph: Clawtrate couldn't put the records back. Check that it can read the copy it made before the update and that no other program is using the files. Restart this Mac, then press Try again.
+  - heading "Your bots on this Mac couldn't start" [level=2]
+  - paragraph: Clawtrate needs to read the copy in ~/Clawtrate to put your records back. Another program may be using it. Close that program. A newer version of Clawtrate can continue with the current records. Clawtrate will try again automatically.
 - button "Try again"
 - button "Open without them"
 - status

@@ -26,7 +26,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { NoEngineError, type ControlAnswer } from "../src/control.ts";
 import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
@@ -714,7 +714,6 @@ describe("update", () => {
     ["current", "lstatSync", false],
     ["1.0.0/lib/node", "statSync", false],
     ["2.0.0", "lstatSync", false],
-    ["previous", "statSync", false],
     ["previous", "readlinkSync", false],
     ["0.9.0/lib/node", "lstatSync", true],
     ["0.9.0/lib/engine.mjs", "lstatSync", true],
@@ -739,6 +738,8 @@ describe("update", () => {
       };
       onTestFinished(release);
       const args = back ? ["--back", "--json"] : ["--json"];
+      const wait = vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+      onTestFinished(() => wait.mockRestore());
       let hits = 0;
       Object.assign(fs, {
         [method]: new Proxy(original, {
@@ -753,8 +754,9 @@ describe("update", () => {
       });
       syncBuiltinESMExports();
       for (let tries = 1; tries <= 2; tries++) {
+        const before = hits;
         expect(await s.update(args)).toBe("failed");
-        expect(hits).toBe(tries);
+        expect(hits).toBeGreaterThan(before);
         expect(restarts(s)).toBe(0);
         expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
         expect(existsSync(join(s.root, "0.9.0"))).toBe(true);
@@ -765,6 +767,45 @@ describe("update", () => {
       expect(readlinkSync(join(s.root, "current"))).toBe(back ? "0.9.0" : "2.0.0");
     });
   }
+
+  it("#5672: failing to inspect previous during cleanup keeps every version without failing the update", async () => {
+    const s = stand(["1.0.0", "0.9.0"]);
+    symlinkSync("0.9.0", join(s.root, "previous"));
+    await installService(s);
+    serve(s, systemPackage("2.0.0"));
+    const { statSync } = fs;
+    let failed = false;
+    fs.statSync = new Proxy(statSync, {
+      apply(target, receiver, args) {
+        if (args[0] === join(s.root, "previous")) {
+          failed = true;
+          throw Object.assign(new Error("locked"), { code: "EBUSY" });
+        }
+        return Reflect.apply(target, receiver, args);
+      },
+    });
+    syncBuiltinESMExports();
+    onTestFinished(() => {
+      fs.statSync = statSync;
+      syncBuiltinESMExports();
+    });
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(failed).toBe(true);
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
+    expect(existsSync(join(s.root, "0.9.0"))).toBe(true);
+  });
+
+  it("#5672: going back refuses an unanswered first status even for compatible programs", async () => {
+    const s = stand(["1.0.0", "0.9.0"]);
+    symlinkSync("0.9.0", join(s.root, "previous"));
+    await installService(s);
+    const options = s.options(["--back"]);
+    const ask = vi.fn(options.ask).mockRejectedValueOnce(new Error("unavailable"));
+    await expect(runUpdate({ ...options, ask })).rejects.toThrow();
+    expect(restarts(s)).toBe(0);
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+  });
 
   it("#5672: going back waits for a held engine to read the record schema", async () => {
     const s = stand(["1.0.0", "0.9.0"]);

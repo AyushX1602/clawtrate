@@ -61,6 +61,8 @@ export const BACKGROUND_WORDS = {
   },
   openLoginItems: "Open Login Items",
   held: "Your bots on this Mac couldn't finish updating",
+  blocked: "Your bots on this Mac couldn't start",
+  retry: "Clawtrate will try again automatically.",
   heldWhy: {
     failing: "The new version didn't start. Your data is as it was before the update.",
     "no-copy": "Your data couldn't be backed up first, so nothing was changed.",
@@ -306,7 +308,11 @@ function stateRow(engine: BackgroundEngine, on: boolean, app: string): Backgroun
     }
     case "held": {
       if (engine.blocked !== undefined)
-        return row(W.held, `${engine.blocked} ${W.heldRestart}`, LOOK_AGAIN);
+        return row(
+          W.blocked,
+          `${engine.blocked} ${engine.service ? W.retry : W.heldRestart}`,
+          LOOK_AGAIN,
+        );
       const why = engine.why === undefined ? null : W.heldWhy[engine.why];
       const said = (...next: string[]) => [why, ...next].filter((each) => each !== null).join(" ");
       const noCopy = engine.why === "no-copy";

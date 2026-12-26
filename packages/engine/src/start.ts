@@ -313,7 +313,7 @@ export interface Engine {
   port: number;
   engineId: string;
   /** Set for an engine that holds its record closed: it listens nowhere, and `status` says why. */
-  held?: { why: "failing" | "no-copy" };
+  held?: { why: "failing" | "no-copy"; retry?: true };
   /**
    * Its bots as a move to the engine this computer joined takes them, for the `work` that holds
    * the link there (`startWork`'s `own`); none while it holds its record closed.
@@ -448,11 +448,12 @@ export class EngineHeldError extends Error {
     detail: string,
     room?: { needed: number; free: number },
     copyGone = false,
+    home?: string,
   ) {
     super(
       why === "failing"
         ? `The engine failed to start ${failures} times in a row after changing its record, and ${copyGone ? "could not put it back: the copy it made first is gone or can't be used" : "put it back as it was"}.${detail === "" ? "" : ` The last failure: ${detail}`}`
-        : (startBlocked(detail) ??
+        : (startBlocked(detail, home) ??
             `The engine could not keep a copy of its record before changing it${detail === "" ? "" : ` (${detail})`}, and changed nothing.`),
     );
     this.name = "EngineHeldError";
@@ -549,7 +550,10 @@ async function holdClosed(
   return {
     port: 0,
     engineId,
-    held: { why: held.why },
+    held: {
+      why: held.why,
+      ...(held.why === "no-copy" && startBlocked(held.detail) && { retry: true }),
+    },
     close: () =>
       (closing ??= (async () => {
         stopLooking();
@@ -767,7 +771,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         homeLock = undefined;
         opened.lock.release();
         const { why, failures, detail, room, copyGone } = opened;
-        throw new EngineHeldError(why, failures, detail, room, copyGone);
+        throw new EngineHeldError(why, failures, detail, room, copyGone, folder);
       }
       return await holdClosed(folder, opened, version, options, clock);
     }
@@ -823,19 +827,30 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         record = undefined;
         if (error instanceof HeldStart) throw error;
         let failure = noSpaceOr(error);
-        // Never opened to apps: the record goes back to as it was before this version migrated it.
+        // A later start must finish this restore before it can try the migration again.
+        const restoring = { ...attempt, restore: true as const, reason: reasonOf(failure) };
+        let noted = false;
+        try {
+          writeAttempt(folder, restoring);
+          noted = true;
+        } catch {
+          // Still try the restore. The file may be writable again afterwards.
+        }
         try {
           restoreOwn(folder, attempt, SCHEMA_VERSION, clock.now());
         } catch (notBack) {
-          // Put back by the version it came from, or held at a later start. For want of room, that
-          // is what the person has to know first.
-          if (isFull(notBack)) failure = noSpaceOr(notBack);
+          if (notBack instanceof HeldStart) failure = notBack;
+          else if (isFull(notBack)) failure = noSpaceOr(notBack);
         }
-        // Put back or not: a later start that holds says it.
-        try {
-          writeAttempt(folder, { ...attempt, reason: reasonOf(failure) });
-        } catch {
-          // Its note stays as it was, without the reason.
+        if (!noted || !(failure instanceof HeldStart)) {
+          try {
+            writeAttempt(
+              folder,
+              failure instanceof HeldStart ? restoring : { ...attempt, reason: reasonOf(failure) },
+            );
+          } catch {
+            // The prior note stays in place.
+          }
         }
         throw failure;
       }
@@ -1429,17 +1444,18 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       }
       markWorking();
     };
-    if (mayRunWork(folder, version, options.programRoot)) runWork();
+    let warned = false;
+    const canStart = () =>
+      mayRunWork(folder, version, options.programRoot, (line) => {
+        if (!warned) log?.(line);
+        warned = true;
+      });
+    if (canStart()) runWork();
     else {
       // Running as the update watching it needs, its health said, but held until it decides.
       const look = (): void => {
         stopWaiting = () => {};
-        let may = false;
-        try {
-          may = mayRunWork(folder, version, options.programRoot);
-        } catch {
-          // Looked at again next time.
-        }
+        const may = canStart();
         // Once: a failure here ends the process, and its service starts it again, decided.
         if (may) return runWork();
         stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
@@ -1472,7 +1488,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       );
     }
     await shutDown();
-    if (error instanceof HeldStart) throw new EngineHeldError(error.why, 0, error.message);
+    if (error instanceof HeldStart)
+      throw new EngineHeldError(error.why, 0, error.message, undefined, false, folder);
     throw error;
   }
 

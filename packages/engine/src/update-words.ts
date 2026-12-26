@@ -42,26 +42,33 @@ const about = (bytes: number): string =>
 
 export const MAKE_ROOM = "Make some room, then try again.";
 
-/** What blocks a start during an update, for both the app and `status`. */
-export function startBlocked(detail: string | undefined): string | undefined {
-  switch (detail) {
-    case "note:EBUSY":
-    case "note:EPERM":
-    case "note:EACCES":
-      return "Clawtrate couldn't use a file it needs for the update. Another program may be using it. Close that program.";
-    case "restore:EACCES":
-    case "restore:EPERM":
-    case "restore:EIO":
-    case "restore:EBUSY":
-      return "Clawtrate couldn't put the records back. Check that it can read the copy it made before the update and that no other program is using the files.";
-    default:
-      if (detail?.startsWith("note:")) {
-        return "Clawtrate couldn't read or write a file it needs for the update. Check the disk.";
-      }
-      return detail?.startsWith("restore:")
-        ? "Clawtrate couldn't put the records back as they were before the update."
-        : undefined;
+/** Only show a path provided locally. The control socket names the problem, never the folder. */
+export function startBlocked(detail: string | undefined, home?: string): string | undefined {
+  const [step, code, file] = detail?.split(":") ?? [];
+  if (step !== "note" && step !== "file" && step !== "restore") return undefined;
+  const advice =
+    code === "EBUSY"
+      ? "Another program may be using it. Close that program."
+      : ["EACCES", "EPERM", "EROFS", "CANTOPEN"].includes(code ?? "")
+        ? "Check that Clawtrate can read and write there."
+        : "Check the disk.";
+  if (step === "restore") {
+    const where = home ? ` in ${home}` : "";
+    return `Clawtrate needs to read the copy${where} to put your records back. ${advice} A newer version of Clawtrate can continue with the current records.`;
   }
+  const name =
+    file && ["record.sqlite", "record.sqlite-wal", "bots", "engine.lock"].includes(file)
+      ? file
+      : "";
+  const path =
+    home && name
+      ? home + (home.includes("\\") ? "\\" : "/") + name
+      : home || name || "the engine folder";
+  const problem =
+    step === "file"
+      ? `Clawtrate couldn't use ${path}.`
+      : "Clawtrate couldn't use a file it needs for the update.";
+  return `${problem} ${advice}`;
 }
 
 /** `missing`: how many bytes more have to be free, where the engine said it. */

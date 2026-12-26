@@ -1,3 +1,7 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { SYSTEM_CLOCK } from "../src/start.ts";
+import { ATTEMPT_FILE } from "../src/record-switch.ts";
 import { spawn } from "node:child_process";
 import { createHash, createPrivateKey } from "node:crypto";
 import {
@@ -319,6 +323,53 @@ const portTaken = (port: number) =>
 const codeOf = (text: string): string => /^Code: (\S+)$/m.exec(text)?.[1] ?? "";
 
 describe("serve", () => {
+  it("#5672: a background service opens on its next retry when a blocked note becomes readable", async () => {
+    const { personHome, home } = homes();
+    const { readFileSync } = fs;
+    let blocked = true;
+    fs.readFileSync = new Proxy(readFileSync, {
+      apply(target, receiver, args) {
+        if (blocked && args[0] === join(home, ATTEMPT_FILE))
+          throw Object.assign(new Error("locked"), { code: "EBUSY" });
+        return Reflect.apply(target, receiver, args);
+      },
+    });
+    syncBuiltinESMExports();
+    const wait = vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+    let retry: (() => void) | undefined;
+    const { after } = SYSTEM_CLOCK;
+    const timer = vi.spyOn(SYSTEM_CLOCK, "after").mockImplementation((ms, fn) => {
+      if (ms !== 30000) return after(ms, fn);
+      retry = fn;
+      return () => {
+        retry = undefined;
+      };
+    });
+    onTestFinished(() => {
+      fs.readFileSync = readFileSync;
+      syncBuiltinESMExports();
+      wait.mockRestore();
+      timer.mockRestore();
+    });
+    const service = await serveIn(
+      personHome,
+      ["--home", home, "--port", String(await freePort())],
+      undefined,
+      undefined,
+      { [SERVICE_ENV]: "1" },
+    );
+    expect(service.engine.held?.why).toBe("no-copy");
+    blocked = false;
+    expect(retry).toBeDefined();
+    retry!();
+    await vi.waitFor(async () =>
+      expect(await askControl(home, { request: "status" }, process.platform)).toMatchObject({
+        ok: true,
+      }),
+    );
+    await service.stop();
+    expect(retry).toBeUndefined();
+  });
   it("has a default home of its own under the person's home", () => {
     expect(defaultServeHome("/made-up/person")).toBe("/made-up/person/.clawtrate-engine");
   });

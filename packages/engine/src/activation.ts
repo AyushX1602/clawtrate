@@ -29,7 +29,12 @@ export const ACTIVATION_LOOK_MS = 1000;
  * and can never send it back: this start takes the lock, retires the switch and runs. With
  * `current` no longer at it, it is being sent back, and never runs.
  */
-export function mayRunWork(home: string, version: string, root: string | undefined): boolean {
+export function mayRunWork(
+  home: string,
+  version: string,
+  root: string | undefined,
+  log?: (line: string) => void,
+): boolean {
   try {
     const pending = readSwitch(home);
     if (root === undefined || pending?.to !== version || pending.migrates !== false) return true;
@@ -38,6 +43,7 @@ export function mayRunWork(home: string, version: string, root: string | undefin
     if (letGo === undefined) return false;
     try {
       // Looked at again under the lock: decided meanwhile, or sent back.
+      readBack(home);
       const kept = readSwitch(home);
       if (kept?.to !== version || kept.migrates !== false) return true;
       if (!linksAgree(root, version)) return false;
@@ -47,7 +53,7 @@ export function mayRunWork(home: string, version: string, root: string | undefin
       letGo();
     }
   } catch {
-    // A start must not run work until it knows the update's decision.
+    log?.("Work is waiting because Clawtrate couldn't check the update files. It will try again.");
     return false;
   }
 }

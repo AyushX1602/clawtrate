@@ -107,7 +107,12 @@ export function backgroundEngineOf(background: string): BackgroundEngine | null 
   if (state === "held") return goesBack;
   if (name === "held-by-hand") return held;
   if (name === "held-restore")
-    return { ...held, why: "no-copy", blocked: startBlocked("restore:EBUSY")! };
+    return {
+      ...held,
+      why: "no-copy",
+      service: true,
+      blocked: startBlocked("restore:EBUSY", "~/Clawtrate")!,
+    };
   if (name === "held-no-copy") return { ...goesBack, why: "no-copy" };
   if (name === "going-back") return { ...goesBack, update: { state: "running", back: true } };
   if (name === "back-failed")

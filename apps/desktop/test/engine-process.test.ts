@@ -743,7 +743,11 @@ describe("what the app says when its engine can't start", () => {
       ["restore:EBUSY", "read the copy"],
       ["restore:EACCES", "read the copy"],
     ] as const) {
-      const words = heldDetail({ why: "no-copy", reason });
+      const words = heldDetail({ why: "no-copy", reason, home: "/data/engine" });
+      if (reason.startsWith("restore:")) {
+        expect(words).toContain("/data/engine");
+        expect(words).toContain("newer version");
+      }
       expect(words).toContain(cause);
       expect(words).toContain("Try again");
       expect(words).not.toMatch(/reinstall|nothing was changed/i);

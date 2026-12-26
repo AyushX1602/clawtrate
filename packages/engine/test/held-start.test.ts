@@ -742,9 +742,13 @@ describe("a start blocked during recovery", () => {
     step: "read" | "write" | "remove" | "restore",
     code: string,
     name = ATTEMPT_FILE,
+    times = Infinity,
   ) {
+    const wait = vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+    onTestFinished(() => wait.mockRestore());
     const { readFileSync, lstatSync, statSync, renameSync, rmSync, copyFileSync } = fs;
     const fail = () => {
+      if (times-- <= 0) return;
       throw Object.assign(new Error("blocked"), { code });
     };
     fs.readFileSync = ((...args: Parameters<typeof readFileSync>) => {
@@ -764,11 +768,11 @@ describe("a start blocked during recovery", () => {
       },
     });
     fs.renameSync = (from, to) => {
-      if (step === "write" && to === join(home, ATTEMPT_FILE)) fail();
+      if (step === "write" && to === join(home, name)) fail();
       renameSync(from, to);
     };
     fs.rmSync = (path, options) => {
-      if (step === "remove" && path === join(home, ATTEMPT_FILE)) fail();
+      if (step === "remove" && path === join(home, name)) fail();
       rmSync(path, options);
     };
     fs.copyFileSync = (from, to, mode) => {
@@ -783,6 +787,139 @@ describe("a start blocked during recovery", () => {
     onTestFinished(release);
     return release;
   }
+
+  for (const [errcode, cause] of [
+    [14, "read and write"],
+    [5, "Another program"],
+    [8, "read and write"],
+    [266, "Check the disk"],
+    [13, "Not enough space"],
+  ] as const) {
+    it(`#5672: SQLite error ${errcode} explains an ordinary record failure and a restore`, async () => {
+      const { home, record } = oldHome();
+      openDatabase(record).close();
+      const wait = vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+      onTestFinished(() => wait.mockRestore());
+      const problem = Object.assign(new Error("unavailable"), {
+        code: "ERR_SQLITE_ERROR",
+        errcode,
+      });
+      const { control: _, ...embedded } = options(home);
+      const prepare = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(() => {
+        throw problem;
+      });
+      onTestFinished(() => prepare.mockRestore());
+      const result = startEngine(embedded);
+      await expect(result).rejects.toThrow(cause);
+      if (errcode !== 13) {
+        await expect(result).rejects.toThrow(record);
+        await expect(result).rejects.not.toThrow("update");
+      }
+      prepare.mockRestore();
+      const previous = newerHome();
+      const { exec } = DatabaseSync.prototype;
+      const checkpoint = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
+        this: DatabaseSync,
+        sql: string,
+      ) {
+        if (sql === "PRAGMA wal_checkpoint(TRUNCATE)") throw problem;
+        exec.call(this, sql);
+      });
+      onTestFinished(() => checkpoint.mockRestore());
+      const start = startEngine({ ...embedded, home: previous.home, version: "1.0.0" });
+      if (errcode === 13) await expect(start).rejects.toThrow("Not enough space");
+      else {
+        await expect(start).rejects.toThrow(previous.home);
+        await expect(start).rejects.toThrow(cause);
+        await expect(start).rejects.toThrow("newer version");
+        await expect(start).rejects.toMatchObject({
+          detail:
+            "restore:" + ({ 14: "CANTOPEN", 5: "EBUSY", 8: "EROFS", 266: "EIO" } as const)[errcode],
+        });
+      }
+    });
+  }
+
+  for (const mode of [0o400, 0]) {
+    it(`#5672: an ordinary start repairs mode ${mode} before reading the record and WAL`, () => {
+      const { home, record } = oldHome();
+      openDatabase(record).close();
+      fs.chmodSync(record, mode);
+      writeFileSync(record + "-wal", "", { mode });
+      fs.chmodSync(record + "-wal", mode);
+      const opened = openForStart(home, { version: "2.0.0", now: 1 });
+      opened.db.close();
+      opened.lock.release();
+      expect(opened.mode).toBe("open");
+      if (process.platform !== "win32") expect(fs.statSync(record).mode & 0o777).toBe(0o600);
+    });
+  }
+
+  for (const [step, name] of [
+    ["read", ATTEMPT_FILE],
+    ["write", ATTEMPT_FILE],
+    ["write", WRITTEN_FILE],
+  ] as const) {
+    it(`#5672: brief locks during ${step} of ${name} cost no extra start`, () => {
+      const { home } = oldHome();
+      block(home, step, "EBUSY", name, 3);
+      const opened = openForStart(home, { version: "2.0.0", now: 1 });
+      opened.db.close();
+      opened.lock.release();
+      expect(opened).toMatchObject({ mode: "closed", attempt: { failures: 1 } });
+    });
+  }
+
+  it("#5672: a failed first start retries its blocked restore even after the port is free", async () => {
+    const { home, record } = oldHome();
+    const taken = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => {
+      if (taken.listening) taken.close();
+    });
+    const { port } = taken.address() as { port: number };
+    const release = block(home, "restore", "EBUSY");
+    const start = () => startEngine(options(home, { closedMs: 0, ...heldTo(port) }));
+    const first = await start();
+    await first.close();
+    expect(first.held?.why).toBe("no-copy");
+    await new Promise<void>((resolve) => taken.close(() => resolve()));
+    const copy = readAttempt(home)!.copy;
+    const second = await start();
+    await second.close();
+    expect(second.held?.why).toBe("no-copy");
+    expect(readAttempt(home)).toMatchObject({ copy, failures: 1, restore: true });
+    expect(markAt(record)).toBe(BEFORE);
+    release();
+    const restored = vi.fn();
+    restoreSeam.afterReplace = restored;
+    onTestFinished(() => {
+      restoreSeam.afterReplace = undefined;
+    });
+    const next = await start();
+    await next.close();
+    expect(restored).toHaveBeenCalledOnce();
+    expect(markAt(record)).toBe(SCHEMA_VERSION);
+  });
+
+  it("#5672: switch cleanup can wait after a successful restore or a durable mark", () => {
+    const { home, record, before } = newerHome();
+    const pending = { home, from: "1.0.0", to: "2.0.0", kept: undefined, schema: SCHEMA_VERSION };
+    writeSwitch(pending);
+    const release = block(home, "remove", "EBUSY", SWITCH_FILE);
+    const open = () => {
+      const opened = openForStart(home, { version: pending.from, now: 4 });
+      opened.db.close();
+      opened.lock.release();
+      expect(opened.mode).toBe("open");
+    };
+    open();
+    expect(rowsAt(record)).toEqual(before);
+    expect(readSwitch(home)).toEqual(pending);
+    release();
+    open();
+    expect(readSwitch(home)).toBeUndefined();
+  });
 
   it("#5672: a locked note keeps an unfinished migration closed until the next start can read it", () => {
     const { home, record } = oldHome();
@@ -850,7 +987,7 @@ describe("a start blocked during recovery", () => {
       const held = await startEngine(options(home, { clock: manualClock() }));
       onTestFinished(() => held.close());
       const { words, json } = await statusSaid(home);
-      expect(words).toContain("Another program");
+      expect(words).toContain(code === "EBUSY" ? "Another program" : "read and write");
       expect(json.held).toMatchObject({
         why: "no-copy",
         detail: `note:${code}`,
@@ -1044,7 +1181,7 @@ describe("a start blocked during recovery", () => {
       const { control: _, ...embedded } = options(home);
       await expect(startEngine(embedded)).rejects.toMatchObject({
         code: "ENGINE_HELD",
-        detail: "note:EBUSY",
+        detail: name === WRITTEN_FILE ? "note:EBUSY" : expect.stringMatching(/^file:EBUSY:/),
       });
       release();
       expect(schemaAt(record)).toBe(BEFORE);
@@ -1129,6 +1266,12 @@ describe("a start blocked during recovery", () => {
       kept: undefined,
       migrates: false,
     });
+    const log = vi.fn();
+    const unblock = block(home, "read", "EBUSY", BACK_FILE);
+    expect(mayRunWork(home, "2.0.0", root, log)).toBe(false);
+    expect(log).toHaveBeenCalledOnce();
+    unblock();
+    expect(readSwitch(home)?.to).toBe("2.0.0");
     const release = block(home, "read", "EBUSY", SWITCH_FILE);
     expect(mayRunWork(home, "2.0.0", root)).toBe(false);
     removeExpired(home, copy.until);
@@ -1167,13 +1310,8 @@ describe("a start blocked during recovery", () => {
     const { db: heldDb, lock, ...held } = openForStart(home, start);
     heldDb.close();
     lock.release();
-    expect(held).toMatchObject({ mode: "held", detail: "note:EIO" });
+    expect(held).toMatchObject({ mode: "closed", attempt: { copy: made.copy } });
     expect(markAt(record)).toBe(BEFORE);
-    expect(readAttempt(home)).toEqual(made);
-    const next = openForStart(home, start);
-    next.db.close();
-    next.lock.release();
-    expect(next).toMatchObject({ mode: "closed", attempt: { copy: made.copy } });
   });
 
   it("#5672: the previous version waits for the return note after the switch retires", () => {
