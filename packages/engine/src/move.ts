@@ -34,6 +34,7 @@ import {
 } from "./bots/index.ts";
 import { line, MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
 import { RECEIVED_FOLDER } from "./bots/received.ts";
+import { forgetArrivingDeleted } from "./bots/arriving-chats.ts";
 import {
   addReferenceFile,
   readReferenceFile,
@@ -1241,6 +1242,9 @@ export function moveLander(options: {
     const source = `${MACHINE_SOURCE}${machineId}:${from}:${born}`;
     const taskSource = (task: string) => `${source}:${task}`;
     const taskOf = (task: string) => record.view((state) => state.taskOfSource(taskSource(task)));
+    /** A chat deleted here while its bot still arrives: nothing more of it is taken. */
+    const deletedHere = (botId: string, task: string) =>
+      record.view((state) => state.deletedArriving(botId, taskSource(task)));
     // Keep a fixed-size key even for a chat or a file name the home will refuse.
     const onlyOnce = (...named: (string | ChatEntry[])[]) => {
       if (!once(hashText(JSON.stringify([source, body.part, ...named])))) {
@@ -1323,6 +1327,7 @@ export function moveLander(options: {
         const { model, effort, fast } = bot;
         taken("bot.update", { botId: row.id, model, effort, fast });
         for (const task of tasks as unknown as MovingTask[]) {
+          if (deletedHere(row.id, task.from)) continue;
           taken("import.task", {
             botId: row.id,
             source: taskSource(task.from),
@@ -1346,6 +1351,7 @@ export function moveLander(options: {
         // A task's notes are named by its task, which has another id here; others keep their name.
         const note = /^memory\/tasks\/([^/]+)\.md$/.exec(sent)?.[1];
         const taskId = note === undefined ? undefined : taskOf(note);
+        if (note !== undefined && deletedHere(botId, note)) return {};
         const name = taskId === undefined ? sent : `memory/tasks/${taskId}.md`;
         const read = Buffer.from(bytes, "base64");
         if (read.length > BOT_FILE_MAX_BYTES) break;
@@ -1392,6 +1398,8 @@ export function moveLander(options: {
         // Known by what it holds: a chat's parts have no names.
         onlyOnce(task, entries);
         const taskId = taskOf(task);
+        // Its machine goes on with the rest of the bot.
+        if (deletedHere(botId, task)) return {};
         if (taskId === undefined || record.view((state) => state.task(taskId)?.botId) !== botId) {
           break;
         }
@@ -1634,6 +1642,7 @@ export const MOVE_PROJECTORS: Record<string, Projector> = {
       `UPDATE bots SET works_on = ?, subscription = agent, subscription_chosen = 0, arrived = 1
        WHERE id = ?`,
     ).run(String(event.payload.machineId), String(event.payload.botId));
+    forgetArrivingDeleted(db, String(event.payload.botId));
   },
   "bot.landing"(db, event) {
     const { botId, joinKey } = event.payload;

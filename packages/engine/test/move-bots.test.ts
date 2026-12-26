@@ -3015,6 +3015,168 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(await part({ ...pip, part: "arrived", on: [] })).toMatchObject({ ok: true });
   });
 
+  /**
+   * Wren's own move, a part at a time: `before` runs ahead of each part, and what it answers stops
+   * the move there. Wren's "Launch" chat here has notes and a routine of its own.
+   */
+  async function wrenAtParts(at: At) {
+    const launch = (await shellNow(at.mac.me)).tasks.find((task) => task.title === "Launch")!;
+    putFile(at, `memory/tasks/${launch.id}.md`, "The launch is a secret.");
+    putFile(at, `memory/tasks/${at.mainId}.md`, "The plan is on paper.");
+    putFile(at, "memory/tasks/ideas.md", "Paint the boat.");
+    const said = await command(at.mac.me, "message.send", { taskId: launch.id, text: "Lift off." });
+    expect(said).toMatchObject({ ok: true });
+    await settle(async () => expect(await messagesOf(at.mac.me, launch.id)).toHaveLength(2));
+    const routine = await command(at.mac.me, "checkin.create", {
+      ...{
+        botId: at.wren,
+        name: "Countdown",
+        text: "Count.",
+        target: "one-task",
+        taskId: launch.id,
+      },
+      ...{
+        purpose: "brief",
+        reads: [{ kind: "overnight" }],
+        deliver: { chat: true, phone: false },
+      },
+      schedule: { kind: "cron", expression: "0 9 * * *", timeZone: "UTC" },
+    });
+    expect(routine).toMatchObject({ ok: true });
+    const parent = join(at.work, "bots", at.home.running.engineId);
+    mkdirSync(parent, { recursive: true });
+    const move = async (before: (body: Payload) => Promise<void>) => {
+      const part = await machineParts(at);
+      const allow = { machineId: at.machineId, bots: 1 };
+      expect(await ask(at.home.me, "call", "machine.move.allow", allow)).toEqual({ value: null });
+      const send = async (body: Payload) => {
+        await before(body);
+        const answer = await part(body as Frame);
+        if (answer.ok !== true) throw new MoveRefused(String(answer.reason));
+        return answer.value;
+      };
+      const home = [undefined, true, true, MOVED_LIMITS] as const;
+      return moveOut(at.mac.running.own!, send, parent, "home/join", [at.wren], ...home);
+    };
+    const launchAtHome = async () =>
+      (await shellNow(at.home.me)).tasks.filter((task) => task.title === "Launch");
+    const deleteLaunch = async () => {
+      const [there] = await launchAtHome();
+      expect(await command(at.home.me, "task.delete", { taskId: there!.id })).toMatchObject({
+        ok: true,
+      });
+    };
+    /** All of Wren but the deleted chat is at home, and nothing of that chat. */
+    const cameWithoutLaunch = async (botId: string) => {
+      expect(await launchAtHome()).toEqual([]);
+      const main = await mainOf(at, botId);
+      expect((await messagesOf(at.home.me, main.id)).slice(0, 2)).toEqual([
+        { role: "person", text: "Remember the plan." },
+        { role: "bot", text: "Noted." },
+      ]);
+      const notes = join(at.homeHome, "bots", botId, "memory", "tasks");
+      expect(readdirSync(notes).toSorted()).toEqual([`${main.id}.md`, "ideas.md"].toSorted());
+      expect(readFileSync(join(notes, `${main.id}.md`), "utf8")).toBe("The plan is on paper.");
+      expect(readFileSync(join(notes, "ideas.md"), "utf8")).toBe("Paint the boat.");
+      const memory = await ask(at.home.me, "read", "bot.file", { botId, name: "MEMORY.md" });
+      expect(memory.value).toMatchObject({ text: "The launch is on Friday." });
+      const routines = (await routinesOf(at.home.me, botId)).map(({ name }) => name);
+      expect(routines.toSorted()).toEqual(["Countdown", "Morning"]);
+    };
+    return { launch, move, deleteLaunch, launchAtHome, cameWithoutLaunch };
+  }
+
+  it("a chat deleted at home while its bot arrives leaves no notes there, and the rest of the bot still comes", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const { launch, move, deleteLaunch, cameWithoutLaunch } = await wrenAtParts(at);
+    const sent: unknown[] = [];
+    const [moved] = await move(async (body) => {
+      if (body.part !== "bot" && sent.length === 0) await deleteLaunch();
+      if (body.part !== "bot") sent.push(body.name ?? body.task ?? body.part);
+    });
+    // Its notes and its messages were sent after it was deleted.
+    expect(sent.filter((name) => String(name).includes(launch.id))).toEqual([
+      `memory/tasks/${launch.id}.md`,
+      launch.id,
+    ]);
+    await cameWithoutLaunch(moved!.botId);
+  });
+
+  it("a chat deleted at home stays deleted, with its notes, when the engine there restarts and the bot is moved again", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const { move, deleteLaunch, cameWithoutLaunch } = await wrenAtParts(at);
+    let files = 0;
+    const stopped = move(async (body) => {
+      if (body.part !== "file" || ++files < 2) return;
+      await deleteLaunch();
+      throw new MoveRefused(MOVE_LOST);
+    });
+    await expect(stopped).rejects.toThrow(MOVE_LOST);
+    await at.home.running.close();
+    const running = await startEngine({
+      ...{ home: at.homeHome, ownerSecret: SECRET, env: {}, remoteTurns: true },
+      agents: new Map([["codex", answering("Noted.")]]),
+    });
+    onTestFinished(() => running.close());
+    at.home = { running, me: await owner(running.port) };
+    const [moved] = await move(async () => {});
+    await cameWithoutLaunch(moved!.botId);
+  });
+
+  it("a deleted chat is kept in mind only until its bot arrives or is deleted for good, and for that bot alone", async () => {
+    const path = join(tempDir("move-deleted-"), "record.sqlite");
+    const record = testRecord(path);
+    const botsRoot = tempDir("move-deleted-bots-");
+    const worker = record.startWorker({
+      handlers: botEffectHandlers(record, botsRoot, async () => {}),
+    });
+    onTestFinished(() => worker.stop());
+    const always = () => true;
+    const land = moveLander({ record, botsRoot });
+    const part = (body: Payload) => land("machine-1", body, ["codex"], always, always);
+    let commands = 0;
+    const commit = (kind: string, payload: Payload) => {
+      const { receipt } = record.commit({ id: `c-${++commands}`, kind, payload, at: 2 });
+      expect(receipt).toMatchObject({ status: "accepted" });
+    };
+    const bot = {
+      ...{ name: "Pip", label: null, picture: null, agent: "codex", model: null, effort: null },
+      ...{ fast: false, permissions: "full", usesProfile: true, rules: null },
+    };
+    const tasks = ["Plans", "Notes"].map((title) => ({ from: title, title, createdAt: 1 }));
+    const bring = async (from: string) =>
+      String((await part({ from, born: 1, part: "bot", bot, tasks, limits: MOVED_LIMITS })).botId);
+    const chat = (from: string, task: string) =>
+      record.view((state) => state.taskOfSource(`machine:machine-1:${from}:1:${task}`));
+    const minded = (botId: string, from: string) =>
+      record.view((state) => state.deletedArriving(botId, `machine:machine-1:${from}:1:Notes`));
+
+    const pip = await bring("pip");
+    const kit = await bring("kit");
+    for (const from of ["pip", "kit"]) commit("task.delete", { taskId: chat(from, "Notes") });
+    expect([minded(pip, "pip"), minded(kit, "kit"), minded(kit, "pip")]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    await part({ from: "pip", born: 1, part: "arrived", on: [] });
+    expect([minded(pip, "pip"), minded(kit, "kit")]).toEqual([false, true]);
+    // One deleted once its bot has arrived needs none: nothing more of it comes.
+    commit("task.delete", { taskId: chat("pip", "Plans") });
+    expect(
+      record.view((state) => state.deletedArriving(pip, "machine:machine-1:pip:1:Plans")),
+    ).toBe(false);
+
+    // Deleted for good and moved again, Kit has all of its chats.
+    commit("bot.remove", { botId: kit });
+    await settle(() => expect(record.view((state) => state.bot(kit))?.status).toBe("removed"));
+    commit("bot.purge", { botId: kit });
+    await settle(() => expect(record.view((state) => state.bot(kit))).toBeUndefined());
+    expect(minded(kit, "kit")).toBe(false);
+    await bring("kit");
+    expect(chat("kit", "Notes")).toBeDefined();
+  });
+
   it("#2531: where a moved bot's chats go on from is kept only until it arrives", async () => {
     const record = testRecord();
     const botsRoot = tempDir("move-carries-");
