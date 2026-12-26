@@ -892,7 +892,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
    */
   const withSentAgain = (taskId: string, { messages, turns }: TaskRecord, runs: Run[]): Run[] => {
     const again = new Set(messages.flatMap((each) => each.again ?? []));
-    const joined = new Set(messages.flatMap((each) => each.turnId ?? []));
+    const joined = new Set(
+      messages.flatMap((each) => (each.role === "person" ? (each.turnId ?? []) : [])),
+    );
     const whole = store.get().connection.sendsRunAgain === true;
     let told = runs.map((run): Run => {
       const messageId = run.anchorItemId;

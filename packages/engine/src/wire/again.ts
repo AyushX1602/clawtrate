@@ -28,5 +28,5 @@ export function saidInto(
       !again.has(each.id) &&
       turns.some((turn) => turn.id === each.turnId),
   );
-  return [start, ...joined.toSorted((a, b) => a.ordinal - b.ordinal)];
+  return [start, ...joined.sort((a, b) => a.ordinal - b.ordinal)];
 }
