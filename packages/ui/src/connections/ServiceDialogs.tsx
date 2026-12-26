@@ -471,6 +471,7 @@ export function LinkingDialog({
           ? SERVICE_WORDS.onlyYouSlack(confirm.workspace)
           : SERVICE_WORDS.onlyYou,
     ]);
+  if (confirm?.person) facts.push([SERVICE_WORDS.signedIn, confirm.person]);
   const action = moving ? SERVICE_WORDS.move : SERVICE_WORDS.link;
   return (
     <Card
@@ -513,6 +514,9 @@ export function LinkingDialog({
         />
       )}
       {facts.length > 0 && <Facts rows={facts} />}
+      {confirm?.person && service === "discord" && (
+        <p className="cx-can-use">{SERVICE_WORDS.wrongAccount}</p>
+      )}
       {confirm?.laterIgnored && <p className="cx-can-use">{SERVICE_WORDS.laterIgnored}</p>}
       {chosen && <p className="cx-can-use">{SERVICE_WORDS.canUse(name)}</p>}
     </Card>

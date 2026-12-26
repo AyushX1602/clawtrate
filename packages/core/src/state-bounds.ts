@@ -2663,6 +2663,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         step: ENUM,
         request: ID,
         ...SERVICE_LINK_PLACE,
+        person: NAME,
         chosenAt: NUMBER,
         laterIgnored: FLAG,
       }),

@@ -1529,6 +1529,7 @@ export class ChatServices {
     this.#step(personId, attempt, {
       step: "confirm",
       request,
+      ...(person !== null && { person }),
       chosenAt: at,
       laterIgnored: attempt.later,
       ...this.#shownPlace(place, attempt.workspace, named(chosen.name)),
