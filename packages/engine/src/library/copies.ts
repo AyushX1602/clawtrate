@@ -111,6 +111,16 @@ export const LIBRARY_OWN_KEPT = `${ownIsKept}.`;
 /** The same with nothing in its way any more, or where only the move had failed. */
 export const LIBRARY_OWN_NEXT_RUN = `${ownIsKept}. The bot's next run tries to put it back.`;
 
+const notUpToDate = "This skill isn't up to date for this bot";
+const notRemoved = "This skill couldn't be removed";
+/** Why a skill waits, in short, for a person who may not change the bot. */
+export const inShort = (why: string): string => {
+  const begins = [ownIsKept, notUpToDate, notRemoved].find((each) =>
+    why.startsWith(`${each}, because `),
+  );
+  return begins === undefined ? why : `${begins}.`;
+};
+
 const unchecked = (folder: string): string =>
   `Clawtrate can't check ${folder} in the bot's folder. It may be a file, a link, or a folder that can't be opened. The bot's next run tries again.`;
 /** The same where that can't be told: `folder` is the first on the way that can't be checked. */
@@ -118,7 +128,7 @@ export const libraryOwnUnchecked = (folder: string): string =>
   `${ownIsKept}, because ${unchecked(folder)}`;
 /** Why a skill isn't put under a new name, when none of the bot's own waits for that. */
 export const libraryCopyUnchecked = (folder: string): string =>
-  `This skill isn't up to date for this bot, because ${unchecked(folder)}`;
+  `${notUpToDate}, because ${unchecked(folder)}`;
 
 /** Why a skill isn't turned on for a bot: whether it has its own of that name can't be told. */
 export const libraryOnUnchecked = (bot: string, folder: string): string =>
@@ -130,7 +140,7 @@ export const libraryBackUnchecked = (folder: string): string =>
 
 /** Why a skill that is off is still in the way at `path`, where its copy was. */
 export const libraryCopyBlocked = (path: string): string =>
-  `This skill couldn't be removed, because something else is at ${path} in the bot's folder. Move or delete that, and the bot's next run tries again.`;
+  `${notRemoved}, because something else is at ${path} in the bot's folder. Move or delete that, and the bot's next run tries again.`;
 
 /** Why a copy was left as it was, as a person's sentence. */
 class CopyLeft extends Error {}

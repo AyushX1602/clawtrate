@@ -45,6 +45,7 @@ import {
   libraryOwnCopy,
   libraryOwnShared,
   libraryOwnWaits,
+  inShort,
   LIBRARY_OWN_KEPT,
   LIBRARY_OWN_NEXT_RUN,
   type OwnSkill,
@@ -2286,6 +2287,44 @@ describe("a bot's own skill of a shared one's name", () => {
         { botId: "bot-2", ...known, why: LIBRARY_OWN_KEPT },
       ]);
     }
+  });
+
+  it("#2112: who may not change the bot is told in short why a shared skill waits, and also whether that is about the bot's own", async () => {
+    const both = async (at: Pick<ReturnType<typeof setUp>, "library" | "tide">) => {
+      const as = async (allowed: "operate" | "manage") => {
+        const caller = { from: { deviceId: "d1", allowed } } as never;
+        const answer = await at.library.readers["library.skills"]({}, undefined, caller);
+        const { skills } = valueOf<{ skills: { id: string; bots: SkillStanding[] }[] }>(answer);
+        const { bots } = skills.find(({ id }) => id === at.tide.id)!;
+        return bots.find(({ botId }) => botId === "bot-2");
+      };
+      return [await as("manage"), await as("operate")];
+    };
+    // Its own can't go back, so the shared one is still there too.
+    const own = await aside(PLACES[1]!);
+    rmSync(own.paths[1]!);
+    own.put(`${PLACES[1]}/tide/SKILL.md`, "Newer.\n");
+    await own.next("Undo");
+    const waiting = { on: false, leftOwn: true };
+    expect(await both(own)).toMatchObject([
+      { ...waiting, left: libraryOwnWaits(`${PLACES[1]}/tide`) },
+      { ...waiting, left: LIBRARY_OWN_KEPT },
+    ]);
+    // Something else is where its copy was.
+    const off = setUp();
+    await off.run();
+    rmSync(join(off.folder(), "skills/tide"), { recursive: true });
+    writeFileSync(join(off.folder(), "skills/tide"), "Newer.\n");
+    await linked(off).next("Off");
+    const [told, short] = await both(off);
+    expect(told?.left).not.toContain("because");
+    expect(short).toEqual(told);
+    // A reason with no path is the same for everyone.
+    expect(inShort(LIBRARY_COPY_DISK_FULL)).toBe(LIBRARY_COPY_DISK_FULL);
+    expect(inShort(LIBRARY_OWN_NEXT_RUN)).toBe(LIBRARY_OWN_NEXT_RUN);
+    expect(inShort(libraryCopyBlocked("skills/tide"))).toBe("This skill couldn't be removed.");
+    expect(inShort(libraryOwnCopy("moon"))).toBe(LIBRARY_OWN_KEPT);
+    expect(inShort(libraryOwnShared("moon"))).toBe(LIBRARY_OWN_KEPT);
   });
 
   it("#2112: an app is told that a newer skill isn't seen only when the bot's own program can't see it", async () => {

@@ -21,6 +21,7 @@ import {
 import { keepShared } from "../bots/changes.ts";
 import {
   createCopies,
+  inShort,
   isOwnReason,
   LIBRARY_OWN_KEPT,
   libraryOnUnchecked,
@@ -419,7 +420,8 @@ export function createLibrary(options: {
     readers: {
       // The skills, by name, with their files and how each stands with each bot; `deleted` lists the
       // deleted, with the bots each was on for: none to who may not bring one back, so that an app
-      // that reads all its lists at once still gets the others. `botId` tells of that bot alone.
+      // that reads all its lists at once still gets the others; `left` is told them in short. `botId`
+      // tells of that bot alone.
       "library.skills": looking(function* (payload, caller) {
         const deleted = payload.deleted === true;
         if (deleted && !bringsBack(caller)) return { skills: [] };
@@ -458,7 +460,7 @@ export function createLibrary(options: {
               on: copy.on,
               current,
               changed,
-              ...(left && { left }),
+              ...(left && { left: bringsBack(caller) ? left : inShort(left) }),
               // As the run said it. `library.own` says it as it is now.
               ...(left && isOwnReason(left) && { leftOwn: true as const }),
               ...(copyName && copyName !== skill.name && { copyName }),
