@@ -1131,6 +1131,20 @@ describe("a new task on the engine (F-282)", () => {
     expect(native.announced).toEqual(["Sending"]);
   });
 
+  it("#1282: New task's first message takes the line about files that weren't kept with it once it went", async () => {
+    const chat = await engineChat([]);
+    const where = draftKey(chat.me.client.state.connection, "new:otto");
+    const kept = { drafts: { [where]: "Start a report" }, held: [], returned: [], lost: [where] };
+    const storage = memoryStorage({ [DRAFTS_KEY]: JSON.stringify(kept) });
+    const drafts = createDrafts(storage, chat.me.client.store);
+    await drafts.ready;
+    const drawn = await drawOn(chat, { newTask: true }, drafts);
+    expect(all(drawn, "composer-files-lost")).toHaveLength(1);
+    await press(one(drawn, "send"));
+    await settle(() => drawn.created.length === 1);
+    expect([drafts.get(where), drafts.lostFiles(where)]).toEqual(["", false]);
+  });
+
   it("#3617: for a bot that takes no message of a Member's, New task says why in the message box's place", async () => {
     const chat = await engineChat([]);
     // The bot as a Member's app lists it (`Bot.cantChat`, engine-team-may.test.ts).
