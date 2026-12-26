@@ -11,7 +11,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { createElement } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
   askBecame,
@@ -334,6 +334,13 @@ describe("a refused first request in the window", () => {
   it("#5762: a computer's new engine is said once, with the words of a message for the one before", async () => {
     const chat = await refused(refusals[0][1]);
     await chat.press("Not now");
+    // The harness's storage names nothing it keeps.
+    vi.stubGlobal("localStorage", {
+      ...localStorage,
+      length: 1,
+      key: (at: number) => [...storage.keys()].filter((name) => name.includes("sending"))[at],
+    });
+    onTestFinished(() => void vi.unstubAllGlobals());
     const send = { id: "send-1", at: 1, text: "Water the roses", handTo: null };
     storage.set(
       "clawtrate.draft-sending.engine:e0|t1|send-1",

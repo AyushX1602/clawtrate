@@ -774,6 +774,7 @@ button.status-line[data-tool]:hover > .status-meter {
 
 .turn[data-role="user"] > .msg-caption {
   justify-content: flex-end;
+  text-align: end;
 }
 
 /* That a message is its plain text: at the message's own edge, as a reply has no bubble around it. */
@@ -2837,6 +2838,17 @@ button.reaction {
   text-align: center;
 }
 
+.picture-note[role="alert"] {
+  justify-self: stretch;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.picture-note .info-tip-card {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 /* Try again keeps its edge on the failed picture's inset background (the same grey in light). */
 .picture-note .button {
   background: var(--bg);
@@ -3034,7 +3046,7 @@ button.reaction {
   color: var(--text-muted);
 }
 
-/* A picture on its way from the gateway: its place, quietly, with nothing to read (#469). */
+/* Keep a sent picture's place while it loads (#469). */
 .sent-picture-loading {
   aspect-ratio: 4 / 3;
 }

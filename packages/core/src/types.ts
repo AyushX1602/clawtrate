@@ -598,6 +598,8 @@ export type Bot = {
    * starts nothing until one is. Present and true only then.
    */
   needsSubscription?: true;
+  /** On the engine, a model must be chosen for this subscription before the bot can run. */
+  needsModel?: true;
   /** On the engine, its move here from another computer hasn't ended. Present and true only then. */
   arriving?: true;
   /** On the engine, with a team, to a Member: it takes no message of theirs. */
@@ -1265,6 +1267,11 @@ export type TranscriptItem = {
    * now, delete or unlink.
    */
   cantChange?: true;
+  /**
+   * On the engine, to its writer alone: a message an accepted send of theirs made
+   * (`directInstruction`). Make routine can start from its words (#5961).
+   */
+  directInstruction?: true;
   /**
    * On the engine, a system line the screen draws from these fields, in its own words; the item
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
@@ -2931,6 +2938,8 @@ export interface ServiceLinksState {
   offered: ChatServiceName[];
   /** False while the engine and the channel service can't reach each other: no link answers. */
   reachable: boolean;
+  /** Not reachable because the engine is too old for the channel service: it has to be updated. */
+  outdated?: true;
   links: ServiceLink[];
   /**
    * The bots that can't be linked now, and why: the id of its agent, such as `codex`, when that

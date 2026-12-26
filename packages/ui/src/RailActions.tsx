@@ -602,7 +602,7 @@ export function ArchivedGroup({
 type NoticeAction = {
   label: string;
   /** With `keeps`, what it gives back is waited for before the keyboard moves on. */
-  onSelect: () => unknown;
+  onSelect: () => void;
   undo?: boolean;
   disabled?: boolean;
   /** The notice stays: its press only asks. */
@@ -723,7 +723,7 @@ export function RailNoticeLine({
               disabled={action.disabled}
               onClick={() =>
                 void leave(() => {
-                  const pressed = action.onSelect();
+                  const pressed: unknown = action.onSelect();
                   if (action.keeps) return pressed;
                   dismiss();
                 })

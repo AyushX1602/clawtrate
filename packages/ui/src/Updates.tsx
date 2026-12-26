@@ -9,7 +9,14 @@ import {
   type UpdateTrack,
 } from "@clawtrate/core";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { ENGINE_PROGRAM } from "./setup/machine-words.ts";
@@ -22,6 +29,7 @@ import {
   updatedElsewhere,
   updatedSaid,
   updateName,
+  updateOffered,
   workingBots,
   type EngineCard,
   type EngineResult,
@@ -331,6 +339,18 @@ function focusResultOnRemoval(button: HTMLButtonElement | null) {
 }
 
 /**
+ * The same for what goes for good: a row with its button, as after Cancel where it is only `offered`,
+ * or a button alone.
+ */
+export function focusTitleOnRemoval(node: HTMLElement | null) {
+  if (node)
+    return () => {
+      if (node.contains(document.activeElement))
+        document.getElementById("b-section-title")?.focus();
+    };
+}
+
+/**
  * One build's list of what it adds (F-554), behind a disclosure: plain lines,
  * no links. The offered build's is open; the others wait to be opened.
  */
@@ -443,15 +463,18 @@ export function useEngineResult(open: boolean): EngineResult | null {
 /**
  * The engine's own update, in the title bar's panel and in Settings › Updates: where it stands and
  * what can be done. `quiet` beside the app's own filled button, as a card has one (rule 9).
+ * `offered`: only where `updateOffered`, under a line that says why it has to be updated.
  */
 export function EngineUpdate({
   engine,
   quiet = false,
+  offered = false,
   visible = true,
   result = null,
 }: {
   engine: ReturnType<typeof useDesktopUpdateSnapshot>["engine"];
   quiet?: boolean;
+  offered?: boolean;
   visible?: boolean;
   result?: EngineResult | null;
 }) {
@@ -461,6 +484,13 @@ export function EngineUpdate({
     result !== null ? { title: updatedSaid(result), actions: [] } : engineCard(engine, state);
   const scene = result !== null ? "updated" : repairFor(state.engineUpdate);
   const row = useRef<HTMLDivElement>(null);
+  const placed = useCallback(
+    (node: HTMLDivElement | null) => {
+      row.current = node;
+      return offered ? focusTitleOnRemoval(node) : undefined;
+    },
+    [offered],
+  );
   // When the illustration replaces the focused button in a short window, keep the
   // status below it in view. Leave anyone reading another part of the panel alone.
   useLayoutEffect(() => {
@@ -477,10 +507,10 @@ export function EngineUpdate({
   useEffect(() => {
     if (due) void bridge.invoke({ type: "checkEngineUpdate" }).catch(() => {});
   }, [due, bridge]);
-  if (!card) return null;
+  if (!card || (offered && !updateOffered(card, state.engineUpdate))) return null;
   return (
     <div
-      ref={row}
+      ref={placed}
       className="settings-card-row engine-update"
       data-scene={visible && scene ? scene : undefined}
       aria-busy={card.busy}

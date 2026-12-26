@@ -19,7 +19,7 @@ import {
   SKILL_NAME_REFUSED,
 } from "../bots/skill-edits.ts";
 import { keepShared } from "../bots/changes.ts";
-import { createCopies, libraryOnUnchecked, type LibraryCopies } from "./copies.ts";
+import { createCopies, inShort, libraryOnUnchecked, type LibraryCopies } from "./copies.ts";
 import {
   LIBRARY_SKILL_FILES_MAX,
   givesWay,
@@ -413,7 +413,8 @@ export function createLibrary(options: {
     readers: {
       // The skills, by name, with their files and how each stands with each bot; `deleted` lists the
       // deleted, with the bots each was on for: none to who may not bring one back, so that an app
-      // that reads all its lists at once still gets the others. `botId` tells of that bot alone.
+      // that reads all its lists at once still gets the others; `left` is told them in short. `botId`
+      // tells of that bot alone.
       "library.skills": looking(function* (payload, caller) {
         const deleted = payload.deleted === true;
         if (deleted && !bringsBack(caller)) return { skills: [] };
@@ -452,7 +453,7 @@ export function createLibrary(options: {
               on: copy.on,
               current,
               changed,
-              ...(left && { left }),
+              ...(left && { left: bringsBack(caller) ? left : inShort(left) }),
               ...(copyName && copyName !== skill.name && { copyName }),
             });
             yield;
