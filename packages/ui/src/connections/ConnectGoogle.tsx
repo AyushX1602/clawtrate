@@ -600,7 +600,6 @@ export function DisconnectConfirm({
     const card = words?.parentElement;
     if (words && card && card.scrollHeight > card.clientHeight) {
       words.focus();
-      card.scrollTop = 0;
     }
   }, []);
   const answer = (id: string, yes: boolean) =>

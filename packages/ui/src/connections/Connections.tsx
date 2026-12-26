@@ -851,7 +851,7 @@ export function useConnectionsSection({
     const disconnects = !!account && canDisconnect(account, offer);
     // "…" only when it holds something: an account to choose or add, or something to do with this.
     const more =
-      !!account && (accounts.length > 1 || canRemove || connects || signsIn || disconnects);
+      (accounts.length > 1 || canRemove || connects || signsIn || disconnects);
     // While a disconnect asked for here tells Google, the page stays as it was: only Google's answer
     // says what is left there.
     const before =

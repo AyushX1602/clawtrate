@@ -538,14 +538,11 @@ ul.cx-rows {
 }
 
 /* Google's page with no account to show: why, in the middle of what its title leaves. */
-.b-section-body:has(> .sp-page > .cx-none),
-.sp-page:has(> .cx-none) {
-  display: grid;
-}
 
 .cx-none {
   display: grid;
   place-items: center;
+  min-height: min(320px, 50vh);
   margin: 0;
   font-size: var(--text-base);
   color: var(--text-muted);
