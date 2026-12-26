@@ -15,6 +15,7 @@ import { readMaterial, type BriefMaterial } from "../src/briefs/state.ts";
 import { SOMEONE_ELSES } from "../src/checkins/bot-changes.ts";
 import { STARTS, WRITES } from "../src/devices/whose.ts";
 import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
+import { NOT_AN_ANSWER } from "../src/turns/commands.ts";
 import { asksForWords, READ_MEMBERS, READ_OTHERS, type From } from "../src/turns/speaker.ts";
 import type { Scope } from "../src/wire/frames.ts";
 import { CALL_SCOPES, COMMAND_SCOPES } from "../src/wire/scopes.ts";
@@ -1019,20 +1020,20 @@ describe("#3617: a card in someone else's chat", () => {
     const requestId = e.ask(turnId, "approval");
     const answers = (peer: Peer, answer: Frame) =>
       request(peer, "request.answer", { turnId, requestId, answer });
-    for (const optionId of ["allow_all", "", 1, null])
+    // One form at a time: a choice brings no words along, whatever it is called.
+    for (const optionId of ["allow_once", "allow_all", "", 1, null])
       expect(
         await answers(e.peers.kit, { optionId, text: "Do it later" }),
         String(optionId),
-      ).toMatchObject(chatOf("the owner"));
+      ).toMatchObject({ ok: false, reason: NOT_AN_ANSWER });
+    expect(await answers(e.peers.kit, { text: "Do it later" })).toMatchObject(chatOf("the owner"));
     expect(e.record.view((state) => state.request(turnId, requestId))?.status).toBe("open");
-    // A choice the card offers is only that choice.
-    const chosen = { optionId: "allow_once", text: "Do it later" };
-    expect(await answers(e.peers.kit, chosen)).toMatchObject({ ok: true });
+    expect(await answers(e.peers.kit, { optionId: "allow_once" })).toMatchObject({ ok: true });
     expect(e.record.view((state) => state.request(turnId, requestId))?.answer).toEqual({
       optionId: "allow_once",
     });
     const next = e.ask(turnId, "approval");
-    const typed = { turnId, requestId: next, answer: { optionId: "allow_all", text: "Later" } };
+    const typed = { turnId, requestId: next, answer: { text: "Later" } };
     expect(await request(e.peers.me, "request.answer", typed)).toMatchObject({ ok: true });
   });
 

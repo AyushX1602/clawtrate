@@ -12,6 +12,7 @@ import {
   type SkillLibrary as Library,
   type SkillPlace,
   type SkillStanding,
+  type WaitingSkill,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement, type ReactNode } from "react";
@@ -76,6 +77,34 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+/** The skills on Wren's own page. */
+async function botPage(state: ClawtrateState, bridge: ClawtrateBridge) {
+  const children = createElement(SkillsSection, {
+    botId: "wren",
+    name: "Wren",
+    agent: "Codex",
+    unused: [],
+    commandsRev: 0,
+    runs: "",
+    admin: true,
+    connection: state.connection,
+    removed: null,
+    changes: { by: () => null, gone: () => [] },
+    onOpen: vi.fn(),
+    onAdd: vi.fn(),
+    onUndo: vi.fn(),
+    onUndone: vi.fn(),
+    onReread: vi.fn(),
+    announce: vi.fn(),
+  });
+  let tree!: ReturnType<typeof create>;
+  await act(async () => {
+    tree = create(createElement(BridgeProvider, { bridge, children }));
+  });
+  opened = tree;
+  return tree;
+}
+
 it.each([true, false])(
   "#2112: the bot shows both reasons once under the old skill name, with a local copy %s",
   async (local) => {
@@ -92,35 +121,41 @@ it.each([true, false])(
         left: [renamed, taken, renamed].map((why) => ({ name, why })),
       }),
     } as unknown as ClawtrateBridge;
-    const children = createElement(SkillsSection, {
-      botId: "wren",
-      name: "Wren",
-      agent: "Codex",
-      unused: [],
-      commandsRev: 0,
-      runs: "",
-      admin: true,
-      connection: state.connection,
-      removed: null,
-      changes: { by: () => null, gone: () => [] },
-      onOpen: vi.fn(),
-      onAdd: vi.fn(),
-      onUndo: vi.fn(),
-      onUndone: vi.fn(),
-      onReread: vi.fn(),
-      announce: vi.fn(),
-    });
-    let tree!: ReturnType<typeof create>;
-    await act(async () => {
-      tree = create(createElement(BridgeProvider, { bridge, children }));
-    });
-    opened = tree;
+    const tree = await botPage(state, bridge);
     const rows = tree.root.findAll((node) => node.props.className === "b-row-main");
     expect(rows).toHaveLength(1);
     const reasons = tree.root.findAll((node) => node.type === "small");
     expect(reasons.map((node) => node.children.join(""))).toEqual([renamed, taken]);
   },
 );
+
+it("#2112: the bot's page lists each of its own skills that waits, also one whose name isn't said to this person", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => errors.mockRestore());
+  const why = "The bot's own skill is still in its archive.";
+  const waiting: WaitingSkill[] = [
+    { botId: "wren", skillId: "s-tide", name: "tide", why, unseenBy: "claude" },
+    { botId: "wren", why },
+    { botId: "wren", why },
+  ];
+  const state = stateOf(BOTS);
+  const tree = await botPage(state, {
+    getState: () => state,
+    subscribe: () => () => {},
+    invoke: async () => ({ own: [], agent: [], waiting }),
+  } as unknown as ClawtrateBridge);
+  const rows = tree.root.findAll((node) => node.props.className === "b-row-main");
+  const said = rows.map((row) =>
+    row.children.map((node) => (typeof node === "string" ? node : node.children.join(""))),
+  );
+  const unnamed = [W.ownUnnamed, why];
+  expect(said).toEqual([
+    ["tide", `${why} Claude Code doesn't see the newer skill now.`],
+    unnamed,
+    unnamed,
+  ]);
+  expect(errors.mock.calls.filter(([each]) => String(each).includes("same key"))).toEqual([]);
+});
 
 /** The page as in a window; `answer` is the stand-in's to each command that isn't a plain read. */
 async function mount(
@@ -420,6 +455,28 @@ describe("Settings › Skills", () => {
     },
   );
 
+  it("#2112: a bot's own skill that waits is said in place of the bot's description, beside a status the shared one has", async () => {
+    const why =
+      "The bot's own skill is still in its archive. The bot's next run tries to put it back.";
+    const bots = ["wren", "otto", "pip"].map((id) => bot(id, { theme: "weather" }));
+    const library: SkillLibrary = {
+      shared: [shared("tide", stands("wren"), stands("otto", { changed: true }))],
+      own: [],
+      waiting: ["wren", "otto"].map((botId) => ({
+        ...{ botId, skillId: "s-tide", name: "tides", why },
+      })),
+    };
+    const page = await mount(library, { state: stateOf(bots) });
+    await page.open("shared:s-tide");
+    expect(page.row("wren")).toBe(`Wrentides: ${why}`);
+    expect(page.row("otto")).toBe(`Otto${W.follows}tides: ${why}`);
+    expect(page.row("pip")).toBe("Pipweather");
+    delete library.waiting;
+    await page.focus();
+    expect(page.row("wren")).toBe("Wrenweather");
+    expect(page.row("otto")).toBe(`Otto${W.follows}`);
+  });
+
   it("#5506: a bot's own skill shows its short description under the bot's name", async () => {
     const page = await mount(
       { shared: [], own: [own("wren", "tide")] },
@@ -427,6 +484,79 @@ describe("Settings › Skills", () => {
     );
     await page.open("own:wren:tide");
     expect(page.row("wren")).toBe(`Wrenweather${W.itsOwn}`);
+  });
+
+  it("#2112: a bot's own skill that waits in its archive is said in the bot's row, after Off, a rename and Delete, and no longer once it is back", async () => {
+    const why =
+      "The bot's own skill is still in its archive. The bot's next run tries to put it back.";
+    const newer = "Codex doesn't see the newer skill now.";
+    const waits = (botId: string, more: Partial<WaitingSkill> = {}): WaitingSkill => ({
+      ...{ botId, skillId: "s-tide", name: "tide", why, ...more },
+    });
+    const library: SkillLibrary = {
+      shared: [shared("tide", stands("wren")), shared("wind", stands("otto"))],
+      own: [own("otto", "tide")],
+      // Off for Otto, who has a newer one; on for Wren under the skill's new name.
+      waiting: [
+        waits("otto", { unseenBy: "codex" }),
+        waits("wren", { name: "tides" }),
+        // Of another skill, so not said here.
+        waits("pip", { skillId: "s-wind", name: "wind" }),
+      ],
+      deleted: [{ id: "s-gone", name: "gone", wasOn: ["pip"] }],
+    };
+    const page = await mount(library);
+    await page.open("shared:s-tide");
+    expect(page.row("otto")).toBe(`Otto${W.hasOwn("tide")}${why} ${newer}`);
+    expect(page.row("wren")).toBe(`Wrentides: ${why}`);
+    expect(page.row("pip")).toBe("Pip");
+    // The words of a program this app doesn't know by name are left out.
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => errors.mockRestore());
+    library.waiting = [waits("otto", { unseenBy: "later" }), waits("otto", { name: "tides" })];
+    library.own = [];
+    await page.focus();
+    expect(page.row("otto")).toBe(`Otto${why}tides: ${why}`);
+    expect(errors.mock.calls.filter(([said]) => String(said).includes("same key"))).toEqual([]);
+    expect(page.row("wren")).toBe("Wren");
+    delete library.waiting;
+    await page.focus();
+    expect(page.row("otto")).toBe("Otto");
+
+    // Of one deleted, by its name where that is another; a person it isn't said to sees none.
+    for (const [name, said] of [
+      ["gone", why],
+      ["tides", `tides: ${why}`],
+      [undefined, why],
+    ]) {
+      library.waiting = [{ botId: "pip", skillId: "s-gone", why, ...(name && { name }) }];
+      const list = await mount(library);
+      expect(list.shown()).toContain(`${W.wasOn("Pip")}Pip ${said}`);
+    }
+  });
+
+  it("#2112: where Settings has no row for a bot's own skill that waits, with one bot or once the share is undone, the bot's own list says why", async () => {
+    const why =
+      "The bot's own skill is still in its archive. The bot's next run tries to put it back.";
+    const waiting = [{ botId: "wren", skillId: "s-tide", name: "tide", why }];
+    const on = { shared: [shared("tide", stands("wren"))], own: [], waiting };
+    const undone = { shared: [], own: [own("wren", "wind")], waiting, deleted: [] };
+    for (const [library, bots] of [
+      [on, 1],
+      [undone, BOTS.length],
+    ] as const) {
+      const state = stateOf(BOTS.slice(0, bots));
+      const page = await mount(library, { state });
+      if (library === on) await page.open("shared:s-tide");
+      expect(page.shown()).not.toContain(why);
+      const tree = await botPage(state, {
+        getState: () => state,
+        subscribe: () => () => {},
+        invoke: async () => ({ own: library.own, agent: [], waiting }),
+      } as unknown as ClawtrateBridge);
+      const lines = tree.root.findAll((node) => node.type === "small");
+      expect(lines.map((node) => node.children.join(""))).toContain(why);
+    }
   });
 
   it("#4321: turning a bot's own skill on for another bot shares it, and the page goes on as the shared one's", async () => {

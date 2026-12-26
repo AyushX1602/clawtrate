@@ -183,7 +183,6 @@ import {
 import { drawable, tileOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
 import { isNotAvailable, notAvailableWords } from "./NotAvailable.tsx";
-import { OTHER_WORDS } from "./OtherComputer.tsx";
 import {
   bindQuotes,
   editQuote,
@@ -821,6 +820,7 @@ export function Composer({
   pageRequest,
   limits,
   holding = null,
+  away = null,
   canAnswer,
   team = null,
 }: {
@@ -855,6 +855,8 @@ export function Composer({
    * by Send and the field. Nothing is sent, and the draft stays, until then.
    */
   holding?: string | null;
+  /** Why Send waits while the engine is away (`awayReason`), said on Send alone. */
+  away?: string | null;
   /** This connection may answer a bot's question: an open one is answered from the box. */
   canAnswer: boolean;
   /** The bot team whose chat this is, and whether any of its bots is at work: Stop ends them all. */
@@ -1704,7 +1706,7 @@ export function Composer({
     live?.steerable === undefined ? null : !live.steerable ? "queue" : queueSends ? null : "steer";
   // The engine keeps no message for later: while it is away, Send waits as a held chat's does,
   // its reason on Send alone (`holding` is the chat's own, with its line).
-  const engineAway = engine && !connected && holding === null;
+  const engineAway = away !== null && holding === null;
   const viewOf: Parameters<typeof composerFor>[1] = {
     bot: bot.name,
     connected,
@@ -1860,7 +1862,7 @@ export function Composer({
   const canSend = hasContent && ready;
   const refusalReason =
     holding ??
-    (engineAway ? OTHER_WORDS.away : null) ??
+    (engineAway ? away : null) ??
     (refused
       ? ((secretStays && `${secretStays.title} ${secretStays.text}`) ??
         (handCarries ? HAND_TO_WORDS.carriesOnly : null) ??
@@ -2106,15 +2108,16 @@ export function Composer({
         });
         return;
       }
-      // "Stop now" typed during a run is Stop, as the button is: it is not sent as words. With
-      // files, quotes or behind a chip, it is a message.
+      // A passage from Ask about this stays in the draft on Stop. A quoted reply, a question
+      // over an open file or a message to a team still sends its quotes with the words.
       if (
         how !== "new-task" &&
         (runId !== null || mayStop) &&
         files.length === 0 &&
         tokens.length === 0 &&
-        quotes.length === 0 &&
-        linked.length === 0 &&
+        (quotes.length === 0 ||
+          (teamName === null && reading === null && !quotes.some(({ reply }) => reply))) &&
+        taskKeys.length === 0 &&
         handTo === null &&
         isStopNow(text)
       ) {
@@ -2503,6 +2506,7 @@ export function Composer({
       secretStays,
       linked,
       engine,
+      taskKeys.length,
       setTaskKeys,
       quotes,
       place,
@@ -2529,6 +2533,7 @@ export function Composer({
       handedOff,
       view,
       mayStop,
+      teamName,
       stop,
       runId,
     ],
@@ -3045,19 +3050,21 @@ export function Composer({
         (item) => isPersonsOwn(item, transcript.interSession) && returns(item.handedTo?.botId),
       );
       const wentTo = pending ? pending.handTo : item?.handedTo?.botId;
-      const last = (
+      const last =
         pending?.text ??
-        item?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n")
-      )?.trim();
+        item?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n") ??
+        "";
       const replies = pending ? pending.quotes : item?.quotes;
-      if (last || replies?.length) {
+      if (last.trim() || replies?.length) {
         event.preventDefault();
-        const back = recalled(last ?? "");
-        setText(back.words, { answers: null });
+        // Trailing whitespace can belong to a quoted table's last row.
+        const back = recalled(last);
+        const words = back.words.trim();
+        setText(words, { answers: null });
         setHandTo(wentTo === undefined ? null : goesBackTo(wentTo));
         bringBack(place, back.quotes, replies);
         const field = event.currentTarget;
-        const end = back.words.length;
+        const end = words.length;
         requestAnimationFrame(() => field.setSelectionRange(end, end));
         onAnnounce("Last message back in the field");
         return;

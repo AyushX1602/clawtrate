@@ -2,7 +2,7 @@
 //
 //   client -> server  hello (first, once), command, read, call, follow, unfollow, ping, leave, work
 //   server -> client  welcome or refused (then the socket closes), result, answer, shell,
-//                     task.events, task.snapshot, task.live, pong, work
+//                     task.events, task.snapshot, task.live, pong, part, work
 //
 // `task.live` carries a reply's text so far while it streams, to sockets following its task; it is
 // never stored and a piece may be dropped. A client drops what it holds from `task.live` for a
@@ -445,6 +445,8 @@ export interface ShellServiceLinks {
   offered: ChatService[];
   /** Whether the engine and the channel service reach each other now. */
   reachable: boolean;
+  /** The channel service doesn't take this engine before it is updated. Not said: nothing of that. */
+  outdated?: true;
   links: ServiceLink[];
   /** Each bot that can't be linked. An agent's id: that agent can't be held to only answering. */
   cannotLink: { botId: string; why: BotAgent | "other" }[];
@@ -1397,7 +1399,9 @@ export type TaskLine =
    * `bot-moved`: the bot arrived here, in its main chat once, from the computer called `from` then,
    * where it keeps working. The rest is as it arrived: its `permissions`, or the name of its agent
    * (`decides`) where that decides by itself when it asks; whether it had `rules` or an Ask first
-   * list, and how many of its `routines` were on.
+   * list, and how many of its `routines` were on. `notYet`: its agent by name, where its runs
+   * didn't start because it can't ask before changes there yet, and `limited` where that computer
+   * doesn't allow full access either. `others`: whoever is sent it can't change the bot.
    */
   | {
       kind: "bot-moved";
@@ -1407,6 +1411,9 @@ export type TaskLine =
       decides?: string;
       rules?: true;
       routines: number;
+      notYet?: string;
+      limited?: true;
+      others?: true;
     }
   /**
    * `run-setting-changed`: the task's bot changed its own effort with `set_effort`, or turned its
@@ -2282,7 +2289,8 @@ export interface AgentRequest {
   /** open, answered, skipped, or closed when its turn ended first (an approval; a question stays open). */
   status: string;
   /**
-   * `{ optionId }` or `{ text }`. An approval's carries `always: true` when the person answered
+   * `{ optionId }` or `{ text }`; several options chosen are both, `{ text, optionIds }`, their
+   * labels as one text. An approval's carries `always: true` when the person answered
    * "Always allow", with `on`, the machine's id, for one given in a turn on a machine bots work on,
    * and `standing: true` when the engine answered it from such an answer before,
    * without asking: no card shows for that one.
@@ -2326,6 +2334,11 @@ export interface AgentRequest {
    * is typed for it nowhere. An older engine never says so, and an app from before it ignores it.
    */
   secret?: true;
+  /**
+   * A question that takes several of its options: answered with `{ optionIds }`, or like any other.
+   * An older engine never says so, and an app from before it takes one option.
+   */
+  several?: true;
   /** An approval nobody answered before its run ended, so what it asked for never ran. */
   unanswered?: true;
   /**
@@ -2897,6 +2910,8 @@ export interface ShellBot {
   agent: BotAgent;
   /** With a team, to a Member: the engine takes no message of theirs for this bot. */
   cantChat?: true;
+  /** Beside `cantChat`: why, where the bot runs for nobody yet, and whom to ask. */
+  cantChatWhy?: string;
   /**
    * With a team, to the owner and Managers: no Member can use this bot, and an update of its agent's
    * program where the bot works is all that is missing. None where that wouldn't open it.
@@ -3432,6 +3447,8 @@ export interface ShellAgent {
    * Absent from an engine from before it.
    */
   canAskFirst?: boolean;
+  /** On this computer its bots can't ask before changes yet: one that is to doesn't run. */
+  asksNotYet?: true;
   /** Whether this engine may run `installCommand` and start the sign-in here. */
   canInstall: boolean;
   canSignIn: boolean;
@@ -4118,6 +4135,15 @@ export interface DeviceMarkAccess {
 }
 
 /**
+ * The agents whose bots can't ask before changes on a machine yet (`ShellAgent.asksNotYet`).
+ * `limited`: that machine doesn't let a bot have full access either, so none of theirs runs there.
+ */
+export interface AsksNotYetThere {
+  agents: BotAgent[];
+  limited?: true;
+}
+
+/**
  * A machine bots work on, as the shell carries it to a connection with `manage`: as
  * `machines.list` gives it, and while it is linked, each agent its build offers with the state of
  * that agent's own sign-in there, once it has said them: absent before, and always from a machine
@@ -4133,6 +4159,8 @@ export interface ShellMachine extends DeviceSummary {
      */
     tooOldToAsk?: string[];
   }[];
+  /** As it last said, also while it is away; absent for none, and from older engines. */
+  asksNotYet?: AsksNotYetThere;
   /** It brings its own engine's bots here now (`MachineHub.bringing`); absent from older engines. */
   bringing?: true;
   /**
@@ -4994,6 +5022,11 @@ export type ServerFrame =
   /** The same way, to the one app the person's message came from (`app-settings.ts`). */
   | ({ t: "app-settings.request" } & AppSettingsRequest)
   | { t: "pong" }
+  /**
+   * A piece of the text of a long frame, only to an app that joins them (`connection.understands`
+   * with `parts`): they come in order with nothing between them, and the one with `last` ends it.
+   */
+  | { t: "part"; text: string; last?: true }
   /** Only to a machine's session: what the home asks of the turns it runs there (`work.ts`). */
   | { t: "work"; body: Payload };
 

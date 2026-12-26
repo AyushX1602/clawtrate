@@ -31,7 +31,7 @@ import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
 import { leaveBotTeams } from "./teams.ts";
-import { tooOldToAskLine } from "./ask-words.ts";
+import { asksNotYetLine, type CantAskYet, notYetLine, tooOldToAskLine } from "./ask-words.ts";
 import { askRefused, type AskingBot } from "./can-ask.ts";
 import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
@@ -1436,6 +1436,55 @@ export const heldToAsking =
       : { refused: asksNow(row.name, agent) };
   };
 
+/** The commands that can leave a bot asking before changes where it didn't before. */
+export const CAN_COME_TO_ASK = [
+  "bot.create",
+  "bot.update",
+  "bot.make",
+  "bot.copy",
+  "bot.duplicate",
+  "bot.relocate",
+  "bot.runs-on.undo",
+  "bot.setting.change",
+] as const;
+
+/**
+ * One of those commands (`CAN_COME_TO_ASK`), held to where an agent can ask before
+ * changes (`asksNotYet`, with the machine the bot works on, null for this engine's computer): no bot
+ * comes to ask first where its agent can't. Nor does one with full access come to where that isn't
+ * allowed either ("limited"), as it wouldn't run there. Nothing turns the setting off instead: that
+ * is the person's to choose. A bot that is there already keeps its settings, and any other change of
+ * it goes through.
+ */
+export const heldWhereItAsks =
+  (cantAsk: CantAskYet) =>
+  (decider: Decider): Decider =>
+  (state, command, newId) => {
+    const decided = decider(state, command, newId);
+    if ("refused" in decided) return decided;
+    const of = (kind: string) => decided.events.find((event) => event.kind === kind)?.payload;
+    const made = of("bot.reserved")?.bot as Bot | undefined;
+    if (made !== undefined)
+      return made.permissions === "ask" && cantAsk(made.agent, null)
+        ? { refused: asksNotYetLine(AGENT_NAMES[made.agent], nameInLine(made.name)) }
+        : decided;
+    const [written, moved] = [of("bot.set"), of("bot.relocated")];
+    const row = state.bot(String((written ?? moved)?.botId));
+    if (row === undefined) return decided;
+    const set = (written?.set ?? {}) as Payload;
+    const agent = (set.agent ?? row.agent) as BotAgent;
+    const worksOn = moved === undefined ? row.worksOn : (moved.worksOn as string | null);
+    const asks = (set.permissions ?? row.permissions) === "ask";
+    const there = cantAsk(agent, worksOn);
+    const cant = there === "limited" || asks ? there : false;
+    if (cant === false) return decided;
+    const comesToAsk = asks && row.permissions !== "ask";
+    const stays = !comesToAsk && agent === row.agent && worksOn === row.worksOn;
+    return stays
+      ? decided
+      : { refused: notYetLine(cant, AGENT_NAMES[agent], nameInLine(row.name)) };
+  };
+
 /**
  * What `bot.duplicate` does. `ownTurn`: the run a bot makes the copy in. When it copies itself, its
  * agent waits on the call there, so that run alone keeps no copy from being made.
@@ -1452,6 +1501,11 @@ export const duplicateBot = (
     if (source === undefined) return { refused: "That bot does not exist." };
     if (source.status === "creating") return { refused: "That bot is still being made." };
     if (source.status !== "ready") return { refused: `That bot is ${source.status}.` };
+    // A copy works on this computer: made of one that doesn't, it would move without a word.
+    if (source.worksOn !== null) {
+      const works = `${source.name} works on another computer`;
+      return { refused: `${works}, so Clawtrate can't duplicate it yet.` };
+    }
     // Its files are read as they are: never while its agent may be writing them.
     if (state.botActiveTurns(source.id).some((id) => id !== ownTurn))
       return { refused: BUSY_SOURCE };

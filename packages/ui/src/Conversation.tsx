@@ -20,7 +20,7 @@ import { QuoteNavigation, SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { OTHER_WORDS, SavedWait, syncHold, useWait, WayInRow } from "./OtherComputer.tsx";
 import { BackgroundEngineCard } from "./BackgroundEngine.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
-import { confirmedNow, reconnectHold, type Confirmations } from "./reconnect-hold.ts";
+import { awayReason, confirmedNow, reconnectHold, type Confirmations } from "./reconnect-hold.ts";
 import {
   adoptLegacyDraft,
   draftScopeOf,
@@ -420,7 +420,7 @@ const Turn = memo(function Turn({
                   return (
                     <Fragment key={i}>
                       {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
-                      <MessageWords text={block.text} person bubble={inBubble}>
+                      <MessageWords text={block.text} person plain={block.plain} bubble={inBubble}>
                         <PersonText text={block.text} cut={cut} bubble={inBubble} />
                       </MessageWords>
                       <CutNotice text={block.text} cut={cut} />
@@ -2433,6 +2433,7 @@ export function Conversation({
   current,
   inert = false,
   updatingWords = null,
+  restarting = false,
   onFirstBot,
   firstConversation = false,
   setupAsk = null,
@@ -2518,6 +2519,8 @@ export function Conversation({
   inert?: boolean;
   /** While OpenClaw updates on the gateway, what the strip says: said instead of "Reconnecting". */
   updatingWords?: string | null;
+  /** The engine is known to restart on its update (`engineRestart`). */
+  restarting?: boolean;
 }) {
   // On the engine a bot's question is a card only while it is open (`withOpenQuestions`).
   // An answer to a message sent straight to another bot is in that message's card, not a row.
@@ -2701,6 +2704,7 @@ export function Conversation({
         interactive: operates,
         confirmed: confirmation ?? confirmed,
         transcript,
+        restarting,
       })
     : null;
   // While an engine this window wrote to is away, a chat not confirmed on it shows no composer and
@@ -2711,6 +2715,9 @@ export function Conversation({
     connection.status !== "error" &&
     !connection.error &&
     [...confirmations.values()].some((each) => each.engineId === connection.gatewayId);
+  // Why Send waits while the engine is away, also in a chat not confirmed: the composer holds Send
+  // by it, and the line over the box says it.
+  const away = awayReason(connection, restarting);
   const held = task ? (syncHold(connection, task.key, transcript) ?? reconnecting) : null;
   // On the engine, while it is tried: a chat with nothing kept shows its bot at work.
   const { stage } = useWait(connection);
@@ -3459,13 +3466,12 @@ export function Conversation({
       {task.isMain === true && <NewBotLines bot={bot} />}
       <NeedsSubscriptionLine bot={bot} connection={connection} />
       {saved && <SavedWait connection={connection} />}
-      {!online &&
-        connection.engine &&
-        (reconnecting !== null || needs?.line?.kind === "approval") && (
-          <div className="saved-wait" role="status">
-            <span className="other-wrap">{OTHER_WORDS.away}</span>
-          </div>
-        )}
+      {away !== null && (reconnecting !== null || needs?.line?.kind === "approval") && (
+        <div className="saved-wait" role="status">
+          {/* With no box here there is nothing to keep writing in. */}
+          <span className="other-wrap">{hasComposer ? away : OTHER_WORDS.away}</span>
+        </div>
+      )}
       {hasComposer &&
         connection.engine === true &&
         draftScope !== null &&
@@ -3667,6 +3673,7 @@ export function Conversation({
               attachFiles={attachFiles}
               pageRequest={pageRequest}
               holding={held}
+              away={away}
             />,
             composerHost,
           )}
@@ -3682,7 +3689,7 @@ export function Conversation({
         (operates || saved || reconnecting !== null || awayFromOwn) &&
         // Where both hold, only why the bot can't be used: a new chat with it couldn't be either.
         (closed ? (
-          <ClosedChat key={task.key} {...inPlace} />
+          <ClosedChat key={task.key} why={bot.cantChatWhy} {...inPlace} />
         ) : (
           <OthersChat
             key={task.key}

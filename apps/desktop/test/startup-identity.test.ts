@@ -2404,6 +2404,18 @@ describe("quitting with bots on this Mac", () => {
     expect(recorded.runtimeUse).not.toContain("engine.stop");
   });
 
+  it("#6302: Quit asks about a run that waits for approval, and Cancel leaves it as it is", async () => {
+    const asking = { requestId: "r", kind: "approval", prompt: "p", createdAt: 1, live: true };
+    recorded.tasks = { a: [{ ...open, status: "waiting", asking } as Task] };
+    recorded.ask.mockReturnValue(2);
+    await startWith("darwin", []);
+    expect(quit()).toBe(true);
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "Otto is waiting for approval. Quit and stop it?" }),
+    );
+    expect(recorded.runtimeUse).not.toContain("engine.stop");
+  });
+
   it("#6079: the updater pauses this Mac's own engine, and a quit the person cancels lets its runs start again", async () => {
     const updating = vi.spyOn(
       await import("../src/main/update/build-info.ts"),
