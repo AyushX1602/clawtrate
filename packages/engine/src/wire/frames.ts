@@ -2,7 +2,7 @@
 //
 //   client -> server  hello (first, once), command, read, call, follow, unfollow, ping, leave, work
 //   server -> client  welcome or refused (then the socket closes), result, answer, shell,
-//                     task.events, task.snapshot, task.live, pong, work
+//                     task.events, task.snapshot, task.live, pong, part, work
 //
 // `task.live` carries a reply's text so far while it streams, to sockets following its task; it is
 // never stored and a piece may be dropped. A client drops what it holds from `task.live` for a
@@ -4992,6 +4992,11 @@ export type ServerFrame =
   /** The same way, to the one app the person's message came from (`app-settings.ts`). */
   | ({ t: "app-settings.request" } & AppSettingsRequest)
   | { t: "pong" }
+  /**
+   * A piece of the text of a long frame, only to an app that joins them (`connection.understands`
+   * with `parts`): they come in order with nothing between them, and the one with `last` ends it.
+   */
+  | { t: "part"; text: string; last?: true }
   /** Only to a machine's session: what the home asks of the turns it runs there (`work.ts`). */
   | { t: "work"; body: Payload };
 
