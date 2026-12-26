@@ -607,6 +607,8 @@ export function Settings({
     shown: sectionShown && section === "access",
     asked: initialService,
     onServiceShown,
+    engine: updateReading.engine,
+    openUpdates: () => setSection("updates"),
     notYet: accessNotYet,
     t3Code,
     openBot: onOpenBot,

@@ -172,6 +172,32 @@ const DETAILS: Record<EngineUpdateDetail, (on: string, missing: number | undefin
   unexpected: (on) => updateUnexpected(on),
 };
 
+/**
+ * Whether the card has something to press, to wait for, or to say of an update that was asked. A place
+ * that says itself why the engine has to be updated shows no other one.
+ */
+export const updateOffered = (card: EngineCard, update: EngineUpdateState | undefined): boolean =>
+  card.actions.length > 0 ||
+  card.busy === true ||
+  update?.phase === "updated" ||
+  (update?.phase === "failed" && (update.asked === true || update.ssh !== undefined));
+
+/**
+ * Whether such a place leads to Settings › Updates instead: the app itself has to be updated first,
+ * or that page has another way. Not while the engine is still asked, and never for a person who may
+ * not update it.
+ */
+export function updateElsewhere(
+  behind: Behind | null | undefined,
+  state: Parameters<typeof engineCard>[1],
+): boolean {
+  if (!runsComputer(state.connection) || engineCheckDue(behind, state)) return false;
+  const card = engineCard(behind, state);
+  return (
+    state.engineUpdate?.phase !== "checking" && !(card && updateOffered(card, state.engineUpdate))
+  );
+}
+
 /** Trying again goes the way the update went. `stops`: the card names the bots that stops. */
 const tryAgain = (update: { ssh?: EngineUpdateSsh }, stops: boolean): EngineCard["actions"][0] => ({
   ...{ label: "Try again", send: update.ssh ? "ssh" : "update", filled: true },
