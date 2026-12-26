@@ -89,7 +89,7 @@ export const ACCESS_WORDS = {
   noActivityLine: "Allowed and refused actions will appear here.",
   loading: "Reading today's activity…",
   /** Beside Today: when all of it was last read. */
-  updatedAt: (time: string) => `Updated at ${time}.`,
+  updatedAt: (time: string) => `Updated at ${time}`,
   readFailed: (addresses: readonly string[]) =>
     `Today's activity on ${listed(addresses)} couldn't be read.`,
   tryAgain: "Try again",

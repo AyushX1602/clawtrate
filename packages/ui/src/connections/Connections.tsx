@@ -994,7 +994,7 @@ export function useConnectionsSection({
   const loadingAccounts =
     listedAccounts === undefined &&
     (status === "connecting" || status === "reconnecting" || status === "connected");
-  // Only once the engine has said there are none, and where one can be connected.
+  // Only once the engine has said there are none, or shows none, and where one can be connected.
   const none = adds && listedAccounts?.length === 0 && services.places.length === 0 && !t3.row;
   // Only T3 Code is here, which is one switch for every bot: there is no access to show by bot, and
   // nothing for Activity to read.
@@ -1057,7 +1057,11 @@ export function useConnectionsSection({
     body: (
       <>
         {none ? (
-          <NoConnections notHere={notHere} onAdd={() => setOver("add-app")} />
+          <NoConnections
+            told={state.connections !== undefined}
+            notHere={notHere}
+            onAdd={() => setOver("add-app")}
+          />
         ) : (
           <div className="cx-by">
             {!t3Alone && <ByChoice by={by} onChoose={setBy} />}
