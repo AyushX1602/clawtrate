@@ -825,21 +825,26 @@ it.each([
     mkdirSync(e.file(".claude/commands"), { recursive: true });
     e.write(".claude/commands/go.md", "Go.\n");
     e.looks();
-    expect(await e.changes(e.me)).toEqual([]);
-    const folder = holds(e.file(".claude/commands"));
-    await later(folder);
-    e.write(".claude/commands/more.md", "More.\n");
-    open.add(folder);
+    await skill(e, e.me, "invoices");
+    const before = await e.changes(e.me);
+    const folders = [holds(e.file(".claude/commands")), holds(e.file("skills/invoices"))];
+    for (const folder of folders) {
+      await later(folder);
+      writeFileSync(join(folder, "more.md"), "More.\n");
+      open.add(folder);
+    }
     const run = e.runs(THEOS);
-    if (!shut) open.delete(folder);
+    if (!shut) open.clear();
     run.ends();
     e.later(61_000);
     e.looks();
     const told = await e.changes(e.me);
-    expect(told).toMatchObject([{ what: "instructions", outside: true }]);
+    // A skill changed by hand is told no more than when it can be looked at.
+    expect(told).toEqual([expect.objectContaining({ what: "instructions" }), ...before]);
+    expect(told[0]).toMatchObject({ outside: true });
     e.runs(THEOS).ends();
     e.later(61_000);
-    open.delete(folder);
+    open.clear();
     e.looks();
     e.runs(KITS).ends();
     expect(await e.changes(e.me)).toEqual(told);
