@@ -3629,6 +3629,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           google: { groups: [...options.google.groups], disconnect: options.google.disconnect },
         }),
       replyQuotes: true,
+      ...(Object.hasOwn(callers, "agent.sign-in.away.stop") && { signInAttempts: true as const }),
       pushKinds: true,
       routineRestore: true,
       sendsAtReset: true,

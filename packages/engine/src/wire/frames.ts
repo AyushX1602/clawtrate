@@ -4758,6 +4758,8 @@ export type ServerFrame =
        */
       google?: GoogleOffer;
       replyQuotes?: true;
+      /** `agent.sign-in.away` accepts an app's `attempt`, which alone names it for its starter's stop. */
+      signInAttempts?: true;
       /** `device.push.set` takes `offKinds`: an engine without it refuses the whole set. */
       pushKinds?: true;
       /**
