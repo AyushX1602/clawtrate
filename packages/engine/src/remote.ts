@@ -781,7 +781,7 @@ interface Link {
   agents: Record<string, AgentCapabilities>;
   /** Each of those agents' own sign-in there, once the machine has looked; an older one never says. */
   signIns: Record<string, SignInState> | undefined;
-  /** A machine checks one request at a time. Later callers need a check begun after they asked. */
+  /** A machine checks one request at a time. A copy needs a check begun after it was requested. */
   checking?: { batch: Set<(said: boolean) => void>; earlier: number };
   /** Upper bound on replies still in flight, including checks that timed out here. */
   unanswered: number;
@@ -908,10 +908,10 @@ function finishLook(link: Link, said: boolean): void {
 }
 
 /** Asks a linked machine to look at its programs again, and settles as `MachineHub.look` says. */
-const looked = (link: Link): Promise<boolean> =>
+const looked = (link: Link, share = false): Promise<boolean> =>
   new Promise((resolve) => {
-    // Requests for the first report share the automatic look the machine starts on linking.
-    const batch = !link.signIns && link.checking ? link.checking.batch : link.looks;
+    // Model lists can share the current check, including the first report on linking.
+    const batch = (share || !link.signIns) && link.checking ? link.checking.batch : link.looks;
     const timer = setTimeout(() => {
       settle(false);
       if (link.checking?.batch === batch && !batch.size) {
@@ -1716,7 +1716,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       const link = links.get(machineId);
       if (link?.ready !== true || (link.signIns === undefined && !first))
         return Promise.resolve(false);
-      return looked(link);
+      return looked(link, first);
     },
     forget(machineId) {
       for (const said of [sending, listed, shownLists]) said.delete(machineId);

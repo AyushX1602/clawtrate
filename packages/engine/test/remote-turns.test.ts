@@ -4284,6 +4284,23 @@ describe("the home's remote adapter", () => {
     })!;
     return { hub, sent, link, adapter };
   };
+  it("#6247: overlapping model refreshes share a look while a copy waits for its own", async () => {
+    const { hub, link, sent } = linked();
+    const says = (codex: string) =>
+      link.receive({ kind: "agents", agents: { codex: CODEX_THERE }, signIns: { codex } });
+    says("ready");
+    const first = hub.look("machine-1", true);
+    const second = hub.look("machine-1", true);
+    const copy = hub.look("machine-1");
+    says("ready");
+    await expect(Promise.race([second, "waiting"])).resolves.toBe(true);
+    await expect(Promise.race([copy, "waiting"])).resolves.toBe("waiting");
+    says("not-signed-in");
+    expect(await Promise.all([first, second, copy])).toEqual([true, true, true]);
+    expect(hub.signIns("machine-1")).toEqual({ codex: "not-signed-in" });
+    expect(sent).toEqual([{ kind: "look" }, { kind: "look" }]);
+  });
+
   it("#6247: after a timeout a new check is sent and a late ready can't answer it", async () => {
     const hub = createMachineHub({ names: () => [] });
     const sent: Payload[] = [];
