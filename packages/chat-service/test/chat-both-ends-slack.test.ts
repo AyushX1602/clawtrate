@@ -173,6 +173,47 @@ describe("another bot is chosen for a linked channel", () => {
     expect(await other.seen("event")).toMatchObject({ text: "And now?" });
     expect(ends.given).toHaveLength(1);
   });
+
+  it.each(["between the service's rooms", "on its way to the engine"])(
+    "#6414: a yes to that whose answer is lost %s leaves no link on either side, until the person links it again",
+    async (where) => {
+      const ends = await bothEnds();
+      const person = atSlack(ends);
+      const other = await ends.world.engine();
+      await ends.world.link(other);
+      const place = await person.allows("own");
+      const confirm = { ...place, botId: "maple", replaces: null, was: null };
+      expect(await ends.engine.call("confirm", confirm)).toBeNull();
+      await soon(() => expect(ends.engine.links()?.linking).toMatchObject({ elsewhere: true }));
+
+      const inside = where.startsWith("between");
+      if (inside) ends.world.host.unanswered.add("link");
+      else ends.sticks("in");
+      const made = ends.engine.call("confirm", { ...confirm, instead: true });
+      void made.catch(() => {});
+      // The service has it: the bot on the other computer has stopped.
+      const removed = await other.seen("event", (one) => one.kind === "removed");
+      expect(removed).toMatchObject({ linkId: "link-1", why: "moved" });
+      if (!inside) {
+        await soon(() => expect(ends.stuck()).toContain('"ok":true'));
+        await ends.blinks();
+      }
+      await expect(made).rejects.toThrow("Nothing was");
+      ends.world.host.unanswered.delete("link");
+      await ends.passes(2 * MINUTE);
+      await soon(() => expect(ends.engine.links()?.links).toEqual([]));
+      await ends.world.host.settled();
+      expect(ends.world.host.everything()).not.toMatch(/"(link|ending):/);
+      await person.types("Is the light on?");
+      expect(ends.given).toEqual([]);
+      expect(other.deliveries.filter((one) => "text" in one)).toEqual([]);
+
+      await ends.link(person, "own");
+      await person.types("And now?");
+      await soon(() => expect(person.sees()).toEqual([ANSWER]));
+      expect(ends.given).toHaveLength(1);
+    },
+  );
 });
 
 describe("another channel is being linked", () => {
