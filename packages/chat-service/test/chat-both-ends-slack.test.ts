@@ -471,7 +471,9 @@ it("#5897: an Ask that fails while the line is cut says so once at its own addre
   });
   await world.restart();
   await ends.online();
+  const said = () =>
+    world.slack.of("respond").filter(({ body }) => body.text === SLACK.failed.own[0]);
+  await soon(() => expect(said()).toHaveLength(1));
   await ends.quiet();
-  const said = world.slack.of("respond").map(({ body }) => body.text);
-  expect(said.filter((text) => text === SLACK.failed.own[0])).toHaveLength(1);
+  expect(said()).toHaveLength(1);
 });
