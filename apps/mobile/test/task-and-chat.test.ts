@@ -65,6 +65,7 @@ const native = vi.hoisted(() => ({
   /** Times a sheet was put away. */
   dismissed: 0,
   keyboard: 0,
+  appState: "active",
   fontScale: 1,
   copied: [] as string[],
   announced: [] as string[],
@@ -101,7 +102,12 @@ vi.mock("react-native", async () => {
       alert: (title: string, _message: string, buttons: Asked["buttons"]) =>
         native.alerts.push({ title, buttons }),
     },
-    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    AppState: {
+      get currentState() {
+        return native.appState;
+      },
+      addEventListener: () => ({ remove: () => {} }),
+    },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
@@ -200,6 +206,7 @@ beforeEach(() => {
   native.dismissed = 0;
   native.copied = [];
   native.announced = [];
+  native.appState = "active";
   native.fontScale = 1;
   stubAnimationFrames();
 });
@@ -466,19 +473,28 @@ it("#6366: even with current history the chat waits for its open to succeed befo
   expect(sent("markTask")).toEqual([{ type: "markTask", key: KEY, unread: false, opened: true }]);
 });
 
-it("#6366: a read-only phone keeps a cached chat unread until its history catches up", async () => {
-  const { client, sent } = await phone();
-  client.store.update((now) => ({
-    ...now,
-    connection: { ...now.connection, canOperate: false, onlyReads: true },
-  }));
-  client.transcript(KEY, (now) => ({ ...now, loadedAt: 1, behind: true }));
-  const { onRead } = await draw(client);
-  expect(onRead).not.toHaveBeenCalled();
-  await act(async () => client.transcript(KEY, ({ behind: _, ...now }) => now));
-  expect(onRead).toHaveBeenCalledTimes(1);
-  expect(sent("markTask")).toEqual([]);
-});
+it.each(["active", "inactive"])(
+  "#6366: a read-only phone waits for both the foreground and current history (%s)",
+  async (appState) => {
+    native.appState = appState;
+    const { client, sent } = await phone();
+    client.store.update((now) => ({
+      ...now,
+      connection: { ...now.connection, canOperate: false, onlyReads: true },
+    }));
+    client.transcript(KEY, (now) => ({ ...now, loadedAt: 1, behind: true }));
+    const { onRead } = await draw(client);
+    expect(onRead).not.toHaveBeenCalled();
+    await act(async () => client.transcript(KEY, ({ behind: _, ...now }) => now));
+    if (appState === "inactive") {
+      expect(onRead).not.toHaveBeenCalled();
+      native.appState = "active";
+      await act(async () => client.transcript(KEY, (now) => ({ ...now, loadedAt: 2 })));
+    }
+    expect(onRead).toHaveBeenCalledTimes(1);
+    expect(sent("markTask")).toEqual([]);
+  },
+);
 
 it.each([false, true])(
   "#6366: a ready chat waits for its follow after reconnect (marked again: %s)",

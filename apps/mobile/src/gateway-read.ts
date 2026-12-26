@@ -79,15 +79,12 @@ export function useGatewayRead(
   task: Task,
   ready: boolean,
   send: (command: BridgeCommand) => Promise<unknown>,
-): void {
+): boolean {
   const visit = useContext(TaskVisit);
   const foreground = useSyncExternalStore(onAppState, inForeground);
   const openedOn = useOpenedOn(connection);
-  const may =
-    ready &&
-    foreground &&
-    gatewayOwnsUnread(connection) &&
-    sameStamp(openedOn, gatewayStamp(connection));
+  const readingHere = ready && foreground && sameStamp(openedOn, gatewayStamp(connection));
+  const may = readingHere && gatewayOwnsUnread(connection);
   const marker = task.unreadMarker ?? null;
   const local = useRef({ marker, read: false });
   // The task list can show the read before the engine answers the request.
@@ -134,4 +131,5 @@ export function useGatewayRead(
     };
     read(now.current.task);
   }, [may, unread, marker, task.key, send, visit]);
+  return readingHere;
 }
