@@ -9,6 +9,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DiscordRoom } from "../src/discord-room.ts";
 import { toDiscordText } from "../src/discord.ts";
+import { EngineRoom } from "../src/engine-room.ts";
 import { MINUTE } from "../src/room.ts";
 import { LINES } from "../src/words.ts";
 import { HIDING } from "./links.ts";
@@ -1083,3 +1084,22 @@ it.each(["refused", "duplicate", "waiting"] as const)(
     });
   },
 );
+
+it("#5897: a command handed over twice keeps its address, as it may run since the first time", async () => {
+  const engine = await world.engine({ got: () => "duplicate" }, own);
+  await shared(engine);
+  const deliver = vi.spyOn(EngineRoom.prototype, "deliver");
+  try {
+    deliver.mockRejectedValueOnce(new Error("The line was cut."));
+    await world.post(ask("Where?"));
+    const delivery = await engine.seen("event");
+    await world.host.settled();
+    expect(deliver).toHaveBeenCalledTimes(2);
+    const what = { as: "status", status: "restarted", alone: delivery.eventId };
+    expect(await send(engine, delivery, what, { reply: undefined })).toMatchObject({
+      value: { outcome: "posted" },
+    });
+  } finally {
+    deliver.mockRestore();
+  }
+});
