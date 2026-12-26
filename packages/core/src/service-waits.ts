@@ -19,6 +19,14 @@ export const openServiceWaits = ({
 export const lastRunFailed = (task: Pick<Task, "status" | "waitsForReset">): boolean =>
   task.status === "failed" || task.waitsForReset === true;
 
+/**
+ * Whether its run ends with its engine: one at work, or one still going that waits for approval. A
+ * question stays open without its run, so a run that only waits for an answer loses nothing.
+ */
+export const endsWithEngine = (task: Pick<Task, "status" | "asking">): boolean =>
+  task.status === "running" ||
+  (task.status === "waiting" && task.asking?.live === true && task.asking.kind === "approval");
+
 /** Whether the task waits for the person: on a request of its run, or with one of these. */
 export const waitsForPerson = (task: Pick<Task, "status" | "serviceWaits">): boolean =>
   task.status === "waiting" || openServiceWaits(task).length > 0;

@@ -13,7 +13,7 @@ import { useEffect, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { OWN_MARK } from "../menu-rows.ts";
-import { SKILLS_WORDS } from "../settings/skills-words.ts";
+import { SKILLS_WORDS, waitingLine } from "../settings/skills-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { usePageDraft, type DraftKind } from "./page-drafts.ts";
 import { SKILLS_GROUP } from "./settings-sections.ts";
@@ -148,6 +148,8 @@ export function SkillsSection({
   const warnings = (skill: string) =>
     [...(reasons.get(skill) ?? [])].map((line) => <small key={line}>{line}</small>);
   const missing = [...reasons.keys()].filter((name) => !own.some((skill) => skill.name === name));
+  const waiting = skills?.waiting ?? [];
+  const count = own.length + theirs.length + missing.length + waiting.length;
   return (
     // A heading and its rows, as More and Manage are: not one of the six sections.
     <div className="b-skills" data-testid="bot-skills">
@@ -155,7 +157,7 @@ export function SkillsSection({
         {SKILLS_GROUP}
       </h3>
       {skills === null && !error && <p role="status">Loading skills…</p>}
-      {skills !== null && own.length + theirs.length + missing.length > 0 && (
+      {skills !== null && count > 0 && (
         <dl className="facts">
           {own.map((skill) => (
             <div key={`own-${skill.name}`}>
@@ -191,6 +193,18 @@ export function SkillsSection({
               <dd>{SKILLS_WORDS.shared}</dd>
             </div>
           ))}
+          {/* Each its own row, by its own name: a newer one of that name can stand above. */}
+          {waiting.map((skill, at) => (
+            <div key={`waits-${at}`} className="b-row" data-skill-source="archive">
+              <dt className="b-row-main">
+                <span>
+                  {skill.name === undefined ? SKILLS_WORDS.ownUnnamed : nameInWords(skill.name)}
+                </span>
+                <small>{waitingLine(skill)}</small>
+              </dt>
+              <dd>{`${name}${OWN_MARK}`}</dd>
+            </div>
+          ))}
           {theirs.map((skill) => (
             <div key={`agent-${skill.name}`} className="b-row" data-skill-source="agent">
               <dt className="b-row-main">
@@ -202,9 +216,7 @@ export function SkillsSection({
           ))}
         </dl>
       )}
-      {skills !== null && own.length + theirs.length + missing.length === 0 && (
-        <p className="b-hint">No skills yet.</p>
-      )}
+      {skills !== null && count === 0 && <p className="b-hint">No skills yet.</p>}
       {skills !== null && skills.agent === null && (
         <p className="b-hint">{notReported(agent, name)}</p>
       )}

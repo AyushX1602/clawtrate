@@ -1514,8 +1514,14 @@ export const duplicateBot = (
 
 /** Where the last look at a bot's files is kept (`lookOutside` in `changes.ts`). */
 export const lastLookOf = (botId: string): string => `bot-look:${botId}`;
-export const forgetLastLook = (db: DatabaseSync, botId: string): void =>
-  void db.prepare("DELETE FROM meta WHERE key = ?").run(lastLookOf(botId));
+export const forgetLastLook = (db: DatabaseSync, botId: string): void => {
+  db.prepare("DELETE FROM meta WHERE key = ?").run(lastLookOf(botId));
+  forgetLateLooks(db, botId);
+};
+/** Where what couldn't be looked at then is kept (`finishLate`). */
+export const lateLooksOf = (botId: string): string => `bot-look-late:${botId}`;
+export const forgetLateLooks = (db: DatabaseSync, botId: string): void =>
+  void db.prepare("DELETE FROM meta WHERE key = ?").run(lateLooksOf(botId));
 
 /** Where what a bot's chat last said it works without is kept, until it no longer asks first. */
 export const saidWithoutOf = (botId: string): string => `asks-without:${botId}`;

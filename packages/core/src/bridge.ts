@@ -3275,6 +3275,8 @@ export type BotSkills = {
   agent: { name: string; description: string | null }[] | null;
   /** The shared skills the bot's last run didn't bring it, each with why. */
   left?: { name: string; why: string }[];
+  /** Its own skills that wait in its archive, missing when none does. */
+  waiting?: WaitingSkill[];
 };
 
 /**
@@ -3329,6 +3331,20 @@ export type OwnSkill = {
   hash: string | null;
 };
 
+/**
+ * One of a bot's own skills that is still in its archive though the shared one it stood aside for
+ * (`skillId`) no longer keeps it there, and why, as it is right now. `unseenBy`: the bot's agent
+ * program, when it can't see a newer skill of the bot's with this name now. `skillId` and `name` are
+ * missing for a deleted skill when the person may not bring it back.
+ */
+export type WaitingSkill = {
+  botId: string;
+  skillId?: string;
+  name?: string;
+  why: string;
+  unseenBy?: string;
+};
+
 /** A deleted skill with files to restore or a copy still to remove. */
 export type DeletedSkill = {
   id: string;
@@ -3340,7 +3356,13 @@ export type DeletedSkill = {
   bots?: SkillStanding[];
 };
 
-export type SkillLibrary = { shared: SharedSkill[]; own: OwnSkill[]; deleted: DeletedSkill[] };
+/** `waiting` is missing when no skill waits, and from an older engine. */
+export type SkillLibrary = {
+  shared: SharedSkill[];
+  own: OwnSkill[];
+  deleted: DeletedSkill[];
+  waiting?: WaitingSkill[];
+};
 
 /** A shared skill's description and instructions apart, and the version a save names. */
 export type SharedSkillRead = { versionId: string; description: string; text: string };

@@ -18,7 +18,9 @@ import {
 } from "./connections/google-models.ts";
 import {
   forgetLastLook,
+  forgetLateLooks,
   lastLookOf,
+  lateLooksOf,
   listBotRows,
   toShellBot,
   withAsksWithout,
@@ -550,7 +552,13 @@ export class EngineRecord {
     this.#db.prepare("UPDATE turns SET files_before = ? WHERE id = ?").run(look, turnId);
   }
 
-  /** The looks of turns a restart cut off, in the order they were sent. */
+  /** The look at its bot's files kept with the turn. */
+  lookOf(turnId: string): string | undefined {
+    const row = this.#db.prepare("SELECT files_before FROM turns WHERE id = ?").get(turnId);
+    return row?.files_before == null ? undefined : String(row.files_before);
+  }
+
+  /** The looks kept with turns that run, or that a restart cut off, in the order they were sent. */
   looksKept(): { turnId: string; look: string }[] {
     return this.#db
       .prepare("SELECT id, files_before FROM turns WHERE files_before IS NOT NULL ORDER BY rowid")
@@ -573,6 +581,15 @@ export class EngineRecord {
   /** What each chat of a bot still arriving holds in the try that begins (`bots/arriving-chats.ts`). */
   keepOffered(botId: string, chats: Parameters<typeof keepOffered>[2]): void {
     transaction(this.#db, () => keepOffered(this.#db, botId, chats));
+  }
+
+  /** What couldn't be looked at of a bot's files, to be looked at again (`finishLate`); null for none. */
+  lateLooks(botId: string): string | undefined {
+    return readMeta(this.#db, lateLooksOf(botId));
+  }
+  keepLateLooks(botId: string, late: string | null): void {
+    if (late === null) forgetLateLooks(this.#db, botId);
+    else writeMeta(this.#db, lateLooksOf(botId), late);
   }
 
   /** The owner was told of these deleted bots (`bots/deleted.ts`). */

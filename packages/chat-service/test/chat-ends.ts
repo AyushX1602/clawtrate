@@ -191,6 +191,9 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
       offline = true;
       for (const one of open) one.destroy();
       await soon(() => expect(engine.links()?.reachable).toBe(false));
+      // Each end hears of it by itself. For the service it is gone from then on, so no time may pass
+      // before that.
+      await soon(() => expect(world.host.lines()).toBe(0));
       await world.host.settled();
     },
     /** From now on nothing gets through one way, until the function given is called or a new line. */
@@ -210,6 +213,8 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
     },
     async online() {
       offline = false;
+      // No line goes on without what it lost.
+      if (stuck) for (const one of open) one.destroy();
       stuck = null;
       await engine.call("retry");
     },
