@@ -3161,5 +3161,5 @@ export type ServiceLinking =
   | {
       step: "ended";
       service: ChatServiceName;
-      why: "cancelled" | "expired" | "admin" | "refused";
+      why: "cancelled" | "expired" | "admin" | "refused" | "outdated";
     };

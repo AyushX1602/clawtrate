@@ -376,7 +376,9 @@ export function useServiceLinks({
     linking?.step === "ended" &&
     linking.why !== "admin" &&
     linking.why !== "expired"
-      ? endedNote(linking, linking.service)
+      ? linking.why === "outdated" && !groups.some((group) => group.service === linking.service)
+        ? SERVICE_WORDS.outdatedFirst(linking.service, machineName(state.connection))
+        : endedNote(linking, linking.service)
       : null;
   const endSaid = useRef("");
   useEffect(() => {
@@ -448,6 +450,8 @@ export function useServiceLinks({
     setUnlinked(null);
     setChoice(null);
     setChannelFrom(from);
+    // A refusal can arrive in the same draw as the browser step.
+    setSawOn(gatewayId ?? "");
     void run(work, null).then((started) => {
       // A step closed here that the engine kept is this new linking's now.
       if (started) setClosed((now) => (now === step ? null : now));
@@ -624,7 +628,10 @@ export function useServiceLinks({
     linking?.service === service &&
     step !== closed &&
     (linking.step === "browser" || linking.step === "command");
-  const stands = standing(service);
+  const firstUpdate = !group && ended?.service === service && ended.why === "outdated";
+  const unreachable = group ? outOfReach(links, group.links) : firstUpdate;
+  const outdated = firstUpdate || links.outdated;
+  const stands = unreachable && outdated && ended?.why === "outdated" ? null : standing(service);
   const cancelButton = (
     <button type="button" className="button" data-size="sm" onClick={cancel}>
       {SERVICE_WORDS.cancel}
@@ -674,6 +681,50 @@ export function useServiceLinks({
     </span>
   );
 
+  const reachRow = unreachable && (
+    <>
+      <SettingsRow
+        icon={<WarnIcon />}
+        title={firstUpdate ? SERVICE_WORDS.needs.outdated : SERVICE_WORDS.unreachable(service)}
+        line={
+          firstUpdate
+            ? SERVICE_WORDS.outdatedFirst(service, machineName(state.connection))
+            : outdated
+              ? SERVICE_WORDS.outdatedLine(service, machineName(state.connection))
+              : SERVICE_WORDS.unreachableLine
+        }
+        testId="service-unreachable"
+      >
+        {outdated ? (
+          updateElsewhere(engine, state) && (
+            <button
+              ref={focusTitleOnRemoval}
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={openUpdates}
+            >
+              {SERVICE_WORDS.openUpdates}
+            </button>
+          )
+        ) : (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            disabled={busy}
+            onClick={() =>
+              void run(() => bridge.invoke({ type: "retryServiceLinks", stamp }), null)
+            }
+          >
+            {SERVICE_WORDS.tryAgain}
+          </button>
+        )}
+      </SettingsRow>
+      {outdated && <EngineUpdate engine={engine} offered />}
+    </>
+  );
+
   if (!group)
     return {
       rows,
@@ -689,6 +740,7 @@ export function useServiceLinks({
           <SettingsPage>
             <SettingsGroup foot={transit}>
               <SettingsCard testId={`service-${service}`}>{addRow}</SettingsCard>
+              {firstUpdate && <SettingsCard>{reachRow}</SettingsCard>}
               {answerLine}
             </SettingsGroup>
             {dialog}
@@ -699,7 +751,6 @@ export function useServiceLinks({
     };
 
   const { workspace } = group.links[0]!;
-  const unreachable = outOfReach(links, group.links);
   const live = group.links.filter((each) => each.trouble === null);
   const yours = live.filter((each) => each.by === null);
   // What someone can do there goes by their own links, and by anyone's only where they have none.
@@ -1043,45 +1094,7 @@ export function useServiceLinks({
                     line={workspace === null ? undefined : SERVICE_WORDS.workspace}
                   />
                 )}
-                {unreachable && (
-                  <SettingsRow
-                    icon={<WarnIcon />}
-                    title={SERVICE_WORDS.unreachable(service)}
-                    line={
-                      links.outdated
-                        ? SERVICE_WORDS.outdatedLine(service, machineName(state.connection))
-                        : SERVICE_WORDS.unreachableLine
-                    }
-                    testId="service-unreachable"
-                  >
-                    {links.outdated ? (
-                      updateElsewhere(engine, state) && (
-                        <button
-                          ref={focusTitleOnRemoval}
-                          type="button"
-                          className="button"
-                          data-size="sm"
-                          onClick={openUpdates}
-                        >
-                          {SERVICE_WORDS.openUpdates}
-                        </button>
-                      )
-                    ) : (
-                      <button
-                        type="button"
-                        className="button"
-                        data-size="sm"
-                        disabled={busy}
-                        onClick={() =>
-                          void run(() => bridge.invoke({ type: "retryServiceLinks", stamp }), null)
-                        }
-                      >
-                        {SERVICE_WORDS.tryAgain}
-                      </button>
-                    )}
-                  </SettingsRow>
-                )}
-                {unreachable && links.outdated && <EngineUpdate engine={engine} offered />}
+                {reachRow}
                 {stands && (
                   <SettingsRow
                     icon={<LinkIcon />}

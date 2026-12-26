@@ -205,6 +205,8 @@ export const SERVICE_WORDS = {
   /** In its place once the engine on that computer (`machineName`) is too old for the service. */
   outdatedLine: (service: ChatServiceName, computer: string) =>
     `Clawtrate on ${computer} needs an update. After that your bots answer in ${SERVICE_NAMES[service]} again.`,
+  outdatedFirst: (service: ChatServiceName, computer: string) =>
+    `Clawtrate on ${computer} needs an update before you can link ${SERVICE_NAMES[service]}.`,
   /** Beside it, where that page has the update and this one doesn't. */
   openUpdates: "Open Updates",
   tryAgain: "Try again",
@@ -469,6 +471,7 @@ export const onlySaysOver = (refusal: string): boolean => OVER.includes(refusal)
 /** The note a row keeps once linking ended with nothing linked. */
 export function endedNote(linking: ServiceLinking | null, service: ChatServiceName): string | null {
   if (linking?.step !== "ended" || linking.service !== service) return null;
+  if (linking.why === "outdated") return SERVICE_WORDS.needs.outdated;
   return Object.hasOwn(SERVICE_WORDS.ended, linking.why)
     ? SERVICE_WORDS.ended[linking.why]
     : SERVICE_WORDS.endedOther;
