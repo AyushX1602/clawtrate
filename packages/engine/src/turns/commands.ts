@@ -283,7 +283,8 @@ const fileUnsaidText = (bot: string, agent: string): string =>
 /** The option id the agents take as declining a request. */
 export const DECLINE = "decline";
 
-type Answer = { optionId: string } | { text: string };
+/** With `optionIds`, the text is the labels of those options, as the agent's program reads them. */
+type Answer = { optionId: string } | { text: string; optionIds?: string[] };
 type Decided = { events: NewEvent[]; effects: NewEffect[] };
 
 const NOTHING: Decided = { events: [], effects: [] };
@@ -597,10 +598,22 @@ const keepsItsOwn = (request: AgentRequest, optionId: unknown): boolean =>
   request.action?.computer === undefined &&
   ALLOW_LASTING.has(optionId as string);
 
+/** Several of a question's options, chosen together: in the question's order, whatever theirs was. */
+function chosenOf(request: AgentRequest, ids: unknown): Answer | undefined {
+  if (request.several !== true || !Array.isArray(ids)) return undefined;
+  const chosen = request.options.filter(({ id }) => id !== DECLINE && ids.includes(id));
+  if (chosen.length === 0 || chosen.length !== ids.length) return undefined;
+  if (chosen.length === 1) return { optionId: chosen[0]!.id };
+  // Claude Code reads the answers to one question as one text, with commas between them.
+  const text = chosen.map(({ label }) => label).join(", ");
+  return { text, optionIds: chosen.map(({ id }) => id) };
+}
+
 function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
   const given = payload.answer;
   if (typeof given !== "object" || given === null) return undefined;
-  const { optionId, text: said } = given as Record<string, unknown>;
+  const { optionId, optionIds, text: said } = given as Record<string, unknown>;
+  if (optionIds !== undefined) return chosenOf(request, optionIds);
   // An email goes only as approved: Send names the exact email by its digest. Never in words.
   const mail = request.action?.mail;
   if (mail !== undefined) {
@@ -631,10 +644,10 @@ function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
   return typeof said === "string" && said.trim() !== "" ? { text: said } : undefined;
 }
 
-/** Whether an answer to the request would be kept as words, not as one of its options. */
+/** Whether an answer to the request would be kept as words, not as what it offers. */
 export function answersInWords(payload: Payload, request: AgentRequest): boolean {
   const answer = answerOf(payload, request);
-  return answer !== undefined && "text" in answer;
+  return answer !== undefined && "text" in answer && answer.optionIds === undefined;
 }
 
 // The effects below have no task, so they never wait behind the running turn, and do not die with
@@ -651,7 +664,10 @@ const respond = (
   answer: Answer,
 ): NewEffect => ({
   kind: "request.respond",
-  payload: { taskId: request.taskId, turnId: request.turnId, requestId: request.id, answer },
+  payload: {
+    ...{ taskId: request.taskId, turnId: request.turnId, requestId: request.id },
+    answer: "text" in answer ? { text: answer.text } : answer,
+  },
   ...diesOnMachine(state, request.turnId),
 });
 
@@ -2427,6 +2443,7 @@ const RUNNER: Record<string, Decider> = {
       ...(ownerOnly === true && typeof address === "string" && { address }),
       ...(command.payload.ruleAsked === true && { ruleAsked: true }),
       ...(kind === "question" && command.payload.secret === true && { secret: true }),
+      ...(kind === "question" && command.payload.several === true && { several: true }),
       ...(status === "dismissed" && command.payload.unanswered === true && { unanswered: true }),
       ...(byOwner === true && { byOwner }),
       ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),

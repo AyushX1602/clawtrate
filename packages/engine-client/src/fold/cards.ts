@@ -49,8 +49,18 @@ export function answerWords(request: AgentRequest): string | null {
   return chosen?.label ?? null;
 }
 
+/** Each option chosen, or the text typed, as the card shows them. */
+function answersOf(request: AgentRequest): string[] | null {
+  const { optionIds } = (request.answer ?? {}) as { optionIds?: unknown };
+  if (Array.isArray(optionIds))
+    return request.options.filter(({ id }) => optionIds.includes(id)).map(({ label }) => label);
+  const words = answerWords(request);
+  return words === null ? null : [words];
+}
+
 export function questionCard(request: AgentRequest): QuestionCard {
-  const words = request.status === "answered" ? answerWords(request) : null;
+  const answers = request.status === "answered" ? answersOf(request) : null;
+  const several = request.several === true;
   return {
     id: cardId(request),
     runId: request.turnId,
@@ -60,14 +70,14 @@ export function questionCard(request: AgentRequest): QuestionCard {
         id: ANSWER,
         header: "",
         question: request.prompt,
-        options: request.options.map((option, index) => ({
-          index,
-          label: option.label,
-          description: null,
-          value: option.id,
-        })),
+        options: request.options.flatMap((option, index) =>
+          // Declining goes with none of the others: the card's own Dismiss does it.
+          several && option.id === "decline"
+            ? []
+            : [{ index, label: option.label, description: null, value: option.id }],
+        ),
         optionsOmitted: 0,
-        multiSelect: false,
+        multiSelect: several,
         // An approval drawn as a question is answered by its options alone.
         allowsOther: request.kind === "question",
         ...(request.secret === true && { secret: true }),
@@ -75,7 +85,7 @@ export function questionCard(request: AgentRequest): QuestionCard {
     ],
     createdAt: request.createdAt,
     expiresAt: null,
-    answers: words === null ? null : { [ANSWER]: [words] },
+    answers: answers === null ? null : { [ANSWER]: answers },
     submitting: false,
     error: null,
     raw: request,

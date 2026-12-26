@@ -140,7 +140,7 @@ export function sendWords(busy: boolean, several: boolean): string {
   return busy ? "Sending…" : several ? "Send answers" : "Send answer";
 }
 
-/** Beside the send button: how far the answers are. */
+/** Above the send button: how far the answers are. */
 export function progressWords(items: readonly QuestionItem[], drafts: Drafts): string {
   if (items.length > 1) return `${answeredCount(items, drafts)} of ${items.length} answered`;
   const draft = draftOf(drafts, items[0]!.id);

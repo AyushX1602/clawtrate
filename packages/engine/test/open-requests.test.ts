@@ -1,6 +1,7 @@
 // Every request a task at work still has open, as the shell lists it (`openRequests`).
 import { describe, expect, it } from "vitest";
 import { OPEN_REQUESTS_MAX, type EngineRecord, type ShellTask } from "../src/index.ts";
+import { answersInWords } from "../src/turns/commands.ts";
 import { taskIdOf, testRecord } from "./helpers.ts";
 
 let commands = 0;
@@ -80,6 +81,73 @@ describe("open requests", () => {
     // Answered, it still is one.
     run(record, "request.answer", { taskId, turnId, requestId: "q1", answer: { text: "k" } });
     expect(requests()[0]).toMatchObject({ status: "answered", secret: true });
+  });
+
+  it("#6256: several options chosen together are one answer, in the question's order", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));
+    const turnId = started(record, taskId);
+    const options = ["North", "South", "East"].map((label, at) => ({ id: `${at + 1}`, label }));
+    options.push({ id: "decline", label: "Decline" });
+    const open = (requestId: string, more = {}) =>
+      run(record, "turn.request", {
+        ...{ turnId, requestId, kind: "question", prompt: "Which beds?", options, status: "open" },
+        ...more,
+      });
+    open("q1", { several: true });
+    open("q2");
+    open("q3", { several: true });
+    open("q4", { several: true });
+    const give = (requestId: string, answer: unknown) =>
+      run(record, "request.answer", { taskId, turnId, requestId, answer });
+    const answers = () =>
+      record.view((state) => state.requestsOf(turnId)).map(({ answer }) => answer);
+    const wrong = [
+      ["q2", ["1", "3"]], // A question that takes one.
+      ["q1", []],
+      ["q1", ["1", "1"]],
+      ["q1", ["1", "9"]],
+      ["q1", ["1", "decline"]],
+      ["q1", "13"],
+    ] as const;
+    for (const [requestId, optionIds] of wrong)
+      expect(give(requestId, { optionIds }).receipt, String(optionIds)).toMatchObject({
+        status: "refused",
+        error: "That is not an answer to the question.",
+      });
+    expect(answers()).toEqual([null, null, null, null]);
+    // Chosen, not typed: nothing of theirs is written into the chat.
+    const [q1] = record.view((state) => state.requestsOf(turnId));
+    expect(answersInWords({ answer: { optionIds: ["1", "3"] } }, q1!)).toBe(false);
+    expect(answersInWords({ answer: { text: "North, East" } }, q1!)).toBe(true);
+    give("q1", { optionIds: ["3", "1"] });
+    // One of them, and what an older app gives: one option, or words.
+    give("q3", { optionIds: ["2"] });
+    give("q4", { optionId: "decline" });
+    expect(answers()).toEqual([
+      { text: "North, East", optionIds: ["1", "3"] },
+      null,
+      { optionId: "2" },
+      { optionId: "decline" },
+    ]);
+    const said = record.view((state) => state.messages(taskId)).filter(({ answers }) => answers);
+    expect(said.map(({ text }) => text)).toEqual(["North, East", "South", "Decline"]);
+  });
+
+  it("#6256: an option with a comma in its own words goes as it is, and which were chosen is kept", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));
+    const turnId = started(record, taskId);
+    const options = ["North, by the wall", "South", "East"].map((label, at) => ({
+      id: `${at + 1}`,
+      label,
+    }));
+    const asked = { turnId, requestId: "q1", kind: "question", prompt: "Which beds?", options };
+    run(record, "turn.request", { ...asked, several: true, status: "open" });
+    const chosen = { taskId, turnId, requestId: "q1", answer: { optionIds: ["1", "3"] } };
+    run(record, "request.answer", chosen);
+    const [request] = record.view((state) => state.requestsOf(turnId));
+    expect(request!.answer).toEqual({ text: "North, by the wall, East", optionIds: ["1", "3"] });
   });
 
   it("#4317: a waiting task's request is live while its turn runs, and not once that turn has ended", () => {
