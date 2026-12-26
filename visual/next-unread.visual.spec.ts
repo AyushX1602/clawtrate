@@ -253,6 +253,18 @@ test("#6366: Enter never follows a replacement, and typing leaves Unread for Sea
   ).toEqual([]);
 });
 
+test("#6366: opening an unread reply leaves a stopped task seen", async ({ page }) => {
+  await openFixture(page, "scene=rail-waiting&bot=pip&task=agent:pip:reading-list&panel=closed");
+  await expect(page.getByTestId("transcript")).toContainText("Twelve books, shortest first.");
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("button", { name: "Unread", exact: true }).click();
+  await page.getByRole("option", { name: /Plan the week, Pip/ }).click();
+  await expect(page.locator(".title-pill-task")).toHaveText("Plan the week");
+  const old = page.getByTestId("task").filter({ hasText: "Reading list" });
+  await expect(old).toBeVisible();
+  await expect(old).not.toHaveAccessibleName(/, stopped$/);
+});
+
 test("#6366: on a read-only connection a reply seen before opening Search stays read here", async ({
   page,
 }) => {
