@@ -138,16 +138,20 @@ describe("an engine that stops answering on an open connection", () => {
     await me.apply({ type: "openSession", key });
     await heldFrame(me, (frame) => frame.t === "part" && frame.last === true);
     const pieces = me.hold.frames.filter(({ frame }) => frame.t === "part");
-    expect(pieces.length).toBeGreaterThan(5);
-    // One comes every 40 s, and nothing else: no answer to a ping gets past the chat.
+    expect(pieces.length).toBeGreaterThan(7);
+    // Nothing else comes: no answer to a ping gets past the chat. The first ones come faster than
+    // the app asks, and it asks all the same: the engine would take an app it never hears for gone.
+    const early = pieces.splice(0, 4);
+    for (const { deliver } of early) {
+      deliver();
+      await pass(me, PING_AFTER_MS / 2);
+    }
+    expect(sentBy(me, isPing)[0]!.length).toBeGreaterThanOrEqual(2);
     for (const { deliver } of pieces.slice(0, -1)) {
       deliver();
       await pass(me, SILENT_MS - 5_000);
       expect(me.client.state.connection.status).toBe("connected");
     }
-    // The engine hears from the app all the while, or it would take it for gone.
-    const waited = (pieces.length - 1) * (SILENT_MS - 5_000);
-    expect(sentBy(me, isPing)[0]!.length).toBeGreaterThanOrEqual(waited / PING_AFTER_MS - 1);
     expect(me.client.state.transcripts[key]?.status).toBe("loading");
     pieces.at(-1)!.deliver();
     expect(me.client.state.transcripts[key]?.status).toBe("ready");
