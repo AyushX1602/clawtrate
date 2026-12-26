@@ -4284,16 +4284,18 @@ describe("the home's remote adapter", () => {
     })!;
     return { hub, sent, link, adapter };
   };
-  it("#6247: overlapping model refreshes share a look while a copy waits for its own", async () => {
+  it("#6247: model refreshes and Get help share a look while a copy waits for its own", async () => {
     const { hub, link, sent } = linked();
     const says = (codex: string) =>
       link.receive({ kind: "agents", agents: { codex: CODEX_THERE }, signIns: { codex } });
     says("ready");
-    const first = hub.look("machine-1", true);
-    const second = hub.look("machine-1", true);
-    const copy = hub.look("machine-1");
+    const first = hub.look("machine-1", "first");
+    const second = hub.look("machine-1", "first");
+    const help = hub.look("machine-1");
+    const copy = hub.look("machine-1", "fresh");
     says("ready");
     await expect(Promise.race([second, "waiting"])).resolves.toBe(true);
+    await expect(Promise.race([help, "waiting"])).resolves.toBe(true);
     await expect(Promise.race([copy, "waiting"])).resolves.toBe("waiting");
     says("not-signed-in");
     expect(await Promise.all([first, second, copy])).toEqual([true, true, true]);
@@ -4314,7 +4316,7 @@ describe("the home's remote adapter", () => {
       const first = hub.look("machine-1");
       vi.advanceTimersByTime(LOOK_DEADLINE_MS);
       expect(await first).toBe(false);
-      const retry = hub.look("machine-1");
+      const retry = hub.look("machine-1", "fresh");
       expect(sent).toEqual([{ kind: "look" }, { kind: "look" }]);
       // Still busy when it gets the retry. Its earlier result is the only one on its way.
       link.answered(ping.mock.lastCall![0]);

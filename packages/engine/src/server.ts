@@ -3831,7 +3831,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           });
         const waits =
           onto !== undefined && may
-            ? machines?.look(onto)
+            ? machines?.look(onto, frame.kind === "bot.duplicate" ? "fresh" : undefined)
             : role === "member"
               ? askedAgain(frame.kind, frame.payload)
               : undefined;
