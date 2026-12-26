@@ -45,14 +45,10 @@ export const MAKE_ROOM = "Make some room, then try again.";
 /** What blocks a start during an update, for both the app and `status`. */
 export function startBlocked(detail: string | undefined): string | undefined {
   switch (detail) {
-    case "note:ENOSPC":
-      return "There isn't enough free space to finish the update. Free some space.";
     case "note:EBUSY":
     case "note:EPERM":
     case "note:EACCES":
       return "Clawtrate couldn't use a file it needs for the update. Another program may be using it. Close that program.";
-    case "restore:ENOSPC":
-      return "There isn't enough free space to put the records back as they were before the update. Free some space.";
     case "restore:EACCES":
     case "restore:EPERM":
     case "restore:EIO":

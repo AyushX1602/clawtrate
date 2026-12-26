@@ -42,6 +42,8 @@ import {
   RECORD,
   isFull,
   type Needed,
+  NoSpaceError,
+  noSpaceOr,
   removeExpired,
   restoreRecord,
   roomFor,
@@ -176,7 +178,14 @@ export function readAttempt(home: string, atStart = false): Attempt | undefined 
 
 export const writeAttempt = (home: string, attempt: Attempt): void =>
   writeWhole(join(home, ATTEMPT_FILE), attempt);
-const removeAttempt = (home: string): void => rmSync(join(home, ATTEMPT_FILE), { force: true });
+
+function removeAttempt(home: string): void {
+  try {
+    rmSync(join(home, ATTEMPT_FILE), { force: true });
+  } catch (error) {
+    throw blocked("note", error);
+  }
+}
 
 /** Only after the mark commits this migration. The next start can clear its note too. */
 export function clearAttempt(home: string): void {
@@ -305,8 +314,12 @@ export class HeldStart extends Error {
   }
 }
 
-/** Only a failed copy needs an estimate of the room for the whole record. */
-function noCopy(error: unknown, home: string): HeldStart {
+/**
+ * A start that holds the record as it was, for want of a copy it could put back: `error`'s code, or
+ * `otherwise`, and for a disk that was full, how much the copy needed and how much there was,
+ * measured now.
+ */
+function noCopy(error: unknown, home: string, otherwise: string): HeldStart {
   const code = (error as { code?: unknown } | undefined)?.code;
   let room: { needed: number; free: number } | undefined;
   if (isFull(error)) {
@@ -316,13 +329,14 @@ function noCopy(error: unknown, home: string): HeldStart {
       // Said without the figures.
     }
   }
-  const detail = typeof code === "string" ? code : "the copy could not be written";
-  return new HeldStart("no-copy", detail, room);
+  return new HeldStart("no-copy", typeof code === "string" ? code : otherwise, room);
 }
 
 /** Keep the held answer older apps know. The detail distinguishes these from a failed copy. */
 function blocked(step: "note" | "restore", error: unknown): HeldStart {
-  const code = isFull(error) ? "ENOSPC" : (error as NodeJS.ErrnoException)?.code;
+  // The caller of restoreOwn checks for a full disk before reporting the original failure.
+  if (isFull(error)) throw step === "restore" ? error : new NoSpaceError(error);
+  const code = (error as NodeJS.ErrnoException)?.code;
   if (step === "restore" && code === undefined) throw error;
   return new HeldStart("no-copy", `${step}:${code ?? "unknown"}`);
 }
@@ -536,7 +550,8 @@ function pointLink(root: string, name: string, target: string): void {
  * decides how it starts: open, closed until it commits, or held. A record too new for this version
  * is put back from the copy its newer version made when that is allowed (`backFromNewer`), or
  * answered by pointing `current` at the newer version that opened it; otherwise refused as it
- * always was (`RecordTooNewError`).
+ * always was (`RecordTooNewError`). A full disk while it changes the record or puts it back fails the
+ * start with `NoSpaceError`, the record whole.
  */
 export function openForStart(home: string, options: StartOpen): Opened {
   const lock = takeHomeLock(home);
@@ -597,7 +612,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       backFromNewer(home, options, lock);
     } catch (error) {
       if (error instanceof HeldStart) return held(error);
-      throw error;
+      throw noSpaceOr(error);
     }
     return openLocked(home, options, lock);
   }
@@ -633,7 +648,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
           copy = made.name;
           copyLink = made.link;
         } catch (error) {
-          throw noCopy(error, home);
+          throw noCopy(error, home, "the copy could not be written");
         }
       }
       attempt = {
@@ -652,18 +667,31 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       try {
         writeAttempt(home, attempt);
       } catch (error) {
+        if (isFull(error)) {
+          throw noCopy(error, home, "the note of the start could not be written");
+        }
         throw blocked("note", error);
       }
     });
   } catch (error) {
-    if (!(error instanceof HeldStart)) throw error;
-    return held(error);
+    if (error instanceof HeldStart) return held(error);
+    // Before its attempt is noted, nothing was changed.
+    if (attempt === undefined || !isFull(error)) throw error;
+    const full = new NoSpaceError(error);
+    try {
+      writeAttempt(home, { ...attempt, reason: full.message });
+    } catch {
+      // Its note stays as it was, without the reason.
+    }
+    throw full;
   }
   if (attempt !== undefined) return { mode: "closed", db, attempt };
+  let carriesOn = false;
   try {
     const schema = schemaOf(db);
     if (mine !== undefined && openedFor(db) < schema && mine.to === schema) {
       // An earlier start of this version migrated it and ended before it committed.
+      carriesOn = true;
       if (mine.failures >= MAX_FAILED_STARTS) {
         db.close();
         let copyGone = false;
@@ -709,7 +737,8 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   } catch (error) {
     // Let go of, so the next start in this process can open it.
     if (db.isOpen) db.close();
-    throw error;
+    if (error instanceof HeldStart) return held(error);
+    throw carriesOn ? noSpaceOr(error) : error;
   }
 }
 
@@ -754,7 +783,7 @@ export function backFromNewer(home: string, options: StartOpen, _lock: HomeLock)
     db.close();
   }
   const pending = readSwitch(home);
-  const made = readAttempt(home);
+  const made = readAttempt(home, true);
   const switched =
     pending === undefined || (pending.from === version && pending.to === made?.version);
   if (

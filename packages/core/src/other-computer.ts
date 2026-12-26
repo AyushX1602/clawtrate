@@ -39,8 +39,10 @@ export type BackgroundEngine = {
   state: "open" | "starting" | "held" | "stopped" | "gone" | "too-old" | "too-new" | "no-answer";
   /** The version it said it runs, when it said one. */
   version?: string;
-  /** Held: `failing`, its update failed; `no-copy`, it couldn't copy its record first. */
+  /** Held after failed starts or while saving or restoring the record. */
   why?: "failing" | "no-copy";
+  /** What blocked the note or restore. The host supplies only the app's own words. */
+  blocked?: string;
   /** Open: whether it lets devices in. */
   sharing?: boolean;
   /**

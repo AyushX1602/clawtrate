@@ -20,6 +20,7 @@ import { command } from "../Composer.tsx";
 import { addQuote, type QuotePlace } from "../quotes.ts";
 import { takesChats } from "../whose.ts";
 import { pdfQuote, type PagePiece } from "./pdf-quote.ts";
+import { allLayers, sameSelection } from "./pdf-selection.ts";
 import { officeWhere } from "./office-quote.ts";
 
 export const ASK_WORDS = {
@@ -146,6 +147,22 @@ export function inSight(
   return false;
 }
 
+/** A range across pages includes whole page and canvas boxes, even on a blank page. */
+function pdfTextInSight(viewer: Element, range: Range, sight: DOMRect): boolean {
+  const part = document.createRange();
+  for (const layer of viewer.querySelectorAll(".pdf-text:not(:empty)")) {
+    if (!range.intersectsNode(layer) || !inSight([layer.getBoundingClientRect()], sight)) continue;
+    const text = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+    for (let node = text.nextNode(); node; node = text.nextNode()) {
+      if (!range.intersectsNode(node)) continue;
+      part.setStart(node, node === range.startContainer ? range.startOffset : 0);
+      part.setEnd(node, node === range.endContainer ? range.endOffset : node.textContent!.length);
+      if (!part.collapsed && inSight(part.getClientRects(), sight)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The action for a selection in `bodyRef`'s reader: the button by the selection, or the sentence
  * that says one message holds no more, to be drawn right after the reader's body (so Tab reaches
@@ -192,6 +209,11 @@ export function useAskAboutThis({
     },
   );
 
+  // Select all lets distant pages release their text. Keep the original bounded passage
+  // and its page numbers while scrolling changes which pages are drawn.
+  const selectedPdf = useRef<{ matches: ReturnType<typeof sameSelection>; quote: Quote } | null>(
+    null,
+  );
   const read = useCallback(() => {
     const body = bodyRef.current;
     const selection = globalThis.getSelection?.();
@@ -199,10 +221,17 @@ export function useAskAboutThis({
       setFound(null);
       setNote(null);
     };
-    if (!writes || !body || !selection || selection.isCollapsed || selection.rangeCount === 0)
+    if (!writes || !body || !selection || selection.isCollapsed || selection.rangeCount === 0) {
+      selectedPdf.current = null;
       return none();
+    }
     const range = selection.getRangeAt(0);
-    const quote = selectionQuote(body, range, title);
+    const saved = selectedPdf.current;
+    const same = saved !== null && saved.matches(range) && body.contains(range.startContainer);
+    const quote = same ? saved.quote : selectionQuote(body, range, title);
+    if (!same)
+      selectedPdf.current =
+        quote && allLayers(range, body) ? { matches: sameSelection(range), quote } : null;
     // The action is placed against its own anchor, kept within the reader's width, and in a
     // PDF within its viewer, zoomed or scrolled sideways.
     const anchor = anchorRef.current;
@@ -227,7 +256,10 @@ export function useAskAboutThis({
       top: at - frame.top,
       left: Math.max(left + 8, Math.min(box.left, right - 160)) - frame.left,
       // Out of the viewer's sight: none of its text above, below or, zoomed in, beside it.
-      hidden: !inSight(range.getClientRects(), { top, bottom, left, right }),
+      hidden:
+        viewer && sight
+          ? !pdfTextInSight(viewer, range, sight)
+          : !inSight(range.getClientRects(), { top, bottom, left, right }),
     });
   }, [writes, bodyRef, title]);
 
@@ -237,11 +269,24 @@ export function useAskAboutThis({
     window.addEventListener("scroll", read, true);
     window.addEventListener("resize", read);
     return () => {
+      selectedPdf.current = null;
       document.removeEventListener("selectionchange", read);
       window.removeEventListener("scroll", read, true);
       window.removeEventListener("resize", read);
     };
   }, [read]);
+
+  // After a jump, the scroll event can arrive before the selected page draws its text.
+  const hidden = found?.hidden;
+  useEffect(() => {
+    if (!hidden) return;
+    const pages = bodyRef.current?.querySelector(".pdf-pages");
+    if (!pages) return;
+    const observer = new MutationObserver(read);
+    observer.observe(pages, { childList: true, subtree: true });
+    read();
+    return () => observer.disconnect();
+  }, [hidden, bodyRef, read]);
 
   // A connection that stops being able to send takes the action away at once.
   const shown = writes ? found : null;

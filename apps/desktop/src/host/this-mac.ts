@@ -5,7 +5,6 @@
 // doesn't: the session is a device's, never the owner's, and nothing marks it as the person's own.
 
 import {
-  AttachmentStore,
   BACKGROUND_ENGINE_SAYS,
   type BackgroundEngine,
   type BackgroundEngineAnswer,
@@ -23,7 +22,6 @@ import {
   createEngineClient,
   createStartRecovery,
   DEVICE_SESSION_ENDED,
-  ENGINE_ATTACHMENTS,
   ENGINE_SEND_LIMITS,
   engineLink,
   EngineRefusal,
@@ -42,8 +40,8 @@ import {
   type ControlAnswer,
   type ControlRequest,
 } from "@clawtrate/engine/control";
+import { startBlocked } from "@clawtrate/engine/update-words";
 import { compareVersions, VERSION_PATTERN } from "@clawtrate/engine/version";
-import { randomUUID } from "node:crypto";
 import {
   lstatSync,
   mkdirSync,
@@ -58,6 +56,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import type { DesktopEngine } from "../engine/process.ts";
+import { cancelledDevices } from "./cancelled-devices.ts";
 import { windowSession } from "./engine-runtime.ts";
 import { engineProgram, type Said } from "./engine-program.ts";
 import {
@@ -67,6 +66,7 @@ import {
   pairByCode,
   revokeDevice,
   REVOKE_WAIT_MS,
+  withinRemovalWait,
   type Computers,
   type ComputerStore,
   type Dial,
@@ -76,6 +76,7 @@ import {
 import { tunnelHost, wifiProblem } from "./phone-wifi.ts";
 import type { EngineHostRuntime } from "./runtime.ts";
 import { isEngineFolder, LOOK_MS } from "./same-computer.ts";
+import { windowFiles } from "./waiting-files.ts";
 
 /**
  * How long the engine has to turn each way in for phones on, to make a new key or to turn sharing
@@ -105,8 +106,8 @@ export type HereEngine =
   | { state: "open"; engineId: string; port: number; version: string; sharing: boolean }
   /** Starting, or settling after an update: it opens by itself. */
   | { state: "starting"; version: string | null }
-  /** Closed to apps after an update that failed; `no-copy`: it couldn't copy its record first. */
-  | { state: "held"; version: string | null; why: "failing" | "no-copy" | null }
+  /** A blocked note or restore can leave a record the previous version can't open. */
+  | { state: "held"; version: string | null; why: "failing" | "no-copy" | null; blocked?: string }
   /**
    * The app joined one before, and nothing listens now: installed, but stopped. `service`: whether
    * this Mac has the service that starts it at login. `launcher`: whether Start can work, with the
@@ -437,7 +438,10 @@ function shownOf(
   if (engine.state === "none") return undefined;
   const shown: BackgroundEngine = { state: engine.state, app: on ? "on" : "beside" };
   if ("version" in engine && engine.version !== null) shown.version = engine.version;
-  if (engine.state === "held" && engine.why !== null) shown.why = engine.why;
+  if (engine.state === "held") {
+    if (engine.why !== null) shown.why = engine.why;
+    if (engine.blocked !== undefined) shown.blocked = engine.blocked;
+  }
   if (engine.state === "open") shown.sharing = engine.sharing;
   if (engine.state === "stopped") {
     shown.service = engine.service;
@@ -465,7 +469,11 @@ function closedAs(answer: ControlAnswer): Look {
     case "settling":
       return { state: "starting", version };
     case "held": {
-      const { why } = answer;
+      const { why, detail } = answer;
+      if (why === "no-copy" && typeof detail === "string") {
+        const blocked = startBlocked(detail);
+        if (blocked !== undefined) return { state: "held", version, why, blocked };
+      }
       return { state: "held", version, why: why === "failing" || why === "no-copy" ? why : null };
     }
     case "malformed":
@@ -607,6 +615,7 @@ export type ThisMacPress = {
 
 export type ThisMac = {
   status(): HereStatus;
+  madeForHere(code: string): boolean;
   /** What the windows are told of it (`ConnectionState.backgroundEngine`): none while there is none. */
   shown(): BackgroundEngine | undefined;
   /** Its id, once this start knows it: the computer listed with it is This Mac. */
@@ -673,6 +682,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   const pairMs = options.pairMs ?? PAIR_MS;
   const retryFirstMs = options.retryFirstMs ?? RETRY_FIRST_MS;
   const notes = joinNotes(options.notes, options.now);
+  const removals = store.cancelled ?? cancelledDevices("", null);
   const status: HereStatus = { engine: { state: "no-answer" }, joined: false, offer: null };
   /** The engine this start is about, once known: another one in its place is never followed. */
   let engineId: string | null = null;
@@ -727,6 +737,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     closed = true;
     quit.abort();
     await endings;
+    await withinRemovalWait(REVOKE_WAIT_MS, () => removals.flush());
   };
   /** The app opens on it, with no engine of its own. */
   let on = false;
@@ -760,8 +771,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   const isHeld = ({ device }: KeptComputer) => device.id === held?.device.id;
   /** Sessions `keep` took out of the list since it was handed over: the rest may still have them. */
   const replaced = new Set<string>();
-  const write = (list: KeptComputer[]) =>
-    store.save(listed(held === null ? list : [...list, { ...held, current: false }]));
+  const write = (list: KeptComputer[], requireSave = false) =>
+    store.save(listed(held === null ? list : [...list, { ...held, current: false }]), requireSave);
   /** The live sessions at this engine that `list` has and `before` hadn't. */
   const newly = (list: KeptComputer[], before: KeptComputer[] | null) => {
     const was = new Set(before?.map((kept) => kept.device.id));
@@ -773,6 +784,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         );
   };
   const shared: ComputerStore = {
+    cancelled: removals,
     load: () =>
       inTurn(async () => {
         if (on || mark !== null) await searched.promise;
@@ -820,9 +832,10 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       let saved = false;
       try {
         saved = await (given
-          ? write(list)
+          ? write(list, true)
           : store.save(
               listed(next === null ? list : list.toSpliced(at < 0 ? list.length : at, 0, next)),
+              true,
             ));
       } finally {
         if (!saved) {
@@ -952,9 +965,12 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       return void (status.offer = "unfinished");
     // What it said before: a press that took nothing leaves the person's reason as it was.
     const giveBack = () => noteBack(id, was);
-    const host = `127.0.0.1:${found.port}`;
+    const host = given?.link.host ?? `127.0.0.1:${found.port}`;
     const outcome = await pairByCode({
-      open: (url) => open(url, { engineId: id }, given?.link.key),
+      via: given && engineUrl(host),
+      removals,
+      key: given?.link.key,
+      open: (url, _, key = given?.link.key) => open(url, { engineId: id }, key),
       deviceName,
       joinWaitMs: pairMs,
       url: engineUrl(host),
@@ -987,9 +1003,19 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       return;
     }
     const { device, client } = outcome;
-    const letGo = () => revokeDevice(client, [device.id], REVOKE_WAIT_MS);
+    const letGo = async () => {
+      if (device.id !== before?.device.id) return outcome.discard();
+      outcome.kept();
+      client.stop();
+    };
     if (before !== null) {
-      const devices = await client.read("devices.list", {}).catch(() => null);
+      // A replacement has no reconnect to answer a read that was cut off.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const devices = await Promise.race([
+        client.readNow("devices.list", {}),
+        new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), pairMs))),
+      ]).catch(() => null);
+      clearTimeout(timer);
       if (devices === null) {
         // The one try, whose device may have stayed there: the person chooses whether to try again.
         status.offer = "unfinished";
@@ -1025,7 +1051,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       status.offer = "unfinished";
       return letGo();
     }
-    notes.set(id, "joined", { device: device.id });
+    outcome.kept();
+    notes.set(id, "joined", given ? {} : { device: device.id });
     status.joined = true;
     status.offer = null;
     if (before === null) return client.stop();
@@ -1056,7 +1083,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     const found = await lookAt(home, platform, lookMs);
     const launcher = program.there();
     const service = program.service();
-    const updates = launcher && service === "own";
+    const installed = launcher && service === "own";
+    const updates = installed && !(found.state === "held" && found.blocked !== undefined);
     has = { updates, kept: updates && found.state === "held" ? program.kept() : null };
     const known = engineId ?? notes.latest()?.engineId ?? null;
     if (found.state === "none")
@@ -1088,15 +1116,42 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       if (failed && !NOT_LATER.has(failed.why!)) update = failed;
     }
     // One begun by an earlier start of Clawtrate, or by hand.
-    if (has.updates && !updating() && UPDATES_OVER.has(status.engine.state) && program.updating())
+    if (installed && !updating() && UPDATES_OVER.has(status.engine.state) && program.updating())
       follow(null);
     tell();
     return { found, known };
   };
+  const retryHere = ({ engineId: id, port }: Open) => {
+    // A supplied code can bind the session to the exact Host. Only the control socket's
+    // current port is safe to dial. The app's own codes work at any port of this engine.
+    const local = engineUrl(`127.0.0.1:${port}`);
+    return withinRemovalWait(
+      REVOKE_WAIT_MS,
+      (signal) =>
+        removals.retry(
+          id,
+          (key, via) => open(via ?? local, { engineId: id }, key),
+          REVOKE_WAIT_MS,
+          signal,
+          undefined,
+          [undefined, local, engineUrl(`localhost:${port}`), engineUrl(`[::1]:${port}`)],
+        ),
+      quit.signal,
+    );
+  };
   const looked = async (joins: Joins = (found) => join(found, null)): Promise<void> => {
     const both = await seen();
-    if (both === null || closed || status.offer !== null) return;
+    if (both === null || closed) return;
     const { found, known } = both;
+    if (status.offer !== null) {
+      // Enter link and Connect look once, then kick the client without another look. A late
+      // yes can still be on its way. Let the press proceed while that removal finishes.
+      if (joins === null && found.state === "open") {
+        const retry = endings.then(() => retryHere(found));
+        if (removals.full) await retry;
+      }
+      return;
+    }
     const id = found.state === "open" ? found.engineId : known;
     if (id === null) {
       if (mark !== null && mark.engineId === null) return void (status.offer = "opened-without");
@@ -1110,6 +1165,10 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       return;
     }
     engineId = id;
+    if (found.state === "open") {
+      await retryHere(found);
+      if (closed) return;
+    }
     /** This app's session there: the one this module holds, else the one the list has. */
     let session = held;
     if (session === null) {
@@ -1385,6 +1444,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         !isHeld(kept),
     ) ?? null;
 
+  let adding: string | undefined;
   /**
    * Beside the app's own bots: a code there for this Mac itself, added as a typed code is, which
    * switches to it unless it waited for a yes. A session kept when the person opened without it is
@@ -1408,9 +1468,13 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       return false;
     }
     status.engine = { ...now, sharing: true };
-    const added = await add(engineLink(`127.0.0.1:${now.port}`, code), show, waits).catch(
-      () => null,
-    );
+    let added: OtherComputerAnswer | null;
+    adding = code;
+    try {
+      added = await add(engineLink(`127.0.0.1:${now.port}`, code), show, waits).catch(() => null);
+    } finally {
+      adding = undefined;
+    }
     if (added?.kind !== "connected" && added?.kind !== "added" && added?.kind !== "connecting") {
       // The engine may have taken the code: one try, as a start's that ended so.
       // One cancelled is a try all the same, unless there was a reason before: that one stays.
@@ -1729,7 +1793,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     const answer = await pressed(async () => {
       await refreshed();
       const { engine: now, offer } = status;
-      if (now.state !== "open" || !link.host.endsWith(`:${now.port}`)) return "failed";
+      if (now.state !== "open" || !isLoopback(link.host) || !link.host.endsWith(`:${now.port}`))
+        return "failed";
       // Joined already: the code isn't needed.
       if (status.joined && offer === null) return "done";
       if (!(await options.secure().catch(() => false))) return "failed";
@@ -1767,6 +1832,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     if (!on && !markHere()) held = null;
     return {
       status: () => ({ ...status }),
+      madeForHere: (code) => code === adding,
       shown: () => {
         const now = shownOf(status, on, has, waitOn, update);
         // As `goOn` decides at Connect.
@@ -1825,7 +1891,12 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     end();
     return made(null);
   }
-  return made({ started: Promise.resolve(runtime), stop });
+  return made({
+    started: Promise.resolve(runtime),
+    // An app update doesn't end this engine, so its runs go on.
+    pauseRuns: async () => {},
+    stop,
+  });
 
   /** The runtime on the background engine: its client goes there only when a look says where it is. */
   function followed() {
@@ -1922,7 +1993,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       },
       client,
       info: { kind: "desktop", version, deviceName: "Clawtrate Desktop", engine: true },
-      policy: { attachments: new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS }) },
+      policy: { attachments: windowFiles() },
       session: (policy, recovery = createStartRecovery()) =>
         windowSession(
           client,

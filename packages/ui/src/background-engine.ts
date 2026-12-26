@@ -305,6 +305,8 @@ function stateRow(engine: BackgroundEngine, on: boolean, app: string): Backgroun
       return row(W.stopped, service ? W.stoppedService : W.stoppedByHand, LOOK_AGAIN);
     }
     case "held": {
+      if (engine.blocked !== undefined)
+        return row(W.held, `${engine.blocked} ${W.heldRestart}`, LOOK_AGAIN);
       const why = engine.why === undefined ? null : W.heldWhy[engine.why];
       const said = (...next: string[]) => [why, ...next].filter((each) => each !== null).join(" ");
       const noCopy = engine.why === "no-copy";

@@ -1,0 +1,21 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - button "Routines"
+  - button "This Mac, not connected."
+  - button "Settings"
+- separator "Sidebar width"
+- status:
+  - heading "Your bots on this Mac couldn't finish updating" [level=2]
+  - paragraph: Clawtrate couldn't put the records back. Check that it can read the copy it made before the update and that no other program is using the files. Restart this Mac, then press Try again.
+- button "Try again"
+- button "Open without them"
+- status

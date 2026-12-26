@@ -64,6 +64,9 @@ const icons: Record<Exclude<UpdateEntry["icon"], "busy">, () => JSX.Element> = {
   warn: () => <WarnIcon />,
 };
 
+/** Settings gives its heading the keyboard within a frame of opening. */
+const AFTER_FOCUS_MS = 100;
+
 /** How many of the newest "What's new" lines the panel shows. */
 const PANEL_LINES = 4;
 
@@ -80,6 +83,7 @@ function UpdatePanel({
   result,
   reading,
   onRestart,
+  onDownload,
   onMove,
 }: {
   id: string;
@@ -89,6 +93,7 @@ function UpdatePanel({
   result: EngineResult | null;
   reading: Reading;
   onRestart: (offerId: string) => void;
+  onDownload: (offerId: string) => void;
   onMove: () => void;
 }) {
   const s = reading.snapshot;
@@ -160,7 +165,7 @@ function UpdatePanel({
                 if (reading.working) return;
                 (event.currentTarget.closest("[popover]") as HTMLElement | null)?.hidePopover();
                 if (capability) onRestart(capability.offerId);
-                else if (state.kind === "offered") void reading.download(state.offerId);
+                else if (state.kind === "offered") onDownload(state.offerId);
               }}
             >
               {misplaced
@@ -228,13 +233,22 @@ export function UpdateButton({
     restartAsked.current = false;
     if (reading.message) onOpenUpdates();
   }, [reading.working, reading.message, onOpenUpdates]);
+  // The Windows check can rule out Download after the person presses it in the panel.
+  const downloadAsked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!downloadAsked.current || reading.working) return;
+    const offerId = downloadAsked.current;
+    downloadAsked.current = null;
+    if (s?.state.kind === "offered" && s.state.offerId === offerId && entry?.press === "updates")
+      onOpenUpdates();
+  }, [reading.working, s, entry?.press, onOpenUpdates]);
   const engineOnly = !!entry?.state.startsWith("engine");
   const panelKey = entry?.press === "panel" ? (engineOnly ? "engine" : entry.state) : null;
   if (openPanel && panelKey !== openPanel) setOpenPanel(null);
   if (!entry) return null;
   const restart = (offerId: string) => {
     restartAsked.current = true;
-    void reading.restart(offerId);
+    void reading.restart(offerId, true);
   };
   const panelled = panelKey !== null;
   return (
@@ -282,6 +296,10 @@ export function UpdateButton({
             if (waitingMessages) setConfirmMove(true);
             else void reading.moveToApplications();
           }}
+          onDownload={(offerId) => {
+            downloadAsked.current = offerId;
+            void reading.download(offerId);
+          }}
           onRestart={(offerId) => (waitingMessages ? setConfirmId(offerId) : restart(offerId))}
         />
       )}
@@ -317,7 +335,9 @@ export function UpdateButton({
 
 /**
  * Says each new state of the update button once, politely, wherever the button is shown, and again
- * for another computer in the same state. Progress is left to Settings → Updates.
+ * for another computer in the same state. Progress is left to Settings → Updates. Also says why a
+ * restart asked for in the title bar didn't happen: a screen reader can skip the words on that page,
+ * which opens with them.
  */
 export function UpdateAnnouncer({ reading }: { reading: Reading }) {
   const entry = updateEntry(
@@ -331,12 +351,27 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
   );
   // An engine's words are the same until its state or its computer changes.
   const now = entry ? (entry.full ?? entry.state) : null;
-  const [said, setSaid] = useState<{ of: string | null; text: string }>({ of: now, text: "" });
+  const refused = reading.fromTitleBar && !reading.working ? reading.message : null;
+  const [said, setSaid] = useState<{ of: string | null; text: string; refusal?: true }>({
+    of: now,
+    text: "",
+  });
   if (said.of !== now)
     setSaid({
       of: now,
       text: entry ? (entry.full ?? entry.name.replace(/\. Open Updates$/, "")) : "",
     });
+  // Emptied for the next restart, so the same reason is said again.
+  else if (said.refusal && !refused) setSaid({ of: now, text: "" });
+  useEffect(() => {
+    if (!refused) return;
+    // Once Settings has the keyboard: reading out where that went would cut these words off.
+    const later = setTimeout(
+      () => setSaid(({ of }) => ({ of, text: refused, refusal: true })),
+      AFTER_FOCUS_MS,
+    );
+    return () => clearTimeout(later);
+  }, [refused]);
   return (
     <span className="visually-hidden" role="status" data-testid="update-announcer">
       {said.text}

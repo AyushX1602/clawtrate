@@ -18,6 +18,7 @@ import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import type {
   AllowedAction,
   AskKind,
+  AskStatuses,
   BotRules,
   NamedAllowed,
   RuleStatuses,
@@ -35,6 +36,7 @@ export {
 export type {
   AllowedAction,
   AskKind,
+  AskStatuses,
   BotRules,
   RuleStatus,
   RuleStatuses,
@@ -290,6 +292,11 @@ export interface Message {
    * wrote by itself and one a bot's agent sent with `message_bot`.
    */
   commandId: string | null;
+  /**
+   * Only for the known writer, when an accepted `message.send` or `task.create` made this message.
+   * Includes steers and calls. An older engine or an incomplete record leaves it out.
+   */
+  directInstruction?: true;
   createdAt: number;
   ordinal: number;
   /**
@@ -709,6 +716,21 @@ export const callSettleIdOf = (startId: string): string =>
   `call-settle:${startId.slice("call-start:".length)}`;
 export const isCallSettleId = (id: unknown): id is string =>
   typeof id === "string" && /^call-settle:[0-9a-f]{32}$/.test(id);
+
+/**
+ * The same for a person's message: only one sent under such an id (`newSendId` in
+ * `@clawtrate/core`) can be settled, under its one matching id. Its `commandId` shows it to every
+ * app in the chat, so settling goes by who may write there, not by who knows the id.
+ */
+export const isMessageSendId = (id: unknown): id is string =>
+  typeof id === "string" && /^message-send:[0-9a-f]{32}$/.test(id);
+export const messageSettleIdOf = (sendId: string): string =>
+  `message-settle:${sendId.slice("message-send:".length)}`;
+export const isMessageSettleId = (id: unknown): id is string =>
+  typeof id === "string" && /^message-settle:[0-9a-f]{32}$/.test(id);
+
+/** Why a read is refused whose answer is longer than the engine sends: a client asks for less. */
+export const ANSWER_TOO_LARGE = "too large";
 
 /** A reaction is at most this many bytes in UTF-8. */
 /** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
@@ -1894,6 +1916,11 @@ export interface Turn {
    * waits, queued, until it can. Not there for a turn sent for the engine's own computer.
    */
   worksOn?: string;
+  /**
+   * Its run took steps this page leaves out, as it was read with `steps: false`. Only in such a page
+   * of `task.history`, and never on a turn that took none.
+   */
+  stepsLeftOut?: true;
 }
 
 /**
@@ -2940,6 +2967,12 @@ export interface ShellBot {
    * none); there only when it has any. They never let it do more than its other settings.
    */
   askFirst?: string[];
+  /**
+   * With `askFirst`: how well asking before each of them holds now, by the measure of `ruleStatus`,
+   * and "unknown" while its program hasn't been looked at or the computer it works on isn't
+   * connected. What its rules turn off isn't in it. Absent from an older engine.
+   */
+  askStatus?: AskStatuses;
   /** What can go on that list now, to a connection with `manage`; absent from an older engine. */
   canAsk?: CanAsk;
   /**
@@ -3486,11 +3519,14 @@ export interface T3CodeHere {
 export interface ShellTask extends Task {
   /** When its last message was stored; null when it has none. */
   lastMessageAt: number | null;
-  /** Its last message on one line, cut unless already a single plain system line. */
+  /**
+   * The last thing the person, the bot or another bot said, on one line and cut; empty when nobody
+   * said anything. No line of Clawtrate's own, except a routine's missed run, which is whole.
+   */
   preview: string;
   /** The complete literal line, including punctuation in the routine's name and zone. */
   previewPlain?: true;
-  /** When the last message records a missed run, the same facts the chat uses. */
+  /** When the preview is a missed run, the same facts the chat uses. */
   missedRun?: NonNullable<Message["missedRun"]> & { routineId: string };
   /** How many files `task.files` lists; absent from an engine before that read. */
   changedFiles?: number;
@@ -4882,7 +4918,8 @@ export type ServerFrame =
   | { t: "answer"; id: string; ok: true; value: unknown }
   /**
    * `connectionId`: with `already-connected`, the id of the account row already kept. `botIds`: with
-   * `own-skill`, the bots that have one.
+   * `own-skill`, the bots that have one. `oldest`: with `ANSWER_TOO_LARGE` for a page of
+   * `task.history`, the id of its oldest message, which the page before it is read from.
    */
   | {
       t: "answer";
@@ -4892,6 +4929,7 @@ export type ServerFrame =
       kind?: string;
       connectionId?: string;
       botIds?: string[];
+      oldest?: string;
     }
   /** With `changed`, `tasks` holds only the tasks that changed since the shell before it. */
   | ({ t: "shell"; changed?: ShellChanges } & Shell)

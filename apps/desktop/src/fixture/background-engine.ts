@@ -29,6 +29,7 @@ import {
   type TailscaleProblem,
   type WifiProblem,
 } from "@clawtrate/core";
+import { startBlocked } from "@clawtrate/engine/update-words";
 import { PICTURE_WAIT_HERE } from "./other-computer.ts";
 
 const STATES = ["starting", "no-answer", "held", "too-old", "too-new", "gone"] as const;
@@ -105,6 +106,8 @@ export function backgroundEngineOf(background: string): BackgroundEngine | null 
   const goesBack = { ...held, launcher: true, back: "1.4.0" } as const;
   if (state === "held") return goesBack;
   if (name === "held-by-hand") return held;
+  if (name === "held-restore")
+    return { ...held, why: "no-copy", blocked: startBlocked("restore:EBUSY")! };
   if (name === "held-no-copy") return { ...goesBack, why: "no-copy" };
   if (name === "going-back") return { ...goesBack, update: { state: "running", back: true } };
   if (name === "back-failed")

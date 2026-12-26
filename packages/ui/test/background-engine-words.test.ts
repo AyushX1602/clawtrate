@@ -258,6 +258,15 @@ describe("what shows of this Mac's background engine", () => {
     expect(row(held)).toEqual({ line: restart, main: look });
   });
 
+  it("#5672: a blocked update explains the file problem without claiming the record is unchanged", () => {
+    const blocked = "Another program is using a file.";
+    const row = at({ state: "held", app: "on", why: "no-copy", blocked });
+    expect(row).toMatchObject({
+      line: `${blocked} Restart this Mac, then press Try again.`,
+      main: { send: "look", label: "Try again" },
+    });
+  });
+
   it("#4124: going back says that it runs, and why it didn't go through, with no command", () => {
     const held = {
       state: "held",
