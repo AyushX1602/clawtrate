@@ -16,6 +16,7 @@ import {
   type RefObject,
 } from "react";
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, CloseIcon, SearchIcon } from "../icons.tsx";
+import { focusNextFrame } from "../chat-focus.ts";
 import { useOutline } from "./MarkdownOutline.tsx";
 import { heldHeight, useHeldHead } from "./reader-head.ts";
 import {
@@ -128,10 +129,7 @@ export function useReaderTools({
     setOpen(false);
     const back = opener.current;
     opener.current = null;
-    requestAnimationFrame(() => {
-      if (back?.isConnected) back.focus();
-      else (buttonRef.current ?? bodyRef.current)?.focus();
-    });
+    focusNextFrame(() => (back?.isConnected ? back : (buttonRef.current ?? bodyRef.current)));
   }, [bodyRef]);
 
   const onKeyDown = (event: KeyboardEvent): boolean => {

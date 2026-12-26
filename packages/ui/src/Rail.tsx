@@ -60,6 +60,7 @@ import {
   shownStamp,
   type ShownStamp,
 } from "./stamp.ts";
+import { focusNextFrame } from "./chat-focus.ts";
 import { copyText } from "./clipboard.ts";
 import {
   allowedOn,
@@ -873,11 +874,10 @@ function TaskRows({
   /** "Show more" moves to the end. By key, continue at the first of `rows` newly shown. */
   const focusNew = (next: readonly { key: string }[]) => {
     const key = next.find((row) => !drawn.some((each) => each.key === row.key))?.key;
-    requestAnimationFrame(() =>
+    focusNextFrame(() =>
       [...(list.current?.querySelectorAll<HTMLElement>(":scope > li[data-row]") ?? [])]
         .find((row) => row.dataset.row === key)
-        ?.querySelector<HTMLElement>(".task")
-        ?.focus(),
+        ?.querySelector<HTMLElement>(".task"),
     );
   };
   const showTip = (element: HTMLElement, text: string) => {
@@ -2355,9 +2355,7 @@ export const Rail = memo(function Rail({
       if (allBots.term) allBots.setTerm("");
       else {
         allBots.close();
-        requestAnimationFrame(() =>
-          listRef.current?.querySelector<HTMLElement>(".rail-all-bots")?.focus(),
-        );
+        focusNextFrame(() => listRef.current?.querySelector<HTMLElement>(".rail-all-bots"));
       }
       return;
     }
