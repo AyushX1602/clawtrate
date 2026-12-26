@@ -30,6 +30,7 @@ import {
 import { AppState } from "react-native";
 import type { Route } from "./navigation.ts";
 import { gatewayOwnsUnread } from "./presentation/access.ts";
+import { createKept } from "./presentation/kept.ts";
 
 const onAppState = (changed: () => void) => {
   const subscription = AppState.addEventListener("change", changed);
@@ -59,20 +60,20 @@ export function useOpenedOn(
 
 type Opening = { marker: number | null; read: boolean };
 
-// A reconnect can remount the chat. Only navigating to the task again starts a new visit.
+// Back uncovers the same route. Opening that task again creates a new one.
 export function useTaskVisit(shown: Route) {
+  const [opening] = useState(() => createKept<Route, Opening>());
   const profile =
     shown.name === "profile" ? shown : shown.name === "routines" ? shown.profile : null;
   const route = profile?.fromChat ?? shown;
   return useMemo(() => {
     if (route.name !== "task" && route.name !== "new") return null;
-    let opening: Opening | undefined;
     return {
       key: route.key,
       keptUnread: createRef<boolean>(),
-      open: (marker: number | null) => (opening ??= { marker, read: false }),
+      open: (marker: number | null) => opening(route, null, [], () => ({ marker, read: false })),
     };
-  }, [route]);
+  }, [opening, route]);
 }
 
 export const TaskVisit = createContext<ReturnType<typeof useTaskVisit>>(null);

@@ -114,7 +114,7 @@ describe("F-022 on the engine: opening a task reads it", () => {
       app.state = "active";
       const { connection } = connected();
       const send = vi.fn(async () => {});
-      const route = { name: "task", botId: "otto", key: "disk" } as const;
+      const route = { name: "task", botId: "otto", key: "disk", main: true } as const;
       const initial = task({
         key: route.key,
         botId: route.botId,
@@ -171,10 +171,13 @@ describe("F-022 on the engine: opening a task reads it", () => {
         target: connection.target,
         profile,
       } as const;
-      for (const shown of [profile, routines, profile, route])
+      const otherTasks = { name: "bot", botId: route.botId } as const;
+      for (const shown of [profile, routines, profile, route, otherTasks, route])
         await act(async () => renderer.update(createElement(Screen, { ...ready, shown })));
       expect(send).not.toHaveBeenCalled();
-      await act(async () => renderer.update(createElement(Screen, { ...ready, key: 2 })));
+      await act(async () =>
+        renderer.update(createElement(Screen, { ...ready, shown: { ...route } })),
+      );
       expect(send).toHaveBeenCalledExactlyOnceWith({
         type: "markTask",
         key: route.key,
