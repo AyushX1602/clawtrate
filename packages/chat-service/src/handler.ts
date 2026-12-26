@@ -196,21 +196,22 @@ export function createHandler(parts: Parts): Handler {
 
   const back = async (url: URL, request: Request): Promise<Response> => {
     const [engineId, secret, state, more] = (url.searchParams.get("state") ?? "").split(".");
-    const code = url.searchParams.get("code");
+    const given = url.searchParams.get("code");
+    const code = given && given.length <= 2048 ? given : null;
     if (!engineId || !engineIdOf(`/engine/${engineId}`) || !secret || !state || more !== undefined)
       return page(410, PAGES.over);
     const name = `${engineId}.${secret}`;
-    const admin = !code && url.searchParams.get("error") === NOT_ALLOWED;
+    const admin = !given && url.searchParams.get("error") === NOT_ALLOWED;
     const taken = await parts.engine(engineId).returned(name, {
       state,
       cookie: cookieOf(request),
-      code: code && code.length <= 2048 ? code : null,
+      code,
       admin,
     });
     if (taken === null) return page(410, PAGES.over);
     if (taken === "refused") return page(200, PAGES.refused);
     const link = `clawtrate://chat-link?${new URLSearchParams({ request: name, code: taken.code })}`;
-    return page(200, admin ? PAGES.admin : PAGES.back, link);
+    return page(200, admin ? PAGES.admin : code === null ? PAGES.refused : PAGES.back, link);
   };
 
   /** The raw body when Slack signed it, lately. */
