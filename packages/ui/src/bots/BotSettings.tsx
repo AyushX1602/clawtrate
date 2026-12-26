@@ -243,7 +243,7 @@ export function BotSettings({
   const word = binding ? accountWord(binding) : null;
   // On an agent that decides by itself when it asks, a row says so in the setting's place.
   const asksFirst = !decidesItself(engineAgents, binding?.provider);
-  const notYet = botNotYet({ accounts, workMachines }, bot);
+  const notYet = botNotYet({ accounts, workMachines, connection }, bot);
   const computerSwitch = bot.canUseMac === undefined ? undefined : availableMac(connection);
   const name = bot.name;
   const unsavedHow = useHasUnsaved(connection.gatewayId, bot.id, "AGENTS.md");

@@ -49,7 +49,6 @@ import { homeInside } from "../computer-title.ts";
 import { homeLabel } from "../format.ts";
 import { systemName } from "../help-prompt.ts";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
-import { Segments } from "../appearance/Segments.tsx";
 import "../appearance/appearance.css";
 import { recall, remember } from "./memory.ts";
 import { makesBots } from "../whose.ts";
@@ -114,10 +113,9 @@ import {
 import { AgentUpdate } from "../setup/FirstRun.tsx";
 import { FirstRequestField } from "./FirstRequestField.tsx";
 import { asksNotYetFact } from "@clawtrate/engine/ask-words";
+import { AskFirstChoice } from "./AskFirstChoice.tsx";
 import { notYetOn } from "./asks-not-yet.ts";
 import {
-  ASK_FIRST_CHOICES,
-  ASK_FIRST_LABEL,
   cantAskLine,
   effortFor,
   engineCreateLine,
@@ -762,25 +760,13 @@ export function NewBot({
   const askFirstChoice = (disabled: boolean) => {
     const why = cantAsk ?? (notYet === null ? null : asksNotYetFact(notYet));
     return (
-      <>
-        <h4 className="b-group">{ASK_FIRST_LABEL}</h4>
-        <Segments
-          className="b-ask-first"
-          label={ASK_FIRST_LABEL}
-          choices={ASK_FIRST_CHOICES.map((each) => ({
-            ...each,
-            off: notYet !== null && each.id === "ask",
-          }))}
-          value={notYet !== null && permitted !== "full" ? null : (permitted ?? "ask")}
-          onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}
-          disabled={disabled}
-        />
-        {why !== null && (
-          <p className="b-hint" role="status">
-            {why}
-          </p>
-        )}
-      </>
+      <AskFirstChoice
+        value={permitted}
+        notYet={notYet !== null}
+        why={why}
+        disabled={disabled}
+        onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}
+      />
     );
   };
   /** The first bot as Create sends it: the account and model first setup chose. */

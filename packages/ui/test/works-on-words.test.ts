@@ -70,13 +70,10 @@ const CHOOSE = `${NOT_YET} Choose another agent, or give Ada full access.`;
 
 /** Ada on `agent` at home, and a Windows computer and another one, each signed in to OpenCode. */
 function onOpenCode(agent: string, permissions: "ask" | "full", homeCant = false) {
-  const has = (cant: boolean) => ({
-    ...{ agent: "opencode", state: "ready" as const },
-    ...(cant && { asksNotYet: true as const }),
-  });
   const machine = (id: string, name: string, cant: boolean): WorkMachine => ({
     ...{ id, name, connected: true, lastSeenAt: 0 },
-    agents: [has(cant)],
+    agents: [{ agent: "opencode", state: "ready" }],
+    ...(cant && { asksNotYet: { agents: ["opencode"] } }),
   });
   const account = (provider: string, cant: boolean) =>
     ({
@@ -91,7 +88,7 @@ function onOpenCode(agent: string, permissions: "ask" | "full", homeCant = false
   };
   const workMachines = [machine("pc", "Studio PC", true), machine("mini", "Mini", false)];
   const bot = { id: "ada", name: "Ada", permissions } as Partial<Bot> as Bot;
-  return { accounts, workMachines, bot };
+  return { accounts, workMachines, bot, connection: { canManage: true } };
 }
 
 it("a bot that asks before changes can't be moved to a Windows computer to work on OpenCode, and the sheet says why", () => {
@@ -126,11 +123,52 @@ it("a bot's own setting says it where the bot lives, and only as far as it goes 
   expect(says("ask", "mini", true)).toBeNull();
   expect(says("ask", null)).toBeNull();
   expect(says("ask", null, true)).toBe(CHOOSE);
-  const { accounts, workMachines, bot } = onOpenCode("codex", "ask", true);
-  expect(botNotYet({ accounts, workMachines }, bot)).toBeNull();
+  const { accounts, workMachines, bot, connection } = onOpenCode("codex", "ask", true);
+  expect(botNotYet({ accounts, workMachines, connection }, bot)).toBeNull();
   expect(notYetOn({ accounts, workMachines }, null, "pc")).toBeNull();
   // Put on OpenCode, or copied, here.
   expect(cantGoHere(accounts, bot, "opencode")).toBe(CHOOSE);
   expect(cantGoHere(accounts, { ...bot, permissions: "full" }, "opencode")).toBeNull();
   expect(cantGoHere(accounts, bot, "codex")).toBeNull();
+});
+
+it("a bot's own setting says it also while its computer is away, names the one way on where that computer has a limit, and tells someone who can't change the bot whom to ask", () => {
+  const says = (
+    permissions: "ask" | "full",
+    { limited, canManage = true }: { limited?: true; canManage?: boolean } = {},
+  ) => {
+    const { bot, workMachines, ...state } = onOpenCode("opencode", permissions);
+    const { agents: _, ...pc } = workMachines[0]!;
+    const away = {
+      ...{ ...pc, connected: false },
+      asksNotYet: { agents: ["opencode"], ...(limited && { limited }) },
+    };
+    return botNotYet(
+      { ...state, workMachines: [away], connection: { canManage } },
+      { ...bot, worksOn: "pc" },
+    );
+  };
+  const limited = `${NOT_YET} This computer doesn't allow full access, so choose another agent for Ada.`;
+  const others = `${NOT_YET} Ask a Manager or the owner to choose another agent for Ada`;
+  expect(says("ask")).toBe(CHOOSE);
+  expect(says("full")).toBe(NOT_YET);
+  for (const permissions of ["ask", "full"] as const) {
+    expect(says(permissions, { limited: true })).toBe(limited);
+    expect(says(permissions, { limited: true, canManage: false })).toBe(`${others}.`);
+  }
+  expect(says("ask", { canManage: false })).toBe(`${others}, or to give Ada full access.`);
+  expect(says("full", { canManage: false })).toBe(NOT_YET);
+});
+
+it("moving a bot that asks to a computer that doesn't allow full access names the one way on", () => {
+  const { accounts, workMachines, bot } = onOpenCode("opencode", "ask");
+  const pc = { ...workMachines[0]!, asksNotYet: { agents: ["opencode"], limited: true as const } };
+  const { states, canMove } = moveSheet({
+    ...{ to: "pc", accounts, machines: [pc], picked: undefined, bot },
+    connection: { computer: "this Mac", canManage: true },
+  });
+  expect(states).toEqual([
+    `${NOT_YET} This computer doesn't allow full access, so choose another agent for Ada.`,
+  ]);
+  expect(canMove).toBe(false);
 });

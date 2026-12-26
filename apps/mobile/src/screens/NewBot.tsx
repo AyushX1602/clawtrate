@@ -16,6 +16,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { AskFirstChoice, RadioRow } from "../components/AskFirstChoice.tsx";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import type Svg from "react-native-svg";
 import { jobGiven, JOB_PROMPT, type SetupAsk } from "../../../../packages/ui/src/bots/setup-ask.ts";
@@ -30,7 +31,6 @@ import { agentWord } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import {
   accountGroups,
   accountLine,
-  ASK_FIRST_CHOICES,
   ASK_FIRST_LABEL,
   accountParts,
   defaultRef,
@@ -56,7 +56,7 @@ import {
   PictureForCapture,
   PICKER_VARIATION,
 } from "../components/CreaturePicker.tsx";
-import { BackIcon, CheckIcon, ChevronIcon, CloseIcon } from "../components/icons.tsx";
+import { BackIcon, ChevronIcon, CloseIcon } from "../components/icons.tsx";
 import { Button, PageTitle, RoundButton, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import {
@@ -399,55 +399,29 @@ function NewBot({
       if (active.current) setWorking(false);
     }
   };
-  /** An account's choice, unless `picked` says what else it chooses. */
+  /** An account's choice. */
   const radio = (
     id: string,
     title: string,
     detail: string | null,
     accountId?: string,
     warn?: string,
-    picked?: { checked: boolean; off?: boolean; onPress: () => void },
   ) => {
-    const checked = picked?.checked ?? draft.account === id;
     // On the engine, an account that can't answer says why and can't be chosen.
-    const unready = !picked && on !== undefined && !answering.some((a) => a.id === id);
-    const disabled = !admin || foot.busy || partial !== null || unready || picked?.off === true;
+    const unready = on !== undefined && !answering.some((a) => a.id === id);
+    const disabled = !admin || foot.busy || partial !== null || unready;
     return (
-      <Pressable
+      <RadioRow
         key={id}
-        testID={picked ? id : id === GATEWAY_CHOICE ? "new-bot-gateway-choice" : "new-bot-account"}
-        accessibilityRole="radio"
-        accessibilityLabel={[title, accountId, detail].filter(Boolean).join(", ")}
-        accessibilityState={{ checked, disabled }}
+        id={id === GATEWAY_CHOICE ? "new-bot-gateway-choice" : "new-bot-account"}
+        title={title}
+        under={accountId}
+        detail={detail}
+        warn={warn !== undefined}
+        checked={draft.account === id}
         disabled={disabled}
-        onPress={() => (picked ? picked.onPress() : setDraft({ account: id }))}
-        style={{
-          minHeight: 44,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 12,
-          backgroundColor: checked ? c["bg-selected"] : c["bg-bubble"],
-          borderRadius: 14,
-          padding: 12,
-        }}
-      >
-        <View style={{ flex: 1 }}>
-          <Txt weight="medium" color={picked?.off ? "text-muted" : "text"}>
-            {title}
-          </Txt>
-          {!!accountId && (
-            <Txt size={13} style={{ fontFamily: FONTS.mono }}>
-              {accountId}
-            </Txt>
-          )}
-          {detail !== null && (
-            <Txt size={13} color={warn ? "warn" : "text-muted"}>
-              {detail}
-            </Txt>
-          )}
-        </View>
-        {checked && <CheckIcon color={c.text} />}
-      </Pressable>
+        onPress={() => setDraft({ account: id })}
+      />
     );
   };
   const gw = currentRead ? defaultRef(accounts) : null;
@@ -632,29 +606,19 @@ function NewBot({
                 </View>
               )}
               {engine && plan && canAskFirst && (
-                <View
-                  accessibilityRole="radiogroup"
-                  accessibilityLabel={ASK_FIRST_LABEL}
-                  style={{ gap: 4 }}
-                >
-                  <Txt accessibilityRole="header" size={13} color="text-muted">
-                    {ASK_FIRST_LABEL}
-                  </Txt>
-                  {ASK_FIRST_CHOICES.map(({ id, name }) =>
-                    radio(`new-bot-ask-first-${id}`, name, null, undefined, undefined, {
-                      checked: permissions === id && !(unchosen && id === "ask"),
-                      off: notYet !== null && id === "ask",
-                      onPress: () => setDraft({ permissions: id }),
-                    }),
-                  )}
-                  {notYet !== null && (
-                    <Txt testID="new-bot-asks-not-yet" size={13} color="text-muted">
-                      {unchosen
+                <AskFirstChoice
+                  id="new-bot"
+                  value={permissions}
+                  why={
+                    notYet === null
+                      ? null
+                      : unchosen
                         ? asksNotYetLine(notYet, redact(draft.name.trim()) || undefined)
-                        : asksNotYetFact(notYet)}
-                    </Txt>
-                  )}
-                </View>
+                        : asksNotYetFact(notYet)
+                  }
+                  disabled={!admin || foot.busy || partial !== null}
+                  onChoose={(permissions) => setDraft({ permissions })}
+                />
               )}
             </>
           ) : (

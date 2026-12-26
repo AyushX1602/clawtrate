@@ -38,6 +38,13 @@ export class CantAskEveryTimeError extends Error {
  */
 export class AsksNotYetError extends Error {
   override readonly name = "AsksNotYetError";
+  /** The computer it works on doesn't let a bot have full access either. */
+  readonly fullNotAllowed: boolean;
+
+  constructor(line: string, fullNotAllowed = false) {
+    super(line);
+    this.fullNotAllowed = fullNotAllowed;
+  }
 }
 
 /** How a program doesn't run by the rules of asking first (`TurnFailure`). */

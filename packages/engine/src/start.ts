@@ -25,6 +25,7 @@ import { keepBefore, keepChanges, keepCutOff, lookAt, lookOutside } from "./bots
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
+import { type CantAskYet, notYetThere } from "./bots/ask-words.ts";
 import { type AskingBot, askStatus, canAsk } from "./bots/can-ask.ts";
 import {
   botCreate,
@@ -704,9 +705,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     });
     const asksFirst = (agent: unknown) => canAskFirst(agents, agent);
     const keepsAsking = heldToAsking(asksFirst);
-    const whereItAsks = heldWhereItAsks((agent, worksOn) =>
-      asksNotYet(worksOn === null ? says(agent) : asking.there(worksOn, { id: "", agent })),
-    );
+    /** Whether a bot on `agent` can't ask before changes there yet; another computer is away or not. */
+    const cantAskYet: CantAskYet = (agent, worksOn) => {
+      if (worksOn === null) return asksNotYet(says(agent));
+      return notYetThere((machines || undefined)?.asksNotYet(worksOn), agent);
+    };
+    const whereItAsks = heldWhereItAsks(cantAskYet);
     // A bot's change of its own list is held to the same as a person's.
     const onlyFree = (agent: unknown) => programs?.foundOnlyFree(agent);
     const updateBot = keepsAsking(onceChosen(botUpdate(canAskOf), onlyFree));
@@ -726,7 +730,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       "bot.runs-on.undo": keepsAsking(onceChosen(DECIDERS["bot.runs-on.undo"]!, onlyFree)),
       "setting.change.bot": settingChangeBot(updateBot),
       "bot.setting.change": settingChange(asksFirst),
-      "move.said": moveSaid(asksFirst),
+      "move.said": moveSaid(asksFirst, cantAskYet),
       // A new grant only for a group this build offers, never on an account being disconnected.
       "grant.set": grantSet(offeredGroups(options.google), (id) => accounts?.stopping(id) === true),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
@@ -986,6 +990,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         lost: (machineId) => lostAt.set(machineId, clock.now()),
         twoConnected: (machineId) => joinRows.twoConnected(machineId),
         foundTwo: (machineId) => joinRows.setTwoConnected(machineId),
+        asksNotYet: (machineId) => joinRows.asksNotYet(machineId),
+        keepAsksNotYet: (machineId, said) => joinRows.setAsksNotYet(machineId, said),
         machineName: names.machine,
         free: () => freeBytes(folder),
         land: moveLander({ record, botsRoot, machineName: names.machine, now: clock.now }),
@@ -1161,6 +1167,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       tools,
       programs,
       canAskEveryTime: (agent) => knownToAskEveryTime(agents, agent),
+      cantAskYet,
       canAsk: canAskOf,
       askStatus: askStatus(asking),
       canAskEveryTimeNow: (agent, botId) =>

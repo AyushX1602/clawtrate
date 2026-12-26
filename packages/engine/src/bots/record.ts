@@ -31,7 +31,7 @@ import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
 import { leaveBotTeams } from "./teams.ts";
-import { asksNotYetLine, tooOldToAskLine } from "./ask-words.ts";
+import { asksNotYetLine, type CantAskYet, notYetLine, tooOldToAskLine } from "./ask-words.ts";
 import { askRefused, type AskingBot } from "./can-ask.ts";
 import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
@@ -1455,7 +1455,7 @@ export const CAN_COME_TO_ASK = [
  * through.
  */
 export const heldWhereItAsks =
-  (cantAsk: (agent: BotAgent, worksOn: string | null) => boolean) =>
+  (cantAsk: CantAskYet) =>
   (decider: Decider): Decider =>
   (state, command, newId) => {
     const decided = decider(state, command, newId);
@@ -1472,9 +1472,12 @@ export const heldWhereItAsks =
     const set = (written?.set ?? {}) as Payload;
     const agent = (set.agent ?? row.agent) as BotAgent;
     const worksOn = moved === undefined ? row.worksOn : (moved.worksOn as string | null);
-    if ((set.permissions ?? row.permissions) !== "ask" || !cantAsk(agent, worksOn)) return decided;
+    const cant = (set.permissions ?? row.permissions) === "ask" && cantAsk(agent, worksOn);
+    if (cant === false) return decided;
     const stays = row.permissions === "ask" && agent === row.agent && worksOn === row.worksOn;
-    return stays ? decided : { refused: asksNotYetLine(AGENT_NAMES[agent], nameInLine(row.name)) };
+    return stays
+      ? decided
+      : { refused: notYetLine(cant, AGENT_NAMES[agent], nameInLine(row.name)) };
   };
 
 /**

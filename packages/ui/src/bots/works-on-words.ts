@@ -11,7 +11,7 @@ import {
 } from "@clawtrate/core";
 import { clockTime, computerLabel, daysAgo, machineName, stampTime } from "../format.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
-import { asksNotYetLine } from "@clawtrate/engine/ask-words";
+import { notYetLine, notYetThere } from "@clawtrate/engine/ask-words";
 import { tooOldLine } from "./rule-words.ts";
 import { RUNS_ON_WORDS, signedOut, subscriptionGroups, subscriptionName } from "./runs-on-words.ts";
 import { engineState, ENGINE_AGENT_NAMES } from "./words.ts";
@@ -260,17 +260,15 @@ export function moveSheet({
   const tooOld = there?.tooOldToAsk ? tooOldLine(bot, there.tooOldToAsk, name) : null;
   // Nor can one that asks before changes go where that agent's bots can't yet.
   const on = choices.find((each) => each.account === chosen)?.agent;
-  const program =
+  const cant =
     bot.permissions === "ask" &&
     on !== undefined &&
     chosen !== current &&
     !(same && accounts.bindings.find((each) => each.botId === bot.id)?.provider === on) &&
     (to === null
       ? accounts.accounts.some((each) => each.id === chosen && each.asksNotYet)
-      : there?.asksNotYet)
-      ? agentWord(on)
-      : null;
-  const notYet = program === null ? null : asksNotYetLine(program, bot.name);
+      : notYetThere(target?.asksNotYet, on));
+  const notYet = cant ? notYetLine(cant, agentWord(on), bot.name) : null;
   const notReported = target?.connected === true && target.agents === undefined;
   const states =
     away !== null

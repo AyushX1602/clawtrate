@@ -2,12 +2,19 @@
 // that is to ask doesn't run there. Its switch and New bot's choice stay in sight, turned off, and
 // say so; nothing turns the setting off by itself.
 import type { Bot, ClawtrateState } from "@clawtrate/core";
-import { asksNotYetFact, asksNotYetLine } from "@clawtrate/engine/ask-words";
+import {
+  asksNotYetFact,
+  asksNotYetLine,
+  forOthers,
+  notYetLine,
+  notYetThere,
+} from "@clawtrate/engine/ask-words";
 import { agentWord } from "./works-on-words.ts";
 
 export { asksNotYetFact, asksNotYetLine };
 
 type Read = {
+  connection: Pick<ClawtrateState["connection"], "canManage">;
   accounts: Pick<ClawtrateState["accounts"], "accounts" | "bindings">;
   workMachines?: ClawtrateState["workMachines"];
 };
@@ -17,20 +24,25 @@ export function notYetOn(
   {
     accounts,
     workMachines,
-  }: Omit<Read, "accounts"> & { accounts: Pick<Read["accounts"], "accounts"> },
+  }: Pick<Read, "workMachines"> & { accounts: Pick<Read["accounts"], "accounts"> },
   agent: string | null | undefined,
   worksOn: string | null | undefined,
 ): string | null {
-  const row =
+  if (!agent) return null;
+  const cant =
     worksOn == null
-      ? accounts.accounts.find((each) => each.provider === agent)
-      : workMachines
-          ?.find((each) => each.id === worksOn)
-          ?.agents?.find((each) => each.agent === agent);
-  return agent && row?.asksNotYet === true ? agentWord(agent) : null;
+      ? accounts.accounts.find((each) => each.provider === agent)?.asksNotYet === true
+      : notYetThere(saidOf(workMachines, worksOn), agent) !== false;
+  return cant ? agentWord(agent) : null;
 }
 
-/** What a bot's Ask before changes says where its agent can't yet; null where it can. */
+const saidOf = (machines: Read["workMachines"], id: string) =>
+  machines?.find((each) => each.id === id)?.asksNotYet;
+
+/**
+ * What a bot's Ask before changes says where its agent can't yet; null where it can. Someone who can't
+ * change the bot is told whom to ask.
+ */
 export function botNotYet(
   state: Read,
   bot: Pick<Bot, "id" | "name" | "worksOn" | "permissions">,
@@ -38,7 +50,10 @@ export function botNotYet(
   const agent = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider;
   const program = notYetOn(state, agent, bot.worksOn);
   if (program === null) return null;
-  return bot.permissions === "ask" ? asksNotYetLine(program, bot.name) : asksNotYetFact(program);
+  const limited = bot.worksOn != null && saidOf(state.workMachines, bot.worksOn)?.limited === true;
+  if (!limited && bot.permissions !== "ask") return asksNotYetFact(program);
+  const line = notYetLine(limited ? "limited" : true, program, bot.name);
+  return state.connection.canManage ? line : forOthers(line);
 }
 
 /**

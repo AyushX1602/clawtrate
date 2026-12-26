@@ -2057,6 +2057,8 @@ export type BridgeCommand =
       runsOn?: ImportRunsOn;
       /** What the new bot is for, as the review's field has it. */
       job: string;
+      /** Full access, where the person chose it; without it the bot asks before changes. */
+      permissions?: "full";
       /** The review showed the files the file holds for the bot; without it, such a file is refused. */
       references?: true;
     };
@@ -6465,6 +6467,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : { commandId: id(command.commandId, "create command") }),
         ...(command.again === true ? { again: true as const } : {}),
         ...(command.runsOn === undefined ? {} : { runsOn: runsOnOf(command.runsOn) }),
+        ...(command.permissions === undefined
+          ? {}
+          : { permissions: oneOf(command.permissions, ["full"] as const, "permissions") }),
         job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job"),
         ...(command.references === true ? { references: true as const } : {}),
       };

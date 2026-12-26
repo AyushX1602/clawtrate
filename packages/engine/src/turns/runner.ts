@@ -27,6 +27,7 @@ import {
   settingsRefusalText,
   serverForm,
   SignInNeededError,
+  asksNotYet,
   TOOL_SERVER_NAME,
   unenforced,
   untriedLine,
@@ -130,7 +131,7 @@ import type { LimitReads } from "../subscriptions/limit-reads.ts";
 import { signInNeededLine, signInWithoutPluginsLine } from "../agents/installers.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
-import { asksNotYetLine } from "../bots/ask-words.ts";
+import { notYetLine, notYetThere } from "../bots/ask-words.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
 import { personCanSendAgain, whyNotRunnable } from "./commands.ts";
 import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
@@ -488,6 +489,7 @@ export interface TurnRunnerOptions {
   machines?: Pick<
     MachineHub,
     | "adapter"
+    | "asksNotYet"
     | "linked"
     | "dropped"
     | "cut"
@@ -3289,7 +3291,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         );
       if (error instanceof AsksNotYetError) {
         const program = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
-        throw new LineError(asksNotYetLine(program, botName(task.botId)));
+        const cant = error.fullNotAllowed ? "limited" : true;
+        throw new LineError(notYetLine(cant, program, botName(task.botId)));
       }
       if (error instanceof FolderSettingsError) {
         const { name = "this bot" } = record.view((state) => state.bot(task.botId)) ?? {};
@@ -3495,7 +3498,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? canAskEveryTime(agents, bot.agent)
           : canAskFirst(agents, bot.agent) && adapter.capabilities().asksEveryTime === true;
       if (!can) {
-        return finish(turn, "failed", { kind: "other" }, CANT_ASK_REFUSED);
+        const cant =
+          machine === undefined
+            ? asksNotYet(adapter.capabilities())
+            : notYetThere(machines?.asksNotYet(machine), bot.agent);
+        // It runs for nobody there yet, so nobody else is said to use it.
+        const nobody = cant === "limited" || (cant && bot.permissions === "ask");
+        const program = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
+        const why = nobody ? notYetLine(cant, program, botName(task.botId)) : CANT_ASK_REFUSED;
+        return finish(turn, "failed", { kind: "other" }, why);
       }
       bot = { ...bot, permissions: "ask", forWords: true };
     }

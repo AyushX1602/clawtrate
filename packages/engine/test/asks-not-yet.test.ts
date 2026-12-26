@@ -19,18 +19,29 @@ import { CAN_COME_TO_ASK, heldWhereItAsks } from "../src/bots/record.ts";
 import { DECIDERS } from "../src/commands.ts";
 import {
   createTurnRunner,
+  ENGINE_PROTOCOL,
   Live,
   startEngine,
   type CheckIn,
   type ShellAgent,
 } from "../src/index.ts";
+import type { CantAskYet } from "../src/bots/ask-words.ts";
+import { CANT_ASK_REFUSED } from "../src/devices/roles.ts";
+import { moveSaid } from "../src/move.ts";
+import type { From } from "../src/turns/speaker.ts";
 import type { Decider, Payload } from "../src/types.ts";
-import { recordPath, testRecord } from "./helpers.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { KNOWN_AGENTS } from "../src/wire/frames.ts";
+import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
+import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const T0 = Date.UTC(2026, 11, 7, 9, 0);
 const line = (name: string) =>
   `Asking before changes doesn't work with OpenCode on Windows yet. Choose another agent, or give ${name} full access.`;
+const LIMITED =
+  "Asking before changes doesn't work with OpenCode on Windows yet. This computer doesn't allow full access, so choose another agent for Ada.";
+/** The same as someone reads it who can't change the bot. */
+const FOR_A_MEMBER =
+  "Asking before changes doesn't work with OpenCode on Windows yet. Ask a Manager or the owner to choose another agent for Ada, or to give Ada full access.";
 const capabilitiesOn = (platform: NodeJS.Platform) =>
   new AcpAdapter({
     ...{ agent: OPENCODE, version: "0.0.0-test" },
@@ -38,23 +49,29 @@ const capabilitiesOn = (platform: NodeJS.Platform) =>
   }).capabilities();
 
 /** A record of an engine on Windows, with Ada on Codex, or as `ada` says, and a Windows machine. */
-function onWindows(ada: { agent?: string; permissions?: "ask" | "full" } = {}) {
+function onWindows(
+  ada: { agent?: string; permissions?: "ask" | "full"; worksOn?: string | null } = {},
+) {
   const path = recordPath();
-  const held = heldWhereItAsks(
-    (agent, worksOn) => agent === "opencode" && (worksOn === null || worksOn === "windows"),
-  );
+  const cant: CantAskYet = (agent, worksOn) =>
+    agent === "opencode" &&
+    (worksOn === "limited" ? "limited" : worksOn === null || worksOn === "windows");
+  const held = heldWhereItAsks(cant);
   const own: Record<string, Decider> = { "bot.setting.change": settingChange(() => true) };
   const record = testRecord(path, {
     newId: randomUUID,
-    deciders: Object.fromEntries(
-      CAN_COME_TO_ASK.map((kind) => [kind, held(own[kind] ?? DECIDERS[kind]!)]),
-    ),
+    deciders: {
+      ...Object.fromEntries(
+        CAN_COME_TO_ASK.map((kind) => [kind, held(own[kind] ?? DECIDERS[kind]!)]),
+      ),
+      "move.said": moveSaid(() => true, cant),
+    },
   });
   const db = new DatabaseSync(path);
-  const { agent = "codex", permissions = "ask" } = ada;
+  const { agent = "codex", permissions = "ask", worksOn = null } = ada;
   db.prepare(
-    "UPDATE bots SET name = 'Ada', agent = ?, subscription = ?, model_subscription = ?, model = 'bravo/one', permissions = ? WHERE id = 'bot-1'",
-  ).run(agent, agent, agent, permissions);
+    "UPDATE bots SET name = 'Ada', agent = ?, subscription = ?, model_subscription = ?, model = 'bravo/one', permissions = ?, works_on = ? WHERE id = 'bot-1'",
+  ).run(agent, agent, agent, permissions, worksOn);
   db.close();
   let at = 5000;
   const send = (kind: string, payload: Payload) =>
@@ -165,6 +182,58 @@ describe("a bot that asks before changes, on OpenCode on Windows", () => {
     expect(ada()).toMatchObject({ agent: "codex", permissions: "ask" });
     const free = onWindows({ agent: "opencode" });
     expect(free.commit("bot.update", { permissions: "full" })).toBe("accepted");
+  });
+
+  it("doesn't come from the bot itself on another computer that can't, and says the one way on where that has a limit", () => {
+    for (const [worksOn, says] of [
+      ["windows", line("Ada")],
+      ["limited", LIMITED],
+    ] as const) {
+      const { commit, ada, asked } = onWindows({ agent: "opencode", permissions: "full", worksOn });
+      const { taskId } = asked();
+      expect(commit("bot.setting.change", { taskId, setting: "asking" })).toBe(says);
+      expect(commit("bot.update", { permissions: "ask" })).toBe(says);
+      expect(ada().permissions).toBe("full");
+    }
+    const { commit, asked } = onWindows({
+      ...{ agent: "opencode", permissions: "full", worksOn: "linux" },
+    });
+    const { taskId } = asked();
+    expect(commit("bot.setting.change", { taskId, setting: "asking" })).toBe("accepted");
+  });
+
+  it("says in its main chat, once it has moved here, that its runs don't start yet, why and what to do", () => {
+    const said = (ada: Parameters<typeof onWindows>[0]) => {
+      const { record, commit } = onWindows({ agent: "opencode", ...ada });
+      commit("task.main.check", {});
+      commit("move.said", { from: "PC" });
+      const main = record.view((state) => state.mainTask("bot-1"))!.id;
+      return record.snapshot(main).messages.find(({ role }) => role === "system")!;
+    };
+    const moved = "Ada moved here from another computer, and keeps working there.";
+    const why =
+      "Ada's runs don't start yet, because asking before changes doesn't work with OpenCode on Windows.";
+    const asks = said({ worksOn: "windows" });
+    expect(asks.text).toBe(
+      `${moved} It asks before changes. ${why} Choose another agent for Ada, or give Ada full access.`,
+    );
+    expect(asks.line).toMatchObject({ from: "PC", permissions: "ask", notYet: "OpenCode" });
+    expect(asks.line).not.toHaveProperty("limited");
+    const limited = said({ worksOn: "limited" });
+    expect(limited.text).toBe(
+      `${moved} It asks before changes. ${why} Choose another agent for Ada.`,
+    );
+    expect(limited.line).toMatchObject({ notYet: "OpenCode", limited: true });
+    // With full access too: its computer doesn't allow it.
+    expect(said({ worksOn: "limited", permissions: "full" }).text).toBe(
+      `${moved} It works without asking. ${why} Choose another agent for Ada.`,
+    );
+    for (const ada of [
+      { worksOn: "linux" },
+      { worksOn: "windows", permissions: "full" },
+      { worksOn: "windows", agent: "codex" },
+    ] as const)
+      expect(said(ada).line).not.toHaveProperty("notYet");
   });
 
   it("is brought over from another product as before, with full access, and moved here as it was", () => {
@@ -330,8 +399,11 @@ function runnerOnWindows(permissions: "ask" | "full") {
   });
   onTestFinished(() => runner.close());
   const worker = record.startWorker({ handlers: runner.handlers, now: () => T0 });
-  const command = async (kind: string, payload: Payload) => {
-    const { receipt, events } = record.commit({ id: randomUUID(), kind, payload, at: T0 });
+  const command = async (kind: string, payload: Payload, from?: From) => {
+    const { receipt, events } = record.commit({
+      ...{ id: randomUUID(), kind, payload, at: T0 },
+      ...(from && { from }),
+    });
     expect(receipt.error).toBeNull();
     await worker.drain();
     return events;
@@ -340,8 +412,106 @@ function runnerOnWindows(permissions: "ask" | "full") {
     String(events.find((event) => event.kind === "task.created")!.taskId);
   const failed = (taskId: string) =>
     record.snapshot(taskId).turns.map(({ status, failureMessage }) => [status, failureMessage]);
-  return { record, command, taskOf, failed, started };
+  return { record, db, command, taskOf, failed, started };
 }
+
+it("a Member's message to a bot that asks there says that it doesn't run yet, and one to a bot with full access that only others can use it", async () => {
+  for (const [permissions, says] of [
+    ["ask", line("Ada")],
+    ["full", CANT_ASK_REFUSED],
+  ] as const) {
+    const e = runnerOnWindows(permissions);
+    addPerson(e.db);
+    const sam: From = { person: "sam", allowed: "operate", owner: false };
+    const taskId = e.taskOf(
+      await e.command("task.create", { botId: "ada", title: "Harbour", text: "Hello" }, sam),
+    );
+    expect(e.failed(taskId)).toEqual([["failed", says]]);
+    expect(e.started).toEqual([]);
+  }
+});
+
+it("a Member reads whom to ask, where a Manager reads what to do: in a failed run, a routine's, the bot's place in the shell and their own message's refusal", async () => {
+  const home = join(tempDir("engine-asks-member-"), "home");
+  const before = await engineOn("linux", home);
+  await looked(before.peer);
+  const [botId] = (await send(before.peer, "bot.create", NEW)).made as string[];
+  const { tasks } = await until(before.peer, (frame) =>
+    ((frame.bots as Frame[] | undefined) ?? []).some(
+      ({ id, status }) => id === botId && status === "ready",
+    ),
+  );
+  const taskId = (tasks as Frame[]).find((task) => task.botId === botId)!.id;
+  const schedule = { kind: "every", ms: 3_600_000, anchor: 3_600_000 };
+  const [checkInId] = (
+    await send(before.peer, "checkin.create", { botId, name: "Morning", text: "Plan.", schedule })
+  ).made as string[];
+  await before.engine.close();
+  const record = testRecord(join(home, "record.sqlite"));
+  const db = new DatabaseSync(join(home, "record.sqlite"));
+  const [member, manager] = ["member", "manager"].map((role) => {
+    addPerson(db, role, role);
+    return addDevice(record, db, role, ["read", "operate", "manage"]);
+  });
+  db.close();
+  record.close();
+
+  const { engine, peer } = await engineOn("win32", home);
+  await looked(peer);
+  const enter = async (credential: string) => {
+    const app = await connect(engine.port);
+    app.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+    await until(app, (frame) => frame.t === "welcome");
+    app.send({
+      t: "call",
+      id: "kinds",
+      kind: "connection.understands",
+      payload: { agents: KNOWN_AGENTS },
+    });
+    await until(app, (frame) => frame.id === "kinds");
+    app.send({ t: "follow", stream: "task", taskId });
+    await until(app, (frame) => frame.t === "task.snapshot");
+    return app;
+  };
+  const [sam, kit] = [await enter(member!), await enter(manager!)];
+  expect(await send(peer, "checkin.run", { checkInId })).toMatchObject({ ok: true });
+  expect(await send(peer, "message.send", { taskId, text: "Hello" })).toMatchObject({ ok: true });
+  for (const [app, says] of [
+    [sam, FOR_A_MEMBER],
+    [kit, line("Ada")],
+  ] as const) {
+    const live = await until(app, (frame) => JSON.stringify(frame).includes("turn.ended"));
+    const ended = (live.events as { kind: string; payload: Frame }[]).find(
+      ({ kind }) => kind === "turn.ended",
+    )!;
+    expect(ended.payload.failureMessage).toBe(says);
+    app.send({ t: "unfollow", stream: "task", taskId });
+    app.send({ t: "follow", stream: "task", taskId });
+    const held = await until(app, (frame) => frame.t === "task.snapshot");
+    expect((held.turns as Frame[]).at(-1)!.failureMessage).toBe(says);
+    app.send({ t: "read", id: "runs", kind: "checkin.runs", payload: { checkInId } });
+    const { value } = await until(app, (frame) => frame.id === "runs");
+    expect((value as { runs: Frame[] }).runs[0]!.turn).toMatchObject({ failureMessage: says });
+  }
+  sam.send({ t: "follow", stream: "shell" });
+  const ada = (frame: Frame) => (frame.bots as Frame[]).find(({ id }) => id === botId)!;
+  const asking = await until(sam, (frame) => frame.t === "shell");
+  expect(ada(asking)).toMatchObject({ cantChat: true, cantChatWhy: FOR_A_MEMBER });
+  const theirs = { botId, text: "Hello" };
+  expect(await send(sam, "task.create", theirs)).toMatchObject({ ok: false, reason: FOR_A_MEMBER });
+  // With full access, it is a Member alone who can't use it.
+  await send(peer, "bot.update", { botId, permissions: "full" });
+  expect(await send(sam, "task.create", theirs)).toMatchObject({
+    ...{ ok: false, reason: CANT_ASK_REFUSED },
+  });
+  sam.send({ t: "unfollow", stream: "shell" });
+  sam.send({ t: "follow", stream: "shell" });
+  const now = await until(
+    sam,
+    (frame) => frame.t === "shell" && ada(frame).cantChatWhy === undefined,
+  );
+  expect(ada(now)).toMatchObject({ cantChat: true });
+});
 
 it("a routine and a message from another bot start nothing there either, and each says why", async () => {
   const e = runnerOnWindows("ask");
