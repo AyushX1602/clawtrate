@@ -55,6 +55,8 @@ export class TaskAnswer {
   readonly #parts: string[] = [];
   readonly #final: string[] = [];
   #responseId: string | undefined;
+  #requestId?: string | null;
+  #choiceAt?: number;
   /** Whole words since the turn's last action. */
   #since: string[] = [];
   /** The words the last action made notes: its answer again if the turn ends with none after. */
@@ -121,8 +123,30 @@ export class TaskAnswer {
   }
 
   /** A person's words came into the turn, or it goes on in another conversation. */
-  heard(): void {
+  heard(requestId?: string): void {
     this.#last = undefined;
+    this.#requestId = this.#requestId === undefined && requestId ? requestId : null;
+  }
+
+  /** Only words after the program or tool took the choice can be its reply. */
+  took(requestId: string): void {
+    if (requestId === this.#requestId) this.#choiceAt = this.#since.length;
+  }
+
+  // A stored whole message alone can't distinguish partial_answer from a final reply.
+  // Only one response, with no steer and one whole block after it, gives an exact link.
+  get questionReply() {
+    if (
+      !this.#requestId ||
+      this.#choiceAt === undefined ||
+      !this.#last ||
+      this.#last.note ||
+      this.#since.length !== this.#choiceAt + 1 ||
+      this.#parts.length ||
+      this.#final.length !== 1
+    )
+      return;
+    return { answeredRequest: this.#requestId, replyId: this.#last.id };
   }
 
   /** An action started: the words before it were on the way to the answer. Their ids. */
@@ -131,6 +155,7 @@ export class TaskAnswer {
     this.#actions.add(itemId);
     this.#last = undefined;
     if (this.#since.length === 0) return [];
+    if (this.#choiceAt !== undefined) this.#choiceAt = 0;
     this.#before = this.#since;
     this.#since = [];
     return this.#before;

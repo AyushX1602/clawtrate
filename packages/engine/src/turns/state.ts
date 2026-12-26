@@ -1176,6 +1176,14 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
          WHERE kind = 'turn.start' AND status = 'pending' AND task_id = ?
            AND EXISTS (SELECT 1 FROM turns WHERE id = ? AND started_at IS NOT NULL)`,
       ).run(event.occurredAt + PROGRAM_ENDED_WAIT_MS, event.occurredAt, event.taskId, turnId);
+    const { replyId, answeredRequest } = event.payload;
+    if (typeof replyId === "string" && typeof answeredRequest === "string") {
+      db.prepare(
+        `UPDATE messages SET answers_json = json_set(answers_json, '$.replyId', ?)
+         WHERE task_id = ? AND turn_id = ? AND json_extract(answers_json, '$.turnId') = ?
+           AND json_extract(answers_json, '$.requestId') = ?`,
+      ).run(replyId, event.taskId, turnId, turnId, answeredRequest);
+    }
     keepRecovery(db, turnId, event.payload.recovery);
     keepUsed(db, event);
     keepRunUse(db, event);

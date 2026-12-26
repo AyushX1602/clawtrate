@@ -2167,7 +2167,20 @@ const RUNNER: Record<string, Decider> = {
     // A stop the engine asked for says why on the turn's end.
     const why =
       status === "stopped" && turn.stopReason !== null ? { stopReason: turn.stopReason } : {};
-    const { answerIds } = command.payload;
+    const { answerIds, answeredRequest, replyId } = command.payload;
+    const questions =
+      status === "finished" && !turn.stopRequested && typeof replyId === "string"
+        ? state.requestsOf(turn.id).filter((request) => request.kind === "question")
+        : [];
+    const question = questions[0];
+    const reply =
+      questions.length === 1 &&
+      question?.id === answeredRequest &&
+      question?.status === "answered" &&
+      typeof (question.answer as { optionId?: unknown } | null)?.optionId === "string" &&
+      !question.secret
+        ? { answeredRequest, replyId }
+        : {};
     const back = repliedBack(state, turn, status, newId, answerIds, failureKind);
     // A handed message's run that failed on a plan's limit whose retry can still come: told as
     // ended once none can, at the latest when that limit resets (`handedRetryOver`).
@@ -2198,6 +2211,7 @@ const RUNNER: Record<string, Decider> = {
             ...failure,
             ...why,
             ...ranOn(turn),
+            ...reply,
             handed: turn.handed,
             ...runUsed(state, turn, usage, status === "finished", ranModel),
           },
