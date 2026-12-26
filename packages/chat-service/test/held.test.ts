@@ -333,6 +333,50 @@ describe("a question whose computer can't be reached", () => {
     expect(events).toEqual(["e1", "e2", "e3"]);
   });
 
+  it("#5896: overlapping handoffs share one question and the same answer", async () => {
+    const { connects, room } = createRoom();
+    const { events, say } = await connects(() => null);
+    const one = question("e1");
+    const first = room.deliver(one);
+    const again = room.deliver({ ...one });
+    expect(events).toEqual(["e1"]);
+    await say({ t: "got", linkId: one.linkId, eventId: one.eventId, result: "running" });
+    expect(await Promise.all([first, again])).toEqual(["running", "running"]);
+  });
+
+  it("#5896: a repeated question waits once and keeps its original deadline", async () => {
+    for (const back of [true, false]) {
+      const { connects, kept, passes, room, told, written } = createRoom();
+      const one = question("e1");
+      expect(await room.deliver(one)).toBe("held");
+      await passes(SAY_MS);
+      const before = written();
+      expect(await room.deliver({ ...one })).toBe("held");
+      expect(written()).toBe(before);
+      expect(kept.get("held")).toHaveLength(1);
+      if (!back) await passes(HOLD_MS - SAY_MS);
+      expect((await connects()).events).toEqual(back ? ["e1"] : []);
+      expect(kept.has("held")).toBe(false);
+      expect(told).toEqual([
+        ["e1", "held"],
+        ["e1", back ? "running" : "away"],
+      ]);
+    }
+  });
+
+  it("#5896: a room that forgot the words of a waiting question gives it up once", async () => {
+    const first = createRoom();
+    const one = question("e1");
+    await first.room.deliver(one);
+    const { room, kept, connects, told, written } = createRoom(first.kept);
+    const before = written();
+    expect(await room.deliver(one)).toBe("held");
+    expect(written()).toBe(before);
+    expect(kept.get("held")).toHaveLength(1);
+    expect((await connects()).events).toEqual([]);
+    expect(told).toEqual([["e1", "away"]]);
+  });
+
   it("#5721: keeps its place when the engine only fell silent", async () => {
     const { connects, passes, room } = createRoom();
     const first = await connects(() => null);
