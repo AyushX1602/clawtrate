@@ -401,7 +401,7 @@ it("#6358: as the day turns, Activity says nothing of the new one until it was r
 });
 
 it("#6358: Google's page without an account says why", () => {
-  const read = { gatewayId: "engine", target: null, connectedAt: 5 };
+  const read = { gatewayId: "engine", target: 1, connectedAt: 5 };
   const connection = {
     ...initialState.connection,
     ...{ status: "connected", ...read, googleAccounts: true, scopes: ["owner"] },
