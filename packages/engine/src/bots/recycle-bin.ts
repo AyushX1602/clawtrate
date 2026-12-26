@@ -11,7 +11,7 @@
 // bin, and is always told to stop there. `move` goes on, and only while Windows says that this very
 // folder, by its volume serial number and file index, goes to the bin. Anything else is told to
 // stop: another folder at the path, an entry inside the folder, or a folder Windows would delete.
-// The folder above is held while Windows works, so nothing else can be put in its place.
+// The folder above is held while Windows works, so the path can't lead to another one meanwhile.
 //
 // The answer `in` means that the folder at the place Windows named has the same ids. Windows gets
 // no permission to delete for good: if it would after all, it has to warn first
@@ -48,10 +48,10 @@ export const RECYCLE_TIMEOUT_MS = 60_000;
 const ANSWER_MAX = 64_000;
 
 /**
- * The script's C#, for the compiler every Windows has (C# 5). Exported for the check that compiles
- * it. Methods that are never called only keep their place in the interface.
+ * The script's C#, for the compiler every Windows has (C# 5). A method without parameters in the
+ * first and the third interface is never called: it only keeps its place among the others.
  */
-export const RECYCLE_SOURCE = String.raw`
+const SOURCE = String.raw`
 using System;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
@@ -231,7 +231,7 @@ try {
   $options = [CodeDom.Compiler.CompilerParameters]::new()
   $options.GenerateInMemory = $true
   $built = [Microsoft.CSharp.CSharpCodeProvider]::new().CompileAssemblyFromSource($options, @'
-SOURCE
+THE C#
 '@)
   foreach ($problem in $built.Errors) {
     if (-not $problem.IsWarning) {
@@ -258,7 +258,7 @@ const ARGS = [
   "-Sta",
   "-EncodedCommand",
   Buffer.from(
-    SCRIPT.replace("SOURCE", () => RECYCLE_SOURCE.trim()).replace(/^[ \t]*\/\/.*\n|^[ \t]+/gm, ""),
+    SCRIPT.replace("THE C#", () => SOURCE.trim()).replace(/^[ \t]*\/\/.*\n|^[ \t]+/gm, ""),
     "utf16le",
   ).toString("base64"),
 ];
