@@ -44,6 +44,11 @@ const ALLOWED: Record<string, string> = {
     "static, the one setting of the app's updates a bot changes",
   "apps/desktop/src/main/speech-key-asks.ts:speechKeyAsks>lines":
     "one line for a chat and a speech service, gone with a key for it or as the person closes it",
+  // The files added to a message, kept on the disk over a restart (#6134).
+  "apps/desktop/src/host/waiting-files.ts:filesIn>stored":
+    "capped, the ids of at most MAX_PENDING_ATTACHMENTS files on the disk, each gone with its file",
+  "apps/desktop/src/host/waiting-files.ts:store>full":
+    "local to one call: those of its ids, at most MAX_PENDING_ATTACHMENTS, that found the disk full",
   // Static: built once from constants, never grown.
   "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
     "static, the fields a request must have",
