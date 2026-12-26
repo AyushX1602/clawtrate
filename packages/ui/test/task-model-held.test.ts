@@ -4,6 +4,7 @@
 import {
   initialConnectionState,
   initialState,
+  TASK_TURN_UNREAD,
   type Bot,
   type ClawtrateBridge,
   type ConnectionState,
@@ -20,7 +21,12 @@ type Instance = {
   props: Record<string, unknown>;
   findAllByProps(props: Record<string, unknown>): Instance[];
 };
-type Renderer = { root: Instance; toJSON(): unknown; unmount(): void };
+type Renderer = {
+  root: Instance;
+  toJSON(): unknown;
+  update(element: unknown): void;
+  unmount(): void;
+};
 // The renderer the phone app's tests use, taken from where it is installed.
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
@@ -51,7 +57,8 @@ const model = (id: string) => ({
   defaultLevel: "low",
 });
 
-async function changeMidTurn(engine: boolean) {
+/** With `unread`, the gateway couldn't say the first time whether a turn runs. */
+async function changeMidTurn(engine: boolean, unread = false) {
   const connection: ConnectionState = {
     ...initialConnectionState,
     status: "connected",
@@ -59,7 +66,7 @@ async function changeMidTurn(engine: boolean) {
     target: 2,
     ...(engine ? { engine: true as const } : {}),
   };
-  const state = {
+  let state = {
     ...initialState,
     connection,
     discovery: {
@@ -76,31 +83,44 @@ async function changeMidTurn(engine: boolean) {
     invoke: (command: { type: string }) =>
       command.type === "listTaskModels"
         ? Promise.resolve({ status: "ready", models: [model("dev-1"), model("dev-2")] })
-        : new Promise(() => {}),
+        : unread && ++changes === 1
+          ? Promise.reject(new Error(TASK_TURN_UNREAD))
+          : new Promise(() => {}),
   } as unknown as ClawtrateBridge;
   const announced: string[] = [];
+  let changes = 0;
+  const details = (visible: boolean) =>
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(TaskModel, {
+        bot: OTTO,
+        task: TASK,
+        transcript: RUNNING,
+        connection,
+        interactive: true,
+        visible,
+        announce: (text: string) => void announced.push(text),
+      }),
+    });
   let view!: Renderer;
   await act(async () => {
-    view = create(
-      createElement(BridgeProvider, {
-        bridge,
-        children: createElement(TaskModel, {
-          bot: OTTO,
-          task: TASK,
-          transcript: RUNNING,
-          connection,
-          interactive: true,
-          visible: true,
-          announce: (text: string) => void announced.push(text),
-        }),
-      }),
-    );
+    view = create(details(true));
   });
   onTestFinished(() => act(() => view.unmount()));
   const [select] = view.root.findAllByProps({ testId: "task-model-select" });
   await act(() => (select!.props.onChoose as (value: string) => void)("dev-2"));
   const [line] = view.root.findAllByProps({ "data-testid": "task-model-line" });
-  return { line: line!.props.children, shown: JSON.stringify(view.toJSON()), announced };
+  return {
+    ...{ line: line!.props.children, shown: JSON.stringify(view.toJSON()), announced },
+    /** Details is in view or not, and the task list is read again. */
+    async listed(visible: boolean) {
+      await act(async () => view.update(details(visible)));
+      const tasksRead = { ...state.discovery.tasksRead };
+      state = { ...state, discovery: { ...state.discovery, tasksRead } };
+      await act(async () => view.update(details(visible)));
+      return changes;
+    },
+  };
 }
 
 describe("F-045: a model change while a turn runs", () => {
@@ -115,5 +135,16 @@ describe("F-045: a model change while a turn runs", () => {
     const { line, announced } = await changeMidTurn(false);
     expect(line).toBe("Held until Otto's turn ends.");
     expect(announced).toEqual(["Held until Otto's turn ends"]);
+  });
+
+  it("#1383: one asked again by itself is said aloud as held only while Details is in view", async () => {
+    const held = "Held until Otto's turn ends";
+    const open = await changeMidTurn(false, true);
+    expect(await open.listed(true)).toBe(2);
+    expect(open.announced).toEqual([held, held]);
+
+    const closed = await changeMidTurn(false, true);
+    expect(await closed.listed(false)).toBe(2);
+    expect(closed.announced).toEqual([held]);
   });
 });
