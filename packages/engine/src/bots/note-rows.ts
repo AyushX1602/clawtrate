@@ -43,6 +43,11 @@ export const noteRows = (db: DatabaseSync): NoteRows => ({
 /** The bot works on another computer from `at` on: nothing was taken from there yet. */
 export const beginNotes = (db: DatabaseSync, botId: string, at: number): void =>
   noteRows(db).keep(botId, { at, notes: null });
+/** The bot arrived from another computer: its notes there are those that came with it. */
+export const notesArrived = (db: DatabaseSync, botId: string, at: number): void => {
+  const rows = noteRows(db);
+  rows.keep(botId, { at, notes: rows.of(botId)?.notes ?? new Map() });
+};
 /** The bot is home, or gone: its notes are its own again. */
 export const forgetNotes = (db: DatabaseSync, botId: string): void =>
   void db.prepare("DELETE FROM bot_notes WHERE bot_id = ?").run(botId);

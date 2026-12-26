@@ -80,6 +80,7 @@ import { remember, replace, revert } from "../src/memory/index.ts";
 import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { createUploads } from "../src/tools/uploads.ts";
 import { CHAT_CHANGED, CHAT_WRITTEN_IN } from "../src/wire/frames.ts";
+import type * as Source from "../src/import/source.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { localPerson } from "../src/connections/record.ts";
 import { readTask } from "../src/tools/read-task.ts";
@@ -159,6 +160,20 @@ vi.mock("@clawtrate/import", async (importOriginal) => {
       counted(original.readOpenClawHome(...args)),
     readHermesHome: (...args: Parameters<typeof original.readHermesHome>) =>
       counted(original.readHermesHome(...args)),
+  };
+});
+
+/** Called once a file of the source was read, before anything is written. */
+const reading = vi.hoisted(() => ({ read: undefined as ((path: string) => void) | undefined }));
+vi.mock("../src/import/source.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof Source>();
+  return {
+    ...original,
+    async readSource(...given: Parameters<typeof original.readSource>) {
+      const read = await original.readSource(...given);
+      reading.read?.(given[0]);
+      return read;
+    },
   };
 });
 
@@ -690,6 +705,28 @@ describe("bringing bots over", () => {
     expect(long).toHaveLength(251);
     expect(long?.at(-1)).toBe("person: line 250");
     expect(e.record.shell().bots).toHaveLength(3);
+  });
+
+  it("#2531: a bot sent to another computer while its files are read keeps its notes at home as they are", async () => {
+    const made = makeHome();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    await importAll(e);
+    const note = "memory/projects/garden.md";
+    const { id } = e.record.shell().bots.find((bot) => existsSync(join(e.botsRoot, bot.id, note)))!;
+    const here = () => readFileSync(join(e.botsRoot, id, note), "utf8");
+    write(join(made.mainWorkspace, note), "Tomatoes and beans.\n");
+    const db = new DatabaseSync(join(e.home, "record.sqlite"));
+    onTestFinished(() => {
+      reading.read = undefined;
+      db.close();
+    });
+    reading.read = (path) => {
+      if (path.endsWith("garden.md"))
+        db.prepare("UPDATE bots SET works_on = 'studio' WHERE id = ?").run(id);
+    };
+    const again = await importAll(e);
+    expect(here()).toBe("Tomatoes.\n");
+    expect(again.bots.find(({ botId }) => botId === id)?.left.filesKept).toBe(1);
   });
 
   it("#3736: an import of an older line leaves a correction in force, in the file and in the next turn", async () => {
