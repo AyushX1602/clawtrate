@@ -322,7 +322,7 @@ describe("F-770: an archive the engine refuses", () => {
   /** `archiveTask` on a client whose engine refuses `task.archive` with `refusal`. */
   const archive = (refusal: EngineRefusal) => {
     const client = {
-      state: { connection: { gatewayId: "engine-1", target: 1 } },
+      state: { connection: { gatewayId: "engine-1", target: 1 }, tasksByBot: {} },
       command: () => Promise.reject(refusal),
     } as unknown as EngineClient;
     const command = { type: "archiveTask", key: "t1", stop: false, stamp: stamp(client) } as const;
