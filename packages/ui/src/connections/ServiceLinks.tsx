@@ -23,6 +23,7 @@ import { Confirm } from "../bots/Dialog.tsx";
 import { updateElsewhere } from "../engine-update.ts";
 import { machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { useLastVerified, useMachineChange } from "../machine-change.ts";
 import {
   BlocksIcon,
   DownloadIcon,
@@ -195,6 +196,9 @@ const stoppedBy = ({ trouble }: ServiceLink, links: readonly ServiceLink[]) =>
     ? "ended"
     : trouble;
 
+/** The linkings whose page in the browser opened since this app started: their way back is known. */
+const openedHere = new Set<string>();
+
 export function useServiceLinks({
   bots,
   first,
@@ -249,8 +253,18 @@ export function useServiceLinks({
   const [channelFrom, setChannelFrom] = useState<string | null>(null);
   // Until the engine has asked the service: it says no step before that.
   const [asking, setAsking] = useState(false);
+  // The linking a way back came for too late, while the engine still waits for the browser.
+  const [unfinished] = useState(() => {
+    const { linking: at, linkingId: id } = links ?? {};
+    const its = opened?.service === null && at?.step === "browser" && !openedHere.has(id ?? "");
+    return its ? { id, service: at.service } : null;
+  });
   const [answer, setAnswer] = useState<string | null>(
-    opened?.service === null ? SERVICE_WORDS.lateReturn : null,
+    unfinished
+      ? SERVICE_WORDS.unfinished[unfinished.service]
+      : opened?.service === null
+        ? SERVICE_WORDS.lateReturn
+        : null,
   );
   // Said on the row of a service once its last link there was unlinked, until linking starts again.
   const [unlinked, setUnlinked] = useState<ChatServiceName | null>(null);
@@ -265,6 +279,17 @@ export function useServiceLinks({
     // One already linked is said by its row: its button in the browser can be pressed again.
     opened?.back && links?.linking?.step !== "linked" ? (gatewayId ?? "") : null,
   );
+
+  // Another engine has its own links: their list, with nothing open or chosen on the one before.
+  useMachineChange(useLastVerified(state.connection), () => {
+    setPage(null);
+    setOver(null);
+    setChoice(null);
+    setClosed(null);
+    setAnswer(null);
+    setUnlinked(null);
+    setChannelFrom(null);
+  });
 
   const offered = links?.offered ?? [];
   const linking = links?.linking && offered.includes(links.linking.service) ? links.linking : null;
@@ -454,6 +479,8 @@ export function useServiceLinks({
     setSawOn(gatewayId ?? "");
     if (result !== null) setClosed(result);
     void run(work, null).then((started) => {
+      const id = bridge.getState().serviceLinks?.linkingId;
+      if (started && id !== undefined) openedHere.add(id);
       // A step closed here that the engine kept is this new linking's now.
       if (started) setClosed((now) => (now === step ? null : now));
       landOnTitle(button);
@@ -537,7 +564,15 @@ export function useServiceLinks({
         if (from) linkChannel(from.id);
         else start(carded.service);
       }}
-      onClose={() => setClosed(ending)}
+      onClose={() => {
+        setClosed(ending);
+        // From another workspace's page, on to the one that was just linked.
+        const made =
+          carded.step === "linked" && links.links.find((each) => each.id === carded.linkId);
+        if (!made || made.service !== "slack" || page?.service !== "slack") return;
+        if (page.workspaceId !== made.workspaceId)
+          go({ service: "slack", workspaceId: made.workspaceId });
+      }}
     />
   );
 
@@ -545,7 +580,10 @@ export function useServiceLinks({
   const standing = (service: ChatServiceName): string | null => {
     if (linking?.service !== service) return null;
     if (step !== null && step !== closed) {
-      if (linking.step === "browser") return SERVICE_WORDS.waitBrowser[service];
+      if (linking.step === "browser")
+        return unfinished && unfinished.id === links.linkingId
+          ? SERVICE_WORDS.unfinished[service]
+          : SERVICE_WORDS.waitBrowser[service];
       if (linking.step === "command") return SERVICE_WORDS.waitCommand[service];
     }
     return ending && endedNote(linking, service);
@@ -583,7 +621,7 @@ export function useServiceLinks({
                     </span>
                   </>
                 )}
-                {stands && <span className="cx-second">{stands}</span>}
+                {stands && stands !== answer && <span className="cx-second">{stands}</span>}
               </>
             }
             bots={answering}

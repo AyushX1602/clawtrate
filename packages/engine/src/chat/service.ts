@@ -428,7 +428,8 @@ export class ChatServices {
       .map((row) => String(row.id));
   }
 
-  #ready({ at, ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
+  #ready(ready: ChatReadyHeard): void {
+    const { at, ended, late = [], links, reading = [], reads, requests = [], stopped } = ready;
     const { proved = -Infinity } = this.#socket;
     const away = at - (proved + this.#ahead);
     this.#ahead = at - this.#options.clock.now();
@@ -454,6 +455,12 @@ export class ChatServices {
     } finally {
       this.#hushed = false;
     }
+    // Of a linking that went with an engine before this one: what its person writes in a place is
+    // for their bot again.
+    const live = new Set([...this.#attempts.values()].map(({ request }) => request));
+    for (const request of requests)
+      if (typeof request === "string" && !live.has(request))
+        this.#socket.call({ kind: "cancel", request }, () => {});
     // First, as once nothing is left here the engine leaves when each of these is answered.
     const known = new Set(this.#held());
     for (const id of links) if (!known.has(id)) this.#end(id);
