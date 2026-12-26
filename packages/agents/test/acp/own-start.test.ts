@@ -1,7 +1,7 @@
 // Each start of OpenCode's program: what it is given of its own, and that none of it is ever shown.
 // Scripted only: no program and no model runs here.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   cpSync,
@@ -336,6 +336,30 @@ describe("#5467: each OpenCode run", () => {
         }).replace(/\s+/gu, " ");
       expect(said("/bin/bash")).toContain(says);
       expect(said(shell)).toBe(said("/bin/bash"));
+    },
+  );
+
+  it.runIf(onUnix && existsSync("/bin/bash")).each([
+    ["exports BASHOPTS", { BASHOPTS: "cmdhist:extglob" }],
+    ["has one of them on there", { BASHOPTS: "extglob:inherit_errexit" }],
+    ["has all of them on there", { BASHOPTS: "expand_aliases:inherit_errexit:shift_verbose" }],
+    ["exports SHELLOPTS too", { BASHOPTS: "extglob", SHELLOPTS: "braceexpand" }],
+    ["is in posix mode too", { BASHOPTS: "extglob", POSIXLY_CORRECT: "1" }],
+    ["exports none", {}],
+  ] as const)(
+    "#5591: the options of bash in a bot's commands are the person's own, with nothing said: a person who %s",
+    async (_, more) => {
+      const { adapter, launches } = starts();
+      const env = { PATH: "/usr/bin:/bin", SHELL: "/bin/bash", ...more };
+      await adapter.openSession({ ...ASKS_NOTHING, env });
+      const said = (file: string) => {
+        const script = 'shopt; shopt -o; echo "$BASHOPTS"';
+        const { stdout, stderr } = spawnSync(file, ["-c", script], { env, encoding: "utf8" });
+        return { stdout, stderr };
+      };
+      const theirs = said("/bin/bash");
+      expect(theirs).toMatchObject({ stdout: expect.stringContaining("extglob"), stderr: "" });
+      expect(said(fullShellOf(launches[0])!)).toEqual(theirs);
     },
   );
 

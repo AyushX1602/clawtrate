@@ -650,6 +650,9 @@ const NPM_AUDIT = "npm_config_audit";
 /** `text` as one word of a shell. */
 const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 
+/** What `bash --posix` turns on of the options `BASHOPTS` lists. */
+const POSIX_TURNS_ON = ["expand_aliases", "inherit_errexit", "shift_verbose"];
+
 /**
  * The shell a bot's commands run in: `commandShell`, without what only OpenCode's start is given.
  * It keeps that shell's name, by which OpenCode tells the bot how to write a command. A bot with
@@ -664,12 +667,17 @@ const openCodeShell: NonNullable<AcpAgent["ownFile"]> = ({ env, permissionMode }
   // takes a `POSIXLY_CORRECT` of theirs too, so it isn't where they chose that themselves.
   const posixly = env.POSIXLY_CORRECT !== undefined || env.SHELLOPTS?.split(":").includes("posix");
   const back = bash && env.SHELLOPTS !== undefined && posixly !== true;
+  // An exported `BASHOPTS` hands on what `--posix` turned on there. An older bash knows neither it
+  // nor each of these, and says so.
+  const theirs = env.BASHOPTS?.split(":");
+  const added = theirs && bash ? POSIX_TURNS_ON.filter((each) => !theirs.includes(each)) : [];
   const own = env.SHELL === undefined ? "unset SHELL" : `export SHELL=${quoted(env.SHELL)}`;
   const words = [
     // `bash` hands on variables and functions of any name, which another `sh` can leave out. As
     // `sh` would, it reads no file of the person's first.
     bash ? "#!/bin/bash --posix" : "#!/bin/sh",
     ...(back ? ["set +o posix"] : []),
+    ...(added.length > 0 ? [`shopt -u ${added.join(" ")} 2>/dev/null`] : []),
     `unset OPENCODE_SERVER_USERNAME OPENCODE_SERVER_PASSWORD${audit}`,
     ...(permissionMode === "full-access" ? [own] : []),
     `exec ${quoted(shell)} "$@"`,
