@@ -295,6 +295,37 @@ test("#6366: on a read-only connection a reply seen before opening Search stays 
   await expect(page.locator(".title-pill-task")).toHaveText("Weekly backup check");
   await unread();
   await expect(week).toHaveCount(0);
+  await page.evaluate(() => {
+    const host = (window as unknown as Fixture).clawtrateFixture;
+    host.setState((state) => ({
+      ...state,
+      tasksByBot: {
+        ...state.tasksByBot,
+        pip: state.tasksByBot.pip!.map((task) =>
+          task.key === "agent:pip:week"
+            ? { ...task, unreadMarker: (task.updatedAt ?? 0) + 1 }
+            : task,
+        ),
+      },
+    }));
+  });
+  await expect(week).toBeVisible();
+  await week.click();
+  await expect(page.getByTestId("transcript")).toContainText(
+    "Here is the week, with Thursday kept clear.",
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const key = "agent:pip:week";
+        const state = (window as unknown as Fixture).clawtrateFixture.getState();
+        const mark = state.tasksByBot.pip!.find((task) => task.key === key)!.unreadMarker;
+        return JSON.parse(localStorage.getItem("clawtrate.seen") ?? "{}")[key] === mark;
+      }),
+    )
+    .toBe(true);
+  await unread();
+  await expect(week).toHaveCount(0);
   expect(
     await page.evaluate(() =>
       (window as unknown as Fixture).clawtrateFixture.sent.filter((cmd) => cmd.type === "markTask"),

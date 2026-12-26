@@ -18,11 +18,13 @@ import {
  */
 export type SeenMap = Record<string, number>;
 
-/** A task is unread when the gateway says so and nothing newer than this viewer's last read happened. */
+// A second device can mark the task unread without changing the last message.
+const activityAt = (task: Task) => Math.max(task.updatedAt ?? 0, task.unreadMarker ?? 0);
+
 export function isUnread(task: Task, seen: SeenMap): boolean {
   if (!task.unread) return false;
   const lastSeen = seen[task.key];
-  return lastSeen === undefined || (task.updatedAt ?? 0) > lastSeen;
+  return lastSeen === undefined || activityAt(task) > lastSeen;
 }
 
 /** Oldest listed activity first. A completed task can still have a post waiting in Needs you. */
@@ -52,7 +54,7 @@ export function unreadReplies(
 
 /** Record that the viewer has read a task as of its current activity. */
 export function markSeen(seen: SeenMap, task: Task): SeenMap {
-  const at = task.updatedAt ?? 0;
+  const at = activityAt(task);
   return seen[task.key] === at ? seen : { ...seen, [task.key]: at };
 }
 

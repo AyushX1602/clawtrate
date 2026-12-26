@@ -1274,12 +1274,11 @@ export function Shell({
     return () => window.removeEventListener("keydown", onKey);
   }, [togglePanel, drawerKeys, wideShown, setPanel, deletingOpen]);
 
-  // The engine doesn't mark replies unread while we follow the task. Keep its row as it
-  // was when the window hid, until the window returns or another task takes its place.
+  // A reply heard on a call stays quiet even after the window goes away.
   const [calling, setCalling] = useState<string | null>(null);
   const hiddenTask = windowShown ? null : task;
   const [atHide, setAtHide] = useState<HiddenTask | null>(hiddenTask);
-  // Keep words exchanged on this call quiet even after hang-up.
+  // The badge compares with the last activity heard on this call, even after hang-up.
   if (hiddenTask?.key !== atHide?.key) setAtHide(hiddenTask);
   else if (
     hiddenTask &&
@@ -1337,7 +1336,9 @@ export function Shell({
   }, [taskKey, doneWith, bridge, botHomeId]);
   // A covered chat keeps its place. Only a window showing it or hearing the call reads it.
   const previewChat =
-    !!state.connection.engine && (!chatShown || searchOpen) && calling !== taskKey;
+    !!state.connection.engine &&
+    (!windowShown || !chatShown || drawerOpen || wideShown || dialogShown) &&
+    calling !== taskKey;
   useEffect(() => {
     if (taskKey) void open(taskKey, previewChat);
   }, [taskKey, previewChat, open]);

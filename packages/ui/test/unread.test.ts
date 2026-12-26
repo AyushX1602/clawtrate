@@ -52,6 +52,17 @@ describe("unread dots (C7)", () => {
     expect(isUnread(task(150), seen)).toBe(true);
   });
 
+  it("#6366: a newer manual mark counts even if the last message is unchanged", () => {
+    const reply = task(100);
+    const marked = { ...reply, unreadMarker: 120 };
+    const seen = markSeen({}, reply);
+    expect(isUnread(marked, seen)).toBe(true);
+    const readAgain = markSeen(seen, marked);
+    expect(isUnread(marked, readAgain)).toBe(false);
+    expect(isUnread({ ...marked, unreadMarker: 130 }, readAgain)).toBe(true);
+    expect(isUnread(task(140), readAgain)).toBe(true);
+  });
+
   it("never shows a dot the gateway does not report", () => {
     expect(isUnread(task(100, false), {})).toBe(false);
   });

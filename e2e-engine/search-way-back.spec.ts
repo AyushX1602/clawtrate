@@ -355,23 +355,38 @@ test("F-022: the way back leaves a reply read when another window is reading", a
   }
 });
 
-test("F-022: closing Search into Settings leaves a new reply unread", async ({ page }) => {
-  const key = await seedTask(own.url, heron, "Rose count");
-  await openBot(page, own.url, "Heron", "Rose count");
-  await say(page, "Please check this task slowly");
-  await expect(transcript(page).getByText(SAID.readOwnFirst, { exact: true })).toHaveCount(1);
-  await page.keyboard.press("ControlOrMeta+,");
-  await expect(settingsPage(page).first()).toBeVisible();
-  await search(page, "Rose count");
-  await page.keyboard.press("Escape");
-  await expect(palette(page)).toHaveCount(0);
-  const viewer = await openViewer(own.url);
-  const row = () => viewer.state().tasksByBot[heron]?.find((each) => each.key === key);
-  try {
-    own.release();
-    await expect.poll(() => row()?.status).toBe("done");
-    expect(row()?.unread).toBe(true);
-  } finally {
-    viewer.close();
-  }
-});
+for (const cover of ["closing Search into Settings", "a hidden tab", "the Work drawer"]) {
+  test(`F-022: ${cover} leaves a new reply unread`, async ({ page }) => {
+    const name = `Rose count (${cover})`;
+    const key = await seedTask(own.url, heron, name);
+    await openBot(page, own.url, "Heron", name);
+    await say(page, "Please check this task slowly");
+    await expect(transcript(page).getByText(SAID.readOwnFirst, { exact: true })).toHaveCount(1);
+    if (cover === "a hidden tab") {
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await frames(page);
+    } else if (cover === "the Work drawer") {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole("button", { name: "Show work panel" }).click();
+      await expect(page.getByTestId("work-panel")).toHaveAttribute("role", "dialog");
+    } else {
+      await page.keyboard.press("ControlOrMeta+,");
+      await expect(settingsPage(page).first()).toBeVisible();
+      await search(page, name);
+      await page.keyboard.press("Escape");
+      await expect(palette(page)).toHaveCount(0);
+    }
+    const viewer = await openViewer(own.url);
+    const row = () => viewer.state().tasksByBot[heron]?.find((each) => each.key === key);
+    try {
+      own.release();
+      await expect.poll(() => row()?.status).toBe("done");
+      expect(row()?.unread).toBe(true);
+    } finally {
+      viewer.close();
+    }
+  });
+}

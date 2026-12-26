@@ -882,13 +882,15 @@ test("F-023: the open task counts while the window is minimized and leaves the b
       document.dispatchEvent(new Event("visibilitychange"));
     }, value);
   const sessions = () => Promise.all([sent(page, "openSession"), sent(page, "closeSession")]);
-  const followed = await sessions();
+  const open = { type: "openSession", key: "agent:pip:birthday" };
+  const preview = { ...open, preview: true };
+  expect(await sessions()).toEqual([[open], []]);
   await visibility("hidden");
   await expect.poll(badge).toBe(before + 1);
-  expect(await sessions()).toEqual(followed);
+  expect(await sessions()).toEqual([[open, preview], []]);
   await visibility("visible");
   await expect.poll(badge).toBe(before);
-  expect(await sessions()).toEqual(followed);
+  expect(await sessions()).toEqual([[open, preview, open], []]);
 });
 
 test("F-022 F-023: a reply that comes while the read made on leaving a task is on its way keeps the task unread", async ({
