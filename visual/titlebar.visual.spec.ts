@@ -481,7 +481,7 @@ test.describe("1440 dark", () => {
         await showList(page);
         await updateButton(page).click();
         await expect(panel(page)).toContainText(
-          "1 run on this Mac stops when Clawtrate restarts. Or leave it. It installs by itself while you're away and no bot is working.",
+          "1 run on this Mac stops when Clawtrate restarts. Or leave it. It installs by itself while you're away and no bot is working or waiting for you.",
         );
         await settle(page);
         await expect(panel(page)).toHaveScreenshot(`titlebar/panel-leave-it-${size.name}-dark.png`);

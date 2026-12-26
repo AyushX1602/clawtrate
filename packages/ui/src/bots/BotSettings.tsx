@@ -33,7 +33,7 @@ import { allowedRemoved, askOffer, rulesOffered, rulesSeen } from "./rule-words.
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, ModelsUnknown, rowFor, useModelList } from "./ModelPair.tsx";
-import { copyOffer, copyUnavailable } from "./copy-words.ts";
+import { duplicateReason } from "./copy-words.ts";
 import { decidesItself, decidesThere } from "./decides-itself.ts";
 import { DecidesItselfRow } from "./DecidesItself.tsx";
 import { ManageGroup } from "./DeleteBot.tsx";
@@ -80,7 +80,7 @@ import {
   providerName,
   stateWord,
 } from "./words.ts";
-import { availableMac, engineMachine } from "../format.ts";
+import { availableMac } from "../format.ts";
 import { folderWords } from "../live.ts";
 
 type View =
@@ -629,7 +629,7 @@ export function BotSettings({
       onDelete={onDeleteBot}
       onDuplicate={onDuplicateBot}
       onExport={onExportBot}
-      duplicateReason={copyUnavailable(name, copyOffer(connection), engineMachine(connection))}
+      duplicateReason={duplicateReason(bot, connection)}
     />
   );
 
