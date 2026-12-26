@@ -1557,11 +1557,8 @@ export const duplicateBot = (
     // A bot a newer build made on an agent this one doesn't offer is never copied.
     if (!isOffered(agent)) return { refused: NOT_OFFERED_LINE };
     const bot: Bot = {
-      // The other computer may still have the purged bot's working folder under its id.
-      id: freeId(
-        (id) => idTaken(state, id) || (worksOn !== null && state.wasPurged(id)),
-        folderFor(name),
-      ),
+      // Even a local copy may move to a computer that still has the purged bot's folder.
+      id: freeId((id) => idTaken(state, id) || state.wasPurged(id), folderFor(name)),
       name,
       ...withLabel(label),
       picture,
