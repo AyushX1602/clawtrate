@@ -563,3 +563,12 @@
     text-align: center;
   }
 }
+
+.reader-compare .artifact-table {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.reader-compare .artifact-table :is(th, td) {
+  padding-inline: 8px;
+}
