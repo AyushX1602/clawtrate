@@ -129,11 +129,14 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await open(page, "dark", true);
-      await row(page, "gps-track.bin").scrollIntoViewIfNeeded();
+      const picture = row(page, "loop-map.svg");
+      await picture.evaluate((file) => file.scrollIntoView({ block: "start" }));
       await expect(row(page, "gps-track.bin")).toContainText(
         "The gateway didn't hand this file over, so it can't be saved.",
       );
       await rest(page);
+      await expect(picture.locator(".file-name")).toBeInViewport({ ratio: 1 });
+      await expect(row(page, "gps-track.bin")).toBeInViewport({ ratio: 1 });
       await expect(page).toHaveScreenshot(`sent-in-chat-rows-dark-${size.name}.png`);
     });
 
