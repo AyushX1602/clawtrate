@@ -415,6 +415,53 @@ describe("a Word document read into plain kinds", () => {
     expect(safeHref("https://trails.example/map")).toBe("https://trails.example/map");
   });
 
+  it("#1558: Word masks a refused address across runs and pages and keeps a descriptive label", async () => {
+    const type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+    const link = (label: string) => para(`<w:hyperlink r:id="map">${label}</w:hyperlink>`);
+    for (const [name, password] of [
+      ["ranger", "ridge"],
+      ["ranger", ""],
+      ["", "ridge"],
+    ] as const) {
+      const url = new URL("https://trails.example/map");
+      url.username = name;
+      url.password = password;
+      const split = url.href.indexOf("@") - 2;
+      const doc = await readDocx(
+        zip(
+          docxFiles({
+            body:
+              link(run(url.href)) +
+              link(run(url.href.replace("https:", "HTTPS:"))) +
+              link(run(`Map: ${url.href} (${url.href})`)) +
+              link(
+                run(url.href.slice(0, split), ["b"]) +
+                  '<w:r><w:br w:type="page"/></w:r>' +
+                  run(url.href.slice(split)),
+              ) +
+              link(run("Trail map: trailranger@trails.example")),
+            rels: [["map", type, url.href, true]],
+          }),
+        ),
+      );
+      const masked = "https://…@trails.example/map";
+      expect(doc.blocks.map((block) => textOf([block]))).toEqual([
+        masked,
+        masked.replace("https:", "HTTPS:"),
+        `Map: ${masked} (${masked})`,
+        "https://…",
+        "",
+        "@trails.example/map",
+        "Trail map: trailranger@trails.example",
+      ]);
+      expect(
+        inlinesOf(doc.blocks)
+          .filter((each) => each.kind === "link")
+          .every((each) => each.href === null),
+      ).toBe(true);
+    }
+  });
+
   it("F-650: a table's rows and cells inside content controls show; a row deleted by a tracked change doesn't", async () => {
     const cell = (text: string) => `<w:tc>${para(run(text))}</w:tc>`;
     const body = `<w:tbl>
@@ -440,6 +487,24 @@ describe("a Word document read into plain kinds", () => {
       ["Old mill", "South"],
     ]);
     expect(doc.left).toContain("changes");
+  });
+
+  it("#1517: a Word table drops a column deleted with Track Changes and keeps cells deleted only in earlier properties", async () => {
+    const cell = (text: string, properties = "") =>
+      `<w:tc><w:tcPr>${properties}</w:tcPr>${para(run(text))}</w:tc>`;
+    const deleted = (id: number) => `<w:cellDel w:id="${id}" w:author="Editor"/>`;
+    const previous = `<w:tcPrChange w:id="3" w:author="Editor"><w:tcPr>${deleted(4)}</w:tcPr></w:tcPrChange>`;
+    const body = `<w:tbl>
+      <w:tr>${cell("Trail")}${cell("Crew", deleted(1))}${cell("Day")}</w:tr>
+      <w:tr>${cell("Ridge loop")}${cell("North", deleted(2))}${cell("Monday", previous)}</w:tr>
+    </w:tbl>`;
+    const doc = await readDocx(zip(docxFiles({ body, deflate })));
+    const table = doc.blocks.find((block) => block.kind === "table");
+    expect(table?.rows.map((row) => row.cells.map((each) => textOf(each.blocks)))).toEqual([
+      ["Trail", "Day"],
+      ["Ridge loop", "Monday"],
+    ]);
+    expect(DOCX_WORDS.left(doc.left)).toBe("Tracked changes are shown as accepted.");
   });
 
   it("F-650: a paragraph set to start a page starts one, except the document's first", async () => {
@@ -489,6 +554,17 @@ describe("a Word document read into plain kinds", () => {
       "page",
       "paragraph",
     ]);
+  });
+
+  it("#1558: an inline page break uses one block and leaves room for the last paragraph", async () => {
+    const body =
+      para(run("x")).repeat(MAX_DOCX_BLOCKS - 2) +
+      para('<w:r><w:br w:type="page"/></w:r>' + run("Last"));
+    const doc = await readDocx(zip(docxFiles({ body, deflate })));
+    expect(doc.blocks).toHaveLength(MAX_DOCX_BLOCKS);
+    expect(doc.blocks.at(-2)?.kind).toBe("page");
+    expect(textOf(doc.blocks.slice(-1))).toBe("Last");
+    expect(doc.cut).toBe(false);
   });
 
   it("F-650: a page break is charged once: one at the bound still leaves room for its paragraph", async () => {
@@ -650,6 +726,41 @@ describe("a Word document's tree, bounded", () => {
       "This preview shows the first part of the document, the most it draws; Save gives the whole file.",
     );
     expect((await readDocx(longDocx(MAX_DOCX_BLOCKS, deflate))).cut).toBe(false);
+  });
+
+  it("#1558: a Word preview cut partway through a repeated login hides the whole login", async () => {
+    const url = new URL("https://trails.example/map");
+    url.username = "ranger";
+    url.password = "ridge";
+    const type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+    const read = async (label: string, room: number) =>
+      readDocx(
+        zip(
+          docxFiles({
+            body:
+              para(run("x".repeat(MAX_DOCX_CHARS - room))) +
+              para(`<w:hyperlink r:id="map">${run("Map: ", ["b"])}${run(label)}</w:hyperlink>`),
+            rels: [["map", type, url.href, true]],
+            deflate,
+          }),
+        ),
+      );
+    for (const end of [
+      url.href.indexOf("ranger") + 2,
+      url.href.indexOf("ridge") + 2,
+      url.href.indexOf("@"),
+    ]) {
+      const doc = await read(url.href, "Map: ".length + end);
+      expect(doc.cut).toBe(true);
+      expect(textOf(doc.blocks.slice(-1))).toBe("Map: https://…");
+    }
+    const upper = await read(url.href.replace("https:", "HTTPS:"), "Map: HTTPS://ra".length);
+    expect(textOf(upper.blocks.slice(-1))).toBe("Map: HTTPS://…");
+    const other = await read("https://river.example", "Map: https://riv".length);
+    expect(textOf(other.blocks.slice(-1))).toBe("Map: https://riv");
+    const whole = await read("https://ra", "Map: https://ra".length);
+    expect(whole.cut).toBe(false);
+    expect(textOf(whole.blocks.slice(-1))).toBe("Map: https://ra");
   });
 
   it("F-650: past its table cells, its pictures, its text or its nesting, it is cut", async () => {

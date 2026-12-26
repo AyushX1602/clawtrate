@@ -55,6 +55,7 @@ import {
   takenBackSend,
   THREAD_LINK_WORDS,
   unansweredSend,
+  unsureSend,
   withThreadLinks,
   type Bot,
   type ConnectionState,
@@ -520,7 +521,8 @@ export function Composer({
     draftKey,
     { taskKey, text: previewBody, steer: view.mode === "steer", replyToId: replyTo },
     connection.sendLimits,
-    focused && attaches && !answering,
+    // Beside words typed for a secret it listens too, to say a pasted image can't go with them.
+    focused && attaches && (!answering || secret),
   );
   // How tall the attachments area is: the "/" and "@" menus leave it room.
   const [attachmentsHeight, setAttachmentsHeight] = useState(0);
@@ -977,7 +979,8 @@ export function Composer({
       return setNotice({ title: W.notSent, reason: M.stillSending });
     }
     // Kept until the gateway accepts what they become, so iOS ending the app loses none; the
-    // field and the chip empty, and how many files went with them is kept, in the same change.
+    // field and the chip empty in the same change. Their files stay kept with the draft until the
+    // engine has them, and then how many went (`drafts.ts`).
     const held = drafts.hold(
       where,
       words,
@@ -1015,7 +1018,8 @@ export function Composer({
     // A task deleted since is not sent into: Send makes another.
     if (saved && !client.store.get().tasksByBot[bot.id]?.some((each) => each.key === saved))
       madeFor.delete(madeAt);
-    const makeThenSend = !taskKey && (attach.count > 0 || madeFor.has(madeAt));
+    // With any chip, even one only gone, so the chips leave the box with the message.
+    const makeThenSend = !taskKey && (attach.chips.length > 0 || madeFor.has(madeAt));
     // What `attached.send` takes now, before any wait: a file picked meanwhile is the next message's.
     const taken = attached.get(where);
     const O = OUTBOX_WORDS;
@@ -1064,7 +1068,7 @@ export function Composer({
         });
         settleQuotes(true);
         settle(true);
-        if (sample) held.release();
+        if (sample) held.went();
         else {
           held.sent(taskKey, messageId);
           const said =
@@ -1111,7 +1115,7 @@ export function Composer({
         const now = client.store.get().connection;
         if (now.engine && now.gatewayId && now.gatewayId === connection.gatewayId)
           drafts.started(now.gatewayId, bot.id);
-        held.release();
+        held.went();
         onCreated?.(key);
       } else {
         say(first);
@@ -1125,7 +1129,7 @@ export function Composer({
           ...linksOf(keys),
         });
         // The engine acknowledges creation directly, without a pending creation in core.
-        if (connection.engine) held.release();
+        if (connection.engine) held.went();
         onCreated?.(key);
       }
     } catch (error) {
@@ -1137,7 +1141,7 @@ export function Composer({
       if (unansweredSend(error) || error instanceof Withdrawn) settleQuotes(true);
       if (unansweredSend(error) && (made !== undefined || !makeThenSend)) {
         settle(true);
-        held.release();
+        held.went();
         for (const chip of taken) attached.remove(where, chip.key);
         if (made !== undefined) {
           madeFor.delete(madeAt);
@@ -1171,7 +1175,11 @@ export function Composer({
           setNotice({
             title: backTitle(error, taskKey ? W.notSent : W.notStarted),
             // Set aside, not in the box, while the box holds words typed for a secret.
-            reason: drafts.secret(where) ? W.afterAnswer : refusalWords(error, redact) || null,
+            reason: drafts.secret(where)
+              ? unsureSend(error)
+                ? `${W.mayHaveArrived} ${W.afterAnswer}`
+                : W.afterAnswer
+              : refusalWords(error, redact) || null,
             ...(quiet && { quiet }),
           });
         }
@@ -1262,7 +1270,7 @@ export function Composer({
         label: null,
         ...linksOf(linked.keys),
       });
-      if (connection.engine) held.release();
+      if (connection.engine) held.went();
       // The new task runs on its own; this viewer stays on this one.
       void send({ type: "closeSession", key }).catch(() => {});
       say(M.started);
@@ -1281,7 +1289,7 @@ export function Composer({
       if (refused) void send({ type: "dismissCreation", creationId: refused.id }).catch(() => {});
       // Sent, and no answer came: the new task may hold it, so it isn't given back to go twice.
       if (unansweredSend(error)) {
-        held.release();
+        held.went();
         const unconfirmed = unconfirmedNewTask(error, bot.name);
         // It ends while the connection is down, and this composer with it.
         onNotice?.(unconfirmed);
@@ -1497,6 +1505,11 @@ export function Composer({
         {lost && (
           <Txt testID="composer-files-lost" size={S["text-sm"]} color="text-muted">
             {ATTACH_WORDS.filesNotKept}
+          </Txt>
+        )}
+        {attach.notKept !== null && (
+          <Txt testID="composer-files-gone" size={S["text-sm"]} color="text-muted">
+            {attach.notKept}
           </Txt>
         )}
         {notices.length > 0 && (

@@ -1,4 +1,4 @@
-import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
@@ -31,6 +31,7 @@ import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
 import { keptMadeOn, readMadeOn } from "./made-on.ts";
 import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
 import { keepRunUse } from "./use.ts";
+import { PROGRAM_ENDED_WAIT_MS } from "./recovery.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
   recoveryOf,
@@ -390,6 +391,7 @@ type TurnView = Pick<
   | "turnOfMessage"
   | "sentElsewhere"
   | "lastTurn"
+  | "turnBefore"
   | "turnsOfMessage"
   | "callCount"
   | "handoffsOf"
@@ -425,6 +427,7 @@ type TurnView = Pick<
   | "turnOutput"
   | "didAnything"
   | "waitingMessages"
+  | "waitingTurns"
 >;
 
 export function turnView(db: DatabaseSync): TurnView {
@@ -490,6 +493,13 @@ export function turnView(db: DatabaseSync): TurnView {
            SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id) LIMIT 1`,
       ).get(taskId) !== undefined,
     lastTurn: (taskId) => turn(`${TURNS} WHERE task_id = ? ORDER BY rowid DESC LIMIT 1`, taskId),
+    turnBefore: (turnId) =>
+      turn(
+        `${TURNS} WHERE task_id = (SELECT task_id FROM turns WHERE id = ?)
+           AND rowid < (SELECT rowid FROM turns WHERE id = ?) ORDER BY rowid DESC LIMIT 1`,
+        turnId,
+        turnId,
+      ),
     turnsOfMessage: (messageId) =>
       db.prepare(`${TURNS} WHERE message_id = ? ORDER BY rowid`).all(messageId).map(toTurn),
     callCount: (turnId) =>
@@ -809,6 +819,26 @@ export function turnView(db: DatabaseSync): TurnView {
         .map(
           (row) => JSON.parse(String(row.payload_json)) as ReturnType<StateView["givingAtStop"]>[0],
         ),
+    waitingTurns: ({ id, taskId, turnId }) =>
+      db
+        .prepare(
+          `SELECT waits.id, waits.message_id,
+             (SELECT rowid FROM messages WHERE id = waits.message_id) >
+               (SELECT rowid FROM messages WHERE id = ?) AS later,
+             json_extract(start.payload_json, '$.now') = 1 AS now
+           FROM turns AS waits JOIN effects AS start ON start.kind = 'turn.start'
+             AND start.status = 'pending' AND json_extract(start.payload_json, '$.turnId') = waits.id
+           WHERE waits.task_id = ? AND waits.status = 'queued'
+             AND waits.works_on IS (SELECT works_on FROM turns WHERE id = ?)
+           ORDER BY waits.rowid`,
+        )
+        .all(id, taskId, turnId)
+        .map((row) => ({
+          id: String(row.id),
+          messageId: String(row.message_id),
+          later: row.later === 1,
+          now: row.now === 1,
+        })),
     turnStart(turnId) {
       const row = db
         .prepare(
@@ -1138,6 +1168,14 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.payload.stopReason === "limit" ? "limit" : null,
       turnId,
     );
+    // Its program ended by itself: what waits in the task doesn't go at once (`recovery.ts`). One
+    // that never began had none (`message.requeue`).
+    if (event.payload.failureKind === "process-ended")
+      db.prepare(
+        `UPDATE effects SET available_at = MAX(available_at, ?), updated_at = ?
+         WHERE kind = 'turn.start' AND status = 'pending' AND task_id = ?
+           AND EXISTS (SELECT 1 FROM turns WHERE id = ? AND started_at IS NOT NULL)`,
+      ).run(event.occurredAt + PROGRAM_ENDED_WAIT_MS, event.occurredAt, event.taskId, turnId);
     keepRecovery(db, turnId, event.payload.recovery);
     keepUsed(db, event);
     keepRunUse(db, event);
@@ -1220,13 +1258,10 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
    */
   "turn.moved-first"(db, event) {
     for (const turnId of event.payload.behind as string[]) {
-      const row = db.prepare("SELECT * FROM turns WHERE id = ?").get(turnId);
-      if (row === undefined) continue;
-      const columns = Object.keys(row);
-      db.prepare("DELETE FROM turns WHERE id = ?").run(turnId);
-      db.prepare(
-        `INSERT INTO turns (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
-      ).run(...(Object.values(row) as SQLInputValue[]));
+      // Deleting a turn to move it would also delete its attempts and let it reuse a begin receipt.
+      db.prepare("UPDATE turns SET rowid = (SELECT MAX(rowid) + 1 FROM turns) WHERE id = ?").run(
+        turnId,
+      );
       db.prepare(
         `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
            updated_at = ?, last_error = 'Moved behind a message sent now.'

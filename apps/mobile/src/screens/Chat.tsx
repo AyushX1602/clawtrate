@@ -109,7 +109,10 @@ import {
   type LayoutChangeEvent,
 } from "react-native";
 import { ClockRow, ScreenFrame, useScreenInsets } from "../components/ScreenFrame.tsx";
+import { RoutineEditor } from "../components/RoutineEditor.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
+import { newDraft, type Draft } from "../../../../packages/ui/src/routines/draft.ts";
+import { routineBotOf } from "../../../../packages/ui/src/routines/runnable.ts";
 import {
   actionKey,
   readView,
@@ -189,7 +192,13 @@ import {
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { MemoryReceipt } from "../components/MemoryReceipt.tsx";
-import { RunRecord, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
+import {
+  RunRecord,
+  SkippedRoutine,
+  StopNote,
+  TurnError,
+  type EndingEnv,
+} from "../components/RunEnd.tsx";
 import { RunActivity } from "../components/RunActivity.tsx";
 import { ThoughtLine } from "../components/ThoughtLine.tsx";
 import { Button, EmptyPane, Txt } from "../components/ui.tsx";
@@ -905,7 +914,11 @@ function RowView({
     case "bot-line":
       return <BotLine line={row.line} maker={row.maker} makerId={row.makerId} />;
     case "event":
-      return <SystemLine line={row.text} />;
+      return row.missedRun && ending ? (
+        <SkippedRoutine line={row.missedRun} fallback={row.text} env={ending.env} />
+      ) : (
+        <SystemLine line={row.text} />
+      );
     case "running":
       return line ? <StatusLine line={row} bot={line.bot} onScreen={line.onScreen} /> : null;
   }
@@ -1430,6 +1443,9 @@ export function Chat({
   const tightAnswer = previewId && keyboardHeight > 0 && accessibilitySize(fontScale);
   // The answer bar or Answer takes the reply bar's place: a reply would go unseen, or as the answer.
   const replies = !previewId && !(answerMode && !extras && !filesAttached);
+  const routineBot = routineBotOf(state, task);
+  // Make routine's editor, over the chat: what is in the message box stays as it is.
+  const [routine, setRoutine] = useState<Draft | null>(null);
   const actions = useMessageActions({
     taskKey: task.key,
     transcript,
@@ -1440,6 +1456,13 @@ export function Chat({
     covered,
     replies: replies && may.writes,
     composer: may.writes,
+    makeRoutine: routineBot
+      ? (text) => {
+          const { routines } = state;
+          const blank = newDraft(routineBot, routines.routines, Date.now(), routines.omitted === 0);
+          setRoutine({ ...blank, text });
+        }
+      : undefined,
   });
   const targetId = previewId ?? answerMode?.card.id;
   const sendingAnswer = useSyncExternalStore(
@@ -2541,7 +2564,11 @@ export function Chat({
               ringed === key,
               found,
               reduce,
-              row.kind === "turn-error" || row.kind === "run-line" ? ending : null,
+              row.kind === "turn-error" ||
+              row.kind === "run-line" ||
+              (row.kind === "event" && row.missedRun)
+                ? ending
+                : null,
               row.kind === "outgoing" ? shelf.notes : null,
               row.kind === "bot-proposal" && may.writes,
               view,
@@ -3182,30 +3209,33 @@ export function Chat({
               focusAt={focusAt}
               outside={outside}
               replyPreview={
+                // Until the chat is read, as when it opens again, its question may still be open.
                 previewId && secret && !answering ? (
-                  <View
-                    testID="secret-closed"
-                    style={{ flexDirection: "row", alignItems: "center", gap: S["space-3"] }}
-                  >
+                  ready && (
                     <View
-                      accessible
-                      accessibilityLabel={`${CLOSED_SECRET.title} ${CLOSED_SECRET.text}`}
-                      style={{ flex: 1 }}
+                      testID="secret-closed"
+                      style={{ flexDirection: "row", alignItems: "center", gap: S["space-3"] }}
                     >
-                      <Txt size={S["text-sm"]} weight="medium">
-                        {CLOSED_SECRET.title}
-                      </Txt>
-                      <Txt size={S["text-sm"]} color="text-muted">
-                        {CLOSED_SECRET.text}
-                      </Txt>
+                      <View
+                        accessible
+                        accessibilityLabel={`${CLOSED_SECRET.title} ${CLOSED_SECRET.text}`}
+                        style={{ flex: 1 }}
+                      >
+                        <Txt size={S["text-sm"]} weight="medium">
+                          {CLOSED_SECRET.title}
+                        </Txt>
+                        <Txt size={S["text-sm"]} color="text-muted">
+                          {CLOSED_SECRET.text}
+                        </Txt>
+                      </View>
+                      <Button
+                        testID="secret-clear"
+                        small
+                        label="Clear"
+                        onPress={() => drafts.set(draftKey, "")}
+                      />
                     </View>
-                    <Button
-                      testID="secret-clear"
-                      small
-                      label="Clear"
-                      onPress={() => drafts.set(draftKey, "")}
-                    />
-                  </View>
+                  )
                 ) : previewId ? (
                   <ReplyBar
                     answer={
@@ -3286,6 +3316,19 @@ export function Chat({
         ))}
       {actions.sheet}
       {actions.renderThread(shownRows)}
+      {routine && (
+        <RoutineEditor
+          state={state}
+          target={{ mode: "new", botId: routine.botId, from: routine }}
+          onClose={() => setRoutine(null)}
+          onSaved={() => {
+            setRoutine(null);
+            AccessibilityInfo.announceForAccessibilityWithOptions("Routine created", {
+              queue: true,
+            });
+          }}
+        />
+      )}
     </ScreenFrame>
   );
   const conversation = (

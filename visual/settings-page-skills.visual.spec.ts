@@ -208,6 +208,12 @@ for (const size of SIZES.filter((each) => each.phone).concat(WIDE)) {
           .click();
         await expect(heading(page)).toHaveText("trip-costs");
         await expect(heading(page)).toBeFocused();
+        await expect(skills.getByRole("switch", { name: "Juniper" })).toHaveAccessibleDescription(
+          "research",
+        );
+        await expect(skills.getByRole("switch", { name: "Marlow" })).toHaveAccessibleDescription(
+          "Follows its own changes.",
+        );
         await expect(page.getByTestId("skill-says")).toContainText("scripts/convert.py");
         await picture(page, name("skill"));
         await skills.getByRole("button", { name: "Edit trip-costs" }).click();
@@ -348,6 +354,9 @@ for (const size of SIZES.filter((each) => each.phone).concat(WIDE)) {
         const skills = await openSkills(page, theme, "own");
         await picture(page, name("own"));
         await skills.getByRole("button", { name: /^proofread/u }).click();
+        await expect(page.getByTestId("skill-says")).toBeVisible();
+        await expect(botRow(page, "Marlow").locator(".sp-line")).toHaveText("editing");
+        await picture(page, name("owner"));
         await skills.getByRole("switch", { name: "Otto" }).click();
         await expect(skills.getByRole("switch", { name: "Marlow" })).toHaveAttribute(
           "aria-checked",

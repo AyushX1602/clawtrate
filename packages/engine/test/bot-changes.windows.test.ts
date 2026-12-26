@@ -597,17 +597,21 @@ it("#6174: a folder that can't be opened for a moment is no change, and what a r
       name,
     ).toEqual(at);
   }
-  // Changed by a run that began while it couldn't be opened.
-  const folder = holds(e.file("skills"));
-  open.add(folder);
-  const run = e.runs(THEOS);
-  open.delete(folder);
-  e.write("skills/invoices/SKILL.md", "By Theo's run.\n");
-  run.ends();
-  expect((await e.changes(e.me))[0]).toMatchObject({
-    what: "skill",
-    run: { by: { name: "theo" } },
-  });
+  // Changed by a run that began while it couldn't be opened, also when the look before it couldn't
+  // open it either.
+  for (const [from, name, looks] of [
+    [THEOS, "theo", 0],
+    [KITS, "kit", 2],
+  ] as const) {
+    const folder = holds(e.file("skills"));
+    open.add(folder);
+    for (let look = 0; look < looks; look++) e.looks();
+    const run = e.runs(from);
+    open.delete(folder);
+    e.write("skills/invoices/SKILL.md", `By a run of ${name}.\n`);
+    run.ends();
+    expect((await e.changes(e.me))[0]).toMatchObject({ what: "skill", run: { by: { name } } });
+  }
 });
 
 it("#6174: a skill saved while the skills can't be opened is its saver's, once, and none of a run that goes on", async () => {

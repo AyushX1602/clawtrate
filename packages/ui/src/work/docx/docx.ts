@@ -305,6 +305,49 @@ export function safeHref(target: string): string | null {
   }
 }
 
+/** A refused address can be its own label, even across styled runs or a page break. */
+function maskLinkLogin(target: string, label: Inline[], cut: boolean) {
+  const match = /^([a-z][a-z\d+.-]*:\/\/)([^/?#]+)@/i.exec(target.trim());
+  if (!match) return;
+  const runs = label.filter((piece) => piece.kind === "text");
+  const words = runs.map((run) => run.text).join("");
+  const scheme = match[1]!.toLowerCase();
+  const login = match[2]! + "@";
+  const nextLogin = (from: number) => {
+    for (let i = words.indexOf("://", from); i >= 0; i = words.indexOf("://", i + 3)) {
+      const start = i + 3;
+      if (
+        start < scheme.length ||
+        words.slice(start - scheme.length, start).toLowerCase() !== scheme
+      )
+        continue;
+      if (words.startsWith(login, start)) return start;
+      // The character limit may have cut the last address before its @.
+      if (cut && start + login.length > words.length && login.startsWith(words.slice(start)))
+        return start;
+    }
+    return -1;
+  };
+  let at = nextLogin(0);
+  if (at < 0) return;
+  // Keep each run on its own page and in its own style. Only the run where a login starts
+  // gets the ellipsis, even when the rest of the login is in the next run.
+  let offset = 0;
+  for (const run of runs) {
+    const end = offset + run.text.length;
+    let keep = offset;
+    let text = "";
+    while (at >= 0 && at < end) {
+      if (at >= offset) text += words.slice(keep, at) + "…";
+      keep = at + match[2]!.length;
+      if (keep > end) break;
+      at = nextLogin(keep);
+    }
+    run.text = text + words.slice(keep, end);
+    offset = end;
+  }
+}
+
 /** Whether a wrapper's content holds a `name` element or another wrapper as a child of its own. */
 const holds = (content: XmlNode, name: string) =>
   elements(content).some(
@@ -810,6 +853,10 @@ class Builder {
         }
         this.cells += 1;
         const pr = child(tc, "w:tcPr");
+        if (child(pr, "w:cellDel") !== undefined) {
+          this.left.add("changes");
+          continue;
+        }
         const span = intIn(child(pr, "w:gridSpan")?.attrs["w:val"], 1, 64) ?? 1;
         const merge = child(pr, "w:vMerge");
         // A cell merged into the one above it shows nothing of its own.
@@ -1091,6 +1138,7 @@ class Builder {
           const inner: Inline[][] = [[]];
           this.inlines(each, marks, inner);
           const label = inner.flat();
+          if (!href && rel?.external) maskLinkLogin(rel.target, label, this.cut);
           // Like Markdown, show an email address once, even across runs or pages.
           if (href?.startsWith("mailto:")) {
             const address = href.slice("mailto:".length);

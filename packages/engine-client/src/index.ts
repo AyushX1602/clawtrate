@@ -1,11 +1,13 @@
 export {
   BACK,
   createEngineClient,
+  MAX_LONG_FRAME_CHARS,
   type DeviceJoined,
   type DeviceMarked,
   type EngineClient,
   type EngineClientOptions,
   type PairedDevice,
+  SENDS_ITSELF_MS,
   type Took,
 } from "./client.ts";
 export {

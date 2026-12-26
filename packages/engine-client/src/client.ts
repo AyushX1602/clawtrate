@@ -7,6 +7,7 @@ import {
   initialState,
   isAdministratorCommand,
   MAX_HISTORY_ITEMS,
+  newSendId,
   randomId,
   unansweredSend,
   type ClawtrateState,
@@ -23,9 +24,12 @@ import {
 import { shownComputer as nameBeside } from "@clawtrate/engine/computer-name";
 import { PEOPLE } from "@clawtrate/engine/people";
 import {
+  ANSWER_TOO_LARGE,
   ENGINE_PROTOCOL,
   isDeviceName,
+  isMessageSendId,
   isOffered,
+  messageSettleIdOf,
   offeredBy,
   KNOWN_AGENTS,
   type BotAgent,
@@ -62,13 +66,16 @@ import {
 import {
   applyEvents,
   applyLive,
+  earlierFrom,
   fromSnapshot,
   excerptWithoutOwn,
   hiddenIn,
   runningTurn,
   shownQuotes,
   shownRecord,
+  newestRun,
   withEarlier,
+  withSkipped,
   withoutOwn,
   type EarlierPage,
   type TaskRecord,
@@ -130,8 +137,15 @@ export type Outgoing = { readonly id: string; readonly now?: true };
  * off may still go again by itself. After it, it comes back to the composer.
  */
 export const SENDS_ITSELF_MS = 10 * 60_000;
-/** One whose connection ended later than that is still looked for in its task this long. */
+/**
+ * One whose connection ended later than that is still looked for in its task this long. An engine
+ * asked what became of a message has as long to answer.
+ */
 const LAST_LOOK_MS = 30_000;
+/** How long Take back waits for the engine to say whether the message can still come. */
+const TAKE_BACK_MS = 5_000;
+/** How many messages that ended here this client remembers the end of (`ended`). */
+const MAX_ENDS = 64;
 
 /** Why a message came back to the composer, in the words its person reads (`GivenBack`). */
 export const BACK = {
@@ -139,7 +153,8 @@ export const BACK = {
   unsure: "It may have arrived. Look in the chat before you send it again.",
   newer: "The connection was lost, and there's a newer message in this chat. Yours is back here.",
   lost: "The connection was lost. Your message is back here.",
-  taken: "If it already went out, it's in the chat.",
+  // Its title says it all: only one that can't arrive any more ends so.
+  taken: "",
   chatGone: "This chat was deleted.",
   botGone: "This bot was deleted.",
 } as const;
@@ -177,6 +192,8 @@ type Going = Sent & {
   before: readonly Going[];
   messageId: string | null;
   arrived: boolean;
+  /** The person took it back: it holds back none behind it, whatever its engine can say of it. */
+  byPerson?: true;
   /** Settles once it went or its answer was lost, or with why it came back. */
   done: Promise<unknown>;
   /** While it waits here behind the ones before it: it goes now, or never, with why. */
@@ -210,6 +227,11 @@ export type DeviceJoined = {
 
 /** The most marks, and the most devices joined, kept while nothing listens yet. */
 const MAX_MARKED_UNHEARD = 16;
+/**
+ * A frame that comes in pieces is at most this long, counted in characters, not bytes: past it the
+ * socket is closed, so an engine can't make the app keep pieces without end.
+ */
+export const MAX_LONG_FRAME_CHARS = 100 * 1024 * 1024;
 /** Do not cache tasks that loaded extra history pages (`loadEarlier`) past a single follow page. */
 const MAX_CACHED_MESSAGES = 100;
 /** How many runs keep why a Stop of theirs didn't go through; past it, the oldest is let go. */
@@ -352,6 +374,13 @@ export interface EngineClient extends HostClient {
    */
   stopTurn(taskId: string, turnId: string): Promise<void>;
   /**
+   * The task's message `messageId` went again as `copy`: its run says so (`Run.sentAgain`), however
+   * often the record is read again, until that copy is taken back.
+   */
+  keepSentAgain(taskId: string, messageId: string, copy: string): void;
+  /** Whether the message went again from here, and its copy wasn't taken back since. */
+  wasSentAgain(messageId: string): boolean;
+  /**
    * Shows a person's message in its task's outbox at once, while `send` sends it with `command`.
    * The engine's own message replaces it; a send that is refused, or never went, takes it away. One
    * whose answer a lost connection cut off stays (`OutgoingMessage.carried`), and on the next
@@ -382,15 +411,30 @@ export interface EngineClient extends HostClient {
    */
   replacedBy(took: Took): void;
   /**
-   * The person takes back a message on its way: nothing of it goes any more, and it ends as one
-   * given back (`BACK.taken`). False when no such row is on its way here.
+   * The person takes back a message on its way: nothing of it goes any more. One that went out ends
+   * once the engine has closed its id (`settleSend`): as given back (`BACK.taken`), or as sent when
+   * the engine has it already. With no connection, or no answer in 5 seconds, it is given back as
+   * one that may have arrived, and its id is closed on the next connection. Its row says so while the
+   * engine is asked (`OutgoingMessage.takingBack`). False when no such row is on its way here.
    */
   takeBack(taskId: string, rowId: string): boolean;
   /**
-   * Whether a task holds the message the command `id` sent, read from the engine again once this
-   * client is connected. `after`: the newest message it held before that send. Null when what the
-   * engine sends can't say: it names no commands, or its newest messages don't reach back to
-   * `after`; or when this client stops first.
+   * How the message this client sent (`sending`) as `id` ended, once it has: null when the engine
+   * took it, else why it came back. Undefined for one it didn't send, or has forgotten.
+   */
+  ended(id: string): Promise<Error | null | undefined>;
+  /**
+   * Closes the id a message was sent under, so it can't come any more once its words are back: the
+   * id of the message its engine had taken already, or false once it is closed. Null when that
+   * can't be known: an engine from before it could say, or an id it can't close. Throws when its
+   * connection ends first, when there is none, or when the engine doesn't answer in 30 seconds.
+   */
+  settleSend(taskId: string, id: string): Promise<string | false | null>;
+  /**
+   * Whether a task holds the message the command `id` sent, read from the engine again. `after`:
+   * the newest message it held before that send. Null when what the engine sends can't say: it
+   * names no commands, or its newest messages don't reach back to `after`; or when this client
+   * stops first. Throws when it isn't read within 30 seconds.
    */
   holds(taskId: string, id: string, after?: string): Promise<boolean | null>;
   /**
@@ -621,6 +665,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const toldUnseen = new Set<string>();
   const records = new Map<string, TaskRecord>();
   const cachedRecords = new Map<string, TaskRecord>();
+  /** The most messages an open task's next earlier page asks for, once one was too large. */
+  const earlierLimits = new Map<string, number>();
   const cacheRecord = (taskId: string, record: TaskRecord) => {
     if (cacheClosedTasks <= 0 || record.task === null) return;
     // Empty chats already render without a loading view (#3220); tasks with extra loaded pages or
@@ -698,6 +744,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let unwatch: (() => void) | null = null;
   /** Tells that watch a frame came after the welcome, which starts its count of silence again. */
   let heard: (() => void) | null = null;
+  /** Tells it a piece of a long frame came: the engine is there, the frame isn't whole yet. */
+  let arriving: (() => void) | null = null;
   /**
    * Asks that watch, as a frame arrives, whether the socket is still its own: a look already due
    * is taken first, as if its timer had fired, so a frame never revives a socket that look lets go.
@@ -721,6 +769,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
    * Never matched by words or time. In memory, and only of the engine this client speaks to.
    */
   const sendings = new Map<string, Going>();
+  /** How each message of `sending` ends, also for a page that is loaded again meanwhile. */
+  const ends = new Map<string, Promise<Error | null>>();
+  const over: string[] = [];
   /** `sendingNew`'s commands while their answers are out, kept as `sendings` are. */
   const sendingsNew = new Set<Sent>();
   /** Why the last Stop of a turn didn't go through, by the turn, while it runs on (`stopTurn`). */
@@ -728,8 +779,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     string,
     { taskId: string } & Pick<Run, "stopError" | "stopErrorAt" | "stopUnconfirmed">
   >();
+  /** The messages sent again from here, by their ids; `seen` once the record held the copy. */
+  const sentAgain = new Map<string, { taskId: string; copy: string; seen: boolean }>();
+  /** The messages taken back whose ids the engine hasn't closed yet, each with its task. */
+  const takenBack = new Map<string, string>();
+  /** `settleSend` for the message `id` that was taken back, kept to be asked for until it is said. */
+  const closeTaken = async (taskId: string, id: string) => {
+    takenBack.set(id, taskId);
+    const made = await client.settleSend(taskId, id);
+    takenBack.delete(id);
+    return made;
+  };
   /** Nothing on its way is kept: its engine was left, changed or forgotten. */
   const forgetSendings = () => {
+    takenBack.clear();
     const were = [...sendings.values(), ...sendingsNew];
     sendings.clear();
     sendingsNew.clear();
@@ -829,6 +892,23 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     }
     return told;
   };
+  /** The task's runs, those of a message sent again from here marked so (`keepSentAgain`). */
+  const withSentAgain = (taskId: string, { messages }: TaskRecord, runs: Run[]): Run[] => {
+    let told = runs;
+    for (const [messageId, again] of sentAgain) {
+      if (again.taskId !== taskId || !messages.some((each) => each.id === messageId)) continue;
+      if (messages.some((each) => each.id === again.copy)) again.seen = true;
+      // It was there and no longer is: taken back, so the message can go again.
+      else if (again.seen) {
+        sentAgain.delete(messageId);
+        continue;
+      }
+      told = told.map((run) =>
+        run.anchorItemId === messageId ? { ...run, sentAgain: true as const } : run,
+      );
+    }
+    return told;
+  };
   /**
    * The task's transcript from its record, with the messages on their way after its outbox; before
    * its record comes, a followed task's loading one with them.
@@ -853,7 +933,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       transcripts[taskId],
     );
     const outbox = [...transcript.outbox, ...going.map((each) => each.row)];
-    const runs = withStopErrors(taskId, transcript.runs);
+    const runs = withSentAgain(taskId, record, withStopErrors(taskId, transcript.runs));
     setTranscript(taskId, {
       ...transcript,
       runs,
@@ -924,12 +1004,28 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       : { t: "follow", stream: "task", taskId, after: held.sequence };
   };
 
-  const receive = (data: unknown) => {
+  /** `long`: what the socket has brought so far of a frame that comes in pieces. */
+  const receive = (data: unknown, on: EngineSocket, long: { text: string }) => {
     const frame = decodeServerFrame(data);
     if (frame === undefined) return;
     // Weighed as the watch's look due by now would weigh it first, whichever ran first: a frame,
     // the welcome too, that comes once the socket's time is up never takes it back.
     if (stillWatched?.() === false) return;
+    if (frame.t === "part") {
+      // Asked for only after the welcome: one before it is none of this app's, and keeps no socket.
+      if (!ready) return;
+      arriving?.();
+      long.text += frame.text;
+      if (long.text.length > MAX_LONG_FRAME_CHARS) {
+        long.text = "";
+        dropped(on);
+        return on.close();
+      }
+      if (frame.last !== true) return;
+      const whole = long.text;
+      long.text = "";
+      return receive(whole, on, long);
+    }
     // Only once welcomed does a frame count as the engine answering: the welcome starts that.
     if (ready) heard?.();
     switch (frame.t) {
@@ -960,6 +1056,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And whether its cards for T3 Code show the whole message: no other app is offered a yes.
         // And whether its card shows a draft a bot asks to save: no other app is sent its words.
         // And whether it shows a code to be marked as the owner's own.
+        // And that it joins the pieces of a long frame: any other app is sent it whole.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
           t: "call",
@@ -977,6 +1074,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             t3Code: showsT3Code,
             markCode: showsMarkCode,
             drafts: showsDrafts,
+            parts: true,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);
@@ -1015,6 +1113,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             transcripts,
           };
         });
+        // Ahead of anything the person sends on this connection.
+        for (const [id, taskId] of [...takenBack]) void closeTaken(taskId, id).catch(() => {});
         pictures.restart();
         return;
       }
@@ -1360,12 +1460,18 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       nextPing = at + PING_AFTER_MS;
       extended = false;
     };
+    // A piece keeps the socket and takes no ping back: the engine hears from this app meanwhile too.
+    arriving = () => {
+      deadline = elapsed() + SILENT_MS;
+      extended = false;
+    };
     unwatch = () => cancel();
   }
   function stopWatching() {
     unwatch?.();
     unwatch = null;
     heard = null;
+    arriving = null;
     stillWatched = null;
   }
 
@@ -1412,6 +1518,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       });
     }
     const opened = open(address);
+    const long = { text: "" };
     socket = opened;
     // A dial after the first welcome waits for its own welcome no longer than silence is allowed.
     if (verified) watch(opened);
@@ -1433,7 +1540,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       });
     };
     opened.onmessage = (event: { data: unknown }) => {
-      if (opened === socket) receive(event.data);
+      if (opened === socket) receive(event.data, opened, long);
     };
     opened.onclose = () => dropped(opened);
     opened.onerror = () => {};
@@ -1507,7 +1614,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             signal?.removeEventListener("abort", giveUp);
             reject(
               error instanceof OutcomeUnknownError
-                ? new OutcomeUnknownError(error.message, committed.made)
+                ? new OutcomeUnknownError(error.message, committed.made, committed.at)
                 : error,
             );
           };
@@ -1549,6 +1656,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       },
     };
     let cancel = () => {};
+    let lastLook = false;
     // One still uploading its files hasn't gone: it has all the time that takes.
     const arm = (ms: number) => {
       cancel();
@@ -1569,18 +1677,38 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       },
       settled: () => cancel(),
       lost() {
-        if (clock.now() - sent.at >= SENDS_ITSELF_MS) arm(LAST_LOOK_MS);
+        // Once, however often the connection ends from then on.
+        if (lastLook || clock.now() - sent.at < SENDS_ITSELF_MS) return;
+        lastLook = true;
+        arm(LAST_LOOK_MS);
       },
     };
     arm(SENDS_ITSELF_MS);
     return sent;
   };
 
+  const settleSend: EngineClient["settleSend"] = async (taskId, id) => {
+    if (!isMessageSendId(id)) return null;
+    const late = new AbortController();
+    const cancel = clock.after(LAST_LOOK_MS, () => late.abort());
+    try {
+      const [payload, settleId] = [{ taskId, commandId: id }, messageSettleIdOf(id)];
+      const { made } = await client.commandOnce("message.settle", payload, settleId, late.signal);
+      return made[0] ?? false;
+    } catch (error) {
+      if (error instanceof OutcomeUnknownError || !client.sendsNow()) throw error;
+      return null;
+    } finally {
+      cancel();
+    }
+  };
+
   /**
    * On the next connection to its engine, whether a message whose answer never came may go again:
    * undefined when it may, else its answer, read in its task, or a throw with why it comes back.
-   * Its task is read first, so nothing goes behind something newer, or twice. `refused`: the engine
-   * refused it when it went again, which doesn't say that it never took it.
+   * Its task is read first, so nothing goes behind something newer, or twice. It isn't there yet,
+   * but may still be on its way there: it only comes back with its id closed. `refused`: the engine
+   * refused it when it went again, which doesn't say that it never took it, or never will.
    */
   const lookAgain = async (
     kind: string,
@@ -1651,12 +1779,23 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       );
     // Where it was pressed isn't in what was read: never told by the time, as two clocks may differ.
     const placed = going.read && (going.after === undefined ? !record.earlier : from >= 0);
-    if (!namesCommands || (!placed && (record.earlier || newer))) throw unsure();
-    if (refused !== undefined) throw refused;
-    if (old) throw new GivenBack(BACK.old);
-    if (cameBack || !repeats) throw new GivenBack(BACK.lost);
-    if (newer) throw new GivenBack(BACK.newer);
-    return undefined;
+    if (!namesCommands) throw unsure();
+    // Then it may be further up, or something newer be there: it never goes again.
+    const inPart = !placed && (record.earlier || newer);
+    const lost = inPart || cameBack || !repeats;
+    const why = old ? BACK.old : lost ? BACK.lost : newer ? BACK.newer : null;
+    if (why === null && refused === undefined) return undefined;
+    let taken: string | false | null;
+    try {
+      taken = await Promise.race([settleSend(going.taskId, sent.went.id), sent.over]);
+    } catch (error) {
+      if (sent.ended) throw error;
+      sent.lost();
+      return lookAgain(kind, payload, sent, going, refused);
+    }
+    if (taken === null) throw unsure();
+    if (taken === false) throw refused ?? new GivenBack(why ?? BACK.lost);
+    return { sequence: 0, made: [taken] };
   };
 
   /**
@@ -1827,10 +1966,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       // Its answer names the message it made: the row goes once the record holds that one.
       if (going !== undefined) {
         asked.then(
-          ({ made }) => {
+          ({ made, sequence }) => {
             going.messageId = made[0] ?? null;
             const held = records.get(going.taskId);
-            if (held !== undefined && arrived(going.taskId, held)) show(going.taskId);
+            // Found there, not answered (`lookAgain`): it may stand further up than is read here.
+            const found = sequence === 0 && sendings.delete(going.went.id);
+            if (found) going.arrived = true;
+            if (found || (held !== undefined && arrived(going.taskId, held))) show(going.taskId);
           },
           () => {},
         );
@@ -1858,8 +2000,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         throw error;
       }
     },
+    keepSentAgain(taskId, messageId, copy) {
+      sentAgain.set(messageId, { taskId, copy, seen: false });
+      show(taskId);
+    },
+    wasSentAgain: (messageId) => sentAgain.has(messageId),
     // The recorded message that replaces the outgoing row keeps this id, for what follows the row.
-    sending(taskId, shown, send, id = randomId()) {
+    // One handed to another bot is another command, which can't be settled.
+    sending(taskId, shown, send, id = shown.handTo ? randomId() : newSendId()) {
       // Where the engine will put it, by what the record holds now: into the running turn, after
       // the turns waiting, or a turn of its own.
       const turns = records.get(taskId)?.turns ?? [];
@@ -1962,7 +2110,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         if (going.ended) return going.over;
         return send({ id, ...(how && { now: true as const }) });
       });
-      return Promise.race([sending, going.over]).then(
+      const answer = Promise.race([sending, going.over]).then(
         (made) => {
           going.settled();
           settle();
@@ -1985,9 +2133,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           const kept = sendings.get(id) === going;
           // Gone on its way, or taken away by the person, it holds back none behind it.
           const gone = going.arrived || (kept && answered);
-          const byPerson =
-            error instanceof Withdrawn ||
-            (error instanceof GivenBack && error.kind === "send-taken-back");
+          const byPerson = error instanceof Withdrawn || going.byPerson === true;
           settle(gone || byPerson ? undefined : error);
           // The engine's own message is in the chat: nothing is given back.
           if (going.arrived) throw Object.assign(markUnanswered(error), { arrived: true });
@@ -2007,6 +2153,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
         },
       );
+      const end = answer.then(
+        () => null,
+        (error: Error) => (unansweredSend(error) ? null : error),
+      );
+      ends.set(id, end);
+      void end.then(() => {
+        if (over.push(id) > MAX_ENDS) ends.delete(over.shift()!);
+      });
+      return answer;
     },
     sendingNew(kind, payload) {
       const sent = startSend(randomId());
@@ -2033,9 +2188,36 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     takeBack(taskId, rowId) {
       const going = sendings.get(rowId);
       if (going?.taskId !== taskId || (going.wait && going.shown.queue)) return false;
-      going.end(new GivenBack(BACK.taken, "send-taken-back"));
+      const { id, sends } = going.went;
+      let cancel = () => {};
+      const end = (made: string | false | null) => {
+        cancel();
+        if (going.ended) return;
+        if (typeof made === "string") {
+          // It is in the chat, so nothing of it is given back.
+          going.arrived = true;
+          sendings.delete(rowId);
+          show(taskId);
+          going.end(new OutcomeUnknownError());
+        } else if (!going.arrived) {
+          going.byPerson = true;
+          going.end(made === null ? unsure() : new GivenBack(BACK.taken, "send-taken-back"));
+        }
+      };
+      if (sends === 0) end(false);
+      else if (!client.sendsNow()) {
+        takenBack.set(id, taskId);
+        end(null);
+      } else if (!takenBack.has(id)) {
+        going.row = { ...going.row, takingBack: true };
+        show(taskId);
+        cancel = clock.after(TAKE_BACK_MS, () => end(null));
+        void closeTaken(taskId, id).then(end, () => end(null));
+      }
       return true;
     },
+    ended: async (id) => ends.get(id),
+    settleSend,
     replacedBy(by) {
       took = by;
     },
@@ -2156,6 +2338,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const kept = records.get(taskId);
       if (kept !== undefined) cacheRecord(taskId, kept);
       records.delete(taskId);
+      earlierLimits.delete(taskId);
       // What is on its way stays on its way: a send whose answer is lost after its task is closed
       // is still never given back, or its Try again freed, to be sent twice.
       if (ready) send({ t: "unfollow", stream: "task", taskId });
@@ -2174,20 +2357,57 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (ready) send(followFrame(taskId));
     },
     async loadEarlier(taskId) {
-      const shown = records.get(taskId);
-      const oldest = shown?.messages[0];
-      // A transcript keeps at most `MAX_HISTORY_ITEMS` messages: past them nothing is read.
-      const room = MAX_HISTORY_ITEMS - (shown?.messages.length ?? 0);
-      if (!ready || shown?.earlier !== true || oldest === undefined || room <= 0) return;
-      const before = oldest.id;
-      const page = (await client.read("task.history", {
-        taskId,
-        before,
-        limit: room,
-      })) as EarlierPage;
-      // Joined once, and only to the record it was read before.
-      const held = records.get(taskId);
-      if (held?.messages[0]?.id === before) setRecord(taskId, withEarlier(held, page));
+      let refused = false;
+      // Once one message alone is too large: how many to ask for without their runs' steps.
+      let bare: number | undefined;
+      // Each try reads what the task shows now: it can be closed or loaded again meanwhile.
+      for (;;) {
+        const shown = records.get(taskId);
+        const before = shown && earlierFrom(shown);
+        // A transcript keeps at most `MAX_HISTORY_ITEMS` messages: past them nothing is read.
+        const room = MAX_HISTORY_ITEMS - (shown?.messages.length ?? 0);
+        if (!ready || shown?.earlier !== true || typeof before !== "string" || room <= 0) return;
+        const limit = Math.min(room, bare ?? earlierLimits.get(taskId) ?? room);
+        const steps = bare === undefined ? {} : { steps: false };
+        let page: EarlierPage;
+        try {
+          const payload = { taskId, before, limit, ...steps };
+          page = (await client.read("task.history", payload)) as EarlierPage;
+        } catch (error) {
+          if (!(error instanceof EngineRefusal) || error.reason !== ANSWER_TOO_LARGE) throw error;
+          refused = true;
+          const held = records.get(taskId);
+          if (held === undefined || earlierFrom(held) !== before) return;
+          if (limit > 1) {
+            if (bare === undefined) earlierLimits.set(taskId, Math.floor(limit / 2));
+            else bare = Math.floor(limit / 2);
+          } else if (bare === undefined && error.oldest !== undefined) bare = room;
+          else {
+            // Too large without its steps too, or from an engine that can't leave them out, which
+            // names no message to go on from either.
+            setRecord(taskId, withSkipped(held, error.oldest, true));
+            bare = undefined;
+          }
+          continue;
+        }
+        // A size that fit at once is doubled for the next page; one just found is kept for it, so
+        // a stretch of large messages isn't refused at every page.
+        const small = earlierLimits.get(taskId);
+        if (!refused && small !== undefined) {
+          if (small * 2 < MAX_HISTORY_ITEMS) earlierLimits.set(taskId, small * 2);
+          else earlierLimits.delete(taskId);
+        }
+        // Joined once, and only to the record it was read before.
+        const held = records.get(taskId);
+        if (held === undefined || earlierFrom(held) !== before) return;
+        if (page.messages.length > 0 || !page.earlier) {
+          const { oldest: _, ...rows } = bare === undefined ? page : newestRun(page);
+          return setRecord(taskId, withEarlier(held, rows));
+        }
+        // Only lines this person isn't sent: what is above them is read at once.
+        setRecord(taskId, withSkipped(held, page.oldest, false));
+        bare = undefined;
+      }
     },
     record: (taskId) => records.get(taskId),
     get hideOwn() {

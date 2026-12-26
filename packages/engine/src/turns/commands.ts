@@ -107,6 +107,7 @@ import {
   restartSummary,
   showsRestart,
   whyNotResumed,
+  waitsUntil,
 } from "./recovery.ts";
 import type {
   AgentRequest,
@@ -1770,6 +1771,7 @@ const PERSON: Record<string, Decider> = {
               turnId: running.id,
               messageId: message.id,
               text: message.text,
+              now: true,
               ...(given && { given }),
             },
             ...diesOnMachine(state, running.id),
@@ -2359,9 +2361,6 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action, itemId } = command.payload;
-    // Its archive closed what it had asked: one the record never had is not asked after it.
-    const archived = state.task(turn.taskId)?.archivedAt !== null;
-    if (archived && state.request(turn.id, String(requestId)) === undefined) return NOTHING;
     const { text: given, textCut, ownerOnly, byOwner, t3Code, stopAsking, files } = command.payload;
     const { address } = command.payload;
     if (stopAsking === "asked" && status === "open") {
@@ -2372,6 +2371,10 @@ const RUNNER: Record<string, Decider> = {
       const why = macControlRefusal(state, turn);
       if (why !== undefined) return { refused: why };
     }
+    // Asked to stop, it asks nothing new: its task may have been archived and restored since. What
+    // comes of one it asked before is still kept.
+    if (turn.stopRequested && state.request(turn.id, String(requestId)) === undefined)
+      return NOTHING;
     const work = workIn(state, turn.id) !== undefined;
     const standing = standingAnswer(state, turn, command.payload);
     const asked = action as RequestAction | undefined;
@@ -2604,12 +2607,64 @@ const RUNNER: Record<string, Decider> = {
     };
   },
 
-  /** A message that was to steer a turn that ended first gets a turn of its own. */
+  /**
+   * A message that was to steer a turn that ended first gets a turn of its own, after a person's Stop
+   * too: that ends the run, not what was written after it. So does one the program refused or surely
+   * never took (`refused`). One it was given, and may have taken, gets a turn written failed, which
+   * says so, and the person sends it again or not. `stopped`: the program ended
+   * first; `silent`: it still runs, and only its time to answer is over; neither: the engine ended.
+   * `now`: it was sent into the turn with Send now.
+   */
   "message.requeue"(state, command, newId) {
     const message = state.message(text(command, "messageId") ?? "");
     if (message?.status !== "steered") return NOTHING;
+    const { given, refused, silent, stopped, now } = command.payload;
+    const mayHaveIt = state.given(message.id) && refused !== true;
+    const why = silent === true ? "silent" : stopped === true ? "stopped" : undefined;
+    const failed = mayHaveIt ? unsaid(state, message, why) : undefined;
     // Given before it was sent now into this turn, it stays given (`queued.send-now`).
-    return requeued(state, message, newId, command.payload.given === true);
+    const own = requeued(state, message, newId, given === true, failed);
+    return own.effects.length === 0 ? own : inPlace(state, message, own, now === true);
+  },
+
+  /**
+   * The program said after its time was over whether it `took` a message sent into `turnId`, which
+   * still runs: taken, it is in that turn as if it had said so at once; refused, its own turn stays
+   * failed, with the refusal's words (`why`).
+   */
+  "message.answered-late"(state, command, newId) {
+    const message = state.message(text(command, "messageId") ?? "");
+    const running = state.turn(text(command, "turnId") ?? "");
+    const own = state.turnOfMessage(message?.id ?? "");
+    if (message === undefined || running?.status !== "running" || own?.status !== "failed")
+      return NOTHING;
+    // Still as it was written then: never begun.
+    if (own.startedAt !== null) return NOTHING;
+    const { taskId } = message;
+    const { took, why } = command.payload;
+    const payload = {
+      messageId: message.id,
+      queuedTurnId: own.id,
+      turnId: running.id,
+      callsBefore: state.callCount(running.id),
+      // The program's answer: nobody did anything in the chat.
+      late: true,
+    };
+    const back = { kind: "message.steered", taskId, payload };
+    if (took === true) {
+      const handed = { kind: "message.handed", taskId, payload: { messageId: message.id } };
+      return { events: [back, handed], effects: [] };
+    }
+    const [queued] = queueTurn(state, taskId, message.id, newId).events;
+    const ended = {
+      turnId: queued!.payload.turnId,
+      status: "failed",
+      failureKind: "other",
+      failureMessage: typeof why === "string" && why !== "" ? why : null,
+      handed: false,
+      late: true,
+    };
+    return { events: [back, queued!, { kind: "turn.ended", taskId, payload: ended }], effects: [] };
   },
 
   /** An answer the turn was no longer there to take. */
@@ -2726,7 +2781,8 @@ const RUNNER: Record<string, Decider> = {
    * A turn begun on a machine whose link went before its input was given: queued again, to wait
    * for the machine. So is one whose bot's settings changed while it waited for its program's
    * update, to begin on what they are now. It starts again ahead of what was sent after it, at once
-   * unless its machine isn't linked, so none of those runs first.
+   * unless its machine isn't linked, so none of those runs first. With `after`, not before then: its
+   * program couldn't be started.
    */
   "turn.requeue"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
@@ -2739,9 +2795,13 @@ const RUNNER: Record<string, Decider> = {
         (each.taskId === turn.taskId && each.status === "queued" && each.worksOn === turn.worksOn),
     );
     const payload = { turnId: turn.id };
+    const { after } = command.payload;
     return {
       events: [{ kind: "turn.requeued", taskId: turn.taskId, payload }, ...events],
-      effects,
+      effects:
+        typeof after === "number"
+          ? effects.map((effect) => ({ ...effect, availableAt: after }))
+          : effects,
     };
   },
 };
@@ -2809,15 +2869,38 @@ function maybeGiven(state: StateView, newId: () => string): NewEvent[] {
         payload: {
           turnId: queued!.payload.turnId,
           status: "failed",
-          failureKind: "other",
-          failureMessage: line,
-          // With it, each app shows the line itself.
-          failureDetail: line,
+          ...withLine(line),
           handed: true,
         },
       },
     ];
   });
+}
+
+/** A turn's end as `failed` with `line`, which each app shows itself: it is the detail too. */
+const withLine = (line: string) => ({
+  failureKind: "other",
+  failureMessage: line,
+  failureDetail: line,
+});
+
+/** What is said of a message the bot's program was given and says nothing of, while it goes on. */
+export const unsaidLine = (program: string, bot: string): string =>
+  `${program} hasn't said whether ${bot} got this. Check what ${bot} does before you send it again.`;
+
+/** The same of one it never answered before it ended. */
+export const stoppedUnsaidLine = (program: string, bot: string): string =>
+  `${program} stopped before Clawtrate could tell whether ${bot} got this. Check what ${bot} did before you send it again.`;
+
+/** Why the steered `message` ends failed: its program is `silent` or `stopped`, or the engine ended. */
+function unsaid(state: StateView, message: Message, why: "silent" | "stopped" | undefined) {
+  const turn = state.turn(message.turnId!)!;
+  if (why === undefined) return withLine(maybeGivenLine(state, turn, false));
+  const bot = state.bot(state.task(message.taskId)?.botId ?? "");
+  // The program the turn ran on: the bot may be on another by now.
+  const agent = state.subscription(turn.subscriptionId ?? "")?.agent ?? bot?.agent;
+  const says = why === "silent" ? unsaidLine : stoppedUnsaidLine;
+  return withLine(says(AGENT_NAMES[agent as BotAgent], bot?.name ?? "the bot"));
 }
 
 function maybeGivenLine(state: StateView, turn: Turn, answer: boolean): string {
@@ -2829,8 +2912,44 @@ function maybeGivenLine(state: StateView, turn: Turn, answer: boolean): string {
   );
 }
 
-/** A steered message's turn of its own: written ended, with why, for a bot that can't run now. */
-function requeued(state: StateView, message: Message, newId: () => string, givenBefore: boolean) {
+/**
+ * The waiting turn `own` of a message that comes back from the run it was sent into, put where the
+ * message belongs: ahead of what was accepted after it. One sent with Send now (`now`) goes ahead of
+ * all that waits, but behind one that came back so before it.
+ */
+function inPlace(state: StateView, message: Message, own: Decided, now: boolean): Decided {
+  const { taskId } = message;
+  const waiting = state.waitingTurns(message);
+  const first = waiting.findIndex((each) => !each.now && (now || each.later));
+  const behind = first === -1 ? [] : waiting.slice(first);
+  const start = own.effects[0]!;
+  const { turnId } = start.payload;
+  const effects = [now ? { ...start, payload: { ...start.payload, now } } : start];
+  if (behind.length === 0) return { ...own, effects };
+  // They wait no less than it does, should it be taken away meanwhile.
+  const { availableAt } = start;
+  const starts = behind.map((each) => ({
+    ...startOf(taskId, each.id, each.messageId),
+    ...(availableAt !== undefined && { availableAt }),
+  }));
+  const payload = { turnId, behind: behind.map(({ id }) => id), automatic: true };
+  return {
+    events: [...own.events, { kind: "turn.moved-first", taskId, payload }],
+    effects: [...effects, ...starts],
+  };
+}
+
+/**
+ * A steered message's turn of its own: written ended, with why, for one that has `failed` already or
+ * a bot that can't run now. After an agent program that ended by itself it waits as the others do.
+ */
+function requeued(
+  state: StateView,
+  message: Message,
+  newId: () => string,
+  givenBefore: boolean,
+  failed?: ReturnType<typeof withLine>,
+): Decided {
   // The message shows as not run rather than staying steered.
   const unrunnable =
     (state.task(message.taskId)?.archivedAt !== null ? ARCHIVED : undefined) ??
@@ -2838,7 +2957,11 @@ function requeued(state: StateView, message: Message, newId: () => string, given
     (leftItsMachine(state, message.turnId) ? LEFT_ITS_MACHINE : undefined);
   const given = state.given(message.id) || givenBefore;
   const queued = queueTurn(state, message.taskId, message.id, newId, given);
-  if (unrunnable === undefined) return queued;
+  if (unrunnable === undefined && failed === undefined) {
+    const availableAt = waitsUntil(state.turn(message.turnId ?? ""));
+    if (availableAt === undefined) return queued;
+    return { ...queued, effects: queued.effects.map((effect) => ({ ...effect, availableAt })) };
+  }
   const turnId = queued.events[0]?.payload.turnId;
   const ended = {
     kind: "turn.ended",
@@ -2848,6 +2971,7 @@ function requeued(state: StateView, message: Message, newId: () => string, given
       status: "failed",
       failureKind: unrunnable === CHOICE_NEEDED_LINE ? "choice-needed" : "other",
       failureMessage: unrunnable,
+      ...failed,
       handed: given,
     },
   };
