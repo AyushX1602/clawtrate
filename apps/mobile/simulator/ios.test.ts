@@ -4841,12 +4841,15 @@ describe("the iOS app", () => {
       const menu = { id: "settings-computer" };
       const page = { id: "gateway-details" };
       const fullName = { id: "machine-full-name" };
+      const forget = { id: "forget-computer" };
+      const forgetTitle = MACHINE_WORDS.forgetTitle(`${name} (${WHILE_OPEN})`);
       const engines = [
         { ...at.background, tag: "background", bot: "Fern", label: name },
         { ...at.app, tag: "app", bot: "Moss", label: open },
       ];
-      /** The text of a label that begins with `label` and isn't the other engine's. */
-      const begins = (label: string) => `${lit(label)}(?!, ${lit(WHILE_OPEN)})(?:,[\\s\\S]*)?`;
+      /** A computer's row: its name, then more, and never the other engine's. */
+      const row = (label: string) => `${lit(label)}(?!, ${lit(WHILE_OPEN)}), [\\s\\S]*`;
+      const whole = (text: string) => new RegExp(`^(?:${text})$`);
       const join = async (tag: string, { url, credential }: (typeof engines)[number]) => {
         const link = await engineLink(url, credential);
         await withSetupCode(`two-engines-join-${tag}`, link, () =>
@@ -4862,27 +4865,28 @@ describe("the iOS app", () => {
           ]),
         );
       };
-      type Place = { id: string } | { text: string };
-      /** One screen's look and touch: Maestro's on the cover display, the Duo's tool on the inner. */
-      const hand = (unfolded: boolean) => {
-        const target = (place: Place): DuoTarget =>
-          "id" in place ? place : new RegExp(`^(?:${place.text})$`);
-        const shows = async (step: string, ...places: Place[]) => {
-          if (unfolded) await waitForDuoLabels(...places.map(target));
-          else await steps(step, [...places.map((place) => waitFor(place, 30_000)), still]);
-        };
-        const press = async (step: string, place: Place) => {
-          if (!unfolded) return steps(step, [still, tap(place)]);
-          await waitForDuoLabels(target(place));
-          const { frame } = duoEntries(target(place)).entries[0]!;
-          tapDuo({
-            point: {
-              x: Math.round(frame.x + frame.width / 2),
-              y: Math.round(frame.y + frame.height / 2),
-            },
-          });
-        };
-        return { shows, press };
+      const step = (what: string, posture: string = phonePosture) =>
+        `two-engines-${what}-${posture}`;
+      const postures = canUnfold ? (["upright", "wide"] as const) : [];
+      /** The screen in view, on the open Duo too, once `seen` is there, then folded again. */
+      const everywhere = async (what: string, ...seen: DuoTarget[]) => {
+        await shoot(step(what), "dark");
+        for (const posture of postures) {
+          await duoPosture(posture);
+          await waitForDuoLabels(...seen);
+          await shoot(step(what, posture), "dark");
+        }
+        if (postures.length > 0) await duoPosture("folded");
+      };
+      const home = [waitFor({ id: "home" }, 120_000), still];
+      const choices = [{ text: lit(name) }, { text: lit(open) }];
+      /** Presses the first of `targets` that the open Duo shows, where it is. */
+      const pressDuo = async (...targets: DuoTarget[]) => {
+        const { x, y, width, height } = await until("what to press on the open Duo", async () => {
+          const [entry] = targets.flatMap((target) => duoEntries(target).entries);
+          return entry?.frame ?? null;
+        });
+        tapDuo({ point: { x: Math.round(x + width / 2), y: Math.round(y + height / 2) } });
       };
 
       simctlOnce(["ui", env.device, "appearance", "dark"]);
@@ -4899,93 +4903,118 @@ describe("the iOS app", () => {
         ]);
         await join("app", engines[1]!);
 
-        for (const posture of [
-          phonePosture,
-          ...(canUnfold ? (["upright", "wide"] as const) : []),
-        ] as const) {
-          const unfolded = posture === "upright" || posture === "wide";
-          const { shows, press } = hand(unfolded);
-          const step = (what: string) => `two-engines-${what}-${posture}`;
-          const picture = (what: string) => shoot(step(what), "dark");
-          // A chat's title is tall only until its first message, so each posture has bots anew.
-          const bots = await Promise.all(
-            engines.map(async (engine) => {
-              const [id] = await engineBots(engine.url, engine.credential, [engine.bot]);
-              const [main] = await engineTasks(engine.url, engine.credential, id!);
-              return { ...engine, row: { id: `bot-${id}` }, key: main!.key };
-            }),
-          );
+        const bots = await Promise.all(
+          engines.map(async (engine) => {
+            const [id] = await engineBots(engine.url, engine.credential, [engine.bot]);
+            const [main] = await engineTasks(engine.url, engine.credential, id!);
+            return { ...engine, at: { id: `bot-${id}` }, key: main!.key };
+          }),
+        );
+        launch({ engine: "joined" });
+        await steps(step("home"), [...home, ...bots.map((bot) => homeRow(bot.at)), still]);
+        await everywhere("rows", ...bots.map((bot) => bot.at));
+
+        // The system's sheet: each engine is one of its buttons.
+        await steps(step("choose"), [
+          tap({ id: "new-bot-open" }),
+          waitFor(lit(newBotTitle), 20_000),
+          ...choices.map((choice) => see(choice)),
+          still,
+        ]);
+        await shoot(step("choose"), "dark");
+        await steps(step("choose-cancel"), [
+          tap("Cancel"),
+          waitGone(lit(newBotTitle), 10_000),
+          ...openSettings,
+          // Settings opens at its top, where the menu is.
+          waitFor(menu, 20_000),
+          still,
+          tap(menu),
+          ...choices.map((choice) => waitFor(choice, 10_000)),
+          still,
+        ]);
+        await shoot(step("menu"), "dark");
+        // On the open Duo each is opened there, and goes with the app: nothing there is put away.
+        for (const posture of postures) {
           launch({ engine: "joined" });
-          await steps(step("home"), [
-            waitFor({ id: "home" }, 120_000),
-            ...bots.map(({ row }) => homeRow(row)),
+          await steps(step("choose-home", posture), home);
+          await duoPosture(posture);
+          await pressDuo({ id: "new-bot-open" }, /^New bot$/);
+          await waitForDuoLabels(whole(lit(newBotTitle)), ...choices.map(({ text }) => whole(text)));
+          await shoot(step("choose", posture), "dark");
+          await duoPosture("folded");
+          launch({ engine: "joined" });
+          await steps(step("menu-settings", posture), [...home, ...openSettings, waitFor(menu), still]);
+          await duoPosture(posture);
+          await pressDuo(menu, /^Settings for\b/);
+          await waitForDuoLabels(...choices.map(({ text }) => whole(text)));
+          await shoot(step("menu", posture), "dark");
+          await duoPosture("folded");
+        }
+
+        launch({ engine: "joined" });
+        await steps(step("computers"), [
+          ...home,
+          ...openSettings,
+          scrollTo(computers, "DOWN", SETTINGS_SCROLL_MS),
+          still,
+          tap(computers),
+          ...engines.map(({ label }) => waitFor({ text: row(label) }, 20_000)),
+          still,
+        ]);
+        await everywhere("computers", ...engines.map(({ label }) => whole(row(label))));
+        // The open Duo has the list beside the page: it goes back only once folded.
+        await steps(step("page-background"), [
+          still,
+          tap({ text: row(name) }),
+          waitFor(page, 20_000),
+          notSee(fullName),
+          still,
+        ]);
+        await everywhere("page-background", computers);
+        await steps(step("page-app"), [
+          still,
+          navBack(),
+          waitFor({ text: row(open) }, 20_000),
+          still,
+          tap({ text: row(open) }),
+          waitFor(page, 20_000),
+          see({ id: fullName.id, text: lit(open) }),
+          still,
+        ]);
+        await everywhere("page-app", computers, fullName);
+        // Forget asks first, and says which engine. Cancel keeps it: its bot's chat opens below.
+        await steps(step("forget-row"), [scrollTo(forget, "DOWN", SETTINGS_SCROLL_MS), still]);
+        await shoot(step("forget-row"), "dark");
+        await steps(step("forget"), [
+          tap(forget),
+          waitFor(lit(forgetTitle), 20_000),
+          see({ text: "Cancel", enabled: true }),
+          still,
+        ]);
+        await shoot(step("forget"), "dark");
+        await steps(step("forget-cancel"), [
+          tap("Cancel"),
+          waitGone(lit(forgetTitle), 10_000),
+          see(forget),
+        ]);
+
+        for (const bot of bots) {
+          const title = lit(`${bot.bot}, ${bot.label}`);
+          launch({ engine: "joined" });
+          await steps(step(`title-${bot.tag}`), [
+            ...home,
+            homeRow(bot.at),
+            still,
+            tap(bot.at),
+            waitFor({ id: "title-pill", text: title }, 30_000),
+            still,
           ]);
-          if (unfolded) await duoPosture(posture);
-          await shows(step("rows"), ...bots.map(({ row }) => row));
-          await picture("rows");
-
-          // The system's sheet: each engine is one of its buttons.
-          await press(step("new-bot"), { id: "new-bot-open" });
-          await shows(
-            step("choose"),
-            { text: newBotTitle },
-            { text: lit(name) },
-            { text: lit(open) },
-          );
-          await picture("choose");
-          // On the open Duo the sheet can come as a popover, with no Cancel but a touch beside it.
-          if (unfolded && !hasDuoLabel(/^Cancel$/)) tapDuo({ point: { x: 4, y: 4 } });
-          else await press(step("choose-cancel"), { text: "Cancel" });
-          if (unfolded) await waitForDuoGone(new RegExp(`^${lit(newBotTitle)}$`));
-
-          await press(step("settings"), homeBar.settings);
-          if (!unfolded)
-            await steps(step("menu-row"), [scrollTo(menu, "DOWN", SETTINGS_SCROLL_MS)]);
-          await press(step("menu-open"), menu);
-          await shows(step("menu"), { text: lit(name) }, { text: lit(open) });
-          await picture("menu");
-          await press(step("menu-close"), { text: lit(name) });
-
-          if (!unfolded)
-            await steps(step("computers-row"), [scrollTo(computers, "DOWN", SETTINGS_SCROLL_MS)]);
-          await press(step("computers-open"), computers);
-          await shows(step("computers"), ...engines.map(({ label }) => ({ text: begins(label) })));
-          await picture("computers");
-          for (const { tag, label } of engines) {
-            await press(step(`page-open-${tag}`), { text: begins(label) });
-            await shows(step(`page-${tag}`), page, ...(tag === "app" ? [fullName] : []));
-            await picture(`page-${tag}`);
-            if (tag === "app") continue;
-            if (unfolded) expect(hasDuoLabel(fullName)).toBe(false);
-            else await steps(step("page-plain"), [notSee(fullName)]);
-            await press(step("page-back"), { id: "BackButton" });
-          }
-
-          // The chats last, from a Home of their own.
-          if (unfolded) await duoPosture("folded");
-          for (const { tag, row, label, bot, key, url, credential } of bots) {
-            launch({ engine: "joined" });
-            const title = { id: "title-pill", text: lit(`${bot}, ${label}`) };
-            await steps(step(`chat-${tag}`), [
-              waitFor({ id: "home" }, 120_000),
-              homeRow(row),
-              still,
-              tap(row),
-              waitFor(title, 30_000),
-              still,
-            ]);
-            if (unfolded) {
-              await duoPosture(posture);
-              await waitForDuoLabels(new RegExp(`^${title.text}$`));
-            }
-            await picture(`title-${tag}`);
-            await engineSend(url, credential, key, "Water the beds");
-            await shows(step(`chat-said-${tag}`), {
-              text: `[\\s\\S]*${lit(ENGINE_REPLY)}[\\s\\S]*`,
-            });
-            await picture(`title-compact-${tag}`);
-            if (unfolded) await duoPosture("folded");
-          }
+          // A chat's title is tall only until its first message.
+          await everywhere(`title-${bot.tag}`, whole(title));
+          await engineSend(bot.url, bot.credential, bot.key, "Water the beds");
+          await steps(step(`title-compact-${bot.tag}`), [waitFor(said(ENGINE_REPLY), 60_000), still]);
+          await everywhere(`title-compact-${bot.tag}`, whole(title));
         }
       } finally {
         await reset(
