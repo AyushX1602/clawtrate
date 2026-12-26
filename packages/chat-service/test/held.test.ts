@@ -364,6 +364,49 @@ describe("a question whose computer can't be reached", () => {
     }
   });
 
+  it.each(["Stop", "a new chat", "two minutes", "a deletion"])(
+    "#5896: a question handed over again after %s ended its wait stays over",
+    async (end) => {
+      const { connects, kept, passes, room, told, written } = createRoom();
+      const one = question("e1");
+      expect(await room.deliver(one)).toBe("held");
+      if (end === "Stop") {
+        const {
+          files: _,
+          text: _text,
+          ...stop
+        } = question("e2") as unknown as Record<string, unknown>;
+        await room.deliver({ ...stop, kind: "stop" } as unknown as ChatDelivery);
+      }
+      if (end === "a new chat")
+        await room.deliver(question("e2", { text: "new chat", files: [], sentAt: one.sentAt + 1 }));
+      if (end === "a deletion") await room.takeBack(one.linkId, { sentAt: one.sentAt });
+      if (end === "two minutes") {
+        await passes(SAY_MS);
+        await passes(HOLD_MS - SAY_MS);
+      }
+      const now = () => [written(), told.length, kept.get("held")];
+      const before = now();
+      expect(await room.deliver({ ...one })).toBe("held");
+      expect(now()).toEqual(before);
+      expect((await connects()).events).not.toContain("e1");
+    },
+  );
+
+  it("#5896: a question the engine took keeps that answer when it is handed over again", async () => {
+    const { connects, kept, room } = createRoom();
+    const { events } = await connects((it) => (it.eventId === "e1" ? "running" : null));
+    const one = question("e1");
+    expect(await room.deliver(one)).toBe("running");
+    // As many as the engine may leave without a word at once.
+    for (let i = 0; i < MAX_OPEN_DELIVERIES; i += 1)
+      void room.deliver(question(`open-${i}`, { threadId: `open-${i}` }));
+    expect(await room.deliver(question("more", { threadId: "more" }))).toBe("full");
+    expect(await room.deliver({ ...one })).toBe("running");
+    expect(events.filter((id) => id === "e1")).toHaveLength(1);
+    expect(kept.has("held")).toBe(false);
+  });
+
   it("#5896: a room that forgot the words of a waiting question gives it up once", async () => {
     const first = createRoom();
     const one = question("e1");

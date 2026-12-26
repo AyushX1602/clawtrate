@@ -332,8 +332,8 @@ export class EngineRoom implements EnginePort {
   /** What the engine has said it took, for a `got` that comes twice. */
   readonly #taken = new Set<string>();
   readonly #sending = new Map<string, Promise<ChatSendOutcome>>();
-  /** One handoff per question, even while the first call is still waiting for the engine. */
-  readonly #delivering = new Map<string, Promise<Delivered>>();
+  /** What came of each question handed over, for one whose first answer was lost on its way back. */
+  readonly #delivered = new Map<string, { answer: Promise<Delivered>; until: number }>();
   /** A deletion can reach this room before the question. It never keeps the room awake. */
   readonly #deleted = new Map<string, number>();
   /** The questions that wait for this computer, by link and event. A room that rests forgets them. */
@@ -925,18 +925,15 @@ export class EngineRoom implements EnginePort {
   async deliver(delivery: ChatDelivery): Promise<Delivered> {
     const at = this.#parts.now();
     if (!("text" in delivery)) return this.#deliver(delivery, at);
-    if (this.#takenBack(delivery, at)) return "taken-back";
+    for (const [name, { until }] of this.#delivered) if (until <= at) this.#delivered.delete(name);
     const name = named(delivery);
-    if (this.#held.has(name)) return "held";
-    const pending = this.#delivering.get(name);
-    if (pending) return pending;
-    const result = this.#deliver(delivery, at);
-    this.#delivering.set(name, result);
-    try {
-      return await result;
-    } finally {
-      this.#delivering.delete(name);
-    }
+    // Whatever became of it since has been said, or will be.
+    const before = this.#delivered.get(name);
+    if (before) return before.answer;
+    if (this.#takenBack(delivery, at)) return "taken-back";
+    const answer = this.#deliver(delivery, at);
+    this.#delivered.set(name, { answer, until: at + HOLD_MS + CHAT_GOT_MS });
+    return answer;
   }
 
   async #deliver(delivery: ChatDelivery, at: number): Promise<Delivered> {
