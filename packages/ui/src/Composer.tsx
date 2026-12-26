@@ -4276,7 +4276,11 @@ export function ShelfRow({
   const reasonId = useId();
   const steering = useRef(false);
   const recovery = useRef<HTMLButtonElement>(null);
-  const canEdit = takesBack && (engine ? !message.replyToId : message.status === "held");
+  // One from Slack or Discord isn't edited here: sent from here, it would be answered here alone.
+  const canEdit =
+    takesBack &&
+    message.via === undefined &&
+    (engine ? !message.replyToId : message.status === "held");
   const wait = waitingComputer(machines, message.waitsFor, canEdit);
   // Nothing can be told on a computer that isn't connected.
   const waits = wait !== undefined;
