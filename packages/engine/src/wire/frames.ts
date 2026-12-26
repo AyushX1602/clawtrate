@@ -4921,6 +4921,12 @@ export type ServerFrame =
        * id never has. Absent from an engine before it.
        */
       at?: number;
+      /**
+       * For `checkin.run`: whether it sent the routine's message or was skipped as its last run
+       * hadn't finished. Absent for any other run's status, once a repeat's events are no longer
+       * kept, and from an engine before it.
+       */
+      runOutcome?: "sent" | "skipped-busy";
     }
   /**
    * A refused command. `taskId`, when it was refused for one task it named (a link of

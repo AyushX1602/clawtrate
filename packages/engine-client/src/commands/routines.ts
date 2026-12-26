@@ -923,12 +923,17 @@ export const ROUTINE_COMMANDS = {
       return { status: "refused", error: "Too many routine starts are still unconfirmed." };
     const start = async (id?: string): Promise<RoutineRunNow> => {
       try {
-        if (id) await client.commandOnce("checkin.run", payload, id);
-        else await client.command("checkin.run", payload);
+        const { runOutcome } = id
+          ? await client.commandOnce("checkin.run", payload, id)
+          : await client.command("checkin.run", payload);
         // A remounted phone row can still show the old skip. Keep its start or retry
         // pending in the session until a read begun after confirmation finishes.
         await refresh(client, routineStarts !== undefined);
         routineStarts?.delete(key);
+        // Taken either way: an engine that doesn't say what became of it is never asked again.
+        if (runOutcome === "skipped-busy") return { status: "already-running" };
+        if (runOutcome !== "sent")
+          return { status: "unknown", error: new OutcomeUnknownError().message };
         return { status: "started", runId: null, ...(previous && { retried: true }) };
       } catch (error) {
         const result = failed(error);
