@@ -428,6 +428,7 @@ type TurnView = Pick<
   | "turnOutput"
   | "didAnything"
   | "waitingMessages"
+  | "stoppedUngiven"
 >;
 
 export function turnView(db: DatabaseSync): TurnView {
@@ -812,6 +813,17 @@ export function turnView(db: DatabaseSync): TurnView {
                  AND json_extract(payload_json, '$.taskId') = ?`,
           )
           .all(taskId, taskId)
+          .map((row) => String(row.id)),
+      ),
+    stoppedUngiven: (taskId) =>
+      new Set(
+        db
+          .prepare(
+            `SELECT messages.id FROM turns JOIN messages ON messages.id = turns.message_id
+             WHERE turns.task_id = ? AND messages.from_task IS NULL
+             GROUP BY messages.id HAVING max(turns.status <> 'stopped' OR ${HANDED}) = 0`,
+          )
+          .all(taskId)
           .map((row) => String(row.id)),
       ),
     givingAtStop: () =>
