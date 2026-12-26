@@ -374,6 +374,7 @@ export interface StateView
       person: string | null;
       sender: string | null | undefined;
       owners: boolean;
+      directInstruction: boolean;
       moved?: KeptWriter;
     }
   >;
