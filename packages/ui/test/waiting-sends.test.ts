@@ -18,6 +18,8 @@ import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
 
 setUpRailWorld();
 const kept = new Map<string, string>();
+/** Whether the storage has room for this. */
+let room = (_value: string) => true;
 beforeEach(() => {
   vi.stubGlobal("localStorage", {
     get length() {
@@ -25,13 +27,17 @@ beforeEach(() => {
     },
     key: (at: number) => [...kept.keys()][at] ?? null,
     getItem: (name: string) => kept.get(name) ?? null,
-    setItem: (name: string, value: string) => void kept.set(name, value),
+    setItem: (name: string, value: string) => {
+      if (!room(value)) throw new Error("QuotaExceededError");
+      kept.set(name, value);
+    },
     removeItem: (name: string) => void kept.delete(name),
   });
 });
 afterEach(() => {
   vi.unstubAllGlobals();
   kept.clear();
+  room = () => true;
 });
 
 const SENDING = "clawtrate.draft-sending.";
@@ -63,7 +69,7 @@ const file = (id: string, name: string) => {
 async function rows(
   engine: string,
   take: (command: BridgeCommand) => unknown = () => ({ found: "not-sent" }),
-  { box = true, connected = true } = {},
+  { box = true, connected = true, inChat = [] as readonly string[] } = {},
 ) {
   const sent: BridgeCommand[] = [];
   const announced: string[] = [];
@@ -82,7 +88,8 @@ async function rows(
   const keys = [`engine:${engine}|t1`];
   const Rows = () =>
     createElement(WaitingSends, {
-      ...{ waiting: useWaitingSends(keys), taskKey: "t1", keys, box, connected },
+      waiting: useWaitingSends(keys, (id) => inChat.includes(id)),
+      ...{ taskKey: "t1", keys, box, connected },
       onAnnounce: (words: string) => void announced.push(words),
     });
   let tree!: ReturnType<typeof create>;
@@ -241,6 +248,57 @@ it("#5864: with no connection one that isn't confirmed says only that", async ()
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each([
+  ["still in its chat isn't there a second time", ["m2"], 0],
+  ["out of its chat can be read and copied", [], 1],
+])("#5884: a message whose Edit isn't confirmed that is %s", async (_, inChat, count) => {
+  vi.useFakeTimers({ toFake: [...TIMERS], shouldAdvanceTime: true });
+  try {
+    const engine = engineId();
+    waits(engine, { said: undefined as never, edit: "m2" });
+    const gone = () => Promise.reject(new Error("Not connected to the engine."));
+    const at = await rows(engine, gone, { box: false, connected: false, inChat });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
+    expect(at.count()).toBe(count);
+    expect(at.offers()).toEqual(count === 0 ? [] : ["Copy"]);
+    expect(sendings()).toHaveLength(1);
+    await at.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#5884: in a chat with no box, a message Edit took out as the app closed stands there with Copy and Delete", async () => {
+  const engine = engineId();
+  waits(engine, { said: undefined as never, edit: "m2" });
+  const at = await rows(engine, () => ({ found: "taken-back", reason: "" }), { box: false });
+  expect(at.sent).toEqual([{ type: "findSent", key: "t1", sendId: "send-1", edit: "m2" }]);
+  expect(at.has("Message taken back.")).toBe(true);
+  expect(at.offers()).toEqual(["Copy", "Delete"]);
+  await at.close();
+});
+
+it("#5884: with no room to keep why it is back, the message still stands there, and keeps it once there is room", async () => {
+  const engine = engineId();
+  waits(engine, { said: undefined as never, edit: "m2" });
+  room = (value) => !value.includes("Message taken back.");
+  const there = async () => {
+    const at = await rows(engine, () => ({ found: "taken-back", reason: "" }), { box: false });
+    expect(at.has("Water the beds")).toBe(true);
+    expect(at.has("Message taken back.")).toBe(true);
+    expect(at.offers()).toEqual(["Copy", "Delete"]);
+    return at;
+  };
+  await (await there()).close();
+  expect(sendings()[0]!.said).toBeUndefined();
+  room = () => true;
+  const at = await there();
+  expect(sendings()[0]!.said?.title).toBe("Message taken back.");
+  await at.press("Delete");
+  expect([at.count(), sendings()]).toEqual([0, []]);
+  await at.close();
 });
 
 it("#5864: Copy includes my comment on a quote that waits, also with no words beside it", async () => {

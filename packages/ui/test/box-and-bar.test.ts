@@ -9,6 +9,7 @@ import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { focusChat } from "../src/chat-focus.ts";
 import { ClosedChat, type StopThere } from "../src/ClosedChat.tsx";
 import { Composer } from "../src/Composer.tsx";
+import { isKeptSend } from "../src/kept-sends.ts";
 import { shelfMessages } from "../src/live.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { TAKEN_BACK_WORDS } from "../src/whose.ts";
@@ -53,7 +54,7 @@ async function chat() {
     ...real,
     invoke: async (command: BridgeCommand) => {
       const result = await real.invoke(command);
-      if (command.type !== "takeBackMessage") return result;
+      if (command.type !== "takeBackMessage" || command.look) return result;
       await answered;
       return { ...(result as BridgeResultFor<TakeBack>), attachments: [FILE] };
     },
@@ -256,4 +257,25 @@ it("#3617: ⌘. and Escape stop the run from the bar, and nothing while none run
   expect(await press(".", elsewhere, command)).toBe(0);
   await act(() => tree.unmount());
   expect(pressed.size).toBe(0);
+});
+
+it("#5884: a device with room for the words only once has those of a message edited on the bar in the draft", async () => {
+  const kept = new Map<string, string>();
+  const names = (of: (name: string) => boolean) => [...kept.keys()].filter(of);
+  const isDraft = (name: string) => name.startsWith("clawtrate.draft.");
+  vi.stubGlobal("localStorage", {
+    getItem: (name: string) => kept.get(name) ?? null,
+    setItem: (name: string, value: string) => {
+      if (isDraft(name) && names(isKeptSend).length > 0) throw new Error("QuotaExceededError");
+      kept.set(name, value);
+    },
+    removeItem: (name: string) => void kept.delete(name),
+  });
+  const here = await chat();
+  await here.draw("bar");
+  await here.edit();
+  expect(names(isKeptSend)).toHaveLength(1);
+  await here.answer();
+  await waitUntil(() => names(isKeptSend).length === 0, "its copy let go");
+  expect(names(isDraft).map((name) => kept.get(name))).toEqual(["Then the pots."]);
 });
