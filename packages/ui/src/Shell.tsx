@@ -1720,7 +1720,6 @@ export function Shell({
   const showWaiting = (only: NeedsYouRow | null, may?: "may"): boolean => {
     if (inert || shellDialogOpen || leavingLoses(document)) return false;
     // It waits on another computer: nothing here gives way before that one is on screen.
-    if (may) return true;
     // Of several, a folded sidebar unfolds for the list, and the main pane narrows with it.
     const unfolds = !only && railWidth === RAIL_PICTURES;
     const railNext = unfolds
