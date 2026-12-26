@@ -22,6 +22,7 @@ import type {
 } from "@clawtrate/core/chat-service";
 import {
   CHAT_CARD_MAX,
+  CHAT_KEPT_MS,
   CHAT_TEXT_MAX_BYTES,
   chatFileIsTheirs,
   chatLength,
@@ -350,6 +351,14 @@ export class ChatServices {
       },
       written: (seq) => this.#written(seq),
     });
+    // An address at Discord is in memory alone, so an answer that would need a yes to go there no
+    // longer can. Whoever looks at it reads that, in place of a Post that fails.
+    db.exec(
+      `UPDATE chat_events SET reply_until = 0
+       WHERE reply_until > 0 AND EXISTS (
+         SELECT 1 FROM chat_links l WHERE l.id = link_id AND l.service = 'discord'
+           AND (answer_digest IS NOT NULL OR ifnull(chat_events.audience, l.audience) = 'shared'))`,
+    );
     // What the engine before this one left there.
     const signs = db
       .prepare(
@@ -418,6 +427,8 @@ export class ChatServices {
   }
 
   #ready({ at, ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
+    const { proved = -Infinity } = this.#socket;
+    const away = at - (proved + this.#ahead);
     this.#ahead = at - this.#options.clock.now();
     // The service takes this engine, so no update is needed to link.
     for (const [device, step] of this.#ended)
@@ -436,6 +447,8 @@ export class ChatServices {
         const { linkId, threadId } = (each ?? {}) as Payload;
         if (stable(linkId) && typeof threadId === "string") this.#stopped(linkId, threadId);
       }
+      // So long that the service may have forgotten a Stop.
+      if (away >= CHAT_KEPT_MS) this.chat.outlived(at - CHAT_KEPT_MS, this.#ahead);
     } finally {
       this.#hushed = false;
     }
@@ -1148,12 +1161,7 @@ export class ChatServices {
     return { as: "status", status: "failed", ...failed, ...event };
   }
 
-  #send(
-    to: Sign,
-    what: ChatSend["what"],
-    sendId: string = randomUUID(),
-    at = this.#served(),
-  ) {
+  #send(to: Sign, what: ChatSend["what"], sendId: string = randomUUID(), at = this.#served()) {
     const send = { sendId, at, what };
     return this.#out.send({ ...addressOf(to), ...send });
   }
