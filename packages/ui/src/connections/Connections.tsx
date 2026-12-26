@@ -151,6 +151,7 @@ export function useConnectionsSection({
   asked,
   onServiceShown,
   engine,
+  openUpdates,
   notYet,
   t3Code,
   openBot,
@@ -163,6 +164,7 @@ export function useConnectionsSection({
   asked: AskedService | null;
   onServiceShown?: ((service: ChatServiceName | null) => void) | undefined;
   engine: Parameters<typeof useServiceLinks>[0]["engine"];
+  openUpdates: () => void;
   /** This Mac's background bots can't use accounts yet: that line is all it has. */
   notYet: boolean;
   t3Code: T3CodeSetting;
@@ -195,6 +197,7 @@ export function useConnectionsSection({
     asked,
     onServiceShown,
     engine,
+    openUpdates,
   });
   const t3 = useT3CodeRow(t3Code, announce);
   // The account a page was opened on stays its account while it is listed; while it isn't, the
