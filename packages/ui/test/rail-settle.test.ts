@@ -357,6 +357,7 @@ it("#6418: a task with an answer that waits for Post stays where it is and says 
   await stays("Settle");
 
   // The person asks something else in the same chat, and its bot works on that.
+  await me.apply({ type: "openSession", key });
   let release = () => {};
   answer = new Promise((resolve) => (release = () => resolve("It is off.")));
   await me.apply({

@@ -451,9 +451,10 @@ it("#6418: a late message holds its chat open too, in words of its own", async (
   await expect(settle(me, key)).rejects.toThrow(
     "A message is waiting. Choose Answer or Don’t answer first.",
   );
+  expect(frames(me, "task.archive")).toEqual([]);
+  // With nothing else in it, the chat goes with the no.
   await decide(me, serviceWaits![0]!.seq, "dismiss");
-  await until(me.client, () => waiting(me) === undefined);
-  await settle(me, key);
+  await until(me.client, () => !tasksOf(me).some((task) => task.key === key));
   expect(service.texts()).toEqual([]);
 });
 
