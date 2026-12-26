@@ -144,7 +144,8 @@ describe("#4240: the models of a computer that runs bots", () => {
     );
     await me.client.command("bot.relocate", { botId, worksOn: machine.id, subscription: "codex" });
     await until(me.client, (state) => state.bots[0]?.worksOn === machine.id);
-    const { stamp } = await me.apply({ type: "readBotCopy", botId });
+    const { stamp, createdAt } = await me.apply({ type: "readBotCopy", botId });
+    expect(createdAt).toBe(me.client.bot(botId)!.createdAt);
     const press = {
       type: "duplicateBot" as const,
       botId,
@@ -154,6 +155,7 @@ describe("#4240: the models of a computer that runs bots", () => {
       job: "",
       worksOn: machine.id,
       commandId: "first-copy",
+      sourceCreatedAt: createdAt!,
     };
     const made = await me.apply(press);
     expect(made.kind).toBe("made");
@@ -165,10 +167,20 @@ describe("#4240: the models of a computer that runs bots", () => {
     expect(await me.apply({ ...noId, name: "Twin" })).toMatchObject({ kind: "made" });
     expect(once).toHaveBeenCalledWith(
       "bot.duplicate",
-      expect.anything(),
+      expect.objectContaining({ sourceCreatedAt: createdAt }),
       expect.any(String),
       expect.anything(),
     );
+    once.mockClear();
+    expect(
+      await me.apply({
+        ...press,
+        commandId: "stale",
+        name: "Late",
+        sourceCreatedAt: createdAt! - 1,
+      }),
+    ).toMatchObject({ kind: "not-sent" });
+    expect(once).not.toHaveBeenCalled();
     await me.client.command("bot.relocate", { botId, worksOn: null, subscription: "codex" });
     await until(me.client, () => !me.client.bot(botId)?.worksOn);
     expect(await me.apply(press)).toMatchObject({ kind: "made", plan: { botId: made.plan.botId } });

@@ -22,6 +22,11 @@ describe("F-048 the bridge's commands", () => {
       worksOn: "air",
     };
     expect(parseBridgeCommand(copy)).toEqual(copy);
+    const guarded = { ...copy, sourceCreatedAt: 0 };
+    expect(parseBridgeCommand(guarded)).toEqual(guarded);
+    expect(() => parseBridgeCommand({ ...copy, sourceCreatedAt: "0" })).toThrow(
+      "invalid creation record",
+    );
     expect(() => parseBridgeCommand({ ...copy, worksOn: "" })).toThrow("invalid machine");
   });
 

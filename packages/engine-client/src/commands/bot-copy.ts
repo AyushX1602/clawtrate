@@ -404,6 +404,7 @@ export const BOT_COPY_COMMANDS = {
     return {
       stamp: readStamp(client),
       botId,
+      ...(bot?.createdAt !== undefined && { createdAt: bot.createdAt }),
       name: (bot?.name ?? botId).slice(0, MAX_SHOWN_NAME_CHARS),
       listed,
       picture: typeof bot?.picture === "string",
@@ -424,10 +425,12 @@ export const BOT_COPY_COMMANDS = {
     };
   },
   async duplicateBot(command, { client }) {
-    // On a retry the engine may have changed. An older one ignores worksOn altogether.
+    const { botId, stamp, worksOn, sourceCreatedAt } = command;
+    // On a retry the engine may have changed. Older engines ignore the source checks.
     if (
-      !sameRead(client, command.stamp) ||
-      (command.worksOn !== undefined && !client.canDuplicateOn(command.worksOn))
+      !sameRead(client, stamp) ||
+      (worksOn !== undefined && !client.canDuplicateOn(worksOn)) ||
+      (sourceCreatedAt !== undefined && client.bot(botId)?.createdAt !== sourceCreatedAt)
     )
       return { kind: "not-sent", message: CHANGED_WHILE_CHOOSING, why: "unsent" };
     const name = copyName(command.name);
@@ -437,7 +440,6 @@ export const BOT_COPY_COMMANDS = {
         message: "The bot needs a name. Nothing was made.",
         why: "unsent",
       };
-    const { botId, stamp } = command;
     const source = nameOf(client, botId);
     // Why a copy failed comes as it goes, before the shell that drops it.
     const failed = new Map<string, BotPurged["copy"]>();
@@ -447,10 +449,15 @@ export const BOT_COPY_COMMANDS = {
       return await sent(
         client,
         "bot.duplicate",
-        { botId, name, ...(command.worksOn !== undefined && { worksOn: command.worksOn }) },
+        {
+          botId,
+          name,
+          ...(worksOn !== undefined && { worksOn }),
+          ...(sourceCreatedAt !== undefined && { sourceCreatedAt }),
+        },
         plan,
         // A copy on another computer must never replay before we've checked the new connection.
-        command.commandId ?? (command.worksOn === undefined ? undefined : randomId()),
+        command.commandId ?? (worksOn === undefined ? undefined : randomId()),
         (copyId) => {
           const why = failed.get(copyId);
           return why && copyFailed(why, source);

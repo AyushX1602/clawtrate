@@ -2017,6 +2017,8 @@ export type BridgeCommand =
   | {
       type: "duplicateBot";
       botId: string;
+      /** A purged bot's id can belong to another bot on the same computer. */
+      sourceCreatedAt?: number;
       /** The computer shown on opening Duplicate. Absent for a bot on the engine itself. */
       worksOn?: string;
       /** With the connection it was read on: a press after a reconnect sends nothing. */
@@ -6509,6 +6511,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "duplicateBot",
         botId: botId(command.botId),
+        ...(command.sourceCreatedAt === undefined
+          ? {}
+          : {
+              sourceCreatedAt: count(
+                command.sourceCreatedAt,
+                Number.MAX_SAFE_INTEGER,
+                "creation record",
+              ),
+            }),
         ...(command.worksOn === undefined ? {} : { worksOn: id(command.worksOn, "machine") }),
         stamp: readStampOf(command.stamp),
         name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),

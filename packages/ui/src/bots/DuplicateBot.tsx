@@ -51,9 +51,9 @@ export function DuplicateBot({
   connection,
   onClose,
 }: {
-  bot: Pick<Bot, "id" | "name" | "worksOn">;
+  bot: Pick<Bot, "id" | "name" | "worksOn" | "createdAt">;
   /** The bots the app holds: whether the engine's refusal is of the name. */
-  bots: readonly Pick<Bot, "id" | "name" | "worksOn" | "permissions">[];
+  bots: readonly Pick<Bot, "id" | "name" | "worksOn" | "createdAt" | "permissions">[];
   connection: ConnectionState;
   machines: readonly WorkMachine[] | undefined;
   /** `open`: the copy to open, once it is made. `said`: as for Import a bot. */
@@ -177,6 +177,7 @@ export function DuplicateBot({
       .invoke({
         type: "duplicateBot",
         botId: bot.id,
+        ...(source.createdAt !== undefined && { sourceCreatedAt: source.createdAt }),
         ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
         stamp: press.stamp,
         name: press.name,
@@ -217,7 +218,12 @@ export function DuplicateBot({
   );
 
   const why =
-    !here || here.worksOn !== bot.worksOn
+    !here ||
+    here.worksOn !== bot.worksOn ||
+    here.createdAt !== bot.createdAt ||
+    (connection.engine &&
+      "source" in phase &&
+      (!phase.source.listed || phase.source.createdAt !== bot.createdAt))
       ? `${bot.name} changed. Close this dialog and open Duplicate again.`
       : duplicateReason(bot, connection, machines);
   let body: ReactNode;

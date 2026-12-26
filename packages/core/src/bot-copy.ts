@@ -106,6 +106,7 @@ export type BotCopySource = {
   /** Where it was read, with the connection it was read on: a copy is asked only on that one. */
   stamp: ReadStamp;
   botId: string;
+  createdAt?: number;
   /** The name for display, cut at `MAX_NAME_CHARS`. */
   name: string;
   listed: boolean;

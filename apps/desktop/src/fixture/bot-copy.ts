@@ -117,6 +117,7 @@ export function botCopyCommands(params: BotCopyParams) {
     return {
       stamp: stampOf(state),
       botId,
+      ...(bot?.createdAt !== undefined && { createdAt: bot.createdAt }),
       name: bot?.name ?? botId,
       listed: bot !== undefined,
       picture: bot?.avatarUrl != null,

@@ -19,6 +19,17 @@ const sentCopies = (page: Page) =>
     ).clawtrateFixture.sent.filter((command) => command.type === "duplicateBot"),
   );
 
+const replacePip = (page: Page, createdAt: number) =>
+  page.evaluate((createdAt) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: state.bots.map((bot) => (bot.id === "pip" ? { ...bot, createdAt } : bot)),
+    }));
+  }, createdAt);
+
 async function openCopy(page: Page, query: string) {
   await openFixture(page, `${PIP}&access=admin&${query}`, "dark");
   await onEngine(page);
@@ -59,11 +70,17 @@ for (const size of SHOWN) {
           }));
         }, id);
       await move("air");
+      await replacePip(page, 1);
       const duplicate = page.getByRole("button", { name: "Duplicate…" });
       await expect(duplicate).toBeEnabled();
       await duplicate.click();
       const dialog = page.getByTestId("duplicate-bot");
       await expect(dialog.getByText("The copy will also work on Air.")).toBeVisible();
+      await replacePip(page, 2);
+      await expect(dialog.getByTestId("copy-send")).toBeDisabled();
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await duplicate.click();
+      await expect(dialog.getByTestId("copy-send")).toBeEnabled();
       await move("studio");
       await expect(dialog.getByTestId("copy-send")).toBeDisabled();
       await dialog.getByTestId("copy-name").press("Enter");
@@ -74,7 +91,7 @@ for (const size of SHOWN) {
       await dialog.getByTestId("copy-send").click();
       await expect(dialog).toHaveCount(0);
       expect(await sentCopies(page)).toEqual([
-        expect.objectContaining({ botId: "pip", worksOn: "studio" }),
+        expect.objectContaining({ botId: "pip", worksOn: "studio", sourceCreatedAt: 2 }),
       ]);
     });
 
@@ -133,6 +150,42 @@ for (const size of SHOWN) {
 
 test.describe("behaviour", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
+
+  test("F-048: a read of another bot under the same id cannot start a copy", async ({ page }) => {
+    await openFixture(page, `${PIP}&access=admin`, "dark");
+    await onEngine(page);
+    await replacePip(page, 1);
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      };
+      const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+      clawtrateFixture.invoke = async (command) => {
+        const answer = await invoke(command);
+        return command.type === "readBotCopy" ? { ...(answer as object), createdAt: 2 } : answer;
+      };
+    });
+    await page.getByRole("button", { name: "Duplicate…" }).click();
+    await expect(page.getByTestId("copy-send")).toBeDisabled();
+    await page.getByTestId("copy-name").press("Enter");
+    expect(await sentCopies(page)).toHaveLength(0);
+  });
+
+  test("F-048: Try again keeps the source and stops when its id is reused", async ({ page }) => {
+    await openFixture(page, `${PIP}&access=admin&copyresult=offline`, "dark");
+    await onEngine(page);
+    await replacePip(page, 1);
+    await page.getByRole("button", { name: "Duplicate…" }).click();
+    await page.getByTestId("copy-send").click();
+    const retry = page.getByRole("button", { name: "Try again" });
+    await retry.click();
+    await expect(retry).toBeEnabled();
+    await replacePip(page, 2);
+    await expect(retry).toHaveCount(0);
+    const sent = await sentCopies(page);
+    expect(sent).toMatchObject([{ sourceCreatedAt: 1 }, { sourceCreatedAt: 1 }]);
+    expect(sent[1]).toEqual(sent[0]);
+  });
 
   test("F-048: Duplicate makes the copy once, whole, and the copy opens", async ({ page }) => {
     const dialog = await openCopy(page, "");
