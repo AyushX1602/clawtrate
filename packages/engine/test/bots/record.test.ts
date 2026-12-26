@@ -1229,6 +1229,37 @@ describe("bots in the record", () => {
     expect(JSON.parse(readFileSync(join(botsRoot, botId, "bot.json"), "utf8")).model).toBe("m-2");
   });
 
+  it("#6327: a missing folder inside the person's own is shown in short, in the refusals and to every app, and the real one is looked at", async () => {
+    const home = tempDir("person-");
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const botsRoot = join(home, "bots");
+    mkdirSync(botsRoot);
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    const folder = join(botsRoot, botId);
+    const sign = process.platform === "win32" ? "%USERPROFILE%" : "~";
+    const short = join(sign, "bots", botId);
+    const reason = `Bot's folder is missing. Put it back at ${short}, or remove Bot.`;
+    commit(record, "bot.update", { botId, model: "m-1" });
+    expect(createBotResolver({ record, botsRoot, rules: "" }).missing(botId)).toBe(reason);
+
+    const read = botReaders({ record, botsRoot })["bot.file"]!;
+    const check = () => read({ botId, name: "AGENTS.md" }, new AbortController().signal);
+    expect(await check()).toEqual({ refused: reason });
+    await record.startWorker({ handlers: botEffectHandlers(record, botsRoot) }).drain();
+    const shown = () => record.shell().bots.find((bot) => bot.id === botId);
+    // An app puts this in its own sentence, and knows the refusal by the two being alike.
+    expect(shown()).toMatchObject({ status: "failed", missingFolder: short });
+
+    // The folder itself is still found where it is, never at its short form.
+    createBot(botsRoot, { id: botId, name: "Bot", job: "", agent: "codex", at: 0 });
+    expect(existsSync(folder)).toBe(true);
+    expect(await check()).not.toHaveProperty("refused");
+    expect(shown()?.missingFolder).toBeUndefined();
+  });
+
   it.each([
     [
       "stays missing when both find the folder gone",

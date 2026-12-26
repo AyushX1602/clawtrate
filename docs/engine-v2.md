@@ -1613,7 +1613,7 @@ A turn and the preview build the text with the same code: the resolver's `turnPa
 
 ### A missing bot folder
 
-At start the engine checks the folders against its record. While it runs, a turn opening the bot's folder or a `bot.file` read that finds it gone records the same failure. The shell keeps the bot and its tasks, with `status: "failed"`, `failure: "missing"` and `missingFolder`, the expected path on that machine. A turn that discovers the loss ends before the agent starts. Further sends are refused with the same explanation.
+At start the engine checks the folders against its record. While it runs, a turn opening the bot's folder or a `bot.file` read that finds it gone records the same failure. The shell keeps the bot and its tasks, with `status: "failed"`, `failure: "missing"` and `missingFolder`, the expected path on that machine as a person is shown it: in short from their own folder (`~`, on Windows `%USERPROFILE%`), whole anywhere else (`fromHome` in `packages/agents/src/text.ts`). Nothing opens it. A turn that discovers the loss ends before the agent starts. Further sends are refused with the same explanation.
 
 Check again repeats the Instructions read. For a missing bot the engine first checks the folder's `bot.json` against the bot's id and creation time, and reads the file from that same folder: one put at the path in between fails the read. Once the files can be read again, the shell shows the bot as ready and drops the path. This check only reads that bot's files. It never repairs files, moves folders or resends a message.
 
