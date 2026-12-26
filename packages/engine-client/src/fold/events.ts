@@ -719,8 +719,10 @@ export const PROJECT: Record<string, Projector> = {
   },
   "turn.queued": (record, event) =>
     queue(record, event, text(event.payload, "turnId"), text(event.payload, "messageId")),
-  "turn.began": (record, event) =>
-    editTurn(record, text(event.payload, "turnId"), (turn) => ({
+  "turn.began"(record, event) {
+    const { ordinal } = event.payload;
+    const turnId = text(event.payload, "turnId");
+    const began = editTurn(record, turnId, (turn) => ({
       ...turn,
       status: "running",
       startedAt: event.occurredAt,
@@ -728,7 +730,17 @@ export const PROJECT: Record<string, Projector> = {
       ...ranOn(event.payload, turn),
       ...(typeof event.payload.model === "string" ? { model: event.payload.model } : {}),
       handed: handedBy(event.payload, turn),
-    })),
+    }));
+    if (typeof ordinal !== "number") return began;
+    // A later message was told ahead of this one: it stands where it runs, below that answer.
+    const own = record.turns.find((turn) => turn.id === turnId)?.messageId;
+    const messages = change(
+      record.messages,
+      (message) => message.id === own,
+      (message) => ({ ...message, ordinal }),
+    );
+    return { ...began, messages: [...messages].sort(byOrdinal) };
+  },
   // Begun on a machine whose link went before its message was given: it waits for that machine
   // again, as a message sent while it was away does, and nothing of it ran.
   "turn.requeued": (record, event) =>
