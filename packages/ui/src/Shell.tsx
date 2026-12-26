@@ -162,7 +162,7 @@ import { DeleteBot } from "./bots/DeleteBot.tsx";
 import { UNDO } from "./bots/line-words.ts";
 import { useDeletedNotice } from "./bots/DeletedBots.tsx";
 import { useJoinedDevice } from "./settings/JoinedDevice.tsx";
-import { copyOffer, copyUnavailable } from "./bots/copy-words.ts";
+import { copyOffer, duplicateReason } from "./bots/copy-words.ts";
 import { importUnavailable } from "./bots/file-words.ts";
 import { DuplicateBot } from "./bots/DuplicateBot.tsx";
 import { ExportBot } from "./bots/ExportBot.tsx";
@@ -2741,9 +2741,7 @@ export function Shell({
           onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
           onImportBot={makesHere ? () => setImporting(true) : null}
           importReason={importUnavailable(copyOffer(state.connection), state.connection)}
-          duplicateReason={(name) =>
-            copyUnavailable(name, copyOffer(state.connection), engineMachine(state.connection))
-          }
+          duplicateReason={(each) => duplicateReason(each, state.connection)}
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
           routinesOpen={routinesOpen}

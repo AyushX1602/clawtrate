@@ -1500,6 +1500,11 @@ export const duplicateBot = (
     if (source === undefined) return { refused: "That bot does not exist." };
     if (source.status === "creating") return { refused: "That bot is still being made." };
     if (source.status !== "ready") return { refused: `That bot is ${source.status}.` };
+    // A copy works on this computer: made of one that doesn't, it would move without a word.
+    if (source.worksOn !== null) {
+      const works = `${source.name} works on another computer`;
+      return { refused: `${works}, so Clawtrate can't duplicate it yet.` };
+    }
     // Its files are read as they are: never while its agent may be writing them.
     if (state.botActiveTurns(source.id).some((id) => id !== ownTurn))
       return { refused: BUSY_SOURCE };

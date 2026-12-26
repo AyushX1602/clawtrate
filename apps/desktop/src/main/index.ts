@@ -93,17 +93,20 @@ import {
   APPLICATIONS_PLACE,
   applicationsMover,
   askAtStart,
+  keepLink,
   keepMoved,
   macRun,
   movedLine,
   moveWhenAsked,
   openAfterQuit,
+  takeLink,
   takeMoved,
   translocated,
   watchArrival,
   type MoveHost,
 } from "./move-to-applications.ts";
 import { movingOptions, showMoving } from "./moving-window.ts";
+import { onSessionEnd } from "./session-end.ts";
 import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
@@ -844,6 +847,10 @@ async function captureAndQuit(win: BrowserWindow, path: string): Promise<void> {
   app.quit();
 }
 
+// An engine starts no run while the Windows session ends: each would only be cut off. The pause ends
+// by itself when the person cancels that.
+onSessionEnd(app, () => void engineProcess?.pauseRuns(true));
+
 /**
  * Every web contents, the window's and any other: no new windows (links from
  * transcripts open in the system browser), no navigation, no webviews. What its
@@ -881,7 +888,7 @@ function lockDownSession(): void {
       details.url.startsWith("devtools:") ||
       details.url.startsWith("data:") ||
       (details.resourceType === "image" && details.url.startsWith("https://"));
-    // A bot's page in its frame reaches nothing, whatever the address (`framed.ts`).
+    // A request known to come from a bot's page is refused, whatever the address (`framed.ts`).
     const framed = !details.url.startsWith("devtools:") && fromFramedPage(details);
     callback({ cancel: !allowed || framed });
   });
@@ -1325,6 +1332,7 @@ const mover = () => {
   });
 };
 const movedPath = () => join(app.getPath("userData"), "moved-to-applications");
+const keptLinkPath = () => join(app.getPath("userData"), "link-to-open");
 
 const moveHost = (): MoveHost => {
   let agreed: string[] = [];
@@ -1362,6 +1370,7 @@ const moveHost = (): MoveHost => {
       const atLogin = moved && app.getLoginItemSettings().status === "enabled";
       if (moved && keepMoved(movedPath(), atLogin) && atLogin)
         app.setLoginItemSettings({ openAtLogin: false });
+      if (!endingSession) keepLink(keptLinkPath(), links.waiting());
       if (!endingSession) openAfterQuit(APPLICATIONS_PLACE);
       quitNow();
     },
@@ -1541,7 +1550,9 @@ async function startInterface(): Promise<void> {
       use(await updater.promise, ...args);
   ipcMain.handle(
     "clawtrate:update:restart",
-    withUpdates((updates, id: unknown) => updates.restart(id, () => confirmQuit(true))),
+    withUpdates((updates, id: unknown, seen: unknown) =>
+      updates.askRestart(id, seen, () => confirmQuit(true)),
+    ),
   );
   ipcMain.handle(
     "clawtrate:update:get",
@@ -2481,6 +2492,9 @@ if (background && !computer) {
     app.on("activate", promote);
     app.on("open-file", promote);
   }
+  // Before any other link, which is newer: only the latest is held.
+  const keptLink = realMac ? takeLink(keptLinkPath(), macApp === APPLICATIONS_PLACE) : null;
+  if (keptLink !== null) links.receive(keptLink);
   // macOS: a link opened while the app runs, or the one that launched it, which
   // can come before the window exists.
   app.on("open-url", (event, url) => {

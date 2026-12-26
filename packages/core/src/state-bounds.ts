@@ -838,6 +838,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   unanswered: FLAG,
   onItsWay: FLAG,
   carried: ENUM,
+  takingBack: FLAG,
   unmarked: FLAG,
   gatewayId: ID,
   from: person,
@@ -1462,6 +1463,7 @@ const item = flagged<TranscriptItem>()({
   writerUnknown: FLAG,
   broughtOver: FLAG,
   cantChange: FLAG,
+  directInstruction: FLAG,
   engineLine,
   missedRun,
   runsUsed: NUMBER,
@@ -2475,6 +2477,13 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   botHomeId: ID,
   // A partial list could hide the focused home. Keep the sidebar collection whole or omit it.
   botHomes: json(8_388_608),
+  pendingRemovals: list(
+    100,
+    object<NonNullable<ClawtrateState["pendingRemovals"]>[number]>()({
+      homeId: ID,
+      computer: NAME,
+    }),
+  ),
   newEngine: object<NonNullable<ClawtrateState["newEngine"]>>()({ id: ID, name: NAME }),
   deviceMarked: object<NonNullable<ClawtrateState["deviceMarked"]>>()({
     id: ID,
@@ -2622,6 +2631,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     reviewed: NUMBER,
     offered: list(2, ENUM),
     reachable: FLAG,
+    outdated: FLAG,
     links: list(
       MAX_SERVICE_LINKS,
       object<ServiceLink>()({
