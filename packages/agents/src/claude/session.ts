@@ -155,6 +155,8 @@ interface Turn {
   readonly messages: SDKUserMessage[];
   /** Uuids of this turn's messages that no result has answered yet, in the order sent. */
   outstanding: string[];
+  /** Uuids of the messages steered in that Claude Code has shown no sign of having taken. */
+  readonly unsaid: Set<string>;
   /** Claude Code reported a prompt of this turn as queued and has not started it yet. */
   queued: boolean;
   /** Claude Code has taken this turn's prompt, so a stop now reaches the turn. */
@@ -374,6 +376,7 @@ export class ClaudeSession implements AgentSession {
       id: input.turnId,
       messages: [],
       outstanding: [],
+      unsaid: new Set(),
       queued: false,
       begun: false,
       stopping: false,
@@ -715,7 +718,9 @@ export class ClaudeSession implements AgentSession {
     // Its program has ended, and the turn only waits to hear why: nothing would take this.
     if (this.#early !== undefined) throw new Error("Claude Code has ended");
     this.#input.beforeActing?.();
-    this.#push(turn, { ...this.#message(input), priority: "next" });
+    const message = { ...this.#message(input), priority: "next" as const };
+    turn.unsaid.add(message.uuid!);
+    this.#push(turn, message);
   }
 
   /**
@@ -939,6 +944,7 @@ export class ClaudeSession implements AgentSession {
     const stamp = stampOf(message);
     if (stamp.length > 0) this.#answering = this.#owner(stamp);
     const turn = this.#turn;
+    for (const uuid of stamp) turn?.unsaid.delete(uuid);
     if (turn && !turn.begun && this.#queued(turn, message)) turn.queued = true;
     if (turn && !turn.begun && this.#took(turn, message)) {
       turn.begun = true;
@@ -1404,8 +1410,13 @@ export class ClaudeSession implements AgentSession {
   /** Ends the turn, if one goes on, with `failure`, and the session. */
   #over(failure: TurnFailure) {
     const turn = this.#turn;
+    const unsaid = failure.kind === "process_ended" && !failure.tooOld && turn?.unsaid.size;
+    const told = unsaid ? { ...failure, steersUnsaid: true as const } : failure;
     if (turn)
-      this.#endTurn(turn, turn.stopping ? { outcome: "stopped" } : { outcome: "failed", failure });
+      this.#endTurn(
+        turn,
+        turn.stopping ? { outcome: "stopped" } : { outcome: "failed", failure: told },
+      );
     this.#emit({ type: "session", status: "closed" });
   }
 

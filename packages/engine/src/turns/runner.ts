@@ -130,7 +130,7 @@ import { signInNeededLine, signInWithoutPluginsLine } from "../agents/installers
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
-import { personCanSendAgain, whyNotRunnable } from "./commands.ts";
+import { personCanSendAgain, steersUnsaidLine, whyNotRunnable } from "./commands.ts";
 import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
 import { prepareReports } from "../bots/hold-windows.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
@@ -2907,6 +2907,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         // All it said was the line that asks for more: once, the turn goes on with that.
         if (event.outcome === "finished" && turn.more && turn.asks?.of && !turn.asks.said) {
           return turn.stopRequested ? finish(turn, "stopped") : leaves(turn, held);
+        }
+        if (
+          event.outcome === "failed" &&
+          event.failure.kind === "process_ended" &&
+          event.failure.steersUnsaid === true
+        ) {
+          const name = agentNames[held.agent] ?? held.agent;
+          const line = steersUnsaidLine(name, botName(held.botId));
+          return finish(turn, "failed", event.failure, line, true);
         }
         if (event.outcome === "failed" && isFolderChanged(event.failure)) {
           return finish(turn, "failed", event.failure, folderChangedLine(canSendAgain(turn)));

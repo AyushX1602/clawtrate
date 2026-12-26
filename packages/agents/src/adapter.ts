@@ -816,8 +816,14 @@ export type TurnFailure =
   /**
    * `tooOld`: the program ended before it said anything, and its version is older than any its bots
    * run on. A mark, so an engine from before it takes a machine's failure as it always did.
+   * `steersUnsaid`: it was given a message while the turn ran, and never showed that it took it.
    */
-  | { readonly kind: "process_ended"; readonly message?: string; readonly tooOld?: true }
+  | {
+      readonly kind: "process_ended";
+      readonly message?: string;
+      readonly tooOld?: true;
+      readonly steersUnsaid?: true;
+    }
   /**
    * `tooLong`: the program said its conversation no longer fits its model. A mark on `other`, not a
    * kind of its own, so an engine from before it takes a machine's failure as it always did.

@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { stmt } from "../statements.ts";
+import { forgetAgain } from "./again-kept.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
 import { broughtByCalls, broughtByYes } from "../chat/tables.ts";
@@ -420,6 +421,7 @@ type TurnView = Pick<
   | "sendingMail"
   | "unfinishedTurns"
   | "givingAtStop"
+  | "givingInto"
   | "attempt"
   | "firstAttempt"
   | "recoveriesSince"
@@ -818,6 +820,14 @@ export function turnView(db: DatabaseSync): TurnView {
         .map(
           (row) => JSON.parse(String(row.payload_json)) as ReturnType<StateView["givingAtStop"]>[0],
         ),
+    givingInto: (turnId) =>
+      db
+        .prepare(
+          `SELECT 1 FROM effects WHERE status IN ('pending', 'running')
+             AND kind IN ('turn.steer', 'request.respond')
+             AND json_extract(payload_json, '$.turnId') = ? LIMIT 1`,
+        )
+        .get(turnId) !== undefined,
     turnStart(turnId) {
       const row = db
         .prepare(
@@ -1193,6 +1203,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
          (SELECT json_extract(answers_json, '$.turnId'), json_extract(answers_json, '$.requestId')
           FROM messages WHERE id = ?)`,
     ).run(messageId);
+    // One taken back that sent a failed turn again no longer did.
+    forgetAgain(db, "SELECT ? AS id", messageId);
     db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
     // Its files go with it.
     db.prepare("DELETE FROM files WHERE message_id = ?").run(messageId);

@@ -27,6 +27,7 @@ import {
 } from "@clawtrate/agents";
 import { forgetBotChat, keepOthersFiles } from "../chat/tables.ts";
 import { botChanged } from "../checkins/state.ts";
+import { forgetAgain } from "../turns/again-kept.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
@@ -2499,6 +2500,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
         `DELETE FROM ${table} WHERE turn_id IN (SELECT id FROM turns WHERE task_id IN (${TASKS}))`,
       ).run(id);
     }
+    forgetAgain(db, `SELECT id FROM messages WHERE task_id IN (${TASKS})`, id);
     for (const table of [
       "files",
       "task_changes",

@@ -124,6 +124,8 @@ export type ConnectionState = {
   routineRestore?: boolean;
   /** The engine can send a message again at its plan's reset (its welcome's `sendsAtReset`). */
   sendsAtReset?: boolean;
+  /** Try again sends all the person said into a run, once (its welcome's `sendsRunAgain`). */
+  sendsRunAgain?: boolean;
   /** The engine proves creates by receipt and guards edits and removals against later changes. */
   routineGuards?: boolean;
   /** A bot here can find out why another can't answer (its welcome's `checksBots`). */

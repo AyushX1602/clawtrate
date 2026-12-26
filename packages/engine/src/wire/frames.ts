@@ -26,6 +26,7 @@ import type {
 import type { ServiceCall } from "./service-call.ts";
 import { AGENT_NAMES } from "./subscription-name.ts";
 
+export { saidInto } from "./again.ts";
 export {
   MAX_SERVICE_ADDRESS_CHARS,
   MAX_SERVICE_NAME_CHARS,
@@ -279,6 +280,8 @@ export interface Message {
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
   quotes?: MessageQuote[];
+  /** The message whose failed run it sends again, whole (`sendsRunAgain`). */
+  again?: string;
   /**
    * On a person's answer to a bot's question (`request.answer`): that question, by its turn and its
    * id. An answer while its turn runs is kept in the turn, `sent`, at the time it was given, and
@@ -4717,6 +4720,13 @@ export type ServerFrame =
       routineRestore?: true;
       /** A message a used-up plan stopped can go again at the reset (`message.at-reset`). */
       sendsAtReset?: true;
+      /**
+       * `message.send` takes `again`, a message whose run failed: everything the person said into
+       * that run goes once more, as one message with a turn of its own. The engine reads it from its
+       * record and refuses a second one while the first is there (`Message.again`). An engine
+       * without this takes the words sent.
+       */
+      sendsRunAgain?: true;
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
       /** A bot here has `check_bot`, so one can be asked to fix what Get help found. */

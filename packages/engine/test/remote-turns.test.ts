@@ -2550,6 +2550,17 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     },
   );
 
+  it("#6185: a program there that ended before it showed that it had the last message is told home so", async () => {
+    const failure = { kind: "process_ended", steersUnsaid: true } as const;
+    const at = await machineAndHome(scripted([{ type: "end", outcome: "failed", failure }]));
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureMessage: expect.stringContaining("everything you sent") },
+      ]),
+    );
+  });
+
   it("#5467: a program there that wasn't tried yet is told home, and the chat says which and for what bot", async () => {
     const untried = { major: 1, asks: true };
     const agent: AgentAdapter = {

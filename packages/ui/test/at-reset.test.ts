@@ -263,3 +263,39 @@ describe("a message sent again at its plan's reset", () => {
     expect(not.names()).toContain("Try again");
   });
 });
+
+describe("#6185: how many messages Try again sends", () => {
+  const LINE =
+    "Claude Code stopped before Clawtrate could tell whether Ada got everything you sent.";
+  const plain = { message: LINE, kind: "process-ended" as const, detail: LINE };
+  const cards: [string, Given][] = [
+    ["used-up card, for the reset", {}],
+    ["used-up card, once its bot moved", { other: "moved" }],
+    ["failed card", { run: { error: plain } }],
+    ["note of a restart", { run: { state: "stopped", error: null, restarted: true } }],
+  ];
+
+  it.each(cards)("#6185: stands by the button of the %s, for more than one", async (_, given) => {
+    const card = (sendsAgain?: number) =>
+      drawn({ ...given, run: { ...given.run, ...(sendsAgain && { sendsAgain }) } });
+    expect((await card(3)).words()).toContain("Try again sends all 3 messages from this run.");
+    expect((await card(2)).words()).toContain("Try again sends both messages from this run.");
+    expect((await card()).words().join(" ")).not.toContain("messages from this run");
+  });
+
+  it("#6185: isn't said while it waits, once it went again, or where nothing can be sent", async () => {
+    for (const given of [
+      { run: { atReset: { at: RESET, state: "waiting" as const } } },
+      { run: { error: plain, sentAgain: true as const } },
+      { run: { error: plain }, item: { sender: "bot" } },
+    ]) {
+      const card = await drawn({ ...given, run: { ...given.run, sendsAgain: 3 } });
+      expect(card.names()).not.toContain("Try again");
+      expect(card.words().join(" ")).not.toContain("messages from this run");
+    }
+  });
+
+  it("#6185: the failed card says that the bot may not have everything", async () => {
+    expect((await drawn({ run: { error: plain } })).words()).toContain(LINE);
+  });
+});

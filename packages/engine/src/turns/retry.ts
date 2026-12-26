@@ -6,8 +6,8 @@
 // output and failed turn stay as they were. Each failed turn has at most one retry; the commit that
 // queues it is the one that marks it queued.
 //
-// An app asks for another kind (`message.at-reset`): at the reset the person's message goes again as
-// a new one, as Try again sends it. That one's turn is its own message's, so it is no retry
+// An app asks for another kind (`message.at-reset`): at the reset what the person said into the turn
+// goes again as a new message, as Try again sends it. That one's turn is its own message's, so it is no retry
 // (`retryOf`); the failed turn's row alone says that it waits, went or didn't.
 import type { DatabaseSync } from "node:sqlite";
 import type { EngineRecord } from "../record.ts";
@@ -23,7 +23,7 @@ import type {
 } from "../types.ts";
 import type { EffectHandler } from "../worker.ts";
 import { MISSED_GRACE_MS } from "../checkins/schedule.ts";
-import type { Message, RetryWhy, TurnRetry } from "../wire/frames.ts";
+import type { RetryWhy, TurnRetry } from "../wire/frames.ts";
 import {
   ALREADY_READ,
   askedInTeam,
@@ -34,6 +34,7 @@ import {
   TURN_DECIDERS,
   whyTaskNotRunnable,
 } from "./commands.ts";
+import { isTheirsToSend, NOT_YOURS_AGAIN, SENT_AGAIN } from "./again.ts";
 import { carriedRoutine } from "./speaker.ts";
 import { whyOf } from "./state.ts";
 
@@ -267,21 +268,6 @@ function whyNotNow(state: StateView, retry: Retry): RetryWhy | undefined {
   return state.lastTurn(turn.taskId)?.id === turn.id ? "not-runnable" : "not-latest";
 }
 
-/** `message` as `message.send` takes it, to go again: its words, files, quotes, links and reply. */
-function sameAgain(state: StateView, message: Message): Record<string, unknown> {
-  const { taskId, text, files, quotes, replyTo } = message;
-  // A link the person took back stays taken back.
-  const links = message.links.filter((link) => link.state !== "unlinked");
-  return {
-    taskId,
-    text,
-    ...(files.length > 0 && { files: files.map((file) => file.id) }),
-    ...(quotes?.length && { quotes }),
-    ...(links.length > 0 && { links: links.map((link) => link.taskId) }),
-    ...(replyTo && state.message(replyTo.messageId) && { replyTo: replyTo.messageId }),
-  };
-}
-
 export const RETRY_DECIDERS: Record<string, Decider> = {
   /**
    * A person's: their own message whose turn `turnId` stopped on a usage limit goes again at the
@@ -293,18 +279,11 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
     const turn = state.turn(String(turnId ?? ""));
     if (turn === undefined || turn.taskId !== taskId)
       return { refused: "That turn does not exist." };
-    const { from } = command;
-    const theirs =
-      from === undefined ||
-      !state.team() ||
-      state.speakerOf(turn.messageId).person ===
-        (from.owner ? state.ownerPerson() : (from.person ?? null));
-    if (!state.sentByClient(turn.messageId) || !theirs)
-      return { refused: "Only your own message is tried again." };
+    const theirs = isTheirsToSend(state, command, turn.messageId);
+    if (!state.sentByClient(turn.messageId) || !theirs) return { refused: NOT_YOURS_AGAIN };
     const known = state.retryOf(turn.id);
     if (known?.state === "scheduled") return NOTHING;
-    if (known !== undefined && known.state !== "cancelled")
-      return { refused: "That turn was tried again already." };
+    if (known !== undefined && known.state !== "cancelled") return { refused: SENT_AGAIN };
     return schedule(state, turn, command.at, "message.at-reset");
   },
 
@@ -319,7 +298,7 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
     const why = command.at - retry.at > MISSED_GRACE_MS ? "missed" : whyNotNow(state, retry);
     const message = state.message(retry.messageId);
     if (why !== undefined || message === undefined) return not(why ?? "gone");
-    const payload = sameAgain(state, message);
+    const payload = { taskId: retry.taskId, again: message.id };
     const sent = TURN_DECIDERS["message.send"]!(state, { ...command, payload }, newId);
     if ("refused" in sent) return not("not-runnable");
     // Whose words it says is as the first one kept it, but never more than a message carried on.

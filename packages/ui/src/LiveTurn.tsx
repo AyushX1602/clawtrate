@@ -13,7 +13,7 @@ import { requestProvidersPage } from "./bots/providers-page.ts";
 import { ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
 import { modelsOf } from "./bots/words.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
-import { type AtReset, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.tsx";
+import { type AtReset, SendsAll, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.tsx";
 import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AgentUpdate } from "./setup/FirstRun.tsx";
@@ -697,6 +697,7 @@ function RunEndingCard({
             )}
             {again && runNow?.plain && <> {runNow.plain}</>}
           </p>
+          {messageId && !refusing && <SendsAll count={run.sendsAgain} className="" />}
           {again && runNow?.under}
           {restart?.lines.map((line) => (
             <p key={line} data-testid="restart-line">
@@ -1042,6 +1043,9 @@ function RunEndingCard({
         {retries && refusedAtLimit}
         {retries && runNow?.button && <div className="fr-acts">{runNow.button}</div>}
         {retries && runNow?.under}
+        {retries && resend !== null && !refusing && (
+          <SendsAll count={run.sendsAgain} className="fr-line" />
+        )}
         {(retries
           ? resend !== null && !refusing
           : (connection.canManage && runsComputer(connection)) || askHelp) && (
@@ -1081,6 +1085,7 @@ function RunEndingCard({
         help={askHelp}
         runNow={runNow}
         atReset={atReset}
+        sendsAgain={run.sendsAgain}
         retry={
           resend
             ? {
@@ -1223,6 +1228,7 @@ function RunEndingCard({
     bot.worksOn == null &&
     (old === "runs" || (old === "asks" && bot.permissions === "ask")) &&
     transcript.runs.at(-1)?.id === run.id;
+  const tries = resend !== null && !refusing && !(waits !== null && waits <= now);
   const requestId = run.requestId ?? null;
   // The engine keeps a failed turn's sentence, never its program's raw output: no Raw there.
   const raw = connection?.engine === true ? undefined : run.error?.raw;
@@ -1386,6 +1392,7 @@ function RunEndingCard({
         </p>
       )}
       {updates && <AgentUpdate agent={binding?.provider} className="turn-error-reason" />}
+      {tries && <SendsAll count={run.sendsAgain} className="turn-error-reason" />}
       {runNow?.under}
       {(resend ||
         runNow?.button ||
@@ -1422,7 +1429,7 @@ function RunEndingCard({
             </button>
           )}
           {!tryFirst && (repeated ? ways.slice(0, 1) : ways).map(wayButton)}
-          {resend && !refusing && !(waits !== null && waits <= now) && (
+          {tries && (
             <button
               ref={retryRef}
               type="button"

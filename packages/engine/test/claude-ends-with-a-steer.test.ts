@@ -18,6 +18,8 @@ type RunQuery = NonNullable<ClaudeAdapterOptions["run"]>;
 /** One start of the program: the words it got, what it says, and its end. */
 interface Program {
   readonly got: string[];
+  /** The ids those words came under. */
+  readonly ids: string[];
   says(frame: Record<string, unknown>): void;
   ends(): void;
 }
@@ -32,11 +34,13 @@ async function firstRuns() {
   const run: RunQuery = ({ prompt }) => {
     const frames: Record<string, unknown>[] = [];
     const got: string[] = [];
+    const ids: string[] = [];
     let over = false;
     let wake = () => {};
     const ends = () => ((over = true), wake());
     programs.push({
       got,
+      ids,
       ends,
       says: (frame) => {
         frames.push({ session_id: "conversation-1", uuid: randomUUID(), ...frame });
@@ -44,7 +48,11 @@ async function firstRuns() {
       },
     });
     void (async () => {
-      for await (const { message } of prompt) if (!over) got.push(JSON.stringify(message.content));
+      for await (const { message, uuid } of prompt) {
+        if (over) continue;
+        got.push(JSON.stringify(message.content));
+        ids.push(String(uuid));
+      }
     })();
     async function* out() {
       for (;;) {
@@ -101,7 +109,15 @@ async function firstRuns() {
     programs.flatMap(({ got }) => got).filter((words) => words.includes(text)).length;
   const statuses = () =>
     record.snapshot(taskId).turns.map((turn) => turn.failureKind ?? turn.status);
-  return { programs, clock, send, times, statuses, version };
+  /** Try again on the first run, pressed once; why nothing went, or null. */
+  const again = () => {
+    const [turn] = record.snapshot(taskId).turns;
+    const payload = { taskId, again: turn!.messageId };
+    return record.commit({ id: randomUUID(), kind: "message.send", payload, at: clock.now() })
+      .receipt.error;
+  };
+  const failure = () => record.snapshot(taskId).turns[0]?.failureMessage;
+  return { programs, clock, send, times, statuses, version, again, failure };
 }
 
 it("#6093: a message given to Claude Code just before its program ends isn't given again", async () => {
@@ -133,4 +149,35 @@ it("#6093: a message sent into a run whose Claude Code has already ended goes in
   e.clock.advance(PROGRAM_ENDED_WAIT_MS);
   await vi.waitFor(() => expect(e.times("Extra")).toBe(1));
   expect(e.programs).toHaveLength(2);
+});
+
+it("#6185: says that Claude Code may not have the last message, and Try again sends both, once", async () => {
+  const e = await firstRuns();
+  e.programs[0]!.says({ type: "system", subtype: "init", tools: [], mcp_servers: [] });
+  e.send("Extra");
+  await vi.waitFor(() => expect(e.times("Extra")).toBe(1));
+  e.programs[0]!.ends();
+  await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended"]));
+  expect(e.failure()).toContain("stopped before Clawtrate could tell whether");
+  await settled();
+  expect(e.programs).toHaveLength(1);
+  expect(e.again()).toBeNull();
+  expect(e.again()).toBe("That turn was tried again already.");
+  e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+  await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+  await vi.waitFor(() => expect(e.programs[1]!.got).toHaveLength(1));
+  expect(e.programs[1]!.got[0]).toContain("First\\n\\nExtra");
+});
+
+it("#6185: once Claude Code showed that it took the last message, its end leaves no doubt of it", async () => {
+  const e = await firstRuns();
+  const [program] = e.programs;
+  program!.says({ type: "system", subtype: "init", tools: [], mcp_servers: [] });
+  e.send("Extra");
+  await vi.waitFor(() => expect(program!.ids).toHaveLength(2));
+  program!.says({ type: "command_lifecycle", state: "started", command_uuid: program!.ids[1] });
+  await settled();
+  program!.ends();
+  await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended"]));
+  expect(e.failure() ?? "").not.toContain("could tell whether");
 });

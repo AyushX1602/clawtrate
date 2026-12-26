@@ -28,6 +28,7 @@ import {
   isOffered,
   offeredBy,
   KNOWN_AGENTS,
+  saidInto,
   type BotAgent,
   type BotPurged,
   type AppSettingsRequest,
@@ -838,9 +839,23 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     }
     return told;
   };
-  /** The task's runs, those of a message sent again from here marked so (`keepSentAgain`). */
-  const withSentAgain = (taskId: string, { messages }: TaskRecord, runs: Run[]): Run[] => {
-    let told = runs;
+  /**
+   * The task's runs, those of a message sent again marked so: from here (`keepSentAgain`), or as the
+   * engine's record says. One Try again would send several messages of says how many.
+   */
+  const withSentAgain = (taskId: string, { messages, turns }: TaskRecord, runs: Run[]): Run[] => {
+    const again = new Set(messages.flatMap((each) => each.again ?? []));
+    const joined = new Set(messages.flatMap((each) => each.turnId ?? []));
+    const whole = store.get().connection.sendsRunAgain === true;
+    let told = runs.map((run): Run => {
+      const messageId = run.anchorItemId;
+      if (messageId !== null && again.has(messageId)) return { ...run, sentAgain: true };
+      const ended = run.state === "failed" || run.state === "stopped";
+      const attempts = turns.filter((turn) => ended && turn.messageId === messageId);
+      if (!whole || !attempts.some((turn) => joined.has(turn.id))) return run;
+      const sendsAgain = saidInto(attempts, messages).length;
+      return sendsAgain > 1 ? { ...run, sendsAgain } : run;
+    });
     for (const [messageId, again] of sentAgain) {
       if (again.taskId !== taskId || !messages.some((each) => each.id === messageId)) continue;
       if (messages.some((each) => each.id === again.copy)) again.seen = true;
