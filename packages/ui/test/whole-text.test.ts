@@ -401,6 +401,17 @@ describe("a person's quoted passages, drawn in part or whole (#1513)", () => {
       reads(state).value,
     );
 
+  it("#6256: several answers chosen together are each on a line of its own", () => {
+    const html = render(
+      createElement(PersonText, {
+        text: "North  \nEast, by the wall",
+        bubble: (words: ReactNode) => createElement("div", { className: "bubble" }, words),
+      }),
+      reads(undefined).value,
+    );
+    expect(html).toMatch(/North<br\/?>\s*East, by the wall/);
+  });
+
   it("draws its quote as text, never a link, before Show all and after it", () => {
     for (const html of [
       person(QUOTED.slice(0, 160), undefined),

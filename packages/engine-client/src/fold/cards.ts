@@ -41,22 +41,20 @@ const QUESTION_STATUS: Record<string, QuestionStatus> = {
   skipped: "dismissed",
 };
 
-/** The option chosen, or the text typed, as the engine stored it. */
-export function answerWords(request: AgentRequest): string | null {
-  const answer = request.answer as { optionId?: unknown; text?: unknown } | null;
-  if (typeof answer?.text === "string") return answer.text;
-  const chosen = request.options.find((option) => option.id === answer?.optionId);
-  return chosen?.label ?? null;
+/** Each option chosen, or the text typed, as the engine stored them. */
+function answersOf(request: AgentRequest): string[] | null {
+  const answer = request.answer as { optionId?: unknown; optionIds?: unknown; text?: unknown };
+  const { optionId, optionIds, text } = answer ?? {};
+  const ids: readonly unknown[] = Array.isArray(optionIds) ? optionIds : [optionId];
+  if (typeof text === "string" && !Array.isArray(optionIds)) return [text];
+  const chosen = request.options.filter(({ id }) => ids.includes(id)).map(({ label }) => label);
+  return chosen.length === 0 ? null : chosen;
 }
 
-/** Each option chosen, or the text typed, as the card shows them. */
-function answersOf(request: AgentRequest): string[] | null {
-  const { optionIds } = (request.answer ?? {}) as { optionIds?: unknown };
-  if (Array.isArray(optionIds))
-    return request.options.filter(({ id }) => optionIds.includes(id)).map(({ label }) => label);
-  const words = answerWords(request);
-  return words === null ? null : [words];
-}
+/** An answer as the chat shows it: each option chosen on a line of its own, in the question's order. */
+export const answerWords = (request: AgentRequest): string | null =>
+  // Two spaces keep a line's end in Markdown.
+  answersOf(request)?.join("  \n") ?? null;
 
 export function questionCard(request: AgentRequest): QuestionCard {
   const answers = request.status === "answered" ? answersOf(request) : null;

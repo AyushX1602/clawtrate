@@ -1,7 +1,7 @@
 // Every request a task at work still has open, as the shell lists it (`openRequests`).
 import { describe, expect, it } from "vitest";
 import { OPEN_REQUESTS_MAX, type EngineRecord, type ShellTask } from "../src/index.ts";
-import { answersInWords } from "../src/turns/commands.ts";
+import { answerOf, isInWords } from "../src/turns/commands.ts";
 import { taskIdOf, testRecord } from "./helpers.ts";
 
 let commands = 0;
@@ -118,8 +118,22 @@ describe("open requests", () => {
     expect(answers()).toEqual([null, null, null, null]);
     // Chosen, not typed: nothing of theirs is written into the chat.
     const [q1] = record.view((state) => state.requestsOf(turnId));
-    expect(answersInWords({ answer: { optionIds: ["1", "3"] } }, q1!)).toBe(false);
-    expect(answersInWords({ answer: { text: "North, East" } }, q1!)).toBe(true);
+    const inWords = (answer: unknown) => isInWords(answerOf({ answer }, q1!)!);
+    expect(inWords({ optionIds: ["1", "3"] })).toBe(false);
+    expect(inWords({ text: "North, East" })).toBe(true);
+    // One form at a time, in every way they can be put together.
+    for (const mixed of [
+      { optionId: "decline", optionIds: ["1", "3"] },
+      { optionId: "1", text: "North" },
+      { optionIds: ["1", "3"], text: "North, East" },
+      { optionId: null, text: "North" },
+      {},
+      null,
+    ])
+      expect(give("q1", mixed).receipt, JSON.stringify(mixed)).toMatchObject({
+        status: "refused",
+        error: "That is not an answer to the question.",
+      });
     give("q1", { optionIds: ["3", "1"] });
     // One of them, and what an older app gives: one option, or words.
     give("q3", { optionIds: ["2"] });

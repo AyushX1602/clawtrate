@@ -609,10 +609,22 @@ function chosenOf(request: AgentRequest, ids: unknown): Answer | undefined {
   return { text, optionIds: chosen.map(({ id }) => id) };
 }
 
-function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
-  const given = payload.answer;
-  if (typeof given !== "object" || given === null) return undefined;
+export const NOT_AN_ANSWER = "That is not an answer to the question.";
+/** Whether an answer has just one of its forms: an option, several of them, or words. */
+export function isOneForm(given: unknown): given is Record<string, unknown> {
+  if (typeof given !== "object" || given === null) return false;
   const { optionId, optionIds, text: said } = given as Record<string, unknown>;
+  return [optionId, optionIds, said].filter((form) => form !== undefined).length === 1;
+}
+
+/**
+ * An answer as it is recorded, or undefined for none to the request. Who may give it is decided by
+ * this reading too (`request.answer` in `server.ts`), so the two never differ.
+ */
+export function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
+  const given = payload.answer;
+  if (!isOneForm(given)) return undefined;
+  const { optionId, optionIds, text: said } = given;
   if (optionIds !== undefined) return chosenOf(request, optionIds);
   // An email goes only as approved: Send names the exact email by its digest. Never in words.
   const mail = request.action?.mail;
@@ -644,11 +656,9 @@ function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
   return typeof said === "string" && said.trim() !== "" ? { text: said } : undefined;
 }
 
-/** Whether an answer to the request would be kept as words, not as what it offers. */
-export function answersInWords(payload: Payload, request: AgentRequest): boolean {
-  const answer = answerOf(payload, request);
-  return answer !== undefined && "text" in answer && answer.optionIds === undefined;
-}
+/** Whether an answer is kept as words, not as what the request offers. */
+export const isInWords = (answer: Answer): boolean =>
+  "text" in answer && answer.optionIds === undefined;
 
 // The effects below have no task, so they never wait behind the running turn, and do not die with
 // the agent: run after a restart, they find no turn and fall back (a message gets its own turn, an
@@ -1826,8 +1836,7 @@ const PERSON: Record<string, Decider> = {
     if (refused !== undefined) return { refused };
     if (request.stopAsking !== undefined) {
       const given = answerOf(command.payload, request);
-      if (given === undefined || !("optionId" in given))
-        return { refused: "That is not an answer to the question." };
+      if (given === undefined || !("optionId" in given)) return { refused: NOT_AN_ANSWER };
       if ((command.payload.answer as { always?: unknown }).always !== undefined)
         return { refused: NOT_FOR_GOOD };
       return answeredStopAsking(state, command, request, given, newId);
@@ -1838,7 +1847,7 @@ const PERSON: Record<string, Decider> = {
       if (sends && command.payload.digest !== mail.digest) return { refused: MAIL_CHANGED };
     }
     const answer = answerOf(command.payload, request);
-    if (answer === undefined) return { refused: "That is not an answer to the question." };
+    if (answer === undefined) return { refused: NOT_AN_ANSWER };
     const given = command.payload.answer as { optionId?: unknown; always?: unknown };
     // With a Member's words in the turn, or in real work, never one its program would go on using.
     if (
