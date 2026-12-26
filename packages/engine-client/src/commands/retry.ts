@@ -1,8 +1,16 @@
 // Sending a person's message again on the engine: a turn that failed (Try again), and a message
 // whose turn never started, sent again and the copy that never ran removed so the conversation
 // keeps one row. Each is a new `message.send` with the same words, links and files, the files named
-// by the ids the engine holds them under: nothing is read back or put again. One press sends once.
-import { unsureSend, type BridgeCommand, type RunRawRead } from "@clawtrate/core";
+// by the ids the engine holds them under: nothing is read back or put again. The copy's command id
+// is made from the message's own (`sendAgainId`): the record says which message it is again, also
+// after a restart and on every device, and one pressed twice, wherever, goes once.
+import {
+  sendAgainId,
+  sendAgainPrefix,
+  unsureSend,
+  type BridgeCommand,
+  type RunRawRead,
+} from "@clawtrate/core";
 import type { Message } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
@@ -19,16 +27,26 @@ export const NOT_TO_RETRY = "That message is no longer available to retry.";
  * that didn't go: either way the copy has gone out, so the press is never sent again. */
 type Retried = { messageId: string; kept?: EngineRefusal; failed?: unknown };
 
+/**
+ * How many ids in a row a press goes under (`sendAgainId`), from the first. The engine keeps what
+ * it answered under each: a refusal, or a copy that was taken back since, moves the press on to the
+ * next. Past them it goes under an id of its own, so the refusal a person reads is always today's.
+ */
+const COUNTED_ATTEMPTS = 4;
+
+/** The engine took a copy under this id before, and that one is no longer in the chat. */
+class CopyGone extends Error {}
+
 /** The sends again under way, or whose outcome is unknown, by the message they send again. */
 const retries = new WeakMap<EngineClient, Map<string, Promise<Retried>>>();
-/**
- * The sends again answered, by the message they sent again: by its id, as the record holds another
- * object for it after each change to it and each time the task is read again. Each stands for as
- * long as the client says that message went again (`wasSentAgain`).
- */
-const answered = new WeakMap<EngineClient, Map<string, Retried>>();
 
-/** One press, one send: `message` is the one the client's record holds. */
+/** The copy of `message` in the chat, sent from any device: by the id it went under. */
+const copyOf = (client: EngineClient, key: string, message: Message): Message | undefined =>
+  client
+    .record(key)
+    ?.messages.find(({ commandId }) => commandId?.startsWith(sendAgainPrefix(message.id)));
+
+/** A press while the one before it is still out, or may have gone out, is that one. */
 function once(
   client: EngineClient,
   key: string,
@@ -36,20 +54,12 @@ function once(
   send: () => Promise<Retried>,
 ): Promise<Retried> {
   const id = `${key}:${message.id}`;
-  let ended = answered.get(client);
-  if (ended === undefined) answered.set(client, (ended = new Map()));
-  const done = ended.get(id);
-  if (done !== undefined && client.wasSentAgain(message.id)) return Promise.resolve(done);
   let held = retries.get(client);
   if (held === undefined) retries.set(client, (held = new Map()));
   const known = held.get(id);
   if (known !== undefined) return known;
-  // Only a press that sent nothing may be pressed again: one whose send may have gone out answers
-  // as it did, and is never sent twice.
   const sent = send().then(
     (retried) => {
-      ended.set(id, retried);
-      client.keepSentAgain(key, message.id, retried.messageId);
       held.delete(id);
       return retried;
     },
@@ -85,7 +95,8 @@ function sendCopy(
   client: EngineClient,
   key: string,
   message: Message,
-  past?: true,
+  past: true | undefined,
+  id: string,
 ): Promise<string> {
   const attachments = message.files.map((file) => ({
     fileName: file.name,
@@ -118,10 +129,33 @@ function sendCopy(
         ...links,
         ...(past && { pastWeekLimit: true as const }),
       };
-      const { made } = await client.command("message.send", payload, outgoing);
+      const { made, committed } = await client.command("message.send", payload, outgoing);
+      // Its event comes before its answer: a chat that lacks it by now has lost it.
+      const chat = committed === false ? client.record(key) : undefined;
+      if (chat && !chat.messages.some((each) => each.id === made[0])) throw new CopyGone();
       return made[0]!;
     },
+    id,
   );
+}
+
+/** The copy of `message` in the chat, sent now unless it is there: its id. */
+async function sentAgain(
+  client: EngineClient,
+  key: string,
+  message: Message,
+  past?: true,
+): Promise<string> {
+  const there = copyOf(client, key, message);
+  if (there !== undefined) return there.id;
+  for (let attempt = 1; attempt <= COUNTED_ATTEMPTS; attempt += 1) {
+    try {
+      return await sendCopy(client, key, message, past, sendAgainId(message.id, attempt));
+    } catch (error) {
+      if (!(error instanceof CopyGone || error instanceof EngineRefusal)) throw error;
+    }
+  }
+  return sendCopy(client, key, message, past, sendAgainId(message.id));
 }
 
 /**
@@ -139,7 +173,7 @@ function endedTurnsMessage(viewer: Viewer, key: string, runId: string): Message 
 const sendAgain = (viewer: Viewer, key: string, messageId: string, past?: true) => {
   const message = personMessage(viewer, key, messageId);
   return once(viewer.client, key, message, async () => ({
-    messageId: await sendCopy(viewer.client, key, message, past),
+    messageId: await sentAgain(viewer.client, key, message, past),
   }));
 };
 
@@ -147,8 +181,8 @@ const sendAgain = (viewer: Viewer, key: string, messageId: string, past?: true) 
 type NotRun = Extract<BridgeCommand, { type: "retryNotRun" | "dismissNotRun" }>;
 
 /**
- * Sent again, then the copy that never ran removed; when the engine keeps it, both rows stay and
- * the engine's words say why.
+ * Sent again unless its copy is there, then the one that never ran removed; when the engine keeps
+ * it, both rows stay and the engine's words say why.
  */
 async function retryNotRun(command: NotRun, viewer: Viewer): Promise<void> {
   if (command.stamp !== undefined) heldTo(viewer.client, command.stamp);
@@ -156,7 +190,7 @@ async function retryNotRun(command: NotRun, viewer: Viewer): Promise<void> {
   const message = endedTurnsMessage(viewer, key, command.runId);
   const { client } = viewer;
   const retried = await once(client, key, message, async () => {
-    const messageId = await sendCopy(client, key, message, command.pastWeekLimit);
+    const messageId = await sentAgain(client, key, message, command.pastWeekLimit);
     try {
       await client.command("message.delete", { messageId: message.id });
       return { messageId };
