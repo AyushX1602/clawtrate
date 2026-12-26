@@ -138,7 +138,7 @@ async function engine(extraHandlers: Record<string, EffectHandler> = {}, trash?:
     peer.send(frame);
     for (;;) {
       const next = await peer.next();
-      // Where a purged bot's folder went is told on its own (`purged.test.ts`).
+      // Where a purged bot's folder went is told on its own (`purged.windows.test.ts`).
       if (next.t === "bot.purged") continue;
       if (next.t !== "shell") return next;
       shells.push(next as unknown as Shell);
@@ -576,12 +576,13 @@ describe("bots in the record", () => {
       );
     }
 
-    // A copy is open to everyone, whatever its source is closed to.
+    // A copy is closed to the bots its source is closed to.
     await e.command("bot.duplicate", { botId: "notes", name: "Copy" });
     const copy = await e.settle("copy");
-    expect(copy).toMatchObject({ status: "ready", model: "m-1" });
-    expect(Object.keys(copy ?? {})).not.toContain("closedTo");
-    expect(readFileSync(join(e.root, "copy", "bot.json"), "utf8")).not.toContain("closedTo");
+    expect(copy).toMatchObject({ status: "ready", model: "m-1", closedTo: ["pens"] });
+    expect(JSON.parse(readFileSync(join(e.root, "copy", "bot.json"), "utf8"))).toMatchObject({
+      closedTo: ["pens"],
+    });
 
     await e.command("bot.update", { botId: "notes", closedTo: "all" });
     expect(await e.settle("notes")).toMatchObject({ closedTo: "all" });
@@ -2581,6 +2582,33 @@ describe("a copy of a bot", () => {
     expect(readdirSync(w.root).sort()).toEqual([...folders, "later"].sort());
   });
 
+  it("refuses a source that works on another computer and leaves nothing, and copies it once it is back", async () => {
+    const w = worked();
+    await w.source();
+    const there = {
+      ...{ known: true, name: "studio", runs: true, two: false },
+      ...{ connected: true, reported: true, ready: ["codex"] },
+    };
+    const move = (worksOn: string | null) => {
+      const payload = { botId: "notes", worksOn, subscription: "codex", there };
+      return commit(w.record, "bot.relocate", payload, `move-${worksOn ?? "back"}`);
+    };
+    expect(move("machine-1").receipt.status).toBe("accepted");
+    const bots = () => w.record.shell().bots.map((bot) => bot.id);
+    const before = [bots(), readdirSync(w.root).sort()];
+    expect(w.duplicate({ botId: "notes", name: "Copy" }).receipt).toMatchObject({
+      status: "refused",
+      error: `${NOTES.name} works on another computer, so Clawtrate can't duplicate it yet.`,
+    });
+    await w.worker.drain();
+    expect([bots(), readdirSync(w.root).sort()]).toEqual(before);
+
+    expect(move(null).receipt.status).toBe("accepted");
+    expect(w.duplicate({ botId: "notes", name: "Copy" }).receipt.status).toBe("accepted");
+    await w.worker.drain();
+    expect(w.status("copy")).toEqual(["ready", null]);
+  });
+
   it("refuses a source while a turn of its tasks is queued or running", async () => {
     const w = worked();
     await w.source();
@@ -2734,6 +2762,47 @@ describe("a copy of a bot", () => {
     ).toEqual(["bot-1", "copy", "notes"]);
     expect(readdirSync(w.root).sort()).toEqual(["copy", "notes"]);
   });
+
+  it.each<[string, Frame, Frame]>([
+    [
+      "with both switches off",
+      { usesProfile: false, closedTo: "all" },
+      { usesProfile: false, closedTo: "all" },
+    ],
+    [
+      "closed to some bots",
+      { closedTo: ["pens", "bot-1"] },
+      { usesProfile: true, closedTo: ["pens", "bot-1"] },
+    ],
+    ["with About you off alone", { usesProfile: false }, { usesProfile: false, closedTo: null }],
+    ["that is open", {}, { usesProfile: true, closedTo: null }],
+  ])(
+    "copies a bot %s no more open than it is, from the first moment and after a restart in between",
+    async (_, set, kept) => {
+      const root = tempDir("bots-");
+      const path = recordPath();
+      const first = testRecord(path);
+      const worker = first.startWorker({ handlers: botEffectHandlers(first, root) });
+      commit(first, "bot.create", NOTES, "c-notes");
+      commit(first, "bot.create", { ...NOTES, name: "Pens" }, "c-pens");
+      await worker.drain();
+      if (Object.keys(set).length > 0) commit(first, "bot.update", { botId: "notes", ...set });
+      await worker.drain();
+      await worker.stop();
+      const copy = (record: EngineRecord) => record.view((state) => state.bot("copy"));
+      commit(first, "bot.duplicate", { botId: "notes", name: "Copy" }, "c-copy");
+      expect(copy(first)).toMatchObject({ status: "creating", ...kept });
+      // What the source is told while the copy is made is the source's alone.
+      commit(first, "bot.update", { botId: "notes", closedTo: [], usesProfile: true }, "c-open");
+      first.close();
+
+      const second = testRecord(path, { newId: randomUUID });
+      await second.startWorker({ handlers: botEffectHandlers(second, root) }).drain();
+      expect(copy(second)).toMatchObject({ status: "ready", ...kept });
+      const file = JSON.parse(readFileSync(join(root, "copy", "bot.json"), "utf8")) as Frame;
+      expect(file.closedTo ?? null).toEqual(kept.closedTo);
+    },
+  );
 
   it("finishes after a crash between the row and the folder, as a plain create does", async () => {
     const root = tempDir("bots-");

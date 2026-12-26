@@ -824,11 +824,14 @@ describe("a bot's question card in a chat on the engine", () => {
     // The card's row is the last 450 points of the content, its question above the end's view.
     let row = one(renderer, "question-card").parent!;
     while (!row.props.onLayout) row = row.parent!;
+    scrollTo.mockClear();
     await act(async () => {
       transcript.props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
       transcript.props.onContentSizeChange(390, 1000);
       row.props.onLayout({ nativeEvent: { layout: { x: 0, y: 550, width: 358, height: 450 } } });
     });
+    // The card takes its initial place on the next frame, before the keyboard opens.
+    await settle(() => scrollTo.mock.calls.some(([options]) => options.animated === false));
     const risen = async (during?: () => Promise<void>) => {
       scrollTo.mockClear();
       await act(async () => {
@@ -1137,7 +1140,10 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
       one(renderer, "composer-notice")
         .findAll((node) => node.type === ("Text" as never))
         .map(textOf),
-    ).toEqual(["Message taken back.", "It comes back to the box after your answer."]);
+    ).toEqual([
+      "Couldn't confirm this message.",
+      "It may have arrived. It comes back to the box after your answer.",
+    ]);
     expect(runtime.drafts.aside(draftOf(drawn))).toBe(EARLIER);
     await act(() => chat.held.release());
     await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
@@ -1149,7 +1155,7 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     expect(JSON.stringify(transcript().items)).not.toContain(EARLIER);
   });
 
-  it("#5923: a message the connection gives up on over words typed for a secret is set aside, under its own first line", async () => {
+  it("#5923: a message the connection gives up on over words typed for a secret is set aside, and its notice says it may have arrived", async () => {
     const drawn = await asked(SECRET);
     const { renderer, transcript, chat, runtime } = drawn;
     await press(one(renderer, "stop"));
@@ -1166,6 +1172,7 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     await settle(() => all(renderer, "outgoing-cancelQueued").length === 1);
     await press(one(renderer, "question-own"));
     await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    vi.mocked(notificationAsync).mockClear();
     await act(async () => chat.me.clock.advance(SENDS_ITSELF_MS));
     await settle(() => transcript().outbox.length === 0);
     expect(one(renderer, "composer-field").props.value).toBe(TYPED);
@@ -1173,7 +1180,11 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
       one(renderer, "composer-notice")
         .findAll((node) => node.type === ("Text" as never))
         .map(textOf),
-    ).toEqual(["Couldn't confirm this message.", "It comes back to the box after your answer."]);
+    ).toEqual([
+      "Couldn't confirm this message.",
+      "It may have arrived. It comes back to the box after your answer.",
+    ]);
+    expect(notificationAsync).toHaveBeenCalledWith("error");
     expect(runtime.drafts.aside(draftOf(drawn))).toBe(EARLIER);
   });
 

@@ -2645,10 +2645,12 @@ describe("a sign-in", () => {
     const child = e.stand.children[0]!;
     child.end = async () => void (child.ends += 1);
     expect(await stop()).toEqual({ value: { result: "stopped" } });
-    await settle();
-    expect(child.ends).toBe(1);
     /** How many times Codex was started to be looked at. */
     const looks = () => e.codex.state.launches.length;
+    // The sign-in looked once, and its Stop looks once more, a moment later.
+    await vi.waitFor(() => expect(looks()).toBe(2));
+    await settle();
+    expect(child.ends).toBe(1);
     return { ...e, id, home, signIn, stop, exit: () => child.exit(0), looks };
   }
   const NOT_STARTED = { value: { result: "failed", reason: "could-not-start" } };

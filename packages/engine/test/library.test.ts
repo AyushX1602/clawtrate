@@ -10,6 +10,15 @@ import type * as Files from "../src/bots/files.ts";
 import { SKILL_NAME_REFUSED } from "../src/bots/skill-edits.ts";
 import type { Caller } from "../src/devices/devices.ts";
 import {
+  inShort,
+  LIBRARY_COPY_DISK_FULL,
+  LIBRARY_COPY_TAKEN,
+  libraryCopyBlocked,
+  libraryCopyUnchecked,
+  libraryOwnUnchecked,
+  libraryOwnWaits,
+} from "../src/library/copies.ts";
+import {
   createLibrary,
   LIBRARY_BOT_ELSEWHERE,
   LIBRARY_CLEAN_EVERY_MS,
@@ -42,15 +51,23 @@ import { callScope, readScope } from "../src/wire/scopes.ts";
 import { addDevice, addPerson, testRecord } from "./helpers.ts";
 import { connect, owner, SECRET, serve, type Peer } from "./socket.ts";
 
-/** A file the next steady read of a skill's file finds changed, when a test says so. */
-const reading = vi.hoisted(() => ({ changes: undefined as string | undefined }));
+/** A file the next steady read of a skill's file finds changed, and a folder that can't be opened. */
+const reading = vi.hoisted(() => ({
+  changes: undefined as string | undefined,
+  shut: undefined as string | undefined,
+}));
 vi.mock("../src/bots/files.ts", async (original) => {
   const real = await original<typeof Files>();
   const readSteadyBytes: typeof real.readSteadyBytes = (folders, name, max) => {
     if (name === reading.changes) throw new real.BotError("changed", "changed", name);
     return real.readSteadyBytes(folders, name, max);
   };
-  return { ...real, readSteadyBytes };
+  const walk: typeof real.walk = (...args) => {
+    if (args[1].join("/") === reading.shut)
+      throw Object.assign(new Error("Not allowed."), { code: "EACCES" });
+    return real.walk(...args);
+  };
+  return { ...real, readSteadyBytes, walk };
 });
 
 const OWNER: Caller = { deviceId: undefined, host: "", from: { allowed: "owner", owner: true } };
@@ -662,6 +679,36 @@ describe("shared skills", () => {
       expect(scopes).toEqual(has);
       expect(await files(peer)).toMatchObject(given);
     }
+  });
+
+  it("#2112: in a team a Member is told that a shared skill isn't up to date for a bot", async () => {
+    const { record, db, ask, hello, library, start } = filesAskedBy();
+    addPerson(db, "sam", "member");
+    addPerson(db, "max", "manager");
+    const [sam, max] = ["sam", "max"].map((person) => addDevice(record, db, person, EVERY));
+    onTestFinished(() => void (reading.shut = undefined));
+    reading.shut = ".agents/skills";
+    await library.copies.place("bot-1", "turn-1", false);
+    reading.shut = undefined;
+    const { port } = await start();
+    const told = async (credential: string) => {
+      const { peer } = await hello(port, { credential });
+      const { value } = await ask(peer, "library.skills");
+      return (value as { skills: { bots: { left?: string }[] }[] }).skills[0]!.bots[0]!.left;
+    };
+    expect(await told(max!)).toBe(libraryCopyUnchecked(".agents/skills"));
+    expect(await told(sam!)).toBe("This skill isn't up to date for this bot.");
+  });
+
+  it("#2112: each reason a shared skill waits has a short form", () => {
+    const own = "The bot's own skill is still in its archive.";
+    expect(inShort(libraryOwnWaits("skills/tide"))).toBe(own);
+    expect(inShort(libraryOwnUnchecked("skills"))).toBe(own);
+    expect(inShort(libraryCopyUnchecked("skills"))).toBe(
+      "This skill isn't up to date for this bot.",
+    );
+    expect(inShort(libraryCopyBlocked("skills/tide"))).toBe("This skill couldn't be removed.");
+    for (const why of [LIBRARY_COPY_DISK_FULL, LIBRARY_COPY_TAKEN]) expect(inShort(why)).toBe(why);
   });
 
   it("#2112: a device that may only read is told it isn't allowed a skill's files, and still reads the list and a skill's text", async () => {
