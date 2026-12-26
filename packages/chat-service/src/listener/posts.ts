@@ -233,7 +233,8 @@ export function createPosts(given: {
         return { ok: true, value: call.call === "server" ? { name } : { id } };
       }
       if (status === 400 && call.call === "thread" && (await read(response))?.code === HAS_THREAD)
-        return { ok: true, value: { id: call.message } };
+        // It exists, but Discord hasn't said we opened it.
+        return { ok: true, value: {} };
       await response.body?.cancel().catch(() => {});
       const why = FAILURES[status];
       return why ? { ok: false, why } : { ok: null };
