@@ -25,7 +25,7 @@ import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
 import { App } from "../src/App.tsx";
-import { machineLabel } from "../src/machine.ts";
+import { machineLabel, sharedMachineInside } from "../src/machine.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
 import { NavBar, useNavBar } from "../src/components/NavBar.tsx";
@@ -465,7 +465,7 @@ function shown(root: ReactTestInstance, type: string) {
 }
 
 /** A paired computer, Forge, numbered by when it was paired. */
-const pair = (machines: Store<readonly Runtime[]>, generation: number) => {
+const pair = (machines: Store<readonly Runtime[]>, generation: number, withApp = false) => {
   const gatewayId = `engine-${generation}`;
   const stamp = { gatewayId, target: 0, connectedAt: 1 };
   const state = {
@@ -491,6 +491,7 @@ const pair = (machines: Store<readonly Runtime[]>, generation: number) => {
       host: `machine-${generation}.example`,
       computer: "Forge",
       named: true,
+      withApp,
     },
     engine: true,
     drafts: createDrafts(memoryStorage()),
@@ -1154,6 +1155,34 @@ describe("F-207: a tapped notification", () => {
     expect(sheet.options).toEqual(["Forge 1", "Forge 2", "Cancel"]);
     await act(async () => choose(0));
     expect(shown(root, "NewBotSheet").props.state.connection.gatewayId).toBe("engine-1");
+  });
+
+  it("#4280: a Mac's two engines are told apart by which runs only while Clawtrate is open, in lists and beside a bot; sentences say the name alone", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const named = (...withApp: boolean[]) => {
+      machines.set(withApp.map((own, at) => pair(machines, at + 1, own)));
+      return machines.get().map((each) => [machineLabel(each), sharedMachineInside(each)]);
+    };
+    const open = "Forge, while Clawtrate is open";
+    const both = [
+      ["Forge", "Forge"],
+      [open, "Forge"],
+    ];
+    expect(named(false, true)).toEqual(both);
+    expect(named(true, false)).toEqual(both.toReversed());
+    // Two that say the same, or nothing as an older engine does, are numbered as before.
+    const numbered = ["Forge 1", "Forge 2"].map((name) => [name, name]);
+    expect(named(true, true)).toEqual(numbered);
+    expect(named(false, false)).toEqual(numbered);
+    expect(named(false, true, false)).toEqual([numbered[0], [open, "Forge"], numbered[1]]);
+    // Alone, it is the computer's one engine for this phone.
+    expect(named(true)).toEqual([["Forge", undefined]]);
+
+    named(false, true);
+    native.base = machines.get()[0]!;
+    const { root } = await draw();
+    await press(host(root, "Home")[0]!, "onNewBot");
+    expect(native.picker.mock.lastCall![0].options).toEqual(["Forge", open, "Cancel"]);
   });
 
   it("that launched the app opens its task once the engine's welcome and list are in", async () => {

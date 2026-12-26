@@ -464,6 +464,62 @@ describe("Home on the engine", () => {
     expect(textOf(note!)).toBe(`${LIST_WORDS.emptyTitle}No bots on Garden Mac 2 yet.`);
   });
 
+  it("#4280: beside a Mac's own other engine, a row says in full that its bot works while Clawtrate is open, and a sentence says the name alone", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const pair = async (generation: number) => {
+      const chat = await engineChat([]);
+      const runtime = chat.runtime({
+        generation,
+        machines,
+        arrangements: createArrangements(settings()),
+        redactExcerpt: (text) => text,
+        engineSession: {
+          host: `machine-${generation}.example`,
+          computer: "Garden Mac",
+          named: true,
+          withApp: generation === 2,
+          name: "iPhone",
+          forget: vi.fn(),
+        },
+      });
+      return { chat, runtime };
+    };
+    const one = await pair(1);
+    const two = await pair(2);
+    machines.set([one.runtime, two.runtime]);
+    const home = (bots: boolean) =>
+      drawOver(
+        two.chat,
+        (state) =>
+          createElement(Home, {
+            state: { ...state, ...(!bots && { bots: [], tasksByBot: {} }) },
+            seen: {},
+            now: Date.now(),
+            kept: null,
+            onOpenBot: () => {},
+            onDuplicate: () => {},
+            onProfile: () => {},
+            onNewTask: () => {},
+            onOpenChat: () => {},
+            onSettings: () => {},
+            onSearch: () => {},
+          }),
+        { runtime: two.runtime },
+      );
+    const found = async (bots: boolean, id: RegExp) =>
+      (await home(bots)).root.findAll(
+        (node) => typeof node.type === "string" && id.test(String(node.props.testID)),
+      )[0]!;
+    const open = "Garden Mac, while Clawtrate is open";
+    const preview = await found(true, /^bot-preview-/);
+    expect(textOf(preview).startsWith(open)).toBe(true);
+    expect(preview.props.numberOfLines).toBe(2);
+    const row = await found(true, /^(bot|pin)-(?!preview)/);
+    expect(row.props.accessibilityLabel).toMatch(new RegExp(`, ${open}$`));
+    const note = await found(false, /^list-note-empty$/);
+    expect(textOf(note)).toBe(`${LIST_WORDS.emptyTitle}No bots on Garden Mac yet.`);
+  });
+
   it("F-707: one pull retries once with one impact, releases even on failure and lets you pull again", async () => {
     const drawn = await home();
     const control = () => one(drawn, "home").props.refreshControl.props;

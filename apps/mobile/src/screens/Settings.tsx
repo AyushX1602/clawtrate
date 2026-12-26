@@ -120,7 +120,7 @@ import {
 } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import type { Permission } from "../host/push.ts";
-import { machineLabel, sharedMachineLabel, useMachines } from "../machine.ts";
+import { machineLabel, sharedMachineInside, sharedMachineLabel, useMachines } from "../machine.ts";
 import { mainRoute, type Route } from "../navigation.ts";
 import { profileWords } from "../profile-read.ts";
 import { RuntimeContext, useRuntime, type Runtime } from "../runtime.ts";
@@ -745,7 +745,7 @@ function GatewayDetails({
   const { send, redact, engine, engineSession } = runtime;
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
   const machine = engine
-    ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
+    ? (sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession)))
     : undefined;
   const mark = useOwnMark(runtime.ownMark);
   const marking = mark && machine !== undefined ? ownMarkView(mark.state, machine) : null;
@@ -1044,7 +1044,7 @@ export function Settings({
   const asked = updateAsked(update);
   const result = updateEnded(update);
   const machine = engine
-    ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
+    ? (sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession)))
     : undefined;
   const connected = connection.status === "connected";
   const canUpdate = manage && (connected || asked);
@@ -1306,7 +1306,10 @@ export function Settings({
               {...(machine !== undefined
                 ? {
                     label: M.machines,
-                    line: M.line(machine, connection.status === "connected"),
+                    line: M.line(
+                      sharedMachineLabel(runtime) ?? machine,
+                      connection.status === "connected",
+                    ),
                     lineID: "settings-machine-line",
                   }
                 : {

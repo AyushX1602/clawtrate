@@ -45,7 +45,7 @@ import type { NoticeAnswer } from "./host/push.ts";
 import type { DocumentPreviews } from "./host/preview.ts";
 import type { ShareFile } from "./host/share.ts";
 import { READS_STORE, removeLegacyConversationSettings } from "./reads-store.ts";
-import { keepMachine, keptMachine } from "./kept-machine.ts";
+import { keepMachine, keptMachine, keptWithApp } from "./kept-machine.ts";
 import { createReadsForget, type ReadsForget, type ReadsStore } from "./reads.ts";
 import { createSampleBots, SAMPLE_READ_ONLY } from "./sample-bots.ts";
 import { SAMPLE_ROW_PROOF_ARG } from "./sample-bot-data.ts";
@@ -80,6 +80,8 @@ export type Runtime = {
   engineSession?: {
     computer: string;
     named: boolean;
+    /** Its engine runs only while Clawtrate is open on the computer, as it last said. */
+    withApp?: boolean;
     host: string;
     name: string;
     engineId?: string;
@@ -353,18 +355,21 @@ function createRuntime(
   // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`), and
   // a Wi-Fi session's way there with each welcome (`keepWay`).
   let keptName = joined && keptMachine(READS_STORE, scope!);
+  let withApp = joined !== null && keptWithApp(READS_STORE, scope!);
   let welcomes = client.state.connection.hello;
   if (engine && joined)
     client.store.subscribe(() => {
       const { status, gatewayName, hello } = client.state.connection;
       if (ended || status !== "connected") return;
+      const was = withApp;
       if (hello !== welcomes) {
         welcomes = hello;
         keepWay(engine.lan);
+        withApp = engine.withApp;
       }
-      if (!gatewayName || gatewayName === keptName) return;
+      if (!gatewayName || (gatewayName === keptName && withApp === was)) return;
       keptName = gatewayName;
-      keepMachine(READS_STORE, scope!, gatewayName);
+      keepMachine(READS_STORE, scope!, gatewayName, withApp);
     });
   // A fresh code for the same engine replaces just its old session.
   const join: EngineJoin = {
@@ -504,6 +509,9 @@ function createRuntime(
           },
           get named() {
             return keptName !== null;
+          },
+          get withApp() {
+            return withApp;
           },
           get host() {
             return wifi?.kept.host ?? joined.host;

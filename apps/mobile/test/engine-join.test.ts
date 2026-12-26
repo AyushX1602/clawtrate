@@ -749,13 +749,16 @@ describe("joining an engine by its link", () => {
       vi.resetModules();
       const relaunched = await launch();
       expect(relaunched.engineSession).toMatchObject({ computer: "Garden Mac", named: true });
+      // #4280: before its engine answers, which of that computer's two it is, as it said last.
+      expect(relaunched.client.state.connection.status).not.toBe("connected");
+      expect(relaunched.engineSession).toMatchObject({ withApp: true });
       relaunched.client.stop();
 
       // Saved before names were kept: it loads, goes by its host, and connects.
       host.settings.clear();
       vi.resetModules();
       const old = await launch();
-      expect(old.engineSession?.computer).toBe("127.0.0.1");
+      expect(old.engineSession).toMatchObject({ computer: "127.0.0.1", withApp: false });
       await connected(old);
       await vi.waitFor(() =>
         expect(keptMachine(READS_STORE, host.session!.id)).toBe("Garden Mac.local"),
