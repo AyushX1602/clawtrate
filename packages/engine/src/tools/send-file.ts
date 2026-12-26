@@ -114,7 +114,7 @@ export const sendFile = defineTool({
       const refused = context.refusal("file.send", { taskId, size, hash });
       if (refused !== undefined) return refuse(refused);
       const bytes = await whileItRuns(context, take);
-      await keysReviewed(context, [{ parts: path.split(/[\\/]/), bytes }]);
+      await keysReviewed(context, [{ parts: path.split(/[\\/]/), bytes: () => bytes }]);
       return deliver(context, name, bytes, typeOf(bytes, name), caption, undefined, document);
     }
     const bytes = botFile(context, path, MAX_SENT_FILE_BYTES);
@@ -126,7 +126,7 @@ export const sendFile = defineTool({
           "sent. Ask again if it should still go.",
       );
     }
-    await keysReviewed(context, [{ parts: path.split(/[\\/]/), bytes }]);
+    await keysReviewed(context, [{ parts: path.split(/[\\/]/), bytes: () => bytes }]);
     return deliver(context, name, bytes, typeOf(bytes, name), caption, path, document);
   },
 });

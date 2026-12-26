@@ -679,7 +679,7 @@ describe("a file that looks like a key and someone else", () => {
     expect(f.handed).toEqual([]);
     expect(card).toMatchObject({
       ownerOnly: true,
-      prompt: "Send this file to your private Slack chat? It looks like a key or sign-in.",
+      prompt: "Send this file to your private Slack chat?\nIt looks like a key or sign-in.",
       files: [{ name: "harbour.key", size: 12 }],
     });
     expect(card.options.map(({ id }) => id)).toEqual(["allow_once", "decline"]);
@@ -737,7 +737,7 @@ describe("a file that looks like a key and someone else", () => {
       const turnId = f.mine(taskId, [tool("send_file", { path })], SAM);
       const card = await f.card(turnId);
       expect(card.prompt).toBe(
-        "Send this file to everyone on the team? It looks like a key or sign-in.",
+        "Send this file to everyone on the team?\nIt looks like a key or sign-in.",
       );
       expect(f.record.view((state) => mayAllow(state, "owner", card))).toBe(false);
       expect(f.handed).not.toContain(path);
@@ -797,7 +797,7 @@ describe("a file that looks like a key and someone else", () => {
     expect(card).toMatchObject({
       ownerOnly: true,
       prompt:
-        "Send these 2 files to Cedar? Everyone on the team can open them there. " +
+        "Send these 2 files to Cedar?\nEveryone on the team can open them there.\n" +
         "They look like keys or sign-ins.",
       files: [{ name: "harbour.key" }, { name: "notes.txt" }],
     });

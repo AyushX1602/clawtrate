@@ -230,7 +230,7 @@ export const messageBot = defineTool({
           context,
           taken.files.map(({ hash, size }, at) => ({
             parts: outgoingParts(context, paths[at]!),
-            bytes: context.files.read(hash, 0, size),
+            bytes: () => context.files.read(hash, 0, size),
           })),
           target.name,
         );

@@ -16,10 +16,10 @@ const READERS_CHANGED =
   "Who would get the file changed while the owner was deciding, so their yes doesn't cover it. " +
   "Nothing was sent. Ask again if it should still go.";
 
-/** A file about to go: the names on the way to it, its own last. */
+/** A file about to go: the names on the way to it, its own last, and its bytes once they matter. */
 export interface KeyCheck {
   readonly parts: readonly string[];
-  readonly bytes: Uint8Array;
+  readonly bytes: () => Uint8Array;
 }
 
 /** Who besides the owner gets a file handed over in the turn; undefined for nobody. */
@@ -51,7 +51,8 @@ export async function keysReviewed(
   if (others() === undefined) return;
   const found: { name: string; size: number }[] = [];
   let sure = true;
-  for (const { parts, bytes } of files) {
+  for (const { parts, bytes: read } of files) {
+    const bytes = read();
     const kind = await keyKindOf(parts, bytes, undefined, () => signal.aborted);
     if (kind === "stopped") return refuse(STOPPED);
     if (kind === undefined) continue;
@@ -71,11 +72,11 @@ export async function keysReviewed(
     const chat = work && `your private ${SERVICE_NAMES[work.service]} chat`;
     const readers =
       to ?? [...(team.length > 0 ? [everyone] : []), ...(chat ? [chat] : [])].join(" and ");
-    const there = to === undefined ? "" : ` Everyone on the team can open ${it} there.`;
+    const there = to === undefined ? [] : [`Everyone on the team can open ${it} there.`];
     const looks = one ? "It looks like a key or sign-in." : "They look like keys or sign-ins.";
     const why = sure ? looks : `Clawtrate can't tell whether there is a key or sign-in in ${it}.`;
     // Its names are only in `files`, which `older-view.ts` keeps from everyone but the owner.
-    const prompt = `Send ${what} to ${readers}?${there} ${why}`;
+    const prompt = [`Send ${what} to ${readers}?`, ...there, why].join("\n");
     await ownersYes(
       context,
       { prompt, files: found, unanswered: true },
