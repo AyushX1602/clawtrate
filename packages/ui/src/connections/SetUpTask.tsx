@@ -131,7 +131,8 @@ export function SetUpTaskDialog({
   onClose: () => void;
 }) {
   const [step, setStep] = useState<Step>({ step: "jobs" });
-  const [botId, setBotId] = useState(() => firstTaskBot(bots, first)?.id ?? null);
+  /** The first one that can once a job is opened, then whichever the person chooses. */
+  const [botId, setBotId] = useState<string | null>(null);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [adding, setAdding] = useState<Extract<SignInFor, { kind: "add" }> | null>(null);
   /** The list a press sent, drawn until it is answered. */
@@ -218,7 +219,10 @@ export function SetUpTaskDialog({
               title={JOBS[job].name}
               line={JOBS[job].line}
               page={`task-${job}`}
-              onOpen={() => to({ step: "pick", job })}
+              onOpen={() => {
+                setBotId((id) => id ?? firstTaskBot(bots, first)?.id ?? null);
+                to({ step: "pick", job });
+              }}
             />
           ))}
         </SettingsCard>

@@ -98,8 +98,10 @@ it.each([
       });
     let tree!: ReturnType<typeof create>;
     await act(() => {
-      tree = create(draw(blocked(OTTO)));
+      tree = create(draw(OTTO));
     });
+    // Its model changes while only the jobs are shown.
+    await act(() => tree.update(draw(blocked(OTTO))));
     const botField = () =>
       tree.root.findAll((node) => node.props.label === "Bot" && !!node.props.onChoose)[0]!;
     const button = (name: string) =>
