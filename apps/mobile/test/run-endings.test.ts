@@ -558,8 +558,10 @@ async function onEngine(
   turns: ScriptStep[][],
   pace?: ReturnType<typeof paced>,
   agent: { ran?: { model?: string } } = {},
+  reshape?: (frame: Record<string, unknown>) => void,
 ): Promise<OnEngine> {
   const chat = await engineChat(turns, {
+    ...(reshape && { reshape }),
     agent: { ...agent, ...(pace ? { clock: pace.clock } : {}) } as never,
   });
   return {
@@ -576,12 +578,16 @@ async function onEngine(
   };
 }
 /** Your message's turn on the engine failed, as `failing` plays it. */
-async function failedOnEngine(reason = REASON) {
-  const made = await onEngine([failing(reason)]);
+async function failedOnEngine(reason = REASON, reshape?: (frame: Record<string, unknown>) => void) {
+  const made = await onEngine([failing(reason)], undefined, {}, reshape);
   await made.send();
   await until(() => made.t().runs[0]?.state === "failed");
   return made;
 }
+
+/** The words of each message of yours in the chat, in order. */
+const saidBy = (made: OnEngine) =>
+  shown(made.t()).flatMap((row) => (row.kind === "user" ? [row.text] : []));
 
 /**
  * The real chat over the engine's client; `refuse` stands in for the runtime's answer. `beside`:
@@ -822,10 +828,26 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
     await act(() => sleep(30));
     expect(made.t().runs).toHaveLength(2);
     expect(made.t().runs[1]!.id).not.toBe(made.t().runs[0]!.id);
+    // The engine has the words in its record: it sends them again itself.
     expect(made.chat.sent("message.send")).toEqual([
       { taskId: made.chat.key, text: ASK },
-      expect.objectContaining({ taskId: made.chat.key, text: ASK }),
+      { taskId: made.chat.key, again: id, queue: true },
     ]);
+    expect(saidBy(made)).toEqual([ASK, ASK]);
+  });
+
+  it("#6185: Try again on an engine from before it sent a run again from its own record sends the message's words", async () => {
+    const made = await failedOnEngine(REASON, (frame) => {
+      if (frame.t === "welcome") delete frame.sendsRunAgain;
+    });
+    const drawn = await drawEngine(made);
+    await act(async () => one(drawn, "turn-error-retry").props.onPress({ nativeEvent: {} }));
+    await act(() => until(() => made.t().runs.length === 2));
+    expect(made.chat.sent("message.send")).toEqual([
+      { taskId: made.chat.key, text: ASK },
+      { taskId: made.chat.key, text: ASK, queue: true },
+    ]);
+    expect(saidBy(made)).toEqual([ASK, ASK]);
   });
 
   it("#3828: iPhone names the busy agent and offers Try again before Details", async () => {

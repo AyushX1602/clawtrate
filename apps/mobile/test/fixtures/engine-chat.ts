@@ -123,6 +123,7 @@ export interface EngineChat {
 async function heldPeer(
   address: string,
   fileLimits?: SendLimits,
+  reshape?: (frame: Frame) => void,
 ): Promise<{ me: Peer; held: Held }> {
   let waiting: Array<{ frame: Frame | null; go: () => void }> = [];
   /** What is held: everything, or the messages `which` picks; nothing when null. */
@@ -160,6 +161,7 @@ async function heldPeer(
   };
   const me = await peer(address, {
     ...(fileLimits === undefined ? {} : { fileLimits }),
+    ...(reshape && { reshape }),
     rewrite: (frame) => held.rewrite?.(frame),
     holdsQueued: true,
   });
@@ -175,7 +177,8 @@ async function heldPeer(
  * A task, made empty, of a bot named `name` on an engine whose agent plays one script of `turns`
  * for each message, its chat open. `agent` gives the scripted agent more of its options; a
  * `paced()` clock goes in as `agent.clock`. `files` and `fileLimits` stand for the phone's store
- * and the limits its client checks a message against, where a test needs the app's own.
+ * and the limits its client checks a message against, where a test needs the app's own. `reshape`
+ * changes what the engine sends, as one from before something would.
  */
 export async function engineChat(
   turns: (readonly ScriptStep[])[],
@@ -185,13 +188,14 @@ export async function engineChat(
     label?: string;
     files?: AttachmentStore;
     fileLimits?: SendLimits;
+    reshape?: (frame: Frame) => void;
   } = {},
 ): Promise<EngineChat> {
   const { address, home, clock } = await engine(
     turns,
     options.agent ? { agent: options.agent } : {},
   );
-  const { me, held } = await heldPeer(address, options.fileLimits);
+  const { me, held } = await heldPeer(address, options.fileLimits, options.reshape);
   const botId = await makeBot(me, options.name ?? "Otto");
   const files = options.files ?? new PhoneFiles();
   const session = createEngineSession(me.client, { attachments: files });
