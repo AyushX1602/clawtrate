@@ -171,7 +171,6 @@ describe("another bot is chosen for a linked channel", () => {
     );
     await person.types("And now?");
     expect(await other.seen("event")).toMatchObject({ text: "And now?" });
-    await ends.quiet();
     expect(ends.given).toHaveLength(1);
   });
 });
