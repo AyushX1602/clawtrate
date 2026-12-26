@@ -463,6 +463,7 @@ it("#5897: an Ask that fails while the line is cut says so once at its own addre
     }),
   );
   await soon(() => expect(ends.given).toHaveLength(1));
+  await world.host.settled();
   await ends.offline();
   release();
   await soon(async () => {
