@@ -288,6 +288,38 @@ it("#4187: once a channel in Discord is linked, the card says to use its command
   );
 });
 
+it("#5898: Ask my bot works in every Slack channel only with your own live direct link in this workspace", async () => {
+  const room = linkIn(DESK, { id: "desk" });
+  const direct = linkIn(DIRECT);
+  const at = await shows({ links: [room, direct] }, { asked: { service: "slack" }, first: null });
+  const line = () => words(tree!.root);
+  const linked =
+    "On any message in Slack, open “…”, then Connect to apps. It works in the channels you linked, and only you see the answer.";
+  expect(line()).toContain(SERVICE_WORDS.askLine.slack);
+  for (const rest of [
+    [],
+    [{ ...direct, workspaceId: "T0OTHER" }],
+    [{ ...direct, by: "Sky" }],
+    [{ ...direct, trouble: "cleanup" as const }],
+    [{ ...direct, trouble: "sign-in-ended" as const }],
+  ]) {
+    await at.says({ links: [room, ...rest] });
+    expect(line()).toContain(linked);
+    expect(line()).not.toContain(SERVICE_WORDS.askLine.slack);
+  }
+  await at.says({ links: [room, direct] });
+  expect(line()).toContain(SERVICE_WORDS.askLine.slack);
+  expect(line()).not.toContain(linked);
+  await at.says({ links: [{ ...room, trouble: "place-gone" }] });
+  expect(line()).not.toContain(SERVICE_WORDS.askName);
+  await act(() => tree!.unmount());
+  await shows(
+    { links: [linkIn({ ...DESK, service: "discord" })] },
+    { asked: { service: "discord" }, first: null },
+  );
+  expect(line()).toContain(SERVICE_WORDS.askLine.discord);
+});
+
 /** The page of Slack or Discord, with the engine too old for the channel service. */
 async function outdated(
   {
