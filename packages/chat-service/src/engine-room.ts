@@ -530,11 +530,10 @@ export class EngineRoom implements EnginePort {
       .toSorted((a, b) => b.at - a.at)
       .slice(0, MAX_LATE)
       .map(({ eventId, linkId }) => ({ linkId, eventId }));
-    const holding = kept
-      .list<Request>("request:")
-      .flatMap(([name, one]) =>
-        (one.private ?? one.through) ? `${this.#id}.${name.slice("request:".length)}` : [],
-      );
+    const requests = kept.list<Request>("request:");
+    const holding = requests.flatMap(([name, one]) =>
+      (one.private ?? one.through) ? `${this.#id}.${name.slice("request:".length)}` : [],
+    );
     this.#frame(socket, {
       t: "ready",
       engineId: this.#id,
@@ -551,7 +550,7 @@ export class EngineRoom implements EnginePort {
           .flatMap(([name, { reads }]) => (reads ? name.slice("link:".length) : [])),
       }),
     });
-    for (const [name, request] of kept.list<Request>("request:"))
+    for (const [name, request] of requests)
       if (request.shared) this.#sendPlace(name.slice("request:".length), request.shared);
     for (const [, { now, service, workspaceId }] of kept.list<Left>("left:"))
       if (now !== "revoking") this.#frame(socket, { t: now, service, workspaceId });

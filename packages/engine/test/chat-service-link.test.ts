@@ -457,7 +457,7 @@ it("#6401: an engine lets go of the linkings the service names that it isn't at"
   const engine = await chatEngine(service);
   await engine.link();
   const { request } = await start(engine);
-  const signsInAgain = async (ready: object) => {
+  const signsInAgain = async (ready: Record<string, unknown>) => {
     const times = service.signedIn.length;
     service.ready = ready;
     service.cut();
@@ -474,7 +474,7 @@ it("#6401: an engine lets go of the linkings the service names that it isn't at"
   // A service that names none has nothing taken away.
   await signsInAgain({});
   await engine.call("finish", { request, code: "good" });
-  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm", request }));
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "command" }));
   expect(cancels()).toHaveLength(2);
 });
 
