@@ -597,8 +597,13 @@ export interface StateView
    * said it took them, which gives them a run of their own when it doesn't.
    */
   waitingMessages(taskId: string): Set<string>;
-  /** Messages waiting behind a remote turn, with no turn of their own yet for unhanded steers. */
-  waitingBehind(turn: Turn): { messageId: string; turnId: string | null; given: boolean }[];
+  /**
+   * Messages waiting behind a remote turn, with no turn of their own yet for unhanded steers. `now`:
+   * sent with Send now.
+   */
+  waitingBehind(
+    turn: Turn,
+  ): { messageId: string; turnId: string | null; given: boolean; now: boolean }[];
   /**
    * The turns waiting in the task of `message`, for the computer its run was on, in the order they
    * go, but for one being started already. `later`: that turn's message was accepted after `message`. `now`: it came back from a run

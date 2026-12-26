@@ -3953,6 +3953,46 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     );
   });
 
+  it("#2532: a steer sent with Send now and restored after its machine goes keeps its Send now mark and its place", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    db.exec("UPDATE bots SET works_on = 'remote', subscription = 'codex'");
+    db.close();
+    const commit = (kind: string, payload: Frame) =>
+      record.commit({ id: `command-${++ids}`, at: 1000, kind, payload }).receipt.made;
+    const [taskId] = commit("task.create", { botId: "bot-1", title: "Plan" });
+    const send = (text: string, queue = false) => commit("message.send", { taskId, text, queue });
+    const [first, turnId] = send("First.");
+    commit("turn.begin", { turnId, canSteer: true, subscriptionId: "codex" });
+    const [steer] = send("Steer.", true);
+    commit("queued.send-now", { messageId: steer });
+    const [last] = send("Last.", true);
+    commit("turn.requeue", { turnId });
+    const waiting = record.view((state) =>
+      state.waitingTurns({ id: first!, taskId: taskId!, turnId: turnId! }),
+    );
+    expect(waiting.map(({ messageId, now }) => [messageId, now])).toEqual([
+      [first, false],
+      [steer, true],
+      [last, false],
+    ]);
+    // A second Send now goes behind the first, which came back before it.
+    commit("turn.begin", { turnId, canSteer: true, subscriptionId: "codex" });
+    const [again] = send("Again.", true);
+    commit("queued.send-now", { messageId: again });
+    commit("turn.requeue", { turnId });
+    const twice = record.view((state) =>
+      state.waitingTurns({ id: first!, taskId: taskId!, turnId: turnId! }),
+    );
+    expect(twice.map(({ messageId, now }) => [messageId, now])).toEqual([
+      [first, false],
+      [steer, true],
+      [again, true],
+      [last, false],
+    ]);
+  });
+
   it.each<[string, string[]]>([
     ["reconnect", ["First.", "Steer.", "Last."]],
     ["restart", ["First.", "Steer.", "Last."]],

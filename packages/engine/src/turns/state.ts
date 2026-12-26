@@ -812,7 +812,8 @@ export function turnView(db: DatabaseSync): TurnView {
       ),
     waitingBehind({ id, taskId, worksOn }) {
       // Cancelling a message frees its ordinal for reuse. The pending effects retain acceptance
-      // order, including a Send now that superseded the message's original start.
+      // order, including a Send now that superseded the message's original start. A turn that came
+      // back with Send now (`now`, `inPlace`) stays ahead of a steer sent now since.
       return db
         .prepare(
           `WITH steers AS (
@@ -824,12 +825,14 @@ export function turnView(db: DatabaseSync): TurnView {
              SELECT message_id, id, rowid FROM turns
              WHERE task_id = ? AND works_on = ? AND status = 'queued' AND EXISTS (SELECT 1 FROM steers)
            )
-           SELECT w.message, w.turn, json_extract(e.payload_json, '$.given') AS given
+           SELECT w.message, w.turn, json_extract(e.payload_json, '$.given') AS given,
+             json_extract(e.payload_json, '$.now') = 1
+               OR (e.kind = 'turn.steer' AND r.kind = 'queued.send-now') AS now
            FROM waiting w LEFT JOIN effects e ON e.status IN ('pending', 'running') AND
              ((w.turn IS NULL AND e.kind = 'turn.steer' AND json_extract(e.payload_json, '$.messageId') = w.message)
               OR (e.kind = 'turn.start' AND json_extract(e.payload_json, '$.turnId') = w.turn))
            LEFT JOIN receipts r ON r.command_id = e.command_id
-           ORDER BY CASE WHEN e.kind = 'turn.steer' AND r.kind = 'queued.send-now' THEN 0 ELSE 1 END,
+           ORDER BY CASE WHEN w.turn IS NOT NULL AND now THEN 0 WHEN now THEN 1 ELSE 2 END,
              e.rowid, w.sent`,
         )
         .all(taskId, id, taskId, worksOn ?? null)
@@ -837,6 +840,7 @@ export function turnView(db: DatabaseSync): TurnView {
           messageId: String(row.message),
           turnId: orNull(row.turn, String),
           given: row.given === 1,
+          now: row.now === 1,
         }));
     },
     givingAtStop: () =>

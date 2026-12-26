@@ -2848,15 +2848,18 @@ function restoreSteers(
   const { taskId } = turn;
   const starts: NewEffect[] = [];
   const replaced = new Set<string>();
-  for (const { turnId, messageId, given } of waiting.slice(first)) {
+  // One sent with Send now stays marked so (`inPlace`).
+  const mark = (start: NewEffect, now: boolean): NewEffect =>
+    now ? { ...start, payload: { ...start.payload, now } } : start;
+  for (const { turnId, messageId, given, now } of waiting.slice(first)) {
     if (turnId !== null) {
       replaced.add(turnId);
-      starts.push(startOf(taskId, turnId, messageId));
+      starts.push(mark(startOf(taskId, turnId, messageId), now));
       continue;
     }
     const own = requeued(state, state.message(messageId)!, newId, given);
     result.events.push(...own.events);
-    starts.push(...own.effects);
+    starts.push(...own.effects.map((each) => mark(each, now)));
   }
   if (starts.length === replaced.size) return;
   if (replaced.size > 0) {
