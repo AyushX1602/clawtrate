@@ -312,6 +312,19 @@ describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
     expect(html).toContain(">Try again</button>");
   });
 
+  it("#6186: so does one whose program ended before it showed that it had them", () => {
+    const line =
+      "Claude Code stopped before Clawtrate could tell whether Otto got this. " +
+      "Check what Otto did before you send it again.";
+    const { said, html } = card(
+      { message: line, kind: "process-ended", detail: line },
+      { reportedStartAt: NOW, anchorItemId: "m1" },
+    );
+    expect(said).toMatchObject({ reason: line, details: null, retryLeads: false });
+    expect(html).toContain(shown(line));
+    expect(html).toContain(">Try again</button>");
+  });
+
   it("#6093: once the message went again, its card says why and no longer offers Try again", () => {
     const line = "Codex hasn't said whether Otto got this. Check what Otto does.";
     for (const [ending, change] of [
