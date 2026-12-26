@@ -1,13 +1,13 @@
 // What a person typed on a page of a bot's Settings and hasn't saved (#4228): its Knowledge page, a
 // memory being written, a new skill and a skill being changed in Settings › Skills. It is a draft
-// like a message's, kept by the same code in the same place (`writeDraft`), by engine and bot, and
+// like a message's, kept by the same code in the same place (`writeNote`), by engine and bot, and
 // for as long: until it is saved, emptied or cancelled, or the bot is deleted here. The page draws
 // the draft from here, so one saved after its page closed is gone when the page is back, and one
 // refused is still there.
 
 import type { ConnectionState } from "@clawtrate/core";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { draftKeys, dropDrafts, onDropped, readDraft, writeDraft } from "../kept-drafts.ts";
+import { draftKeys, dropDrafts, onDropped, readDraft, writeNote } from "../kept-drafts.ts";
 import { draftScopeOf } from "../legacy-drafts.ts";
 
 const PAGES = ["knowledge", "memory", "about-you", "skill", "shared-skill", "skill-edit"] as const;
@@ -55,7 +55,7 @@ function keep<T>(key: string, kind: DraftKind<T>, was: T, draft: T): void {
   kept.set(key, draft);
   const words = wordsOf(kind, draft);
   // What is kept there is let go only for a draft of this window's own: with none, it is another's.
-  if (words !== "" || wordsOf(kind, was) !== "") writeDraft(key, words);
+  if (words !== "" || wordsOf(kind, was) !== "") writeNote(key, words);
   for (const read of [...readers]) read();
 }
 

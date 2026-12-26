@@ -1,7 +1,7 @@
 // What was typed for a bot or a computer and not sent or saved goes with it: the message drafts of its
 // tasks, its answers and notes, and what was typed on the pages of its Settings.
 import { mainTaskKey, type Bot, type BotHome } from "@clawtrate/core";
-import { draftKeys, forgetWords, readDraft, unkeptDrafts, writeDraft } from "../kept-drafts.ts";
+import { draftKeys, forgetWords, readDraft, unkeptDrafts, writeNote } from "../kept-drafts.ts";
 import { forgetInstructions, forgetInstructionsOf } from "./Instructions.tsx";
 import { botsTypedFor, forgetPageDrafts } from "./page-drafts.ts";
 
@@ -26,9 +26,9 @@ export function forgetBotLater(
 ): void {
   if (engineId === null) return;
   const key = goneAt(engineId) + botId;
-  writeDraft(key, JSON.stringify(taskKeys));
+  writeNote(key, JSON.stringify(taskKeys));
   // The note is nobody's words: one the storage didn't take holds nothing back.
-  if (unkeptDrafts().has(key)) writeDraft(key, "");
+  if (unkeptDrafts().has(key)) writeNote(key, "");
 }
 /** The tasks such a note names, none for one that isn't a note of `forgetBotLater`. */
 function tasksIn(note: string): string[] {
@@ -63,7 +63,7 @@ export function endGone(engineId: string, bots: readonly Pick<Bot, "id">[]): voi
   for (const key of draftKeys(start)) {
     const botId = key.slice(start.length);
     const tasks = tasksIn(readDraft(key));
-    writeDraft(key, "");
+    writeNote(key, "");
     if (!there(botId)) forgetBot(engineId, botId, tasks);
   }
   const replied = repliedIn(engineId);

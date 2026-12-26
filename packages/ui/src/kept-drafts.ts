@@ -10,13 +10,205 @@ type Kept = {
 };
 /** The browser's storage. The iPhone app reads a page's notes through here and has none: it throws. */
 export const storage = () => (globalThis as { localStorage?: Kept }).localStorage!;
-export function readDraft(key: string): string {
-  if (drafts.has(key)) return drafts.get(key)!;
+/**
+ * What the browser keeps at `name`, null for nothing. Undefined when it can't be read, which says
+ * nothing of what is there.
+ */
+function storedAt(name: string): string | null | undefined {
   try {
-    return storage().getItem(`clawtrate.draft.${key}`) ?? "";
+    return storage().getItem(name);
   } catch {
-    return "";
+    return undefined;
   }
+}
+
+// Two windows can be open on one chat (#5866). Each box shows its own words only. The browser keeps
+// those of both, one under the other, as long as they go to the same bot. What another window wrote
+// is told by comparing: it is all that this one didn't store or read there itself.
+/** What the browser kept of a draft as this window last read or stored it. */
+interface Last {
+  /** All the words there. */
+  whole: string;
+  /** Those of them that are this window's, and those that are another's. */
+  own: string;
+  theirs: string;
+  /** The bot they go to instead of the task's own, as it is kept, and whether another window chose it. */
+  bot: string | null;
+  botTheirs: boolean;
+}
+const NOTHING: Last = { whole: "", own: "", theirs: "", bot: null, botTheirs: false };
+const lasts = new Map<string, Last>();
+/** What this window wants kept of a draft: its words, or what is set aside from them. */
+const wanted = new Map<string, string>();
+/** By draft key, the bot this window's words go to, as the browser keeps it; null for the task's own. */
+const goesTo = new Map<string, string | null>();
+/** The drafts whose box is drawn in this window, and how often. */
+const drawn = new Map<string, number>();
+
+const wordsAt = (key: string) => `clawtrate.draft.${key}`;
+const botAt = (key: string) => `clawtrate.draft-hand-to.${key}`;
+/** Which bot `raw` names, whatever it was called then. */
+function idIn(raw: string | null): string | null {
+  try {
+    const kept = JSON.parse(raw ?? "null") as { botId?: unknown } | null;
+    return typeof kept?.botId === "string" ? kept.botId : null;
+  } catch {
+    return null;
+  }
+}
+/** `whole` without the words `part`, which stand in it by themselves; null when they don't. */
+function without(whole: string, part: string): string | null {
+  const at = part === "" ? -1 : `\n\n${whole}\n\n`.indexOf(`\n\n${part}\n\n`);
+  if (at < 0) return null;
+  const [before, after] = [whole.slice(0, Math.max(at - 2, 0)), whole.slice(at + part.length + 2)];
+  return before && after ? `${before}\n\n${after}` : before || after;
+}
+/** Another window's words under this one's own, once. */
+const under = (own: string, theirs: string): string =>
+  own === "" || (theirs.trim() !== "" && without(own, theirs) === null)
+    ? [own, theirs].filter(Boolean).join("\n\n")
+    : own;
+
+/** The bot this window's words for `key` go to. */
+const botOf = (key: string): string | null =>
+  goesTo.has(key) ? goesTo.get(key)! : (lasts.get(key)?.bot ?? null);
+
+/** What the browser keeps for `key` now, told apart; null when it can't be read. */
+function compared(key: string): Last | null {
+  const [words, bot] = [storedAt(wordsAt(key)), storedAt(botAt(key))];
+  if (words === undefined || bot === undefined) return null;
+  const whole = words ?? "";
+  const last = lasts.get(key) ?? NOTHING;
+  const sameBot = idIn(bot) === idIn(last.bot);
+  if (whole === last.whole && sameBot) return last;
+  // Another window chose another bot for all that stands there: none of it is this one's any more.
+  const forOther = !sameBot && idIn(bot) !== idIn(botOf(key));
+  const rest = forOther ? null : without(whole, last.own);
+  return {
+    ...{ whole, own: rest === null ? "" : last.own, theirs: rest ?? whole, bot },
+    botTheirs: sameBot ? last.botTheirs : forOther && bot !== null,
+  };
+}
+/** Whether what another window keeps there is for another bot than this window's words. */
+const forAnother = (key: string, { theirs, bot, botTheirs }: Last): boolean =>
+  (theirs !== "" || botTheirs) && idIn(bot) !== idIn(botOf(key));
+
+/**
+ * Has the browser keep `own` as this window's part of the draft `key`, with the bot it goes to and
+ * with another window's words under it. False when it doesn't: there was no room, what is there
+ * can't be read, or that is for another bot and stays alone.
+ */
+function put(key: string, own: string): boolean {
+  goesTo.set(key, botOf(key));
+  const now = compared(key);
+  if (now === null) return false;
+  const apart = forAnother(key, now);
+  const bot = apart ? now.bot : botOf(key);
+  const whole = apart ? now.theirs : under(own, now.theirs);
+  const newBot = idIn(bot) !== idIn(now.bot);
+  try {
+    // The bot first: words are never kept without the one they go to.
+    if (newBot && bot !== null) storage().setItem(botAt(key), bot);
+    if (whole === "") storage().removeItem(wordsAt(key));
+    else if (!apart || whole !== now.whole) storage().setItem(wordsAt(key), whole);
+    if (newBot && bot === null) storage().removeItem(botAt(key));
+  } catch {
+    // Storage may be full or unavailable; the draft still lives for this page.
+    lasts.set(key, { ...now, bot: storedAt(botAt(key)) ?? null });
+    return false;
+  }
+  const kept = apart ? "" : own;
+  lasts.set(key, { ...now, whole, own: kept, bot, botTheirs: apart && now.botTheirs });
+  if (kept !== "" && now.theirs !== "") for (const tell of joiners) tell(key);
+  return kept === own;
+}
+/** Told as the words of two windows are kept as one draft. */
+const joiners = new Set<(key: string) => void>();
+export const onJoined = (listener: (key: string) => void): void => void joiners.add(listener);
+
+/** What the browser keeps for `key`, read as this window's own: as last read, when it can't be. */
+function readKept(key: string): Last {
+  const [words, bot] = [storedAt(wordsAt(key)), storedAt(botAt(key))];
+  if (words === undefined || bot === undefined) return lasts.get(key) ?? NOTHING;
+  const now = { whole: words ?? "", own: words ?? "", theirs: "", bot, botTheirs: false };
+  lasts.set(key, now);
+  return now;
+}
+export function readDraft(key: string): string {
+  return drafts.get(key) ?? readKept(key).own;
+}
+/** The bot the words of `key` go to, as the browser keeps it (`hand-to.ts`). */
+export function readDraftBot(key: string): string | null {
+  if (goesTo.has(key)) return goesTo.get(key)!;
+  return (drafts.has(key) ? (lasts.get(key) ?? NOTHING) : readKept(key)).bot;
+}
+/** From here on this window's words for `key` are the ones it reads now, whatever another writes. */
+function hold(key: string): void {
+  const [words, bot] = [readDraft(key), readDraftBot(key)];
+  drafts.set(key, words);
+  goesTo.set(key, bot);
+}
+/** The words of `key` go to the bot `raw`, kept beside them. */
+export function writeDraftBot(key: string, raw: string | null): void {
+  hold(key);
+  goesTo.set(key, raw);
+  const last = lasts.get(key) ?? NOTHING;
+  if (idIn(last.bot) === idIn(raw) && unkept.get(key) !== Infinity) return;
+  const own = wanted.get(key) ?? last.own;
+  const kept = put(key, own);
+  if (kept && unkept.get(key) === Infinity) countUnkept(key, 0);
+  else if (!kept && own !== "" && !unkept.has(key)) countUnkept(key, Infinity);
+}
+/**
+ * The words of `key` for whoever goes on to write there, such as a message put back. A box drawn
+ * here shows its own, so those are the ones. Else they are what the browser keeps by now, those of
+ * another window too, with the bot they go to: what this one still knows may be sent long since.
+ * Not of words this page alone holds, nor while storage can't be read.
+ */
+export function latestDraft(key: string): string {
+  const kept = storedAt(wordsAt(key));
+  // A stand-in's that another window took to its conversation go there with this one's own box.
+  const moved = kept === null && draftArrived(key) && readDraft(key) !== "";
+  if (kept !== undefined && !moved && !drawn.has(key) && !unkept.has(key)) {
+    for (const held of [drafts, wanted, goesTo]) held.delete(key);
+    for (const tell of rereaders) tell(key);
+  }
+  return readDraft(key);
+}
+/** Told as a draft is read anew from what the browser keeps. */
+const rereaders = new Set<(key: string) => void>();
+export const onReread = (listener: (key: string) => void): void => void rereaders.add(listener);
+/** The words of `key` for a box that opens: they stay the ones it shows. */
+export function openDraft(key: string): string {
+  latestDraft(key);
+  hold(key);
+  return readDraft(key);
+}
+/** The box of `key` is drawn, until the end of that. */
+export function draftDrawn(key: string): () => void {
+  hold(key);
+  drawn.set(key, (drawn.get(key) ?? 0) + 1);
+  return () => {
+    const left = (drawn.get(key) ?? 1) - 1;
+    if (left > 0) drawn.set(key, left);
+    else drawn.delete(key);
+  };
+}
+/**
+ * How another window's words are kept for `key`: under this one's ("joined"), or "alone", as this
+ * one has none there. Null without any.
+ */
+export function besideDraft(key: string): "joined" | "alone" | null {
+  const now = compared(key) ?? lasts.get(key) ?? NOTHING;
+  if (now.theirs === "" && !now.botTheirs) return null;
+  return now.own === "" || forAnother(key, now) ? "alone" : "joined";
+}
+/** Whether another window keeps words for `key` that go to another bot than this one's. */
+export const heldApart = (key: string): boolean => forAnother(key, compared(key) ?? NOTHING);
+/** All that the browser keeps for `key` is this window's now: it goes in its box in the same step. */
+export function ownKept(key: string): void {
+  const now = compared(key);
+  if (now) lasts.set(key, { ...now, own: now.whole, theirs: "", botTheirs: false });
 }
 /** The keys that start with `start` of the drafts kept here and in the browser. */
 export function draftKeys(start: string): string[] {
@@ -38,19 +230,37 @@ export const both = (first: string, then: string): string =>
  * `secret`: for this page alone, never in the browser's storage, such as a key. A draft once
  * written so stays so until it is empty: part of the key may still be in it. `earlier`: a message
  * set aside from this draft, which the browser keeps meanwhile, ahead of what else it keeps.
+ *
+ * What another window keeps there stays (`put`), also when this one's words are gone.
  */
 export function writeDraft(key: string, text: string, secret = false, earlier = ""): void {
   drafts.set(key, text);
-  const memoryOnly = secret || (unkept.get(key) ?? Infinity) < Infinity;
+  const memoryOnly = secret || isSecretDraft(key);
+  const own = memoryOnly ? earlier : both(earlier, text);
+  wanted.set(key, own);
+  const kept = put(key, own);
+  if (memoryOnly && text) countUnkept(key, Date.now());
+  else countUnkept(key, !kept && (text || earlier) ? Infinity : 0);
+}
+/**
+ * The same for what is kept as a draft is and is no message, such as a page of Settings: there is one
+ * of it, as the last window wrote it.
+ */
+export function writeNote(key: string, text: string, secret = false): void {
+  drafts.set(key, text);
+  const memoryOnly = secret || isSecretDraft(key);
   let since = memoryOnly && text ? Date.now() : 0;
   try {
-    const kept = memoryOnly ? earlier : both(earlier, text);
-    if (kept) storage().setItem(`clawtrate.draft.${key}`, kept);
-    else storage().removeItem(`clawtrate.draft.${key}`);
+    if (text && !memoryOnly) storage().setItem(wordsAt(key), text);
+    else storage().removeItem(wordsAt(key));
   } catch {
-    // Storage may be full or unavailable; the draft still lives for this page.
-    if (!since && (text || earlier)) since = Infinity;
+    // Storage may be full or unavailable; it still lives for this page.
+    if (text && !memoryOnly) since = Infinity;
   }
+  countUnkept(key, since);
+}
+/** Since when this page alone holds the draft `key`; 0 for one that is kept. */
+function countUnkept(key: string, since: number): void {
   if (since === (unkept.get(key) ?? 0)) return;
   if (since) unkept.set(key, since);
   else unkept.delete(key);
@@ -58,7 +268,7 @@ export function writeDraft(key: string, text: string, secret = false, earlier = 
 }
 /**
  * The drafts this page alone holds, so a restart ends them, and since when: `Infinity` for one the
- * browser's storage didn't take.
+ * browser's storage didn't take, also for what another window keeps there for another bot.
  */
 const unkept = new Map<string, number>();
 export const unkeptDrafts = (): ReadonlyMap<string, number> => unkept;
@@ -112,13 +322,10 @@ export function draftAnew(key: string): void {
   }
 }
 
-/** The words the browser keeps for `key`, another window's too, "" for none. */
+/** The words the browser keeps for `key`: another window's alone where it has any, "" for none. */
 export function keptDraft(key: string): string {
-  try {
-    return storage().getItem(partAt("", key)) ?? "";
-  } catch {
-    return "";
-  }
+  const now = compared(key);
+  return now?.theirs || now?.whole || "";
 }
 /** Whether the browser keeps anything of the draft of `key`: words, or a chip, a chat or a file. */
 export const holdsKept = (key: string): boolean =>
@@ -127,7 +334,7 @@ export const holdsKept = (key: string): boolean =>
 export const isSecretDraft = (key: string): boolean => (unkept.get(key) ?? Infinity) < Infinity;
 /** This window holds no words of its own for `key` any more; what the browser keeps stays. */
 export function letGoTyped(key: string): void {
-  drafts.delete(key);
+  for (const held of [drafts, wanted, goesTo]) held.delete(key);
   if (unkept.delete(key)) for (const tell of unkeptReaders) tell();
 }
 
@@ -155,6 +362,9 @@ export function moveKept(from: string, to: string): boolean {
     for (const [part] of parts) store.removeItem(partAt(part, from));
     for (const [part, value] of parts) store.setItem(partAt(part, to), value);
     store.setItem(arrivedMark(from), "1");
+    // It is this window's there, and nothing of it is left here.
+    goesTo.delete(to);
+    for (const key of [from, to]) readKept(key);
     return true;
   } catch {
     for (const [part] of parts) store.removeItem(partAt(part, to));
@@ -177,7 +387,8 @@ export function onDropped(listener: Dropped): void {
 }
 /** Drops the drafts whose key `which` picks, a message's files and the like with its words. */
 export function dropDrafts(which: (key: string) => boolean): void {
-  for (const key of [...drafts.keys()]) if (which(key)) drafts.delete(key);
+  for (const held of [drafts, wanted, goesTo, lasts])
+    for (const key of [...held.keys()]) if (which(key)) held.delete(key);
   for (const key of [...unkept.keys()]) if (which(key)) unkept.delete(key);
   for (const tell of unkeptReaders) tell();
   const dropped = new Map<string, string>();
@@ -204,13 +415,13 @@ const WORDS = "kept/";
 export function keptWords(key: string): string {
   const [, at, words = ""] = /^(\d+) (.*)$/s.exec(readDraft(WORDS + key)) ?? [];
   if (Date.now() - Number(at) <= KEEP_WORDS_MS) return words;
-  if (at !== undefined) writeDraft(WORDS + key, "");
+  if (at !== undefined) writeNote(WORDS + key, "");
   return "";
 }
 /** Keeps `words` under `key`, for 30 days at most from their last change; "" ends them. */
 export function keepWords(key: string, words: string, memoryOnly = false): void {
   if (keptWords(key) !== words)
-    writeDraft(WORDS + key, words && `${Date.now()} ${words}`, memoryOnly);
+    writeNote(WORDS + key, words && `${Date.now()} ${words}`, memoryOnly);
 }
 /** The keys words are kept under. Those past their time go: read as the app opens (`Shell`). */
 export const wordKeys = (): string[] =>

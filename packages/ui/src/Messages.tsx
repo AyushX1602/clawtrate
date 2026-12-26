@@ -60,7 +60,7 @@ import {
   whyCameBack,
 } from "./Composer.tsx";
 import { endWhy, sayWhy, type Why } from "./draft-why.ts";
-import { readDraft, writeDraft } from "./kept-drafts.ts";
+import { draftDrawn, latestDraft, openDraft, readDraft, writeDraft } from "./kept-drafts.ts";
 import { keepSend, recoverSends, type Became, type KeptSend } from "./kept-sends.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
@@ -1383,6 +1383,9 @@ export function ThreadView({
   const env = useMessages();
   const bridge = useBridge();
   const workMachines = useClawtrateSelector((state) => state.workMachines);
+  // As the message box does, it shows what is kept as it opens, and then this window's words (#5866).
+  useMemo(() => openDraft(draftKey), [draftKey]);
+  useLayoutEffect(() => draftDrawn(draftKey), [draftKey]);
   const text = useSyncExternalStore(onThreadDraft, () => readDraft(draftKey));
   const setText = (next: string | ((current: string) => string)) => {
     writeDraft(draftKey, typeof next === "string" ? next : next(readDraft(draftKey)));
@@ -1395,7 +1398,7 @@ export function ThreadView({
   /** A reply that didn't go is ahead of anything typed since, as it was pressed `at`, with why. */
   const putBack = useCallback(
     (at: number, words: string, said: Omit<Why, "id"> | null) => {
-      writeDraft(draftKey, cameBack(draftKey, { at, text: words }, readDraft(draftKey)).text);
+      writeDraft(draftKey, cameBack(draftKey, { at, text: words }, latestDraft(draftKey)).text);
       threadListeners.forEach((listener) => listener());
       if (said) sayWhy(draftKey, said);
     },
@@ -1407,7 +1410,7 @@ export function ThreadView({
     const ask = ({ id }: KeptSend) => bridge.invoke({ type: "findSent", key: taskKey, sendId: id });
     const settle = (send: KeptSend, became: Became) => {
       // Ended before the box was emptied: its words are there still.
-      const box = readDraft(draftKey).trimStart();
+      const box = latestDraft(draftKey).trimStart();
       const there = !send.emptied && box.startsWith(send.text);
       if (became.found !== "sent") {
         if (there) sayWhy(draftKey, whyCameBack(became));

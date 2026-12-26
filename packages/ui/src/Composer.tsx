@@ -96,11 +96,16 @@ import { shownStamp } from "./stamp.ts";
 import {
   draftAnew,
   draftArrived,
+  draftDrawn,
+  heldApart,
   isSecretDraft,
   keptDraft,
+  latestDraft,
   letGoTyped,
   markArrived,
   moveKept,
+  openDraft,
+  ownKept,
   readDraft,
   unkeptDrafts,
   writeDraft,
@@ -159,6 +164,7 @@ import {
 import { DictationBar, DictationNote, setDictatingNow, useSpeechOn } from "./Dictation.tsx";
 import { useSpeechServices } from "./speech-services.ts";
 import {
+  answersJoined,
   boxBegun,
   boxEmptied,
   boxLeft,
@@ -362,6 +368,18 @@ function joined(shown: string, other: string): string {
 }
 
 /**
+ * What another window typed for the draft `key`, to go in with this one's in the same step: it is
+ * this window's then. None of what goes to another bot, which stays there (#5866).
+ */
+function takeOthers(key: string): string {
+  const others = heldApart(key) ? "" : othersWords(key);
+  if (others === "") return "";
+  answersJoined(key);
+  ownKept(key);
+  return others;
+}
+
+/**
  * A bot's main conversation, drawn as a stand-in at the bot's own key until the engine lists it under
  * its own id (#3784): what the stand-in's draft holds follows it there, its words, the bot they go
  * to, a chosen command, linked tasks, file names, files and passages. A draft kept there already
@@ -390,10 +408,12 @@ export function followDraft(
   // Left at the stand-in when storage had no room: tried again.
   if (arrivedAt.get(now) === was) arrivedAt.delete(now);
   listedAs.set(was, now);
+  // Another window may have sent since what this one wrote there and left.
+  latestDraft(now);
   const [box, there] = [draftAt(was, from), draftAt(now, to)];
   // With what another window keeps there, unless storage didn't take this one's own.
-  if (secretAnswerTo(now) !== null) putAside(now, othersWords(now));
-  else if (!unkeptDrafts().has(now)) there.text = joined(there.text, othersWords(now));
+  if (secretAnswerTo(now) !== null) putAside(now, takeOthers(now));
+  else if (!unkeptDrafts().has(now)) there.text = joined(there.text, takeOthers(now));
   // Another window may have taken what is held here to the conversation already, and then left
   // nothing kept at the stand-in.
   if (
@@ -410,10 +430,10 @@ export function followDraft(
   const answers = secretAnswerTo(was);
   const mixed = isMixed(was) ? ({ mixed: true } as const) : {};
   // This window's words, and what another typed at the stand-in since: beside a secret set aside.
-  const others = othersWords(was);
+  const others = takeOthers(was);
   if (answers !== null) putAside(was, others);
   const mine = { text: answers === null ? joined(box.text, others) : box.text, handTo: box.handTo };
-  if (holds(there)) {
+  if (holds(there) || heldApart(was)) {
     markArrived(was);
   } else if (!moveKept(was, now)) {
     arrivedAt.delete(was);
@@ -520,7 +540,7 @@ export function keepTakenBack(
   const taken = recalled(back.text);
   bringBack(place, taken.quotes, message.quotes);
   draftAnew(home);
-  const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
+  const typed = { text: latestDraft(home), handTo: readDraftHandTo(home) };
   const kept = givenBack({ text: taken.words, handTo: null }, typed);
   // A secret answer goes to no bot: no name goes in front of it.
   if (secretAnswerTo(home) !== null) kept.typed = typed.text;
@@ -984,7 +1004,9 @@ export function Composer({
     }
     return home;
   }, []);
-  const [text, setTextState] = useState(() => readDraft(draftKey));
+  const [text, setTextState] = useState(() => openDraft(draftKey));
+  // While it is drawn, the box shows this window's words, whatever another writes (#5866).
+  useLayoutEffect(() => draftDrawn(draftKey), [draftKey]);
   // The words in the box, for the words still being heard as it goes.
   const boxNow = useRef(text);
   useLayoutEffect(() => {
@@ -1183,7 +1205,7 @@ export function Composer({
   const clearSecret = useCallback(() => {
     const home = homeToWrite();
     // With what another window keeps there, which may hold that message too.
-    const others = othersWords(home);
+    const others = takeOthers(home);
     setText("", { answers: null });
     let earlier = takeEarlier(home);
     if (`\n${others}\n`.includes(`\n${earlier}\n`)) earlier = others;
@@ -1364,7 +1386,7 @@ export function Composer({
       from: "engine edit" | "gateway edit" | "failed send" | "gone chip",
       answers: string | null = null,
     ) => {
-      const current = readDraft(draftHome(draftNow.current));
+      const current = latestDraft(draftHome(draftNow.current));
       const put = (text: string, from: number, to: number) =>
         setText(text, { answers, ...(answers === null && { message: true }), at: { from, to } });
       if (!current.trim()) {
@@ -1396,7 +1418,7 @@ export function Composer({
       answers: string | null = null,
     ) => {
       const home = draftHome(draftNow.current);
-      const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
+      const typed = { text: latestDraft(home), handTo: readDraftHandTo(home) };
       const back = givenBack(meant, typed);
       const held = secretAnswerTo(home) !== null;
       const begun = typed.text.trim() !== "" && !held;
@@ -1502,7 +1524,7 @@ export function Composer({
     (to: HandTo | null, queuedOn: string | null) => {
       if (boxAnswers(queuedOn)) return true;
       const home = draftHome(draftNow.current);
-      const words = readDraft(home).trim() !== "";
+      const words = latestDraft(home).trim() !== "";
       const goes = readDraftHandTo(home);
       if (goes?.botId === to?.botId) return false;
       const at = home.indexOf("|");
@@ -1531,7 +1553,7 @@ export function Composer({
   const restoreSent = useCallback(
     (at: number, words: string) => {
       const home = draftHome(draftNow.current);
-      const box = readDraft(home);
+      const box = latestDraft(home);
       const back = cameBack(home, { at, text: words }, box);
       // Words being dictated go on where they were.
       const moved = (place: number) =>
@@ -1548,6 +1570,7 @@ export function Composer({
   const comeBack = useCallback(
     (send: KeptSend, became: Became) => {
       const home = draftHome(draftNow.current);
+      latestDraft(home);
       // Ended before the box was emptied: its words are there still.
       const there =
         !send.emptied &&
@@ -2494,9 +2517,10 @@ export function Composer({
           return false;
         }
         const home = draftHome(draftNow.current);
+        const now = latestDraft(home);
         // Only where its words were taken from in front of those: else they'd be lost with it.
         const partLeft = left !== "" && was !== null && toSame;
-        const asBefore = partLeft && readDraft(home) === left && readDraftHandTo(home) === null;
+        const asBefore = partLeft && now === left && readDraftHandTo(home) === null;
         const full = asBefore ? boxAnswers(queuedOn) : boxTaken(goingTo, queuedOn);
         const { title, reason } = said;
         // It waits with its files, those the engine keeps and those held here.
