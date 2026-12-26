@@ -1083,6 +1083,7 @@ async function install(
       return;
     }
     if ((await ask()) !== undefined) throw runningAlready(home);
+    leaveToUpdate();
     await load(state === "stopped" ? system.restart : system.start);
     return finish(
       state === "stopped"
