@@ -152,7 +152,7 @@ describe("what a bot that asks first works with", () => {
     mkdirSync(elsewhere);
     symlinkSync(join(elsewhere, "gone"), target, "junction");
     expect(await folderLook(folder, env)).toBe("set-up");
-    rmSync(skills, { recursive: true });
+    rmSync(skills, { recursive: true, maxRetries: 8 });
     symlinkSync(elsewhere, skills, "junction");
     expect(await folderLook(folder, env)).toBe("set-up");
   });
@@ -217,7 +217,7 @@ describe("what a bot that asks first works with", () => {
     mkdirSync(link);
     symlinkSync(join(home, "elsewhere", "SKILL.md"), join(link, "SKILL.md"));
     expect(await folderLook(folder, env)).toBe("set-up");
-    rmSync(join(folder, ".claude"), { recursive: true });
+    rmSync(join(folder, ".claude"), { recursive: true, maxRetries: 8 });
     put(home, { "own/CLAUDE.md": "x" });
     symlinkSync(join(home, "own"), join(folder, ".claude"));
     expect(await folderLook(folder, env)).toBe("set-up");
@@ -960,7 +960,7 @@ describe("a bot that asks before changes", () => {
     expect(await e.says(...LS)).toBe("ask");
     put(e.folder, { ".claude/skills/new/SKILL.md": skill("description: Plans a menu.\n") });
     expect(await e.says(...LS)).toBe(AS_IS);
-    rmSync(join(e.folder, ".claude", "skills", "new"), { recursive: true });
+    rmSync(join(e.folder, ".claude", "skills", "new"), { recursive: true, maxRetries: 8 });
     symlinkSync("../../skills/new", join(e.folder, ".claude", "skills", "new"));
     expect(await e.says(...LS)).toBe(AS_IS);
     expect(e.applied).toEqual([]);

@@ -39,7 +39,9 @@ import { messageBot } from "../src/tools/message-bot.ts";
 import { readOutgoing } from "../src/tools/outgoing.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import { FILES_NOT_READY } from "../src/turns/files.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { keepFolderHelper, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+keepFolderHelper();
 
 /** Called as a file is copied to, or given its name in, a bot's `received/`, before it is. */
 const onReceived = vi.hoisted(
@@ -443,8 +445,9 @@ describe("#4325: when one file can't go, neither do the others nor the message",
       error: true,
       text: "A message carries at most 10 files. Nothing was sent.",
     });
-    for (const name of names) truncateSync(join(e.novas, name), 32 * 1024 * 1024);
-    expect(await e.send(names.slice(0, 9))).toEqual({
+    const nine = names.slice(0, 9);
+    for (const name of nine) truncateSync(join(e.novas, name), 32 * 1024 * 1024);
+    expect(await e.send(nine)).toEqual({
       error: true,
       text: "With f8.bin, these files are over 256 MB, the most one message can carry. Nothing was sent.",
     });
@@ -695,7 +698,7 @@ describe("#4325: an engine that stops half-way", () => {
     await vi.waitFor(() => expect(e.fern.turns).toHaveLength(1));
     await e.started.close();
     // A turn goes on only in the folder it began in.
-    rmSync(e.home, { recursive: true });
+    rmSync(e.home, { recursive: true, maxRetries: 8 });
     renameSync(home, e.home);
     const received = join(e.ferns, "received");
     const [taskId] = readdirSync(join(e.home, "task-files"));
