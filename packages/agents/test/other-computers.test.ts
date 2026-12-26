@@ -361,14 +361,27 @@ describe("a place on another computer", () => {
   });
 
   it("#6050: that doesn't answer in time has the call refused, and holds nothing else up", async () => {
-    const own = new OwnSettings(BOT);
-    const what = { path: "\\\\off.example\\docs\\a.txt", cwds: [BOT] };
-    const never = { look: () => new Promise<never>(() => {}), ms: 30 };
-    let ticks = 0;
-    const timer = setInterval(() => (ticks += 1), 5);
-    expect(await own.checkThere(what, ["off.example"], never)).toBe("silent");
-    clearInterval(timer);
-    expect(ticks).toBeGreaterThan(1);
+    // The time a check may take goes by only where this test says so.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const own = new OwnSettings(BOT);
+      const look = (path: string) =>
+        path.includes("off.example")
+          ? new Promise<never>(() => {})
+          : Promise.resolve({ entry: undefined });
+      const check = (name: string) =>
+        own.checkThere({ path: `\\\\${name}\\docs\\a.txt`, cwds: [BOT] }, [name], { look, ms: 30 });
+      let answer: string | undefined;
+      void check("off.example").then((found) => (answer = found));
+      // Meanwhile a place on another computer is checked as usual.
+      expect(await check("on.example")).toBe("none");
+      await vi.advanceTimersByTimeAsync(29);
+      expect(answer).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(answer).toBe("silent");
+    } finally {
+      vi.useRealTimers();
+    }
     expect(SETTINGS_UNKNOWN).toMatch(/didn't answer/u);
   });
 
