@@ -55,6 +55,7 @@ import {
   toRequest,
   TURN_PROJECTORS,
   turnView,
+  untakenOf,
 } from "./turns/state.ts";
 import { RETRY_PROJECTORS, retryMayCome, retryView } from "./turns/retry.ts";
 import { ROUTINE_SKIPPED_LINE, runLimitView } from "./turns/run-limit.ts";
@@ -230,8 +231,10 @@ export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
   }
   const states = linkIds !== null ? linkStates(db, linkIds) : EMPTY_STATES;
   const handed = handedTos(db, rows);
+  const untaken = rows.some((row) => row.status === "steered") ? untakenOf(db) : undefined;
   return rows.map((row, i) => {
     const message = toMessage(row, states, parsedLinks?.[i] ?? EMPTY_LINKS);
+    if (message.handed && untaken?.has(message.id)) message.taken = false;
     const handedTo = handed?.[i];
     return handedTo === undefined ? message : { ...message, handedTo };
   });

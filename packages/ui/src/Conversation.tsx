@@ -186,6 +186,7 @@ import {
   ResumedNote,
   RunEnding,
   RunReply,
+  useStill,
 } from "./LiveTurn.tsx";
 import {
   ActionScope,
@@ -297,6 +298,22 @@ function scrolledAway(element: HTMLElement, pinned: number | null): boolean {
 /** "@June" before the words of a message that went to June alone. */
 function NamedBot({ botId }: { botId: string }) {
   return <bdi className="team-named">@{useBotOf()(botId).name}</bdi>;
+}
+
+/** How long a message is on its way before its line says so: most are taken at once. */
+export const TELLING_AFTER_MS = 1_000;
+
+/**
+ * On the engine, a message sent into a running turn is not part of the reply until the engine
+ * records that the bot's program took it, which can be minutes later while a command runs.
+ */
+export function SteerWaiting() {
+  if (!useStill(true, TELLING_AFTER_MS)) return null;
+  return (
+    <div className="msg-caption" data-testid="steer-waiting">
+      <span>Telling it now…</span>
+    </div>
+  );
 }
 
 /**
@@ -432,13 +449,7 @@ const Turn = memo(function Turn({
           </SentFiles>
         </MessageUnit>
       )}
-      {/* On the engine, a steer its turn's agent has not been given yet is not part of the reply:
-          it says so until the engine records that it was given. */}
-      {item.steerWaiting && (
-        <div className="msg-caption" data-testid="steer-waiting">
-          <span>Telling it now…</span>
-        </div>
-      )}
+      {item.steerWaiting && <SteerWaiting />}
       {incomplete && <IncompleteCaption />}
     </div>
   );

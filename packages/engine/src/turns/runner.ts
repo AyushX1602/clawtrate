@@ -4052,16 +4052,24 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
               // killed engine finds it, but keeps no place a Stop or an answer needs.
               written: () => rest?.(true),
             };
+            // Whether the record can say when the program takes them, after it has them.
+            const saysTaken = held.session.saysWhenTaken?.() === true;
             // Written before the program is given the words: from then on the message is given,
             // whatever follows. Under this steer's own id, as the requeue below is: a message sent
             // now after a refusal is steered again, and each attempt writes its own events.
-            mustCommit(turn.taskId, `${effect.effectId}:handed`, "message.hand", { messageId });
+            mustCommit(turn.taskId, `${effect.effectId}:handed`, "message.hand", {
+              messageId,
+              ...(saysTaken && { taken: false }),
+            });
             // Words the bot says after it are no repeat of its words before.
             turn.answer.heard();
             // Steered, it works: the place the worker gave it back is never given away meanwhile.
             turn.stirred = true;
             noteWait(turn);
             await unconfirmedUntil(held, held.session.steerTurn(input));
+            // Not `mustCommit`: one that fails runs the effect again, and the program has the words.
+            if (saysTaken)
+              commitAs(turn.taskId, `${effect.effectId}:taken`, "message.take", { messageId });
             return undefined;
           }
         } catch (error) {

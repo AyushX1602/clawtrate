@@ -110,7 +110,11 @@ export const LIVE_VIEWS: Array<{
   {
     scene: "run-queued",
     rows: "F-061 F-096 F-280 F-281",
-    ready: (page) => expect(page.getByTestId("shelf-row")).toContainText("Sends when it's done"),
+    ready: async (page) => {
+      await expect(page.getByTestId("shelf-row")).toContainText("Sends when it's done");
+      // Said only once the steer before it has waited a while.
+      await expect(page.getByTestId("steer-waiting")).toBeVisible();
+    },
   },
   {
     scene: "run-stopping",

@@ -1,7 +1,8 @@
 // A message sent while the bot replies, as the app reads it from the engine (#3735): a steer is
 // part of the reply only once the record says its program was given it, a turn that can't take one
 // says so to the composer, and a steer whose turn ended first waits as a message of its own. A steer
-// its program refused, sent now, reads the same followed live as after a reload (#3751).
+// its program refused, sent now, reads the same followed live as after a reload (#3751). One its
+// program was given and takes later waits until then (#6228).
 import { randomUUID } from "node:crypto";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import type { Message, StoredEvent, Turn } from "@clawtrate/engine/wire";
@@ -192,6 +193,38 @@ describe("a message sent while the bot replies", () => {
     expect(transcript.items.map((each) => each.id)).toEqual(["m1"]);
   });
 
+  it("#6228: one its program was given and hasn't taken waits until it has, or the run is over", () => {
+    const given = applyEvents(snapshot(), [
+      sent("m1", 1, { startsTurn: "u1" }),
+      event("turn.began", { turnId: "u1", canSteer: true }),
+      sent("m2", 2, { status: "steered", turnId: "u1" }),
+      event("message.handed", { messageId: "m2", taken: false }),
+    ]);
+    expect(given.messages[1]).toMatchObject({ status: "steered", handed: true, taken: false });
+    expect(item(given, "m2")).toMatchObject({ steered: true, steerWaiting: true });
+
+    const taken = applyEvents(given, [event("message.taken", { messageId: "m2" })]);
+    expect(taken.messages[1]).toMatchObject({ status: "steered", handed: true });
+    expect(taken.messages[1]).not.toHaveProperty("taken");
+    expect(item(taken, "m2")).not.toHaveProperty("steerWaiting");
+    // Said again, it changes nothing.
+    expect(applyEvents(taken, [event("message.taken", { messageId: "m2" })]).messages).toBe(
+      taken.messages,
+    );
+
+    for (const status of ["finished", "stopped", "failed"]) {
+      const ended = applyEvents(given, [event("turn.ended", { turnId: "u1", status })]);
+      expect(ended.messages[1]).not.toHaveProperty("taken");
+      expect(item(ended, "m2")).not.toHaveProperty("steerWaiting");
+    }
+    // Refused, it goes to a turn of its own, and the run goes on.
+    const back = applyEvents(given, [
+      event("turn.queued", { turnId: "u2", messageId: "m2", handed: true }),
+    ]);
+    expect(back.messages[1]).toMatchObject({ status: "sent", turnId: null });
+    expect(back.messages[1]).not.toHaveProperty("taken");
+  });
+
   it("#3735: a run says whether a message sent now steers it: one that can, until Stop is asked; one that can't, never; none once it ends", () => {
     const runs = (record: ReturnType<typeof snapshot>) =>
       transcriptOf("t1", record, 5).runs.map((run) => [run.id, run.state, run.steerable]);
@@ -215,8 +248,9 @@ describe("a message sent while the bot replies", () => {
 /**
  * An engine whose agent refuses the first `refusals` steers, folded as an app does: live, from a
  * snapshot taken before the request and every event after it, and reloaded, from a new snapshot.
+ * `takes`: one that says when it takes a steer, and takes each once that is over.
  */
-function followed(turns: ScriptStep[][], refusals: number) {
+function followed(turns: ScriptStep[][], refusals: number, takes?: Promise<void>) {
   const record = testRecord(recordPath(), { newId: randomUUID });
   const clock = manualClock();
   clock.advance(10_000);
@@ -235,8 +269,10 @@ function followed(turns: ScriptStep[][], refusals: number) {
             left--;
             throw new Error("The agent can't take a steer now.");
           }
-          return session.steerTurn(steer);
+          await session.steerTurn(steer);
+          await takes;
         },
+        saysWhenTaken: () => takes !== undefined,
         interruptTurn: () => session.interruptTurn(),
         respond: (answer) => session.respond(answer),
         close: () => session.close(),
@@ -269,6 +305,7 @@ function followed(turns: ScriptStep[][], refusals: number) {
       status: one?.status,
       turnId: one?.turnId,
       handed: one?.handed,
+      taken: one?.taken,
       steerWaiting: row?.steerWaiting,
       turns: folded.turns.map((turn) => [turn.id, turn.status, turn.handed]),
     };
@@ -349,6 +386,51 @@ describe("a steer its program refused, sent now, as an app follows it and after 
     expect(done).toMatchObject({ status: "steered", handed: true, steerWaiting: undefined });
     expect(done.turns.map(([, status]) => status)).toEqual(["finished"]);
     expect(e.reloaded(id)).toEqual(done);
+    expect(e.agent.steered).toEqual([CORRECTION]);
+  });
+
+  it("#6228: refused, sent now and taken late: live and reloaded agree at each step, and it waits until it is taken", async () => {
+    const late = Promise.withResolvers<void>();
+    const asks: ScriptStep = {
+      type: "ask",
+      id: "go",
+      kind: "approval",
+      prompt: "Go on?",
+      options: [{ id: "yes", label: "Allow" }],
+    };
+    const e = followed([[{ type: "say", pieces: ["Working on it."] }, asks]], 1, late.promise);
+    const command = commandOf(e.record);
+    const asked = committed(e.record, (each) => each.kind === "request.changed");
+    const turnId = String(
+      command("message.send", { taskId: e.taskId, text: REQUEST }).events[0]?.payload.startsTurn,
+    );
+    await asked;
+    const requeued = committed(e.record, (each) => each.kind === "turn.queued");
+    const sent = command("message.send", { taskId: e.taskId, text: CORRECTION });
+    const id = String(sent.events[0]?.payload.messageId);
+    await requeued;
+    const refused = e.live(id);
+    expect(refused).toMatchObject({ status: "sent", taken: undefined, steerWaiting: undefined });
+    expect(e.reloaded(id)).toEqual(refused);
+
+    const handed = committed(e.record, (each) => each.kind === "message.handed");
+    command("queued.send-now", { messageId: id });
+    await handed;
+    const given = e.live(id);
+    expect(given).toMatchObject({ handed: true, taken: false, steerWaiting: true });
+    expect(e.reloaded(id)).toEqual(given);
+
+    const took = committed(e.record, (each) => each.kind === "message.taken");
+    late.resolve();
+    await took;
+    const taken = e.live(id);
+    expect(taken).toMatchObject({ handed: true, taken: undefined, steerWaiting: undefined });
+    expect(taken.turns.map(([, status]) => status)).toEqual(["running"]);
+    expect(e.reloaded(id)).toEqual(taken);
+
+    command("request.answer", { turnId, requestId: "go", answer: { optionId: "yes" } });
+    await e.worker.drain();
+    expect(e.reloaded(id)).toEqual(e.live(id));
     expect(e.agent.steered).toEqual([CORRECTION]);
   });
 
