@@ -1900,6 +1900,12 @@ export type UnfinishedDeletion = {
   botId?: string;
   /** Its folder on the engine's computer, while something is there. */
   path?: string;
+  /** What isn't there now: its folder, or the place all removed bots are in. */
+  missing?: "folder" | "bots";
+  /** With `botId`: there is a Trash its folder can go into. */
+  trash?: true;
+  /** A press deletes it now. */
+  deleting?: true;
   /** Why files stayed; after `changed` nothing tries again. */
   filesLeft?: "busy" | "unavailable" | "changed";
   triedAt?: number;

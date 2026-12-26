@@ -11,18 +11,19 @@ import type { Payload } from "../types.ts";
 import type { BotPurged, UnfinishedDeletion } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { idAt } from "./files.ts";
-import { dismissPurge, purgesLeft } from "./purge.ts";
-import type { TrashPlace } from "./trash.ts";
+import { dismissPurge, parentsGone, purgesLeft, type Result } from "./purge.ts";
+import { hasTrash, type TrashPlace } from "./trash.ts";
 
 const DISMISSED = "purge-dismissed:";
+const DELETING = "It's being deleted.";
 
 /**
- * The removed bots whose permanent deletion failed. Only their Undo, that deletion or a change still
- * running at the removal can leave a removed bot a failure, so it was asked for when neither other
- * can be: jobs keep their kind and order for good, but not their bot. Where that can't be told, as
- * after an Undo of any bot since, nothing is said.
+ * The removed bots whose permanent deletion failed. Only their Undo, that deletion or work that
+ * waited or ran while the bot was removed can leave a removed bot a failure, so the deletion was
+ * asked for when neither other can be: jobs keep their kind and order for good, but not their bot.
+ * Where that can't be told, as after an Undo of any bot since, nothing is said.
  */
-function failedPurges(db: DatabaseSync): { id: string; name: string; entry: string }[] {
+export function failedPurges(db: DatabaseSync): { id: string; name: string; entry: string }[] {
   return db
     .prepare(
       `WITH removal AS (
@@ -40,14 +41,14 @@ function failedPurges(db: DatabaseSync): { id: string; name: string; entry: stri
            WHERE kind = 'bot.purge' AND status = 'succeeded' AND effects.rowid > job)
          AND NOT EXISTS (SELECT 1 FROM effects WHERE kind = 'bot.restore' AND effects.rowid > job)
          AND NOT EXISTS (SELECT 1 FROM effects
+           JOIN receipts AS asked ON asked.command_id = effects.command_id
            JOIN receipts AS late ON late.command_id = ? || effects.effect_id
-           WHERE effects.kind LIKE 'bot.%' AND effects.kind <> 'bot.remove' AND effects.rowid < job
-             AND late.result_sequence >= removed_at)
+           WHERE effects.kind LIKE 'bot.%' AND effects.rowid <> job
+             AND asked.result_sequence < removed_at AND late.result_sequence >= removed_at)
        ORDER BY job`,
     )
     .all(REPORT_ID_PREFIX, REPORT_ID_PREFIX)
-    .map(({ id, name, entry }) => ({ id: String(id), name: String(name), entry: String(entry) }))
-    .filter(({ entry }) => readMeta(db, DISMISSED + entry) === undefined);
+    .map(({ id, name, entry }) => ({ id: String(id), name: String(name), entry: String(entry) }));
 }
 
 /**
@@ -58,17 +59,17 @@ export async function deleteUnfinished(
   options: { record: EngineRecord; botsRoot: string; trash?: TrashPlace; now: () => number },
   id: string,
   from: Caller["from"],
-): Promise<{ value: { filesLeft?: BotPurged["filesLeft"] } } | { refused: string }> {
+): Promise<{ value: Result } | { refused: string }> {
   const { record, botsRoot, trash, now } = options;
   const botId = record.unfinishedDeletions(botsRoot).find((each) => each.id === id)?.botId;
-  if (botId === undefined) {
-    const filesLeft = await record.retryPurge(botsRoot, id, now, trash);
-    return { value: filesLeft === undefined ? {} : { filesLeft } };
-  }
-  const { promise, resolve } = Promise.withResolvers<BotPurged["filesLeft"] | "failed">();
+  if (botId === undefined) return { value: await record.retryPurge(botsRoot, id, now, trash) };
+  const { promise, resolve } = Promise.withResolvers<Result | "failed">();
   const stop = record.subscribe(({ kind, payload }) => {
     if (payload.botId !== botId) return;
-    if (kind === "bot.purged") resolve(payload.filesLeft as BotPurged["filesLeft"]);
+    if (kind === "bot.purged") {
+      const { folder, filesLeft } = payload as unknown as BotPurged;
+      resolve({ ...(folder && { folder }), ...(filesLeft && { filesLeft }) });
+    }
     if (kind === "bot.settled") resolve("failed");
   });
   try {
@@ -80,9 +81,9 @@ export async function deleteUnfinished(
       ...(from && { from }),
     });
     if (receipt.error !== null) return { refused: receipt.error };
-    const left = await promise;
-    if (left === "failed") return { refused: "The bot couldn't be deleted. Try again." };
-    return { value: left === undefined ? {} : { filesLeft: left } };
+    const result = await promise;
+    if (result === "failed") return { refused: "The bot couldn't be deleted. Try again." };
+    return { value: result };
   } finally {
     stop();
   }
@@ -90,23 +91,21 @@ export async function deleteUnfinished(
 
 /** `bots.unfinished`: the oldest first. */
 export function unfinishedDeletions(db: DatabaseSync, root: string): UnfinishedDeletion[] {
-  // The folder it is in, while something is there.
-  const placeOf = (entry: string | undefined) => {
+  // The folder it is in, while something is there, else what isn't.
+  const placeOf = (entry: string | undefined): Pick<UnfinishedDeletion, "path" | "missing"> => {
     if (entry === undefined) return {};
     const path = join(root, ".removed", entry);
     try {
-      return idAt(path) === undefined ? {} : { path };
+      if (parentsGone(root)) return { missing: "bots" };
+      return idAt(path) === undefined ? { missing: "folder" } : { path };
     } catch {
       return { path };
     }
   };
   return [
-    ...failedPurges(db).map(({ id, name, entry }) => ({
-      id: entry,
-      name,
-      botId: id,
-      ...placeOf(entry),
-    })),
+    ...failedPurges(db)
+      .filter(({ entry }) => readMeta(db, DISMISSED + entry) === undefined)
+      .map(({ id, name, entry }) => ({ id: entry, name, botId: id, ...placeOf(entry) })),
     ...purgesLeft(db).map(({ ref, name, entry, filesLeft, triedAt }) => ({
       id: ref,
       filesLeft,
@@ -130,18 +129,45 @@ export function unfinishedRequests(options: {
   trash?: TrashPlace;
   now: () => number;
 }) {
-  const { record, botsRoot } = options;
+  const { record, botsRoot, trash } = options;
+  /** Those a press here deletes now. One still in the record is in no list meanwhile. */
+  const deleting = new Map<string, UnfinishedDeletion | undefined>();
+  const list = (): UnfinishedDeletion[] => {
+    const left = record.unfinishedDeletions(botsRoot);
+    const gone = [...deleting.values()].filter(
+      (each) => each !== undefined && left.every(({ id }) => id !== each.id),
+    ) as UnfinishedDeletion[];
+    return [...gone, ...left].map((each) => ({
+      ...each,
+      ...(each.botId !== undefined && hasTrash(trash) && { trash: true as const }),
+      ...(deleting.has(each.id) && { deleting: true as const }),
+    }));
+  };
   const idOf = ({ id }: Payload) => (typeof id === "string" ? id : "");
   return {
     readers: {
       "bots.unfinished": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
-        value: caller?.role === "unassigned" ? [] : record.unfinishedDeletions(botsRoot),
+        value: caller?.role === "unassigned" ? [] : list(),
       }),
     },
     callers: {
-      "bots.unfinished.delete": (payload: Payload, _signal?: AbortSignal, caller?: Caller) =>
-        deleteUnfinished(options, idOf(payload), caller?.from),
+      "bots.unfinished.delete": async (
+        payload: Payload,
+        _signal?: AbortSignal,
+        caller?: Caller,
+      ) => {
+        const id = idOf(payload);
+        if (deleting.has(id)) return { refused: DELETING };
+        const [asked] = record.unfinishedDeletions(botsRoot).filter((each) => each.id === id);
+        deleting.set(id, asked?.botId === undefined ? undefined : asked);
+        try {
+          return await deleteUnfinished(options, id, caller?.from);
+        } finally {
+          deleting.delete(id);
+        }
+      },
       "bots.unfinished.dismiss": (payload: Payload) => {
+        if (deleting.has(idOf(payload))) return { refused: DELETING };
         record.dismissUnfinished(idOf(payload));
         return { value: null };
       },

@@ -591,6 +591,7 @@ export const BOT_COMMANDS = {
   },
   async finishDeletion({ id }, { client }) {
     return (await client.call("bots.unfinished.delete", { id })) as {
+      folder?: "trash" | "deleted";
       filesLeft?: UnfinishedDeletion["filesLeft"];
     };
   },

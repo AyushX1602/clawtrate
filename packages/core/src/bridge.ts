@@ -2373,7 +2373,7 @@ export type BridgeResultByType = {
   listDeletedBots: DeletedBots;
   deletedBotsSaid: void;
   listUnfinishedDeletions: UnfinishedDeletion[];
-  finishDeletion: { filesLeft?: UnfinishedDeletion["filesLeft"] };
+  finishDeletion: { folder?: "trash" | "deleted"; filesLeft?: UnfinishedDeletion["filesLeft"] };
   dismissDeletion: void;
   listBotSkills: BotSkills;
   listUnusedSkills: { names: string[] };

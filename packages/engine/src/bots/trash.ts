@@ -146,6 +146,13 @@ function toFreedesktopTrash(path: string, name: string, place: TrashPlace, at: D
   return false;
 }
 
+/** Whether there is a Trash a folder can go into. Its move there can still fail. */
+export const hasTrash = (place: TrashPlace | undefined): boolean =>
+  place?.platform === "darwin"
+    ? isFolder(join(place.home, ".Trash"))
+    : place?.platform === "linux" &&
+      ["files", "info"].every((each) => isFolder(join(freedesktopTrash(place), each)));
+
 /**
  * Moves the folder at `path` to the person's Trash in `place`, under `name` (the folder's own by
  * default) or that name and a number when it is taken; where there is no Trash, or the move

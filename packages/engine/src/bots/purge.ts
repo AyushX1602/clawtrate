@@ -82,7 +82,7 @@ export function forgetRemoval(db: DatabaseSync, botId: string, purge?: StoredEve
   db.prepare("DELETE FROM meta WHERE key = ?").run(key);
 }
 
-type Result = Pick<BotPurged, "folder" | "filesLeft">;
+export type Result = Pick<BotPurged, "folder" | "filesLeft">;
 
 interface Target extends Removal {
   createdAt: number;
@@ -91,7 +91,7 @@ interface Target extends Removal {
 }
 
 /** Not there now, as on a disk that isn't connected yet. Something else in its place isn't that. */
-const parentsGone = (root: string): boolean => !idAt(root) || !idAt(join(root, ".removed"));
+export const parentsGone = (root: string): boolean => !idAt(root) || !idAt(join(root, ".removed"));
 
 function parentIds(root: string): string | undefined {
   const bots = folderId(root);
@@ -226,14 +226,15 @@ function finishPurge(
   key: string,
   now: number,
   trash?: TrashPlace,
-): Result["filesLeft"] {
+): Result {
   const value = readMeta(db, key);
-  if (value === undefined) return undefined;
+  if (value === undefined) return {};
   const entry = key.slice(PENDING.length);
   const target = pendingPurge(value);
-  const { filesLeft } = attempt(root, entry, target, trash, (verified) =>
+  const result = attempt(root, entry, target, trash, (verified) =>
     writeMeta(db, key, JSON.stringify({ ...target, ...verified })),
   );
+  const { filesLeft } = result;
   transaction(db, () => {
     if (!filesLeft) {
       if (target.deletion) recordDeletion(db, target.deletion);
@@ -264,7 +265,7 @@ function finishPurge(
     // Once ownership is in doubt, even seeing the original folder again cannot restart cleanup.
     db.prepare("DELETE FROM meta WHERE key = ?").run(key);
   });
-  return filesLeft;
+  return result;
 }
 
 const pendingKeys = (db: DatabaseSync): string[] =>
@@ -293,17 +294,20 @@ export async function retryPurge(
   ref: string,
   now: () => number,
   trash?: TrashPlace,
-): Promise<Result["filesLeft"]> {
-  let filesLeft: Result["filesLeft"];
+): Promise<Result> {
+  let result: Result = {};
   for (const ms of [0, ...RETRY_MS]) {
     if (ms > 0) await delay(ms);
     const key = pendingOf(db, ref);
     // Finished meanwhile, or given up on: its notice says which.
-    if (key === undefined) return leftOf(readMeta(db, LEFT + ref))?.filesLeft;
-    filesLeft = finishPurge(db, root, key, now(), trash);
-    if (!filesLeft || filesLeft === "changed") break;
+    if (key === undefined) {
+      const filesLeft = leftOf(readMeta(db, LEFT + ref))?.filesLeft;
+      return filesLeft ? { filesLeft } : {};
+    }
+    result = finishPurge(db, root, key, now(), trash);
+    if (!result.filesLeft || result.filesLeft === "changed") break;
   }
-  return filesLeft;
+  return result;
 }
 
 export interface PurgeLeft {

@@ -1187,6 +1187,12 @@ export interface UnfinishedDeletion {
   botId?: string;
   /** Its folder, while something is there. */
   path?: string;
+  /** What isn't there now: its folder, or the place all removed bots are in. */
+  missing?: "folder" | "bots";
+  /** With `botId`: there is a Trash its folder can go into. */
+  trash?: true;
+  /** A press deletes it now. */
+  deleting?: true;
   /** Why files stayed. After `changed` nothing tries again; the others are tried at each start. */
   filesLeft?: "busy" | "unavailable" | "changed";
   triedAt?: number;

@@ -116,6 +116,7 @@ import { botProposalReceipt, botProposalSettled, botProposalUnfit } from "./bot-
 import { madeLine, nameInLine } from "./make.ts";
 import type { GivenReference } from "./references.ts";
 import { forgetRemoval } from "./purge.ts";
+import { failedPurges } from "./unfinished.ts";
 import {
   asksWithoutText,
   goneHandoffs,
@@ -244,6 +245,8 @@ export interface BotView {
   removedBotIds(): Set<string>;
   /** The machine a bot still arriving comes from, by its session's id; undefined for any other. */
   arrivingFrom(id: string): string | undefined;
+  /** Whether the bot's permanent deletion began and failed, so its files may be gone in part. */
+  deletionFailed(id: string): boolean;
   /** Whether file work queued for the bot has not settled yet. */
   botWorkWaiting(id: string, kind?: "bot.purge"): boolean;
   /** The bots whose file work under way gives them a name: one put back, and one renamed. */
@@ -533,6 +536,7 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
       if (row?.arriving !== 1) return undefined;
       return String(row.source).slice(MACHINE_SOURCE.length).split(":")[0];
     },
+    deletionFailed: (id) => failedPurges(db).some((each) => each.id === id),
     botWorkWaiting: (id, kind) =>
       db.prepare(`SELECT ${botWorkWaitingSql("?", kind)} AS waiting`).get(id)?.waiting === 1,
     botNamesComing: () =>
@@ -790,6 +794,8 @@ function restoration(state: StateView, row: BotRow | undefined): Decision {
   if (row?.status === "removed" && row.removedEntry === null) {
     return { refused: "That bot had no folder to put back." };
   }
+  if (row?.status === "removed" && state.deletionFailed(row.id))
+    return { refused: "Deleting that bot didn't finish, so it can't be put back." };
   return requestWrite(row, ["removed"], ({ id, removedEntry }) => ({
     kind: "bot.restore",
     payload: { botId: id, entry: removedEntry },
