@@ -217,6 +217,7 @@ export function Settings({
   accounts,
   bots,
   waitingMessages,
+  stillSending = null,
   initialSection,
   initialAccount = null,
   initialMachine = null,
@@ -235,6 +236,8 @@ export function Settings({
   accounts: AccountsState;
   bots: readonly Bot[];
   waitingMessages: string;
+  /** The chat with a message still on its way (`chatStillSending`). */
+  stillSending?: { botId: string; key: string } | null;
   /** The section to open on; otherwise Usage (Accounts on a gateway). */
   initialSection: Section | null;
   /** With `initialSection` "accounts": the subscription whose page it opens on. */
@@ -604,6 +607,8 @@ export function Settings({
     shown: sectionShown && section === "access",
     asked: initialService,
     onServiceShown,
+    engine: updateReading.engine,
+    openUpdates: () => setSection("updates"),
     notYet: accessNotYet,
     t3Code,
     openBot: onOpenBot,
@@ -660,6 +665,7 @@ export function Settings({
     phoneAsk,
     onPhone: () => setSection("gateway", true),
     machineAsk,
+    pages: { open: setSection, updates: updateReading },
   });
 
   // This copy's version, beside Updates in the list and on its page. A Beta build numbered with
@@ -774,6 +780,11 @@ export function Settings({
           body: (
             <UpdatesPage
               waitingMessages={waitingMessages}
+              onOpenSending={
+                stillSending &&
+                onOpenTask &&
+                (() => onOpenTask(stillSending.botId, stillSending.key))
+              }
               onOpenComputer={(machine) => setSection("gateway", false, null, machine)}
               {...updateReading}
             />

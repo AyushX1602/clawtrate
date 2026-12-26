@@ -15,7 +15,7 @@ import {
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createEngineUpdates } from "../../engine-client/src/engine-update.ts";
 import { NotAvailable } from "../../engine-client/src/errors.ts";
 import { EngineRefusal } from "../../engine-client/src/requests.ts";
@@ -76,7 +76,7 @@ describe("F-790: the engine's update card", () => {
   it("offers Update engine while nothing runs, in one grey sentence", () => {
     expect(engineCard(behind, at(AVAILABLE))).toEqual({
       title: "Clawtrate 0.1.0 is available for Devbox",
-      line: "Updating restarts Clawtrate on Devbox for about a minute.",
+      line: "Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer.",
       actions: [{ label: "Update Clawtrate on Devbox", send: "update", filled: true }],
     });
     // An update that came back is ready again; the notice says so.
@@ -194,7 +194,7 @@ describe("F-790: the engine's update card", () => {
           status: "reconnecting",
         }),
       ),
-    ).toMatchObject({ line: "Clawtrate on Devbox hasn't come back after 5 minutes." });
+    ).toMatchObject({ line: "Clawtrate on Devbox hasn't come back after 25 minutes." });
   });
 
   it("#5519: a check that failed says it couldn't check, with why, and Try again only checks again", () => {
@@ -308,6 +308,37 @@ describe("F-790: the engine's update card", () => {
       });
   });
 
+  it("#5505: a separate engine on the app's version offers its newer release and waits for busy bots", () => {
+    const connection = { serverVersion: "0.1.0", canManage: true };
+    const offer = { phase: "available", current: "0.1.0", newest: "0.2.0" } as const;
+    const live = at(offer, 0, "done", connection);
+    expect(engineCheckDue(null, live)).toBe(false);
+    expect(engineCard(null, live)).toMatchObject({
+      title: "Clawtrate 0.2.0 is available for Devbox",
+      actions: [{ label: "Update Clawtrate on Devbox", send: "update" }],
+    });
+    expect(
+      engineCard(null, at(offer, 1, "running", { ...connection, scopes: ["owner"] })),
+    ).toMatchObject({
+      title: "Engine 0.2.0 is available",
+      actions: [
+        { label: "Update when it finishes", send: "update" },
+        { label: "Update now", send: "now" },
+      ],
+    });
+    for (const change of [
+      { status: "reconnecting" },
+      { saved: { at: 1, tasks: [], url: null } },
+      { serverVersion: "0.0.9" },
+      { bundledEngine: true },
+      { canManage: false },
+      { onlyReads: true },
+      { cantRunComputer: true },
+    ] satisfies Partial<ClawtrateState["connection"]>[]) {
+      expect(engineCard(null, at(offer, 0, "done", { ...connection, ...change }))).toBeNull();
+    }
+  });
+
   it("is not there while the engine isn't behind and nothing is under way", () => {
     expect(engineCard(null, at())).toBeNull();
     expect(engineCard(null, at({ phase: "current", current: "0.1.0" }))).toBeNull();
@@ -327,6 +358,19 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
   const title = "Clawtrate 0.0.9 on Devbox is older than this app (0.1.0)";
   const refused = { phase: "failed", reason: "not-available" } as const;
 
+  it("#5505: an unsupported check explains other ways without offering an unconfirmed SSH update", () => {
+    const connection = { ...machine([kept]), serverVersion: "0.1.0", canManage: true };
+    for (const reason of ["not-available", "not-supported"] as const) {
+      const state = at({ phase: "failed", reason }, 0, "done", connection);
+      expect(engineCheckDue(null, state)).toBe(false);
+      expect(engineCard(null, state)).toMatchObject({
+        title: "Couldn't check for updates on Devbox.",
+        otherWays: "Devbox",
+        actions: [],
+      });
+    }
+  });
+
   it("offers the update over SSH, and never to wait for the bots", () => {
     for (const update of [
       refused,
@@ -335,7 +379,7 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
     ] as const) {
       expect(overSsh(update)).toEqual({
         title,
-        line: "Updating restarts Clawtrate on Devbox for about a minute.",
+        line: "Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer.",
         actions: [{ label: "Update Clawtrate on Devbox", send: "ssh", filled: true }],
       });
       expect(overSsh(update, 1)).toEqual({
@@ -661,7 +705,7 @@ describe("the engine is asked before Update engine is offered", () => {
     expect(
       await card(async () => ({ result: "available", current: "0.0.9", newest: "0.1.0" })),
     ).toEqual({
-      text: "Clawtrate 0.1.0 is available for DevboxUpdating restarts Clawtrate on Devbox for about a minute.Update Clawtrate on Devbox",
+      text: "Clawtrate 0.1.0 is available for DevboxUpdating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer.Update Clawtrate on Devbox",
       buttons: ["Update Clawtrate on Devbox"],
       calls: ["engine.update.check"],
     });
@@ -721,9 +765,9 @@ describe("#5484: every line of another computer's update says Clawtrate", () => 
       ],
       [
         AVAILABLE,
-        "Clawtrate 0.1.0 is available for Devbox | Updating restarts Clawtrate on Devbox for about a minute. | Update Clawtrate on Devbox",
-        "Clawtrate 0.1.0 is available for your computer | Updating restarts Clawtrate on your computer for about a minute. | Update Clawtrate on your computer",
-        "Engine 0.0.9 is behind Clawtrate 0.1.0 | Updating restarts the engine on this Mac for about a minute. | Update engine",
+        "Clawtrate 0.1.0 is available for Devbox | Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer. | Update Clawtrate on Devbox",
+        "Clawtrate 0.1.0 is available for your computer | Updating restarts Clawtrate on your computer. This usually takes about a minute. With a long chat history it can take longer. | Update Clawtrate on your computer",
+        "Engine 0.0.9 is behind Clawtrate 0.1.0 | Updating restarts the engine on this Mac. This usually takes about a minute. With a long chat history it can take longer. | Update engine",
       ],
       [
         { phase: "current", current: "0.0.9" },
@@ -756,7 +800,7 @@ describe("#5484: every line of another computer's update says Clawtrate", () => 
       expect(said(update, MAC)).toBe(here);
     }
     expect(said({ phase: "failed", reason: "not-supported" }, over({}))).toBe(
-      "Clawtrate 0.0.9 on Devbox is older than this app (0.1.0) | Updating restarts Clawtrate on Devbox for about a minute. | Update Clawtrate on Devbox",
+      "Clawtrate 0.0.9 on Devbox is older than this app (0.1.0) | Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer. | Update Clawtrate on Devbox",
     );
   });
 
@@ -792,8 +836,8 @@ describe("#5484: every line of another computer's update says Clawtrate", () => 
         "The engine isn't connected.",
       ],
       "not-running": [
-        (on: string) => `Clawtrate on ${on} hasn't come back after 5 minutes.`,
-        "The engine hasn't come back after 5 minutes.",
+        (on: string) => `Clawtrate on ${on} hasn't come back after 25 minutes.`,
+        "The engine hasn't come back after 25 minutes.",
       ],
       "not-packaged": [
         (on: string) =>
@@ -1024,6 +1068,37 @@ describe("F-790: the title bar's button and the window while it runs", () => {
     expect(await says(reading("Devbox", { engineUpdating: true }))).toBe(
       "Updating Clawtrate on Devbox…",
     );
+    await act(async () => renderer.unmount());
+  });
+
+  it("#385: says why a restart asked for in the title bar didn't happen, each time, once Settings has the keyboard", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const reading = (over: object) =>
+      ({
+        ...{ snapshot: null, pending: null, engineFailed: false, engineUpdating: false },
+        ...{ computer: { name: "Devbox" }, working: false, message: null, ...over },
+      }) as unknown as Parameters<typeof UpdateAnnouncer>[0]["reading"];
+    let renderer!: ReturnType<typeof create>;
+    const says = async (over: object, ms = 0) => {
+      const element = createElement(UpdateAnnouncer, { reading: reading(over) });
+      await act(async () => {
+        if (renderer) renderer.update(element);
+        else renderer = create(element);
+      });
+      await act(async () => void vi.advanceTimersByTime(ms));
+      return (renderer.toJSON() as Node).children?.join("") ?? "";
+    };
+    const message = "Another update action is in progress.";
+    expect(await says({})).toBe("");
+    for (let asked = 0; asked < 2; asked += 1) {
+      expect(await says({ fromTitleBar: true, working: true }, 1000)).toBe("");
+      expect(await says({ fromTitleBar: true, message })).toBe("");
+      expect(await says({ fromTitleBar: true, message }, 1000)).toBe(message);
+    }
+    // Asked for on the page, which says it itself.
+    expect(await says({ fromTitleBar: false, working: true }, 1000)).toBe("");
+    expect(await says({ fromTitleBar: false, message }, 1000)).toBe("");
     await act(async () => renderer.unmount());
   });
 
