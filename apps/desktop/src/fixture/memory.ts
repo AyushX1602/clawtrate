@@ -2,6 +2,7 @@ import type {
   BridgeCommand,
   ContextPart,
   FileRead,
+  MemoryCut,
   MemoryDocument,
   MemoryEntry,
   MemoryItems,
@@ -219,6 +220,8 @@ export function memoryItemCommands(now: number) {
       updatedAt: ago(186),
     }),
   ];
+  // What was forgotten, by its Undo, with where it stood.
+  const removed = new Map<string, { item: Kept; at: number }>();
   const shown = ({ botId: _bot, held: _held, ...item }: Kept): MemoryEntry => item;
   const mine = (botId: string) => (item: Kept) => item.botId === null || item.botId === botId;
   const apply = async (
@@ -230,13 +233,15 @@ export function memoryItemCommands(now: number) {
           | "changeMemoryItem"
           | "readMemoryItemSource"
           | "editMemoryItemSource"
+          | "removeMemoryItem"
+          | "putMemoryItemBack"
           | "addMemoryItem"
           | "listProfileItems"
           | "changeProfileItem"
           | "addProfileItem";
       }
     >,
-  ): Promise<MemoryItems | MemoryItemSource | void> => {
+  ): Promise<MemoryItems | MemoryItemSource | MemoryCut | void> => {
     // The profile alone is read and changed as a bot with nothing of its own would.
     if (command.type === "listProfileItems") return apply({ type: "listMemoryItems", botId: "" });
     if (command.type === "changeProfileItem")
@@ -269,12 +274,24 @@ export function memoryItemCommands(now: number) {
       );
       return;
     }
+    if (command.type === "putMemoryItemBack") {
+      const was = removed.get(command.undo);
+      if (!was) throw new Error("This file changed since it was read.");
+      removed.delete(command.undo);
+      items.splice(was.at, 0, was.item);
+      return;
+    }
     const at = items.findIndex((item) => item.id === command.id && mine(botId)(item));
     const item = items[at];
     if (!item || ("revision" in command && command.revision !== item.revision))
       throw new Error("That memory changed since it was listed.");
     if (command.type === "readMemoryItemSource")
       return { text: item.held ?? item.text, revision: command.revision };
+    if (command.type === "removeMemoryItem") {
+      items.splice(at, 1);
+      removed.set(item.id, { item, at });
+      return { undo: item.id, text: `- ${item.held ?? item.text}\n` };
+    }
     if (command.type === "editMemoryItemSource") {
       const [edited, other] = memoryItems(`- ${command.text}\n`);
       if (other) throw new Error("That would become more than one note, so it wasn't saved.");

@@ -164,7 +164,8 @@ describe("#4658: About you in Settings › General", () => {
     await page.shown(() => page.text().includes("Nothing saved yet."));
     await page.press("Undo");
     const [fact] = await page.shown(() => page.facts().length === 1 && page.facts());
-    expect(fact).toMatch(/^Likes jazz\.You · /);
+    // Back as it was: nothing says who wrote it first, and Undo doesn't make it theirs (#6390).
+    expect(fact).toMatch(/^Likes jazz\.Earlier/);
     await page.back();
     expect(await page.count()).toBe("1 fact");
   });
@@ -197,7 +198,7 @@ describe("#4658: About you in Settings › General", () => {
     let answer!: () => void;
     const held = new Promise<undefined>((resolve) => (answer = () => resolve(undefined)));
     const page = await general(`- ${TEA}\n`, (command) =>
-      command.type === "changeProfileItem" ? held : undefined,
+      command.type === "removeMemoryItem" ? held : undefined,
     );
     await page.open();
     await page.shown(() => page.facts().length === 1);
@@ -348,5 +349,51 @@ describe("#6382: a fact edited in About you", () => {
     await page.shown(() => /Update Clawtrate on .+ to make this change\./.test(page.text()));
     expect(page.typed()).toBeUndefined();
     expect(page.sent).not.toContain("changeProfileItem");
+  });
+});
+
+describe("#6390: Undo of a Forget in About you", () => {
+  const PLAN = "- See [the plan](https://example.com/plan).\n";
+
+  it("#6390: the exact fact is back in its place, as whoever saved it", async () => {
+    const profile = `${PLAN}- ${JAZZ}\n`;
+    const page = await general(profile);
+    await page.open();
+    const before = await page.shown(() => page.facts().length === 2 && page.facts());
+    await page.press("Forget");
+    await page.shown(() => page.facts().length === 1);
+    expect(page.file()).toBe(`- ${JAZZ}\n`);
+    await page.press("Undo");
+    await page.shown(() => page.facts().length === 2);
+    expect(page.file()).toBe(profile);
+    expect(page.facts()).toEqual(before);
+  });
+
+  it("#6390: when the file changed since, it stays, and the forgotten fact is there to copy", async () => {
+    const page = await general(`${PLAN}- ${JAZZ}\n`);
+    await page.open();
+    await page.shown(() => page.facts().length === 2);
+    await page.press("Forget");
+    await page.shown(() => page.facts().length === 1);
+    page.write(`- ${TEA}\n`);
+    await page.press("Undo");
+    await page.shown(() => page.text().includes("This file changed since it was read."));
+    expect(page.typed()).toBe("See [the plan](https://example.com/plan).");
+    expect(page.file()).toBe(`- ${TEA}\n`);
+    await page.press("Dismiss");
+    expect(page.typed()).toBeUndefined();
+  });
+
+  it("#6390: with an engine from before, Forget and Undo go on as they were", async () => {
+    const page = await general(`${PLAN}- ${JAZZ}\n`, undefined, "general", true);
+    await page.open();
+    await page.shown(() => page.facts().length === 2);
+    await page.press("Forget");
+    await page.shown(() => page.facts().length === 1);
+    expect(page.file()).toBe(`- ${JAZZ}\n`);
+    await page.press("Undo");
+    await page.shown(() => page.facts().length === 2);
+    expect(page.file()).toContain("See the plan.");
+    expect(page.sent).not.toContain("removeMemoryItem");
   });
 });

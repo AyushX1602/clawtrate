@@ -736,6 +736,13 @@ describe("bot.make.undo", () => {
       const about = { botId: id, id: item!.id, revision: item!.revision, text };
       expect(botCallers(place)["bot.memory.edit"]?.(about)).toMatchObject({ value: {} });
     });
+    await used("Forgotten", (id) => {
+      writeFileSync(join(e.root, id, "MEMORY.md"), "- Likes tea.\n");
+      const place = { record: e.record, botsRoot: e.root };
+      const [item] = listMemory(place, id).items;
+      const about = { botId: id, id: item!.id, revision: item!.revision };
+      expect(botCallers(place)["bot.memory.remove"]?.(about)).toHaveProperty("value.undo");
+    });
     // A check-in or a task a client makes for it, and a client's change to one of its tasks.
     await used("Checked", (id) =>
       e.commit("checkin.create", {

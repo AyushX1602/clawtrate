@@ -2321,6 +2321,8 @@ describe("#3617: what each role may ask for", () => {
       "bot.kept-always",
       "bot.memory.item",
       "bot.memory.edit",
+      "bot.memory.remove",
+      "bot.memory.put-back",
       "bot.memory.source",
       "bot.memory.restore",
       "bot.memory.revert",
@@ -2348,6 +2350,8 @@ describe("#3617: what each role may ask for", () => {
     const heldThere = [
       "profile.memory.item",
       "profile.memory.edit",
+      "profile.memory.remove",
+      "profile.memory.put-back",
       "profile.memory.source",
       "profile.memory.add",
       ...Object.keys(CALL_SCOPES).filter((kind) => kind.startsWith("serviceLinks.")),
@@ -4517,6 +4521,7 @@ describe("#3617: the owner's profile on a shared engine", () => {
       ["bot.memory.add", { scope: "personal", text: "Likes tennis." }],
       ["bot.memory.item", { id: chess, text: null }],
       ["bot.memory.edit", { id: chess, revision, text: "Likes golf." }],
+      ["bot.memory.remove", { id: chess, revision }],
       ["bot.memory.restore", { turnId, text: TEA }],
       ["bot.memory.revert", { turnId, text: "Likes folk." }],
     ] as const)
@@ -4619,6 +4624,7 @@ describe("#3617: a chat's notes on a shared engine", () => {
       for (const [t, kind] of [
         ["read", "bot.memory.source"],
         ["call", "bot.memory.edit"],
+        ["call", "bot.memory.remove"],
       ] as const)
         expect(
           await request(other, t, kind, { ...about, text: "Leave at ten." }),
@@ -4761,6 +4767,8 @@ describe("#4658: the owner's profile read on its own, for Settings", () => {
       // The same whatever it guesses.
       ["profile.memory.item", { id: "guess", text: null }],
       ["profile.memory.edit", { id: tea!.id, revision: tea!.revision, text: "Likes milk." }],
+      ["profile.memory.remove", { id: tea!.id, revision: tea!.revision }],
+      ["profile.memory.put-back", { undo: "guess", text: TEA }],
       ["profile.memory.add", { text: TEA }],
     ] as const)
       expect(await request(kits, "call", kind, payload), kind).toMatchObject(shut);

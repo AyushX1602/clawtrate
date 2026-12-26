@@ -351,6 +351,36 @@ describe("a bot's files on the engine", () => {
     expect(sent).toEqual(["bot.memory.edit"]);
   });
 
+  it("#6390: a memory is removed as it was listed, and what the removal answers puts it back once", async () => {
+    const { address, home } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada", "Helps with the garden.");
+    const file = join(home, "bots", botId, "MEMORY.md");
+    const before = "- See [the plan](https://example.com/plan).\n- Likes tea.\n";
+    writeFileSync(file, before);
+    const [plan] = (await me.apply({ type: "listMemoryItems", botId })).items;
+    const at = stamp(me.client);
+    const removal = { botId, id: plan!.id, revision: plan!.revision!, stamp: at };
+    const other = { ...at, gatewayId: "other" };
+    await expect(
+      me.apply({ type: "removeMemoryItem", ...removal, stamp: other }),
+    ).rejects.toThrow();
+    const cut = await me.apply({ type: "removeMemoryItem", ...removal });
+    expect(cut.text).toBe("- See [the plan](https://example.com/plan).\n");
+    expect(readFileSync(file, "utf8")).toBe("- Likes tea.\n");
+
+    const undo = { type: "putMemoryItemBack", botId, ...cut, stamp: at } as const;
+    await expect(me.apply({ ...undo, stamp: other })).rejects.toThrow();
+    // Refused while the file is another, in the words a screen shows, and still good after.
+    writeFileSync(file, "- Likes coffee.\n");
+    await expect(me.apply(undo)).rejects.toThrow("This file changed since it was read.");
+    expect(readFileSync(file, "utf8")).toBe("- Likes coffee.\n");
+    writeFileSync(file, "- Likes tea.\n");
+    await me.apply(undo);
+    await me.apply(undo);
+    expect(readFileSync(file, "utf8")).toBe(before);
+  });
+
   it("F-627: a short edit cannot overwrite a full personality, even with its current digest", async () => {
     const { address } = await engine([]);
     const me = await peer(address);
