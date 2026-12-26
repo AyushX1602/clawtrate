@@ -1525,6 +1525,9 @@ export const duplicateBot = (
     if (COPIED.some((key) => key in command.payload)) return { refused: COPIED_REFUSED };
     const source = state.bot(botIdOf(command));
     if (source === undefined) return { refused: "That bot does not exist." };
+    const { sourceCreatedAt } = command.payload;
+    if (sourceCreatedAt !== undefined && sourceCreatedAt !== source.createdAt)
+      return { refused: "That bot was replaced. Close this dialog and open Duplicate again." };
     if (source.status === "creating") return { refused: "That bot is still being made." };
     if (source.status !== "ready") return { refused: `That bot is ${source.status}.` };
     const { worksOn } = source;
