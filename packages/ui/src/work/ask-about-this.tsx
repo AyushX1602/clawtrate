@@ -102,11 +102,14 @@ function previewText(preview: Element, range: Range): string {
   const piece = range.cloneContents();
   // Word draws some borders as empty rows of their own.
   for (const rule of piece.querySelectorAll('tr[aria-hidden="true"]')) rule.remove();
-  // Starting at the end of a cell leaves an empty copy. Keep actual empty cells between words.
+  // Starting at the end of a cell leaves an empty copy. A cell containing the common ancestor
+  // isn't cloned, so the first cell in the copy then belongs to a nested table.
   const start = range.startContainer;
   const from = start instanceof Element ? start : start.parentElement;
+  const startCell = from?.closest("th, td");
   const first = piece.querySelector("th, td");
-  if (first?.textContent === "" && from?.closest("th, td")?.textContent) first.remove();
+  if (first?.textContent === "" && startCell?.textContent && !startCell.contains(common))
+    first.remove();
 
   for (const cell of piece.querySelectorAll("th, td")) {
     if (cell.previousElementSibling) cell.before("\t");
