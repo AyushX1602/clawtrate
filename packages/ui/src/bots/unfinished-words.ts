@@ -4,6 +4,11 @@ import type { UnfinishedDeletion } from "@clawtrate/core";
 import { clockTime, listDay } from "../format.ts";
 
 const nameOf = ({ name }: UnfinishedDeletion): string => name ?? "a bot";
+const NO_FOLDER =
+  "Clawtrate can't find its folder now, for example because its disk isn't connected.";
+const NO_BOTS = "Clawtrate can't find the bots folder now, so it couldn't finish.";
+const notFound = ({ missing }: UnfinishedDeletion): string | undefined =>
+  missing && (missing === "bots" ? NO_BOTS : NO_FOLDER);
 
 export const UNFINISHED_WORDS = {
   heading: "Unfinished deletions",
@@ -14,30 +19,46 @@ export const UNFINISHED_WORDS = {
   delete: "Delete",
   dismiss: "Dismiss",
   title: (left: UnfinishedDeletion): string => `Clawtrate couldn't finish deleting ${nameOf(left)}`,
-  place: "Its folder",
+  /** After `changed` something else is there, so it says where the bot's own was. */
+  place: ({ filesLeft }: UnfinishedDeletion): string =>
+    filesLeft === "changed" ? "Where its folder was" : "Its folder",
   tried: "Last tried",
+  /** Said in the row's place once a press took it away. */
+  done: (left: UnfinishedDeletion, folder: "trash" | "deleted" | undefined, on: string) => ({
+    title: `${left.name ?? "The bot"} is deleted${folder === "deleted" ? ", with its folder" : ""}`,
+    line: folder === "trash" ? `Its folder is in the Trash on ${on}.` : undefined,
+  }),
+  deleting: "It's being deleted.",
+  none: "Nothing is left to finish.",
   failed: (message: string): string => `Couldn't do that: ${message}`,
   /** Asked before the chats of a bot still in the record go. */
   sure: (left: UnfinishedDeletion) => ({
     title: `Delete ${nameOf(left)}'s chats and files?`,
-    text: "They can't be brought back.",
+    text: left.trash ? "Its chats can't be brought back." : "They can't be brought back.",
   }),
   /** Asked where the deletion can't be finished here once it isn't shown any more. */
   unsure: (left: UnfinishedDeletion, on: string) => ({
     title: "Stop showing this?",
     text:
       left.botId === undefined
-        ? `The folder stays on ${on}, and Clawtrate won't show where it is any more.`
-        : `${nameOf(left)}'s chats and files stay on ${on}, and you can't delete them here any more.`,
+        ? left.missing
+          ? `${NO_FOLDER} If it comes back, Clawtrate leaves it there and won't show it here.`
+          : `The folder stays on ${on}, and Clawtrate won't show where it is any more.`
+        : left.missing
+          ? `${nameOf(left)}'s chats stay on ${on}, and you can't delete them here any more. ${NO_FOLDER}`
+          : `${nameOf(left)}'s chats and files stay on ${on}, and you can't delete them here any more.`,
   }),
 } as const;
 
 /** What is still there, then what to do. */
 export function unfinishedLine(left: UnfinishedDeletion, on: string): string {
+  if (left.deleting) return UNFINISHED_WORDS.deleting;
+  const gone = notFound(left);
   if (left.botId !== undefined)
-    return left.path === undefined
-      ? `Its chats are still on ${on}.`
+    return gone
+      ? `Its chats are still on ${on}. ${gone}`
       : `Its chats and files are still on ${on}.`;
+  if (gone) return `Its chats were deleted. ${gone}`;
   if (left.filesLeft === "changed")
     return "Its chats were deleted. Clawtrate couldn't verify this was still the bot's folder, so it left it alone.";
   return left.filesLeft === "busy"

@@ -19,6 +19,8 @@ import {
   unfinishedNotice,
 } from "./unfinished-words.ts";
 
+const DELETING_MS = 2000;
+
 /** Read as the engine is reached and whenever its bots change; null before, "failed" for no answer. */
 function useUnfinished() {
   const bridge = useBridge();
@@ -36,6 +38,7 @@ function useUnfinished() {
       .invoke({ type: "listUnfinishedDeletions" })
       .catch(() => "failed" as const);
     if (mine === asked.current) setRead({ of: gatewayId, left });
+    return left;
   }, [bridge, gatewayId]);
   useEffect(() => {
     if (!on) return;
@@ -44,7 +47,15 @@ function useUnfinished() {
     // An answer still on its way is of the engine as it was.
     return () => void turn.current++;
   }, [ask, on, hello, bots.length]);
-  return { left: on && read?.of === gatewayId ? read.left : null, ask };
+  const left = on && read?.of === gatewayId ? read.left : null;
+  // Nothing tells of the end of one that another window's press deletes now.
+  const deleting = left !== null && left !== "failed" && left.some((each) => each.deleting);
+  useEffect(() => {
+    if (!deleting) return;
+    const timer = setInterval(() => void ask(), DELETING_MS);
+    return () => clearInterval(timer);
+  }, [ask, deleting]);
+  return { left, ask };
 }
 
 export function UnfinishedDeletions({ announce }: { announce: (text: string) => void }) {
@@ -58,26 +69,43 @@ export function UnfinishedDeletions({ announce }: { announce: (text: string) => 
     of: UnfinishedDeletion;
     what: "delete" | "dismiss";
   } | null>(null);
+  const [done, setDone] = useState<{ title: string; line?: string | undefined } | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  if (left === null || left.length === 0) return null;
-  const act = async ({ id }: UnfinishedDeletion, what: "delete" | "dismiss") => {
+  /** The keyboard is in here: what it was on can go, and the heading takes it then. */
+  const inside = useRef(false);
+  useEffect(() => {
+    if (!inside.current || asking !== null) return;
+    if (document.activeElement === null || document.activeElement === document.body)
+      heading.current?.focus();
+  }, [left, asking, done]);
+  if (left === null || (left.length === 0 && done === null && !inside.current)) return null;
+  const act = async (each: UnfinishedDeletion, what: "delete" | "dismiss") => {
+    const { id } = each;
     setAsking(null);
     setSaid(null);
+    setDone(null);
     setBusy(id);
     let text: string | null = null;
+    let gone: typeof done = null;
     try {
       if (what === "dismiss") await bridge.invoke({ type: "dismissDeletion", id });
       else {
-        const { filesLeft } = await bridge.invoke({ type: "finishDeletion", id });
+        const { filesLeft, folder } = await bridge.invoke({ type: "finishDeletion", id });
         if (filesLeft !== undefined) text = W.still;
+        else gone = W.done(each, folder, on);
       }
     } catch (error) {
       text = W.failed(error instanceof Error ? error.message : String(error));
     }
-    await ask();
+    const after = await ask();
     setBusy(null);
-    if (text === null) heading.current?.focus();
-    else {
+    if (text === null) {
+      setDone(gone);
+      if (gone) announce(gone.line ? `${gone.title}. ${gone.line}` : gone.title);
+    } else if (after !== "failed" && after.some((other) => other.id === id && other.deleting)) {
+      // Another window's press was first. Its row says so until that ends.
+      announce(W.deleting);
+    } else {
       // What a deletion left may go by another id than the bot's.
       setSaid({ id, text });
       announce(text);
@@ -86,16 +114,25 @@ export function UnfinishedDeletions({ announce }: { announce: (text: string) => 
   const question =
     asking && (asking.what === "delete" ? W.sure(asking.of) : W.unsure(asking.of, on));
   return (
-    <div className="b-deleted-bots" data-testid="unfinished-deletions">
+    <div
+      className="b-deleted-bots"
+      data-testid="unfinished-deletions"
+      onFocus={() => void (inside.current = true)}
+      onBlur={({ relatedTarget }) => void (inside.current = relatedTarget === null)}
+    >
       <SettingsPage>
         <SettingsGroup heading={W.heading} headingRef={heading}>
           <SettingsCard>
+            {done && <SettingsRow title={done.title} line={done.line} />}
+            {left.length === 0 && done === null && <SettingsRow title={W.none} />}
             {left === "failed" ? (
               <SettingsRow title={W.readFailed} />
             ) : (
               left.map((each) => {
                 const retries = each.filesLeft !== undefined && each.filesLeft !== "changed";
                 const info = (each.path !== undefined || retries) && `unfinished-${each.id}`;
+                // The one the keyboard is on keeps it, so none is `disabled`.
+                const held = busy !== null || each.deleting === true;
                 return (
                   <Fragment key={each.id}>
                     <SettingsRow
@@ -114,25 +151,29 @@ export function UnfinishedDeletions({ announce }: { announce: (text: string) => 
                               className="button"
                               data-size="sm"
                               data-tone="danger"
-                              disabled={busy !== null}
+                              aria-disabled={held || undefined}
                               onClick={() =>
-                                each.botId === undefined
-                                  ? void act(each, "delete")
-                                  : setAsking({ of: each, what: "delete" })
+                                held
+                                  ? undefined
+                                  : each.botId === undefined
+                                    ? void act(each, "delete")
+                                    : setAsking({ of: each, what: "delete" })
                               }
                             >
-                              {busy === each.id ? `${W.delete}…` : W.delete}
+                              {busy === each.id || each.deleting ? `${W.delete}…` : W.delete}
                             </button>
                           )}
                           <button
                             type="button"
                             className="button"
                             data-size="sm"
-                            disabled={busy !== null}
+                            aria-disabled={held || undefined}
                             onClick={() =>
-                              retries
-                                ? void act(each, "dismiss")
-                                : setAsking({ of: each, what: "dismiss" })
+                              held
+                                ? undefined
+                                : retries
+                                  ? void act(each, "dismiss")
+                                  : setAsking({ of: each, what: "dismiss" })
                             }
                           >
                             {W.dismiss}
@@ -143,7 +184,7 @@ export function UnfinishedDeletions({ announce }: { announce: (text: string) => 
                     {info && (
                       <InfoCard id={info} block>
                         {each.path !== undefined && (
-                          <p className="b-unfinished-fact">{`${W.place}: ${each.path}`}</p>
+                          <p className="b-unfinished-fact">{`${W.place(each)}: ${each.path}`}</p>
                         )}
                         {each.triedAt !== undefined && (
                           <p className="b-unfinished-fact">

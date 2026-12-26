@@ -10,7 +10,8 @@ import {
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement, useEffect, useState } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { UNFINISHED_WORDS, unfinishedLine } from "../src/bots/unfinished-words.ts";
 import type { RailNotice } from "../src/RailActions.tsx";
 
 type Node = {
@@ -61,7 +62,7 @@ let view: Renderer | undefined;
 let sent: BridgeCommand[];
 let left: UnfinishedDeletion[] | Error;
 let deleted: DeletedBot[] = [];
-let outcome: { filesLeft?: UnfinishedDeletion["filesLeft"] } | Error;
+let outcome: { folder?: "trash" | "deleted"; filesLeft?: UnfinishedDeletion["filesLeft"] } | Error;
 const said: string[] = [];
 afterEach(async () => {
   await act(() => view?.unmount());
@@ -127,6 +128,8 @@ it("#6133: each says what is still there and why, and only one that can be tried
   );
   expect(text()).toContain("couldn't verify this was still the bot's folder, so it left it alone.");
   expect(text()).toContain("Its folder: /bots/.removed/ada-5");
+  // Something else is there now.
+  expect(text()).toContain("Where its folder was: /bots/.removed/otto-6");
   expect(text()).toContain("tries again the next time the engine starts");
   expect(buttons().filter((each) => textOf(each) === "Delete")).toHaveLength(2);
   expect(asked()).toEqual([]);
@@ -142,7 +145,72 @@ it("#6133: a bot whose chats are still there is deleted after a yes, and nothing
   await press("Delete");
   await press("Yes, Delete");
   expect(asked()).toEqual([{ type: "finishDeletion", id: "ada-5" }]);
-  expect(view!.root.children).toEqual([]);
+  expect(buttons()).toEqual([]);
+  expect(text()).toBe("Unfinished deletionsAda is deleted");
+});
+
+it("#6133: where there's a Trash only the chats are said to be gone for good, and the folder to be in it", async () => {
+  engine([{ ...OLD, trash: true }, BUSY]);
+  await draw();
+  await press("Delete");
+  expect(text()).toContain("Its chats can't be brought back.");
+  outcome = { folder: "trash" };
+  await press("Yes, Delete");
+  expect(text()).toContain("Ada is deletedIts folder is in the Trash on Atlas.");
+  expect(said).toEqual(["Ada is deleted. Its folder is in the Trash on Atlas."]);
+  outcome = { folder: "deleted" };
+  await press("Delete");
+  expect(text()).toContain("Otto is deleted, with its folder");
+  expect(text()).not.toContain("Trash");
+});
+
+it("#6133: a folder that isn't there is said to be missing, never to have open files", () => {
+  const NO_FOLDER =
+    "Clawtrate can't find its folder now, for example because its disk isn't connected.";
+  const lines = (left: UnfinishedDeletion) => [
+    unfinishedLine(left, "Atlas"),
+    UNFINISHED_WORDS.unsure(left, "Atlas").text,
+  ];
+  const { path: _path, ...busy } = BUSY;
+  expect(lines({ ...busy, missing: "folder" })[0]).toBe(`Its chats were deleted. ${NO_FOLDER}`);
+  expect(lines({ ...busy, filesLeft: "changed", missing: "folder" })).toEqual([
+    `Its chats were deleted. ${NO_FOLDER}`,
+    `${NO_FOLDER} If it comes back, Clawtrate leaves it there and won't show it here.`,
+  ]);
+  expect(lines({ ...busy, filesLeft: "unavailable", missing: "bots" })[0]).toBe(
+    "Its chats were deleted. Clawtrate can't find the bots folder now, so it couldn't finish.",
+  );
+  const { path: _old, ...old } = OLD;
+  expect(lines({ ...old, missing: "folder" })).toEqual([
+    `Its chats are still on Atlas. ${NO_FOLDER}`,
+    `Ada's chats stay on Atlas, and you can't delete them here any more. ${NO_FOLDER}`,
+  ]);
+});
+
+it("#6133: one that another window deletes now says so, can't be pressed, and is read until that ends", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  engine([OLD]);
+  await draw();
+  // The other window was first.
+  left = [{ ...OLD, deleting: true }];
+  outcome = new Error("It's being deleted.");
+  await press("Delete");
+  await press("Yes, Delete");
+  expect(text()).toContain("Clawtrate couldn't finish deleting AdaIt's being deleted.");
+  expect(text()).not.toContain("Couldn't do that");
+  expect(said).toEqual(["It's being deleted."]);
+  const before = asked().length;
+  await press("Delete…");
+  await press("Dismiss");
+  expect(asked()).toHaveLength(before);
+  expect(text()).not.toContain("Delete Ada's chats and files?");
+  left = [BUSY];
+  await act(async () => void (await vi.advanceTimersByTimeAsync(2000)));
+  expect(text()).toContain("Clawtrate couldn't finish deleting Otto");
+  const reads = sent.length;
+  await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
+  expect(sent).toHaveLength(reads);
 });
 
 it("#6133: a file still held is said on its row, and so is a request that failed", async () => {
