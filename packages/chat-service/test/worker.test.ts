@@ -2,6 +2,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { chatEnginePath, chatSignInText, type ChatFromService } from "@clawtrate/core";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ObjectNamespace, ObjectState, WorkerSocket } from "../src/cloudflare.ts";
 import {
@@ -431,6 +432,28 @@ describe("the service on Cloudflare", () => {
     expect([...asked.keys()]).toEqual(["2001:db8:1:2", "2001:db8:1:3"]);
     expect(engines.objects.size).toBe(SOCKETS_A_MINUTE + 1);
   });
+
+  it.each(["wrangler.jsonc", "page/wrangler.jsonc"])(
+    "#5896: nothing of a person's request is logged in any environment of %s",
+    (file) => {
+      const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+      const { config, error } = ts.parseConfigFileTextToJson(file, source);
+      expect(error).toBeUndefined();
+      const settings = config as { env?: Record<string, object> };
+      for (const [name, scope] of [
+        ["default", settings],
+        ...Object.entries(settings.env ?? {}),
+      ] as const) {
+        expect(scope, name).not.toHaveProperty("logpush");
+        expect(scope, name).not.toHaveProperty("tail_consumers");
+        if ("observability" in scope) {
+          expect(scope.observability, name).toMatchObject({ enabled: false });
+          expect(scope.observability, name).not.toHaveProperty("logs.enabled", true);
+          expect(scope.observability, name).not.toHaveProperty("traces.enabled", true);
+        }
+      }
+    },
+  );
 
   it("#5324: the settings Cloudflare gets name the same limit, and the page in front hands on what came as it came", async () => {
     const at = (name: string) => new URL(`../${name}`, import.meta.url);
