@@ -4239,7 +4239,8 @@ export function echoesRunError(text: string, run: Run): boolean {
 /**
  * The row of a stopped or failed run that history holds, between its message and `at`, that its
  * ending speaks for: its last text, when the gateway wrote the failure as that row (`echo`, the
- * card says it once), or a reply the gateway had not reported complete (`incomplete`).
+ * card says it once), or a reply the gateway had not reported complete (`incomplete`). The engine
+ * names each row's run (`endReadWhole`), so another task's answer that came below is never taken.
  */
 export function cutRow(
   run: Run,
@@ -4257,6 +4258,7 @@ export function cutRow(
       (item) =>
         item.role === "assistant" &&
         item.runless !== true &&
+        (run.endReadWhole !== true || item.runId === run.id) &&
         item.blocks.some((block) => block.kind === "text" && block.text.trim()),
     );
   if (!last || stopNoteSaysCut(run)) return null;
