@@ -301,25 +301,39 @@ describe("a followed task after the engine connection comes back", () => {
     expect(it.lastFollow()).toEqual({ t: "follow", stream: "task", taskId: "t1" });
   });
 
+  const message = {
+    id: "m0",
+    taskId: "t1",
+    role: "person",
+    text: "Hello",
+    status: "whole",
+    turnId: null,
+    createdAt: 4,
+    ordinal: 1,
+    commandId: null,
+    replyToId: null,
+    file: null,
+    line: null,
+    reactions: [],
+    files: [],
+    links: [],
+  };
+
+  it("#5913: reopening a chat after the owner marks this device asks for newly visible steps", async () => {
+    const it = setUp({ cacheClosedTasks: 1 });
+    await it.connect();
+    it.welcome("engine-1");
+    it.give({ ...shell, ownersAlone: true });
+    it.client.follow("t1");
+    it.give({ ...snapshot, messages: [message] });
+    it.give({ ...shell, sequence: 5, ownersDevice: true });
+    it.client.unfollow("t1");
+    it.client.follow("t1");
+    expect(it.lastFollow()).toEqual({ t: "follow", stream: "task", taskId: "t1" });
+  });
+
   it("#5524: reuses a cached task record across unfollow and follow with an incremental after cursor", async () => {
     const it = setUp({ cacheClosedTasks: 4 });
-    const message = {
-      id: "m0",
-      taskId: "t1",
-      role: "person",
-      text: "Hello",
-      status: "whole",
-      turnId: null,
-      createdAt: 4,
-      ordinal: 1,
-      commandId: null,
-      replyToId: null,
-      file: null,
-      line: null,
-      reactions: [],
-      files: [],
-      links: [],
-    };
     await it.connect();
     it.welcome("engine-1");
     it.give(shell);

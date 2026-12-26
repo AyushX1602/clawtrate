@@ -1166,10 +1166,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           wait.done();
         }
         const before = store.get();
-        // Losing access changes past messages and steps without moving the chat's cursor.
+        // Access changes can hide or reveal past steps without moving the chat's cursor.
         if (
-          (frame.ownersAlone && !before.connection.ownersAlone) ||
-          (before.connection.ownersDevice && !frame.ownersDevice)
+          frame.ownersAlone !== before.connection.ownersAlone ||
+          frame.ownersDevice !== before.connection.ownersDevice
         ) {
           cachedRecords.clear();
           for (const taskId of records.keys()) client.reload(taskId);
