@@ -1678,8 +1678,8 @@ export function Chat({
           (state.connection.engine && task.waitingFor === "approval"))) ||
       pendingCard !== null,
   );
-  // The card last brought into view: where it was, and the offset that left the chat at.
-  const brought = useRef<{ key: string; at: number; offset: number } | null>(null);
+  // The card last brought into view, and the offset that left the chat at.
+  const brought = useRef<{ key: string; offset: number } | null>(null);
   const lateCard = shownRows.find(
     (row) => row.kind === "late-question" && row.card.state === "open",
   );
@@ -2065,15 +2065,12 @@ export function Chat({
         return;
       }
       const top = scrollY.current + readingTop;
-      if (
-        again &&
-        (Math.abs(box.y - last!.at) < 1 ||
-          rowsOnScreen([{ key, ...box }], top, view - readingTop).length > 0)
-      )
-        return;
+      if (again && rowsOnScreen([{ key, ...box }], top, view - readingTop).length > 0) return;
       const { content } = extent.current;
       const y = Math.max(0, Math.min(content - view, box.y - readingTop - S["space-2"]));
-      brought.current = { key, at: box.y, offset: y };
+      brought.current = { key, offset: y };
+      // The rows can move before the content grows enough to reach them.
+      if (again && Math.abs(y - scrollY.current) < 1) return;
       void scroller.current?.scrollToOffset({ offset: y, animated: false });
       scrollY.current = y;
     });

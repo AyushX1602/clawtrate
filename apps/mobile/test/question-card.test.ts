@@ -883,12 +883,11 @@ describe("opening a task on the engine that waits for an answer", () => {
     });
     await act(() => sleep(5));
     expect(moves()).toEqual([{ y: 0, animated: false }]);
-    /** The rows above the card taking their real heights. */
+    /** The rows above the card taking their real heights: the card moves a frame before the content grows. */
     const measured = async (card: number, content: number) => {
-      await act(async () => {
-        scroller.props.onContentSizeChange(390, content);
-        row.props.onLayout(layout(60 + card, 300));
-      });
+      await act(async () => row.props.onLayout(layout(60 + card, 300)));
+      await act(() => sleep(5));
+      await act(async () => scroller.props.onContentSizeChange(390, content));
       await act(() => sleep(5));
     };
     return { scroller, measured };
