@@ -465,6 +465,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/this-mac.ts:NOT_LATER":
     "static, the two reasons that end once some time has passed",
   "apps/desktop/src/host/this-mac.ts:CONNECTS": "static, the seven offers Connect is pressed on",
+  "apps/desktop/src/host/this-mac.ts:AWAY": "static, the three states of an engine that is away",
   "apps/desktop/src/host/this-mac.ts:openThisMac>replaced":
     "one per session of this Mac's engine that a new one replaced in the list this launch",
   // The engine update illustration has a fixed set of parts and keeps no frame history.
