@@ -3283,7 +3283,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                 kind === "item.changed" ||
                 (kind === "message.reacted" && sent.has(String(payload.messageId))),
             )) &&
-          (byRole ?? []).every((id) => sent.has(id));
+          (byRole === undefined ||
+            (byRole.every((id) => sent.has(id)) &&
+              now.turns.every((turn) => turn.status !== "queued" || sent.has(turn.messageId))));
         return sendSnapshot(connection, taskId, now, current);
       }
       const { events } = result;

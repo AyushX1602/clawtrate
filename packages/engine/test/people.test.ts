@@ -78,7 +78,8 @@ async function engine(options: Parameters<typeof serve>[1] = {}) {
   const chat = (from: From) => String(commit("task.create", { botId: ada }, from).receipt.made[0]);
   /** `from`'s message in the chat, and its turn, begun unless it `waits`. */
   const send = (taskId: string, from: From, waits = false) => {
-    const messageId = commit("message.send", { taskId, text: "Hello" }, from).receipt.made[0]!;
+    const messageId = commit("message.send", { taskId, text: "Hello", queue: waits }, from).receipt
+      .made[0]!;
     const turnId = record.view((state) => state.turnOfMessage(messageId))?.id;
     if (!waits && turnId !== undefined)
       commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
@@ -811,33 +812,36 @@ it("#3617: another role counts at once, ends the invites they made and has their
   expect((await people()).people[1]).toMatchObject({ name: "Kit", role: "member" });
 });
 
-it.each(["writer", "link"])(
+it.each(["writer", "link", "queued message"])(
   "#5913: a role change replaces an earlier page with a %s",
   async (what) => {
     const { me, chat, send, db, joins, port, commit } = await engine();
     const sam = await joins("Sam", "manager");
     const taskId = chat(OWNERS);
-    const { messageId, turnId } = send(taskId, OWNERS);
+    const queued = what === "queued message";
+    const first = send(taskId, OWNERS);
+    const { messageId } = queued ? send(taskId, OWNERS, true) : first;
     if (what === "writer") {
       const writer = landedWriter({ who: "person", name: "Ana" }, "Desk", true);
       db.prepare("UPDATE messages SET source = 'moved', line_json = ? WHERE id = ?").run(
         JSON.stringify(writer),
         messageId,
       );
-    } else {
+    } else if (what === "link") {
       const links = [{ taskId: chat(OWNERS), name: "Notes" }];
       db.prepare("UPDATE messages SET links_json = ? WHERE id = ?").run(
         JSON.stringify(links),
         messageId,
       );
     }
-    commit("turn.end", { turnId, status: "finished" });
-    const running = send(taskId, OWNERS);
+    if (!queued) commit("turn.end", { turnId: first.turnId, status: "finished" });
+    const last = send(taskId, OWNERS, queued);
+    const running = queued ? first : last;
     const follow = { t: "follow", stream: "task", taskId };
     sam.peer.send(follow);
     const before = await until(sam.peer, (frame) => frame.t === "task.snapshot");
     if (what === "writer") expect(JSON.stringify(before)).toContain("Ana, on Desk");
-    else expect((before.messages as Frame[])[0]).not.toHaveProperty("cantChange");
+    else expect((before.messages as Frame[]).at(-2)).not.toHaveProperty("cantChange");
     sam.peer.socket.terminate();
     await ask(me, "command", "person.role.set", { personId: sam.person, role: "member" });
     for (const itemId of ["a", "b"])
