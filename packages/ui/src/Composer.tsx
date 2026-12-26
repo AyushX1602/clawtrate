@@ -200,6 +200,7 @@ import {
 } from "./quotes.ts";
 import { QuoteAction } from "./ReplyQuotes.tsx";
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
+import { ShelfFiles } from "./ShelfFiles.tsx";
 import {
   askAboutFile,
   currentReadingAsk,
@@ -4418,6 +4419,7 @@ export function ShelfRow({
       data-kind={message.status}
       data-testid="shelf-row"
       data-wrap={noRoom ? "" : undefined}
+      data-files={message.attachments.length > 0 ? "" : undefined}
     >
       <span className="glyph" data-state="queued" aria-hidden="true" />
       <span className="shelf-text">
@@ -4438,6 +4440,7 @@ export function ShelfRow({
           {message.quotes?.map((q) => q.comment || q.text).join(" ")} {message.text}
         </span>
       </span>
+      {message.attachments.length > 0 && <ShelfFiles files={message.attachments} />}
       {!going && canEdit && !message.cantChange && edit}
       {!held && !message.cantChange && !stopping && !asking && steers && !closed && !waits && (
         <button
