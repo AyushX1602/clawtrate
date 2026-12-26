@@ -1320,10 +1320,10 @@ export function Chat({
       setAtEnd(true);
     }
   }, [obscured, unseenAt, transcriptFits, keyboardInset]);
-  useEffect(() => {
-    if (ready && !obscured) onRead(task);
-  }, [ready, task, onRead, obscured]);
   const canMarkRead = taskOpen && !obscured && taskInSync(state, task.key);
+  useEffect(() => {
+    if (canMarkRead) onRead(task);
+  }, [canMarkRead, task, onRead]);
   useGatewayRead(state.connection, task, canMarkRead, send);
   const current = liveFlags(state, phase, task.key).current;
   // A step that ends at once keeps its running words for a moment, in its card and the live line.

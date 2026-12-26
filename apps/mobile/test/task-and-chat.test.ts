@@ -349,6 +349,7 @@ const createNodeMock = (element: ReactElement) =>
 
 type Drawn = {
   renderer: ReactTestRenderer;
+  onRead: () => void;
   runtime: Runtime;
   picks: { next: Picked; wait: Promise<void> | null; opened: number; removed: string[] };
   /** The chat beside the list goes, as Back would take it. */
@@ -361,6 +362,7 @@ async function draw(
   setupAsk: ComponentProps<typeof Chat>["setupAsk"] = null,
   places?: ComponentProps<typeof Chat>["places"],
 ): Promise<Drawn> {
+  const onRead = vi.fn();
   const store = new AttachmentStore({ newId: () => "file" });
   // The system's pickers: each gives what the test sets, once `wait` lets it, and each copy the
   // app deletes is noted.
@@ -435,7 +437,7 @@ async function draw(
             task,
             now: 0,
             onBack: () => {},
-            onRead: () => {},
+            onRead,
           }),
         ),
     );
@@ -448,7 +450,7 @@ async function draw(
     ),
     { createNodeMock },
   );
-  return { renderer, runtime, picks, closeChat: () => act(async () => close()) };
+  return { renderer, runtime, picks, onRead, closeChat: () => act(async () => close()) };
 }
 
 const all = (drawn: Drawn, id: string) =>
@@ -462,6 +464,20 @@ it("#6366: even with current history the chat waits for its open to succeed befo
   expect(sent("markTask")).toEqual([]);
   await act(async () => opened.resolve());
   expect(sent("markTask")).toEqual([{ type: "markTask", key: KEY, unread: false, opened: true }]);
+});
+
+it("#6366: a read-only phone keeps a cached chat unread until its history catches up", async () => {
+  const { client, sent } = await phone();
+  client.store.update((now) => ({
+    ...now,
+    connection: { ...now.connection, canOperate: false, onlyReads: true },
+  }));
+  client.transcript(KEY, (now) => ({ ...now, loadedAt: 1, behind: true }));
+  const { onRead } = await draw(client);
+  expect(onRead).not.toHaveBeenCalled();
+  await act(async () => client.transcript(KEY, ({ behind: _, ...now }) => now));
+  expect(onRead).toHaveBeenCalledTimes(1);
+  expect(sent("markTask")).toEqual([]);
 });
 
 it.each([false, true])(
