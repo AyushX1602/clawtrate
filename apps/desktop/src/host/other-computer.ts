@@ -1152,7 +1152,7 @@ export async function pairByCode(options: {
             AbortSignal.timeout(revokeWaitMs),
           ).catch(() => false);
         }
-        if (removed) await removals.forget(entry);
+        if (removed) removals.forget(entry);
       } finally {
         slot.release();
       }

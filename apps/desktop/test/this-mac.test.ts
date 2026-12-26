@@ -993,6 +993,25 @@ describe("a wait for a yes", () => {
     expect(await there.devices()).toHaveLength(1);
   });
 
+  it("#6058: quit starts cleanup for other devices while a setup code deletion stalls", async () => {
+    const store = sealedComputerStore(join(tempDir("kept-"), "machine"), fakeBox());
+    const queue = store.cancelled!;
+    const { app, answer } = await codeThatWaits({ store }, (tablet) => tablet.says(true));
+    const stalled = Promise.withResolvers<void>();
+    const forget = vi.spyOn(queue, "forget").mockReturnValueOnce(stalled.promise);
+    const flush = vi.spyOn(queue, "flush");
+    app.runtime.client.stop();
+    const written = app.runtime.written();
+    try {
+      expect(await answer).toEqual({ kind: "cancelled" });
+      await vi.waitFor(() => expect(forget).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(flush).toHaveBeenCalledOnce());
+    } finally {
+      stalled.resolve();
+      await written;
+    }
+  });
+
   it("#6058: a slow removal after Cancel leaves the setup code off the list and retries after restart", async () => {
     const { at, there, app, answer } = await codeThatWaits(
       { revokeWaitMs: 200 },
