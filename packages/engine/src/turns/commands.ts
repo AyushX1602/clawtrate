@@ -979,7 +979,7 @@ function endTurn(
  * it would have while it ran: its message stays in the chat, and is never given.
  */
 export function stopRun(state: StateView, turn: Turn, at: number, newId: () => string): Decided {
-  if (turn.retryOf !== undefined || !cameBack(state, turn)) return stopTurn(turn);
+  if (!cameBack(state, turn)) return stopTurn(turn);
   const payload = { turnId: turn.id, handed: turn.handed };
   const stopping: NewEvent = { kind: "turn.stopping", taskId: turn.taskId, payload };
   const asked: Turn = { ...turn, stopRequested: true };
@@ -1696,8 +1696,7 @@ const PERSON: Record<string, Decider> = {
       };
     }
     // A retry's run that waits is only taken off: nothing of it ran for anyone to stop.
-    const atWork =
-      turn.status === "running" || (turn.retryOf === undefined && cameBack(state, turn));
+    const atWork = turn.status === "running" || cameBack(state, turn);
     if (!atWork || stopped.events.length === 0) return stopped;
     // Only a person's Stop of a turn nothing was stopping yet reaches what it started.
     const reached = turn.stopRequested ? NOTHING : stopHandoffs(state, turn);
