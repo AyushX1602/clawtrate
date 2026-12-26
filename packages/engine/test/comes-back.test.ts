@@ -156,11 +156,13 @@ async function secondStarts() {
     await vi.waitFor(() => expect(at.programs).toHaveLength(count));
     await settled();
   };
+  /** The first message that says `text`. */
+  const messageOf = async (text: string) =>
+    String((await chat()).messages.find((message) => message.text === text)!.id);
   /** The run on `text`. */
   const runOn = async (text: string) => {
-    const { messages, turns } = await chat();
-    const { id } = messages.find((message) => message.text === text)!;
-    return String(turns.find((turn) => turn.messageId === id)!.id);
+    const id = await messageOf(text);
+    return String((await chat()).turns.find((turn) => turn.messageId === id)!.id);
   };
 
   await send("First");
@@ -183,7 +185,20 @@ async function secondStarts() {
     await settled();
     expect(at.programs).toHaveLength(length);
   };
-  return { at, botId, taskId, answered, command, send, stand, opens, startsNone, runOn, given };
+  return {
+    at,
+    botId,
+    taskId,
+    answered,
+    command,
+    send,
+    stand,
+    opens,
+    startsNone,
+    messageOf,
+    runOn,
+    given,
+  };
 }
 
 it.each([
@@ -207,6 +222,37 @@ it.each([
     await e.opens(3);
     await e.stand("First: process-ended", "Second: stopped", "Extra: finished");
     expect(e.given()).toEqual(["First", "Extra"]);
+  },
+);
+
+it.each([
+  ["waits", true],
+  ["has run", false],
+])(
+  "#6185: Try again on a run sends no message that came back from it, while that one %s",
+  async (_, waits) => {
+    const e = await secondStarts();
+    e.at.programs[1]!.starts();
+    await vi.waitFor(() => expect(e.at.programs[1]!.given).toEqual(["Second"]));
+    await e.send("Extra");
+    await vi.waitFor(() => expect(e.at.programs[1]!.sent).toEqual(["Extra"]));
+    e.at.programs[1]!.ends();
+    await e.opens(3);
+    const both = ["First: process-ended", "Second: process-ended"];
+    await e.stand(...both, "Extra: running");
+    e.at.works = true;
+    const again = { taskId: e.taskId, again: await e.messageOf("Second") };
+    if (waits) {
+      await e.command("message.send", again);
+      await e.stand(...both, "Extra: running", "Second: queued");
+      e.at.programs[2]!.starts();
+    } else {
+      e.at.programs[2]!.starts();
+      await e.stand(...both, "Extra: finished");
+      await e.command("message.send", again);
+    }
+    await e.stand(...both, "Extra: finished", "Second: finished");
+    expect(e.given()).toEqual(["First", "Second", "Extra", "Second"]);
   },
 );
 
