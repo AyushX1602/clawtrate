@@ -153,7 +153,10 @@ export function outcomeWords(
     }
     case "expired":
       return {
-        title: `Not posted. ${name} stopped waiting, so the answer is only here.`,
+        title:
+          service === "discord"
+            ? "The answer is here, but it can no longer be posted to Discord."
+            : `Not posted. ${name} stopped waiting, so the answer is only here.`,
         line: null,
       };
     // Stopped, there or by its time: what was there by then stays there.
