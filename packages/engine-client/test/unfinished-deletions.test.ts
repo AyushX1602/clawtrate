@@ -89,6 +89,7 @@ function mainTask(home: string): string {
   }
 }
 
+let played = 2_000_000;
 /** Work an engine from before did on the closed record: `kinds` in turn, those of `fails` in vain. */
 async function before(
   home: string,
@@ -110,16 +111,16 @@ async function before(
     });
     const own = botEffectHandlers(record, bots);
     const worker = record.startWorker({
-      now: () => 2_000_000 + jobs.length,
+      now: () => played,
       handlers: {
         ...own,
         ...Object.fromEntries(fails.map((kind) => [kind, fail])),
         ...handlers?.(own),
       },
     });
-    for (const [index, { kind, botId, payload }] of jobs.entries()) {
+    for (const { kind, botId, payload } of jobs) {
       // No two removals at one time, which alone would leave a deletion untold.
-      const at = 2_000_000 + index;
+      const at = ++played;
       const id = `${kind}:${botId}:${Math.random()}`;
       const { receipt } = record.commit({ id, kind, payload: { botId, ...payload }, at });
       expect(receipt.error).toBeNull();
