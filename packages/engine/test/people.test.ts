@@ -863,28 +863,43 @@ it.each(["writer", "link"])(
   },
 );
 
-it("#5913: a reconnect can't advance the cursor past a role change before replacing the old words", async () => {
-  const { me, chat, send, db, joins, port, commit } = await engine();
-  const sam = await joins("Sam", "manager");
-  const taskId = chat(OWNERS);
-  const { messageId } = send(taskId, OWNERS);
-  const line = { kind: "bot-moved", botId: "ada", from: "PC", permissions: "ask", routines: 0 };
-  db.prepare("UPDATE messages SET role = 'system', line_json = ? WHERE id = ?").run(
-    JSON.stringify(line),
-    messageId,
-  );
-  sam.peer.send({ t: "follow", stream: "task", taskId });
-  const { sequence } = await until(sam.peer, (frame) => frame.t === "task.snapshot");
-  sam.peer.socket.terminate();
-  await ask(me, "command", "person.role.set", { personId: sam.person, role: "member" });
-  commit("task.pin", { taskId, pinned: true }, OWNERS);
-  const { peer } = await welcomed(port, { credential: sam.token });
-  peer.send({ t: "follow", stream: "task", taskId, after: sequence });
-  // The socket can close after this first reply and reconnect from its cursor.
-  const first = await until(peer, (frame) => frame.taskId === taskId);
-  expect(first).toMatchObject({ t: "task.snapshot", task: { pinned: true }, upToDate: true });
-  expect(JSON.stringify(first)).toContain("another computer");
-});
+it.each(["pin", "step"])(
+  "#5913: a reconnect after a %s and a role change replaces old words before advancing the cursor",
+  async (what) => {
+    const { me, chat, send, db, joins, port, commit } = await engine();
+    const sam = await joins("Sam", "manager");
+    const taskId = chat(OWNERS);
+    const { messageId, turnId } = send(taskId, OWNERS);
+    const line = { kind: "bot-moved", botId: "ada", from: "PC", permissions: "ask", routines: 0 };
+    db.prepare("UPDATE messages SET role = 'system', line_json = ? WHERE id = ?").run(
+      JSON.stringify(line),
+      messageId,
+    );
+    sam.peer.send({ t: "follow", stream: "task", taskId });
+    const { sequence } = await until(sam.peer, (frame) => frame.t === "task.snapshot");
+    sam.peer.socket.terminate();
+    await ask(me, "command", "person.role.set", { personId: sam.person, role: "member" });
+    if (what === "pin") commit("task.pin", { taskId, pinned: true }, OWNERS);
+    else
+      commit("turn.item", {
+        turnId,
+        itemId: "step",
+        kind: "command",
+        status: "completed",
+        title: "List",
+      });
+    const { peer } = await welcomed(port, { credential: sam.token });
+    peer.send({ t: "follow", stream: "task", taskId, after: sequence });
+    // The socket can close after this first reply and reconnect from its cursor.
+    const first = await until(peer, (frame) => frame.taskId === taskId);
+    expect(first).toMatchObject({
+      t: "task.snapshot",
+      task: { pinned: what === "pin" },
+      upToDate: true,
+    });
+    expect(JSON.stringify(first)).toContain("another computer");
+  },
+);
 
 it.each(["a run that didn't start", "a bot that moved here"])(
   "a chat with %s is sent anew to someone whose role changed while their app was away, over a restart too, and never as they only connect again",
@@ -1043,13 +1058,26 @@ it("#3617: someone made a Member has a Member's rights at once, in a run that is
 it("#3617: a yes to an open card is a Manager's no more once they are a Member", async () => {
   const { port, me, joins, chat, send, commit } = await engine();
   const kit = await joins("Kit", "manager");
-  const { turnId } = send(chat(OWNERS), OWNERS);
+  const taskId = chat(OWNERS);
+  const { turnId } = send(taskId, OWNERS);
   const requestId = randomUUID();
   const options = [{ id: "allow_once", label: "Allow" }];
   const card = { kind: "approval", prompt: "Run it?", options, status: "open" };
   commit("turn.request", { turnId, requestId, ...card });
+  const follow = { t: "follow", stream: "task", taskId };
+  kit.peer.send(follow);
+  const page = await until(kit.peer, (frame) => frame.t === "task.snapshot");
+  expect(page.requests).toMatchObject([{ you: { answer: true } }]);
+  kit.peer.socket.terminate();
   await ask(me, "command", "person.role.set", { personId: kit.person, role: "member" });
   const again = await welcomed(port, { credential: kit.token });
+  again.peer.send({ ...follow, after: page.sequence });
+  const refreshed = await until(again.peer, (frame) => frame.taskId === taskId);
+  expect(refreshed).toMatchObject({
+    t: "task.snapshot",
+    requests: [{ you: { answer: false } }],
+    upToDate: true,
+  });
   const yes = { turnId, requestId, answer: { optionId: "allow_once" } };
   expect(await ask(again.peer, "command", "request.answer", yes)).toMatchObject({
     reason: "Only a Manager or the owner can allow this.",

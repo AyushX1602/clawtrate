@@ -1198,6 +1198,27 @@ describe("#3617: what each role may ask for", () => {
     }
   });
 
+  it("#5913: unmarking a phone paired after the team began sends it no more history", async () => {
+    const e = engine();
+    addPerson(e.db);
+    const credential = addDevice(e.record, e.db, null, DEVICES, true, 2);
+    const { port } = await serve(e.record);
+    const me = await owner(port);
+    const { taskId, turnId } = e.working(e.ada, OWNERS);
+    e.end(turnId);
+    e.send(taskId, OWNERS);
+    const { peer } = await welcomed(port, { credential });
+    peer.send({ t: "follow", stream: "task", taskId, limit: 1 });
+    const before = await until(peer, (frame) => frame.t === "task.snapshot");
+    expect(before.messages).toHaveLength(1);
+    const count = peer.texts.length;
+    await markOwn(me, peer, e.record.deviceRows().all()[0]!.id, false);
+    await peer.closed;
+    expect(peer.texts.slice(count).some((line) => JSON.parse(line).t === "task.snapshot")).toBe(
+      false,
+    );
+  });
+
   it("#5961: unmarking a device refreshes its open chat without dropping older pages", async () => {
     const e = engine();
     const { port } = await serve(e.record);

@@ -954,6 +954,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           connection.socket.terminate();
           continue;
         }
+        if (isUnclaimed(connection)) continue;
         for (const taskId of [...connection.tasks.keys()]) refreshTask(connection, taskId);
       }
       queueEnded();
@@ -3268,17 +3269,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const byRole = record.view((state) =>
         person !== null && state.team() && state.roleChangedSince(person, frame.after ?? 0)
           ? state.saidByRole(taskId)
-          : [],
+          : undefined,
       );
-      // A disconnect after a replay could advance the cursor past the role change,
-      // leaving an old page readable without ever receiving the new wording.
-      if (result.mode === "snapshot" || byRole.length) {
+      // Send the new permissions and wording before advancing the cursor past a role change.
+      if (result.mode === "snapshot" || byRole !== undefined) {
         const now = result.mode === "snapshot" ? result.snapshot : record.snapshot(taskId, limit);
         const sent = new Set([...now.messages, ...now.turns].map(({ id }) => id));
         const current =
           (result.mode === "snapshot" ||
-            result.events.every((event) => event.kind === "task.pinned")) &&
-          byRole.every((id) => sent.has(id));
+            result.events.every(({ kind }) => kind === "task.pinned" || kind === "item.changed")) &&
+          (byRole ?? []).every((id) => sent.has(id));
         return sendSnapshot(connection, taskId, now, current);
       }
       const { events } = result;
