@@ -199,18 +199,23 @@ describe("#3617: each person has their own read marks", () => {
     },
   );
 
-  it.each(["me", "sam"] as const)(
-    "#6366: two marks in the same millisecond stay distinct for %s",
-    async (who) => {
+  it.each([
+    ["me", false],
+    ["sam", false],
+    ["me", true],
+    ["sam", true],
+  ] as const)(
+    "#6366: two marks in the same millisecond stay distinct for %s (read between marks: %s)",
+    async (who, clear) => {
       const e = await engine();
       e.team();
       const from = FROM[who];
       const taskId = e.chat(from);
-      const mark = () =>
+      const mark = (unread = true) =>
         e.record.commit({
           id: randomUUID(),
           kind: "task.mark",
-          payload: { taskId, unread: true },
+          payload: { taskId, unread },
           at: 2000,
           from,
         });
@@ -220,6 +225,7 @@ describe("#3617: each person has their own read marks", () => {
         e.done("task.mark", { taskId, unread: false, ifMarkedAt }, from);
       mark();
       const first = await marker();
+      if (clear) mark(false);
       mark();
       expect(read(first).events).toEqual([]);
       expect(read(await marker()).events).toHaveLength(1);
@@ -622,25 +628,32 @@ describe("#3617: each person has their own read marks", () => {
     ]);
   });
 
-  it("#3617: a run limit's line is unread for the person whose chat it comes to", async () => {
-    const e = await engine();
-    e.team();
-    e.done("task.main.new", { botId: "ada" }, FROM.kit);
-    e.done("bot.update", { botId: "ada", runsADay: 1 }, FROM.me);
-    const schedule = { kind: "every", ms: 3_600_000, anchor: 60_000 };
-    const routine = { botId: "ada", name: "Morning", text: "Plan", target: "new-task", schedule };
-    const checkInId = e.done("checkin.create", routine, FROM.sam).receipt.made[0]!;
-    const turnId = e.running(e.chat(FROM.sam), FROM.sam);
-    e.done("turn.hand", { turnId });
-    e.end(turnId);
-    const fire = { checkInId, slot: 60_000 };
-    const { events } = e.record.commit({
-      ...{ id: "fire", kind: "checkin.fire", payload: fire, at: 60_000 },
-    });
-    const line = events.find(({ kind }) => kind === "message.sent")!;
-    expect(line.payload).toMatchObject({ role: "system", runsUsed: 1 });
-    expect(await e.unreadFor(line.taskId!)).toEqual(["kit"]);
-  });
+  it.each([false, true])(
+    "#3617 #6366: a run limit stays unread for the chat's person and keeps a manual mark (marked: %s)",
+    async (marked) => {
+      const e = await engine();
+      e.team();
+      const taskId = e.done("task.main.new", { botId: "ada" }, FROM.kit).receipt.made[0]!;
+      const markedAt = marked
+        ? e.done("task.mark", { taskId, unread: true }, FROM.kit).events[0]!.occurredAt
+        : null;
+      e.done("bot.update", { botId: "ada", runsADay: 1 }, FROM.me);
+      const schedule = { kind: "every", ms: 3_600_000, anchor: 60_000 };
+      const routine = { botId: "ada", name: "Morning", text: "Plan", target: "new-task", schedule };
+      const checkInId = e.done("checkin.create", routine, FROM.sam).receipt.made[0]!;
+      const turnId = e.running(e.chat(FROM.sam), FROM.sam);
+      e.done("turn.hand", { turnId });
+      e.end(turnId);
+      const fire = { checkInId, slot: 60_000 };
+      const { events } = e.record.commit({
+        ...{ id: "fire", kind: "checkin.fire", payload: fire, at: 60_000 },
+      });
+      const line = events.find(({ kind }) => kind === "message.sent")!;
+      expect(line.payload).toMatchObject({ role: "system", runsUsed: 1 });
+      expect(await e.unreadFor(line.taskId!)).toEqual(["kit"]);
+      expect(e.record.view((state) => state.unreadOf("kit").get(taskId))).toBe(markedAt);
+    },
+  );
 
   it("#3617: what the engine or a bot does in a chat reads it for nobody", async () => {
     const e = await engine();

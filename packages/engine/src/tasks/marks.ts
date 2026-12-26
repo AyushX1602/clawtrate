@@ -4,6 +4,7 @@
 // person whose chat it is, and what someone does there reads it only for them.
 import type { DatabaseSync } from "node:sqlite";
 import { openedByTheirs } from "../checkins/unread.ts";
+import { readMeta, writeMeta } from "../schema.ts";
 import type { Payload } from "../types.ts";
 
 /**
@@ -30,6 +31,8 @@ function personOf(db: DatabaseSync, taskId: string): string | null {
   return row === undefined ? null : String(row.id);
 }
 
+const LAST_MARK = "last-unread-mark";
+
 /** The chat read or unread for one person; `markedAt` is when they marked it unread themselves. */
 function set(
   db: DatabaseSync,
@@ -38,17 +41,17 @@ function set(
   unread: boolean,
   markedAt: number | null,
 ): void {
-  // Two devices may mark the same chat within one clock tick. An older read must not match both.
-  if (person === null)
+  // News alone must not replace a person's mark.
+  if (person === null) {
+    const news = unread && markedAt === null;
     db.prepare(
-      `UPDATE tasks SET unread = ?, marked_unread_at =
-         CASE WHEN marked_unread_at >= ? THEN marked_unread_at + 1 ELSE ? END WHERE id = ?`,
-    ).run(unread ? 1 : 0, markedAt, markedAt, taskId);
-  else if (unread)
+      "UPDATE tasks SET unread = ?, marked_unread_at = ? WHERE id = ? AND (unread = 0 OR ?)",
+    ).run(unread ? 1 : 0, markedAt, taskId, news ? 0 : 1);
+  } else if (unread)
     db.prepare(
       `INSERT INTO unread_chats (person_id, task_id, marked_at) VALUES (?, ?, ?)
-       ON CONFLICT (person_id, task_id) DO UPDATE SET marked_at =
-         CASE WHEN marked_at >= excluded.marked_at THEN marked_at + 1 ELSE excluded.marked_at END`,
+       ON CONFLICT (person_id, task_id) DO UPDATE SET marked_at = excluded.marked_at
+       WHERE excluded.marked_at IS NOT NULL`,
     ).run(person, taskId, markedAt);
   else
     db.prepare("DELETE FROM unread_chats WHERE person_id = ? AND task_id = ?").run(person, taskId);
@@ -85,7 +88,13 @@ export function markAs(
   if (person === undefined) return;
   // The engine's own is for news nobody saw.
   const news = unread === true && byPerson !== true;
-  set(db, taskId, person, unread === true, unread === true && !news ? at : null);
+  // A read between two marks in the same millisecond must not let the second reuse the first.
+  let markedAt: number | null = null;
+  if (unread === true && !news) {
+    markedAt = Math.max(at, Number(readMeta(db, LAST_MARK) ?? -1) + 1);
+    writeMeta(db, LAST_MARK, markedAt);
+  }
+  set(db, taskId, person, unread === true, markedAt);
   if (!news && person === personOf(db, taskId)) openedByTheirs(db, taskId, at);
 }
 
