@@ -884,9 +884,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       for (const connection of connections)
         if (!connection.refused && which(connection)) connection.socket.close(1001);
     });
-  // Follows are checked again on drain, but a queued answer already holds the old view.
+  // A page belongs to the old view even if its read is still waiting behind a follow.
   const hasQueuedAnswer = ({ pending }: Connection): boolean => {
-    for (const reply of pending.keys()) if ("pieces" in reply) return true;
+    for (const reply of pending.keys()) if ("pieces" in reply || reply.t === "read") return true;
     return false;
   };
   const names = computerNames(record.deviceRows(), options.computer?.host);
