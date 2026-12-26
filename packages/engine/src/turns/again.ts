@@ -1,9 +1,11 @@
 // Try again on a run that failed: everything the person said into it goes once more, in order, as one
 // new message with a run of its own (`message.send` with `again`, `message.at-reset`). What goes is
 // what the record holds of each message now. The first one's quotes and reply stay fields of the new
-// message; a later one's stand in its words, where they were said.
+// message. A later one's quotes stand in its words, where they were said; what it replies to doesn't
+// go, as a run isn't given that either.
 import type { Command, Decision, Message, StateView, Task, TaskLink, Turn } from "../types.ts";
 import type { MessageQuote, MessageReply } from "../wire/frames.ts";
+import { TOO_MUCH_TO_CARRY, tooMuchToCarry } from "../carry.ts";
 import { saidInto } from "../wire/again.ts";
 import { messageFiles, type NamedFile } from "../tools/put.ts";
 import { retriedTurns } from "../tools/tool.ts";
@@ -43,19 +45,12 @@ function saidIntoRun(state: StateView, turn: Turn): Message[] {
   return said.filter((each) => by(each) === by(said[0]!));
 }
 
-const quotedLines = (heading: string, words: string) =>
-  `> ${heading}:\n> ${words.replaceAll("\n", "\n> ")}`;
-
-/** A message's words as they stand after another's: with its quotes, and what it replies to. */
+/** A message's words as they stand after another's: with its quotes, as a run is given them. */
 function laterWords(state: StateView, message: Message): string {
-  const { answers, replyTo } = message;
+  const { answers } = message;
   const asked = answers && state.request(answers.turnId, answers.requestId);
   if (asked !== undefined) return answerBody(asked, { text: message.text });
-  const quoted = withQuotes(message.text, message.quotes);
-  const words = withRepliedPage(state, message, quoted);
-  if (replyTo === undefined || words !== quoted) return words;
-  const heading = `Replying to ${replyTo.from ?? "my own message"}`;
-  return [quotedLines(heading, replyTo.text), quoted].filter(Boolean).join("\n\n");
+  return withRepliedPage(state, message, withQuotes(message.text, message.quotes));
 }
 
 /**
@@ -80,13 +75,14 @@ export function goesAgain(
   if (state.sentAgain(first.id) !== undefined) return { refused: SENT_AGAIN };
   // Until that is known, the message may still get a run of its own.
   if (state.givingInto(turn.id)) return { refused: STILL_GIVING };
-  const files: NamedFile[] = [];
-  for (const message of said) {
-    const ids = message.files.map((file) => file.id);
-    const named = messageFiles(state, task.id, ids, { from: command.from });
-    if ("refused" in named) return named;
-    files.push(...named.files);
-  }
+  // All of them at once, so that what one more message with them all needs is there.
+  const ids = said.flatMap((message) => message.files.map((file) => file.id));
+  const named = messageFiles(state, task.id, ids, { from: command.from, again: true });
+  if ("refused" in named) return named;
+  const { files } = named;
+  const elsewhere = (state.bot(task.botId)?.worksOn ?? null) !== null;
+  const tooMuch = elsewhere ? tooMuchToCarry(files) : undefined;
+  if (tooMuch !== undefined) return { refused: TOO_MUCH_TO_CARRY[tooMuch] };
   const links = new Map<string, TaskLink>();
   for (const link of said.flatMap((message) => message.links))
     if (link.state === "open" && link.taskId !== task.id) links.set(link.taskId, link);

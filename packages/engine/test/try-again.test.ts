@@ -68,11 +68,11 @@ function engine(before?: { path: string; taskId: string }) {
   };
   const fails = (turnId: string, more: Payload = {}) =>
     ok("turn.end", { turnId, status: "failed", failureKind: "process-ended", ...more });
-  const file = (id: string) => {
+  const file = (id: string, size = 1) => {
     db.prepare(
       `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
-       VALUES (?, ?, NULL, ?, 'text/plain', 1, 'example', 1)`,
-    ).run(id, taskId, `${id}.txt`);
+       VALUES (?, ?, NULL, ?, 'text/plain', ?, 'example', 1)`,
+    ).run(id, taskId, `${id}.txt`, size);
     return id;
   };
   const again = (messageId: string, from = ME) =>
@@ -124,7 +124,7 @@ function failed(e = engine()) {
 }
 
 describe("#6185: Try again sends everything the person said into a run that failed", () => {
-  it("#6185: in order, once, in one new run, with files, links, quotes, replies and answers", () => {
+  it("#6185: in order, once, in one new run, with files, links, quotes and answers", () => {
     const e = engine();
     const asked = e.send("Hello");
     const before = e.begin(asked);
@@ -151,7 +151,7 @@ describe("#6185: Try again sends everything the person said into a run that fail
     expect(sent.text).toBe(
       [
         "Read these",
-        "> Replying to Ada:\n> Which note?\n\nAnd this",
+        "And this",
         'Answer to "Which bed?": The left one',
         "> Quoting Ada:\n> Which\n\nThis one.\n\nThen rest",
       ].join("\n\n"),
@@ -162,6 +162,108 @@ describe("#6185: Try again sends everything the person said into a run that fail
     expect(sent.quotes).toEqual(e.messages().find(({ id }) => id === first)!.quotes);
     const news = e.turns().filter((turn) => turn.status === "queued");
     expect(news.map((turn) => turn.messageId)).toEqual([sent.id]);
+  });
+
+  /** A run given two messages with `each` files, `size` bytes in each, which failed. */
+  function withFiles(each: number, size = 1) {
+    const e = engine();
+    const files = (name: string) =>
+      Array.from({ length: each }, (_, n) => e.file(`${name}${n}`, size));
+    const first = e.send("One", { files: files("a") });
+    const turnId = e.begin(first);
+    e.into("Two", { files: files("b") });
+    e.fails(turnId);
+    /** Ada works on another computer, or here again. */
+    const works = (on: string | null) =>
+      void e.db.prepare("UPDATE bots SET works_on = ? WHERE id = 'ada'").run(on);
+    return { e, first, works };
+  }
+
+  it("#6185: with more files together than one message is sent with, as often as it fails", () => {
+    const { e, first } = withFiles(6);
+    let last = first;
+    for (let n = 0; n < 3; n += 1) {
+      const receipt = e.again(last);
+      expect(receipt.error).toBeNull();
+      const sent = e.messages().at(-1)!;
+      expect(sent.files.map(({ name }) => name)).toEqual(
+        ["a", "b"].flatMap((name) => [0, 1, 2, 3, 4, 5].map((at) => `${name}${at}.txt`)),
+      );
+      last = sent.id;
+      e.fails(e.begin(last));
+    }
+    // What the person sends themselves keeps its limit.
+    const files = Array.from({ length: 11 }, (_, n) => e.file(`c${n}`));
+    const own = e.commit("message.send", { taskId: e.taskId, text: "Mine", files }).receipt;
+    expect(own.error).toBe("A message carries at most 10 files.");
+  });
+
+  it("#6185: refuses files too large together before anything is sent, and sends them once there is room", () => {
+    // Each message's fit in the room left, and both together don't.
+    const { e, first } = withFiles(3, 28 * 1024 * 1024);
+    const count = e.messages().length;
+    expect(e.again(first).error).toBe("This task has no room for more files.");
+    expect(e.messages()).toHaveLength(count);
+    expect(e.marks()).toEqual([]);
+    e.db.prepare("UPDATE files SET size = 1").run();
+    expect(e.again(first).error).toBeNull();
+  });
+
+  it.each([
+    ["files", 6, 1, "These are more than 10 files together."],
+    ["bytes", 2, 20 * 1024 * 1024, "These files are over 64 MB together."],
+  ])(
+    "#6185: refuses more %s together than a bot on another computer is sent, before anything is sent, and sends them once it works here",
+    (_, each, size, why) => {
+      const { e, first, works } = withFiles(each, size);
+      const count = e.messages().length;
+      works("studio");
+      const said = `${why} That's the most you can send at once to a bot on another computer.`;
+      expect(e.again(first).error).toBe(said);
+      expect(e.messages()).toHaveLength(count);
+      expect(e.marks()).toEqual([]);
+      works(null);
+      expect(e.again(first).error).toBeNull();
+      // The same of the message it made.
+      const copy = e.messages().at(-1)!.id;
+      e.fails(e.begin(copy));
+      works("studio");
+      expect(e.again(copy).error).toBe(said);
+      expect(e.marks()).toHaveLength(1);
+    },
+  );
+
+  it("#6185: sends as many files as a message has to a bot on another computer", () => {
+    const { e, first, works } = withFiles(5);
+    works("studio");
+    expect(e.again(first).error).toBeNull();
+    expect(e.messages().at(-1)!.files).toHaveLength(10);
+  });
+
+  it("#6185: a later message goes with the person's own words and quotes alone, whoever wrote what it replies to", () => {
+    const e = engine();
+    addPerson(e.db, "noor", "manager");
+    const theirs = e.send("Noor's words", {}, NOOR);
+    const before = e.begin(theirs);
+    e.ok("turn.message", { turnId: before, messageId: "note", text: "Ada's words", whole: true });
+    e.ok("turn.end", { turnId: before, status: "finished" });
+    const mine = e.send("My words");
+    e.ok("turn.end", { turnId: e.begin(mine), status: "finished" });
+    const routine = e.send("A routine's words");
+    e.ok("turn.end", { turnId: e.begin(routine), status: "finished" });
+    e.db.prepare("UPDATE messages SET check_in_id = 'daily' WHERE id = ?").run(routine);
+    const first = e.send("One");
+    const turnId = e.begin(first);
+    const quotes = [{ messageId: "note", at: 0, text: "Ada's", comment: "This." }];
+    for (const [n, replyTo] of [theirs, "note", mine, routine].entries())
+      e.into(`Reply ${n}`, { replyTo, ...(n === 1 && { quotes }) });
+    e.fails(turnId);
+    expect(e.again(first).error).toBeNull();
+    expect(e.messages().at(-1)!.text).toBe(
+      ["One", "Reply 0", "> Quoting Ada:\n> Ada's\n\nThis.\n\nReply 1", "Reply 2", "Reply 3"].join(
+        "\n\n",
+      ),
+    );
   });
 
   it("#6185: pressed twice, or on two devices, makes one run, and one taken back can go again", () => {

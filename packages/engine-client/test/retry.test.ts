@@ -3,7 +3,7 @@
 // a message whose turn never started is sent again and its copy that never ran removed. Closing its
 // card removes nothing. A run given several messages goes again with all of them, as one.
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import {
   AttachmentStore,
   CHANGED_WHILE_CHOOSING,
@@ -427,6 +427,47 @@ describe("#6185: Try again on a run given several messages", () => {
     expect(agent.steered).toHaveLength(2);
     expect(run()).toMatchObject({ sentAgain: true });
     expect(run()).not.toHaveProperty("sendsAgain");
+  });
+
+  it("#6185: gives the bot all the files of both messages, more than one is sent with, and again when that fails too", async () => {
+    const held = Promise.withResolvers<void>();
+    const { address, agent } = await engine([[{ type: "pause", ms: 1 }, ...FAIL], FAIL, ANSWER], {
+      agent: { clock: { sleep: () => held.promise }, capabilities: { canSteer: true } },
+    });
+    const me = await peer(address);
+    const store = new HostStore();
+    const session = createEngineSession(me.client, { attachments: store });
+    const { key } = await session.apply({ type: "newTask", botId: await bot(me), label: "Plan" });
+    await session.apply({ type: "openSession", key });
+    const names = (text: string) => [1, 2, 3, 4, 5, 6].map((n) => `${text}${n}.txt`);
+    const send = (text: string) => {
+      const attachmentIds = names(text).map(
+        (name) =>
+          store.add({ fileName: name, mimeType: "text/plain" }, name.length, () =>
+            Buffer.from(name).toString("base64"),
+          ).id,
+      );
+      return session.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds });
+    };
+    const { messageId } = await send("One");
+    await until(me.client, () => me.client.record(key)?.turns[0]?.canSteer);
+    await send("Two");
+    await vi.waitFor(() => expect(agent.steered).toHaveLength(1));
+    held.resolve();
+    const failed = (n: number) =>
+      until(me.client, () => me.client.record(key)?.turns[n]?.status === "failed");
+    await failed(0);
+    const { messageId: copy } = await session.apply({ type: "sendAgain", key, messageId });
+    await failed(1);
+    await session.apply({ type: "sendAgain", key, messageId: copy! });
+    await answered(me, key);
+    for (const turn of agent.started.slice(1)) {
+      expect(turn.files?.map(({ name }) => name)).toEqual([...names("One"), ...names("Two")]);
+      expect(turn.files?.map(({ path }) => readFileSync(path, "utf8"))).toEqual(
+        turn.files?.map(({ name }) => name),
+      );
+    }
+    expect(agent.started).toHaveLength(3);
   });
 
   it("#6185: pressed on two devices at once makes one run, and neither offers it again", async () => {
