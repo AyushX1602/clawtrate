@@ -636,7 +636,7 @@ export interface TurnRunner {
   /**
    * While `on`, a run here whose agent program ends by itself isn't ended: what ends this engine may
    * end that program first, and the next start then says that a restart stopped the run. One whose
-   * program can't be started waits. Off, a run left so ends as it would have.
+   * program can't be started waits. Off, a run left so ends as it would have; a Stop ends it at once.
    */
   leaveEnded(on: boolean): void;
   /**
@@ -1831,7 +1831,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const carriedAgain = new Set<string>();
 
   /** The ends of the runs left as they are (`leaveEnded`), while that is on. */
-  let endsLater: (() => void)[] | undefined;
+  let endsLater: Map<Running, () => void> | undefined;
 
   const finish = (
     turn: Running,
@@ -1848,7 +1848,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       turn.session?.machine === undefined &&
       !turn.stopRequested
     )
-      return void endsLater.push(() => finish(turn, status, failure, line, saysWhatToDo));
+      return void endsLater.set(turn, () => finish(turn, status, failure, line, saysWhatToDo));
     turn.ended = true;
     turn.halted.abort();
     carriedAgain.delete(turn.id);
@@ -3973,6 +3973,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       turn.stopRequested = true;
       turn.halted.abort();
       turn.opening.abort();
+      // Its program has ended already: nothing is there to answer.
+      if (endsLater?.has(turn)) return void finish(turn, "stopped");
       awaitStop(turn);
       if (turn.started) interrupt(turn);
       return undefined;
@@ -4191,8 +4193,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     },
     leaveEnded(on) {
       const ends = endsLater;
-      endsLater = on ? (ends ?? []) : undefined;
-      if (!on) for (const end of ends ?? []) end();
+      endsLater = on ? (ends ?? new Map()) : undefined;
+      if (!on) for (const end of ends?.values() ?? []) end();
     },
     async close() {
       closing = true;

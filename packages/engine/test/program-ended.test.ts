@@ -237,6 +237,28 @@ describe("#6093: an agent program that ends while the runs are paused, as the Wi
     expect(e.at.given).toEqual(TEXTS);
   });
 
+  it("#6093: a Stop ends a run whose program has ended at once", async () => {
+    const e = await sent("stays");
+    await vi.waitFor(() => expect(e.at.given).toEqual(["First"]));
+    e.pause(true);
+    e.at.end();
+    await settled();
+    const [turn] = e.record().snapshot(e.taskId).turns;
+    expect(turn?.status).toBe("running");
+    e.record().commit({
+      id: "stop",
+      kind: "turn.stop",
+      payload: { turnId: turn!.id },
+      at: e.clock.now(),
+    });
+    // The clock stands still: no wait of the Stop's own runs out.
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["stopped", "queued", "queued"]));
+    e.at.program = "works";
+    e.pause(false);
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["stopped", "finished", "finished"]));
+    expect(e.at.given).toEqual(TEXTS);
+  });
+
   it("#6093: a message whose program couldn't be started any more waits for the next start", async () => {
     let first = true;
     const e = await sent("gone", "scripted", (pause) => {
