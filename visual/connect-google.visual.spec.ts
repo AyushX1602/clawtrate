@@ -635,6 +635,7 @@ for (const [size, says] of [
     await expect(heading).toHaveText(`Disconnect ${long}?`);
     // The question is read first, from its top: Cancel is the next stop.
     await expect(heading).toBeFocused();
+    await picture(page, `look-disconnect-${size.width}.png`);
     expect(await ask.locator(".cx-disconnect").evaluate((card) => card.scrollTop)).toBe(0);
     const inside = (which: ReturnType<typeof ask.getByRole>) =>
       which.evaluate((at) => {

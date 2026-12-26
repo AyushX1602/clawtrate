@@ -87,6 +87,7 @@ function lightTwins(): RegExp {
 
 export default defineConfig({
   testDir: "visual",
+  grep: /#6358: (in a window|320 wide)/,
   ...selection,
   // A folder of its own: Playwright empties its output folder when a run starts, and the
   // end-to-end runs keep theirs under test-results/ while they run.
