@@ -4158,7 +4158,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       };
       const turn = runningFor(effect.payload);
       // Words the bot says after it are no repeat of its words before.
-      turn?.answer.heard("optionId" in answer ? requestId : undefined);
+      turn?.answer.heard(record.view((state) => state.request(turnId, requestId)));
       // A tool call that asked takes the answer itself.
       if (tools?.answer(turnId, requestId, answer) === true) {
         if (turn && !hasUnfinishedMessage(turn)) turn.answer.took(requestId);

@@ -1,6 +1,6 @@
 import type { MessageEvent } from "@clawtrate/agents";
 import type { Handoff, NewEvent, StateView, Turn } from "../types.ts";
-import { MAX_TASK_FILE_BYTES, type Payload } from "../wire/frames.ts";
+import { type AgentRequest, MAX_TASK_FILE_BYTES, type Payload } from "../wire/frames.ts";
 import { allowedNow, SEVERAL } from "./speaker.ts";
 
 /**
@@ -123,9 +123,10 @@ export class TaskAnswer {
   }
 
   /** A person's words came into the turn, or it goes on in another conversation. */
-  heard(requestId?: string): void {
+  heard(request?: Pick<AgentRequest, "id" | "kind">): void {
     this.#last = undefined;
-    this.#requestId = this.#requestId === undefined && requestId ? requestId : null;
+    if (request?.kind === "approval") return;
+    this.#requestId = this.#requestId === undefined && request ? request.id : null;
   }
 
   /** Only words after the program or tool took the choice can be its reply. */

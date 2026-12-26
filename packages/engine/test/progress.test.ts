@@ -279,7 +279,7 @@ describe("progress notes", () => {
 
   it("#6368: a repeated reply cannot point to commentary from before the choice was taken", () => {
     const answer = new TaskAnswer();
-    answer.heard("bed");
+    answer.heard({ id: "bed", kind: "question" });
     const message = { type: "message", turnId: "t", text: "Watered.", streaming: false } as const;
     answer.add("before", { ...message, id: "before", phase: "commentary" });
     answer.took("bed");
@@ -310,6 +310,9 @@ describe("progress notes", () => {
     };
     const final = say("Watered.", { phase: "final_answer" });
     expect(await answer([ask, reply])).toBe("Watered the north bed.");
+    const allow = { ...ask, kind: "approval", id: "allow", prompt: "Water now?" } as const;
+    expect(await answer([ask, allow, reply])).toBe("Watered the north bed.");
+    expect(await answer([allow, ask, reply])).toBe("Watered the north bed.");
     expect(await answer([say("Which bed?"), ask, final])).toBe("Watered.");
     const turn = await played(
       [say("Which bed?"), ask, work("water"), final],

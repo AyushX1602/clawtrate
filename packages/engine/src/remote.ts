@@ -584,7 +584,6 @@ const FIELDS: Record<string, readonly string[]> = {
 };
 const FLAGS: Record<string, readonly string[]> = {
   session: ["conversationGone", "retired"],
-  message: ["unfinished"],
   request: ["textCut", "ownerOnly", "ruleAsked", "secret", "unanswered"],
   failure: [
     "requestLimit",
@@ -669,6 +668,9 @@ function heardEvent(event: Members, rules: BotRules | undefined): AgentEvent | u
     } as unknown as AgentEvent;
   }
   const heard = namedFields(event, rules);
+  // Older machines also stop streaming when a turn cuts a message short.
+  if (event.type === "message" && !event.streaming && event.whole !== true)
+    return { ...heard, unfinished: true } as unknown as AgentEvent;
   if (event.type !== "request") return heard as unknown as AgentEvent;
   const action = event.action === undefined ? undefined : actionOf(event.action);
   const prompt = event.prompt as string;
