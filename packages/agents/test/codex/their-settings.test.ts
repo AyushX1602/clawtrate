@@ -640,4 +640,15 @@ describe("a setting changed while a chat is open", () => {
     await expect(going).rejects.toThrow();
     expect(codex.stops).toBe(codex.launches.length);
   });
+
+  it("#6112: a Stop of the message that opened the chat ends no later start", async () => {
+    const stop = new AbortController();
+    const { codex, next } = await started({}, { signal: stop.signal });
+    stop.abort();
+    codex.person = shelf();
+    await next();
+    expect(sentTo(codex, "thread/resume").at(-1)).toMatchObject({ params: { threadId: "thread" } });
+    expect(sentTo(codex, "turn/start")).toHaveLength(2);
+    expect(codex.events.of("session").map(({ status }) => status)).not.toContain("closed");
+  });
 });

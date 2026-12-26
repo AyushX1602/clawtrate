@@ -137,6 +137,17 @@ describe("a Claude Code older than any bot runs on", () => {
     expect(e.at.asked).toBe(1);
   });
 
+  it("#6112: a later turn it ends is failed as too old, also when the one that opened the chat was stopped", async () => {
+    const stop = new AbortController();
+    const e = standIn(OLD);
+    const watched = await e.open({ signal: stop.signal });
+    stop.abort();
+    void watched.session.startTurn(TURN);
+    e.die();
+    expect(await watched.ended("t1")).toEqual(TOO_OLD);
+    expect(e.at.asked).toBe(1);
+  });
+
   it.each([
     ["of a version new enough", RUNS_FROM],
     ["that says no version", "unknown"],

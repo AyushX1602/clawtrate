@@ -171,12 +171,13 @@ export class CodexAdapter implements AgentAdapter {
     const session = await this.#open(input, codex);
     if (input.permissionMode !== "ask") return session;
     return new AskingSession(session, input.resumeSessionId, (resume, closed) => {
-      const { resumeSessionId: _before, signal, ...same } = input;
+      // The signal of `input` is of the message that opened the session, which may be long over.
+      const { resumeSessionId: _before, signal: _opening, ...same } = input;
       return this.#open(
         {
           ...same,
           ...(resume !== undefined && { resumeSessionId: resume }),
-          signal: signal ? AbortSignal.any([signal, closed]) : closed,
+          signal: closed,
         },
         codex,
       );

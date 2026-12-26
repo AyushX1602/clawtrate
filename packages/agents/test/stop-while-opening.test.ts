@@ -57,3 +57,23 @@ it("#6096: a Stop while Claude Code says its version starts no Claude Code", asy
   await expect(opened).rejects.toBe(stopped);
   expect(run).not.toHaveBeenCalled();
 });
+
+it("#6112: a Stop ends the check of Claude Code's version", async () => {
+  const stop = new AbortController();
+  const run = vi.fn<RunQuery>(() => {
+    throw new Error("no program starts here");
+  });
+  const asked = Promise.withResolvers<void>();
+  const end = vi.fn<() => void>();
+  // It never says its version.
+  const startProgram = () => (asked.resolve(), { ended: new Promise<never>(() => {}), stop: end });
+  const adapter = new ClaudeAdapter({ run, startProgram });
+  const env = { PATH: claude.dir };
+  const opened = adapter.openSession({ ...asks, cwd: tempDir("stop-"), env, signal: stop.signal });
+  await asked.promise;
+  expect(end).not.toHaveBeenCalled();
+  stop.abort(stopped);
+  await expect(opened).rejects.toBe(stopped);
+  expect(end).toHaveBeenCalledOnce();
+  expect(run).not.toHaveBeenCalled();
+});
