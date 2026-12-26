@@ -2909,8 +2909,8 @@ export interface ShellBot {
   /**
    * Of the rule that only bots on some models can use a Google account, for a viewer that manages
    * bots, in the engine's words. `choice`: why it can't be given a model or a subscription marked
-   * `noGoogle`, which it can't as it has read an account or its access to one is on; `agents`, the
-   * same of each agent none of whose models it can have. `access`, for the owner alone: why
+   * `noGoogle`, which it can't as it may have seen an account or its access to one is on; `agents`,
+   * the same of each agent none of whose models it can have. `access`, for the owner alone: why
    * its access can't be turned on, on the model it has now. With a team, only the person whose
    * accounts these are is told why; anyone else, that it can't. Absent where neither holds, and
    * from an older engine.
