@@ -220,6 +220,65 @@ test("F-212: an item another editor changed meanwhile is refused, and the draft 
   expect(await memoryFile("MEMORY.md")).toBe(newer);
 });
 
+test("#6382: Save keeps the link and a refused edit keeps the draft", async ({ page }) => {
+  const plan = "See [the plan](https://example.com/plan).";
+  const rest = "\n\nRuns on Fridays.\n\nSwims on Sundays.\n";
+  await seedWriteMemory(own.url, botId, "MEMORY.md", plan + rest);
+  const memory = await openMemory(page);
+  const editor = memory.getByLabel("Memory text");
+  const edit = (shown: string) =>
+    memory
+      .getByRole("listitem")
+      .filter({ hasText: shown })
+      .getByRole("button", { name: "Edit", exact: true })
+      .click();
+  const save = memory.getByRole("button", { name: "Save memory" });
+
+  // Opened on what the file holds, and saved as it is: nothing changes.
+  await edit("See the plan.");
+  await expect(editor).toHaveValue(plan);
+  await expect(editor).toBeFocused();
+  await save.click();
+  await expect(editor).toHaveCount(0);
+  expect(await memoryFile("MEMORY.md")).toBe(plan + rest);
+
+  // One word changed: the address and the notes around it stay.
+  const read = plan.replace("See", "Read");
+  await edit("See the plan.");
+  await editor.fill(read);
+  await save.click();
+  await expect(memory.getByRole("listitem").filter({ hasText: "Read the plan." })).toBeVisible();
+  expect(await memoryFile("MEMORY.md")).toBe(read + rest);
+
+  // A text that would hide the next note is refused, and stays to be put right.
+  await edit("Read the plan.");
+  await editor.fill("<!-- pending");
+  await save.click();
+  await expect(memory.getByRole("alert")).toHaveText(
+    "That would change another note too, so it wasn't saved.",
+  );
+  await expect(editor).toHaveValue("<!-- pending");
+  await expect(editor).toBeFocused();
+  expect(await memoryFile("MEMORY.md")).toBe(read + rest);
+
+  // Only the address changed elsewhere: that change stands, and the draft is there after a reload.
+  const elsewhere = read.replace("/plan)", "/plan-2)") + rest;
+  await seedWriteMemory(own.url, botId, "MEMORY.md", elsewhere);
+  await editor.fill("Read my plan.");
+  await save.click();
+  await expect(memory.getByRole("alert")).toContainText("changed since it was listed");
+  await openMemory(page);
+  await expect(
+    memory.getByText("Otto's memory changed while you were editing. Your text is kept here."),
+  ).toBeVisible();
+  await expect(editor).toHaveValue("Read my plan.");
+  expect(await memoryFile("MEMORY.md")).toBe(elsewhere);
+  await memory.getByRole("button", { name: "Cancel", exact: true }).click();
+  await edit("Read the plan.");
+  await expect(editor).toHaveValue(read.replace("/plan)", "/plan-2)"));
+  await memory.getByRole("button", { name: "Cancel", exact: true }).click();
+});
+
 test("F-211: a memory file too large to read says so in its own group, and the others stay usable", async ({
   page,
 }) => {
