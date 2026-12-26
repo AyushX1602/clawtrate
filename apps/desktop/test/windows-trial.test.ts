@@ -1127,6 +1127,11 @@ describe("the first window after the installer reopens the app", () => {
     });
     // A look that fails, or a press that did, is tried again.
     expect((await run([question, "fails", question])).said).toEqual(question);
+    // One that quits on the press, before it is reported, has asked all the same.
+    expect(await run([question, "fails"], 2)).toEqual({
+      said: question,
+      presses: [undefined, "^Quit and stop$"],
+    });
     // An older predecessor quits with no question, and one that shows none is given up on.
     expect(await run([["Fern"], "fails"], 2)).toEqual({
       said: null,

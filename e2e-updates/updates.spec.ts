@@ -34,6 +34,7 @@ import { powershellAsync } from "../e2e-packaged/windows-beta/app.ts";
 import {
   lookScript,
   parseLook,
+  pressDialog,
   restartStates,
   runState,
   walkWindow,
@@ -1223,6 +1224,9 @@ test.describe("saved work across an update's restart", () => {
     const { page, profile, relaunch } = desktopApp;
     desktopApp.resume();
     const transcript = (shown: Page) => shown.getByTestId("transcript");
+    /** One look at the running app's window on Windows, or a press in it. */
+    const look = async (press?: RegExp) =>
+      parseLook(await powershellAsync(lookScript(desktopApp.pid(), profile, press)));
     // The scripted agent's replies, as the trial waits for them.
     const reply = { timeout: 60_000 };
     await openNewBot(page, BOT);
@@ -1262,6 +1266,18 @@ test.describe("saved work across an update's restart", () => {
       .getByRole("alertdialog", { name: "Restart to update?" })
       .getByRole("button", { name: "Restart", exact: true })
       .click();
+    if (process.platform === "win32") {
+      // Windows asks about the run in a dialog of its own, which no page shows (#6302).
+      const { timeout } = longWait(60_000);
+      const asked = await pressDialog(look, /^Quit and stop$/, () => false, timeout);
+      expect(asked).toEqual(
+        expect.arrayContaining([
+          `${BOT} is still working. Quit and stop it?`,
+          "Quit and stop",
+          "Cancel",
+        ]),
+      );
+    }
     await expect(page.getByRole("group", { name: "Update status" })).toContainText(
       "Clawtrate handed the update to the macOS updater.",
       longWait(checkWait),
@@ -1276,10 +1292,9 @@ test.describe("saved work across an update's restart", () => {
     // in its first window before the checks below.
     const first = await relaunch("1.1.0");
     if (process.platform === "win32") {
-      const pid = desktopApp.pid();
       const seen = await walkWindow({
         which: "the first window",
-        look: async (press) => parseLook(await powershellAsync(lookScript(pid, profile, press))),
+        look,
         bot: BOT,
         task: TASK,
         reply: HELLO,

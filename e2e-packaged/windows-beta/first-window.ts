@@ -411,8 +411,9 @@ export async function lookUntil(
 
 /**
  * Answers the app's own question in a dialog of Windows, which no page shows: presses `button` once
- * a look sees it, and returns the names that look saw. Null when `over` holds first, as for a
- * version that asks nothing, or when `ms` have passed.
+ * a look sees it, until a press is reported, `over` holds or `ms` have passed. Returns the names
+ * the look that saw it had, also when no press was reported, as when the app quits on it; null when
+ * none saw it, as for a version that asks nothing.
  */
 export async function pressDialog(
   look: (press?: RegExp) => Promise<Look>,
@@ -431,7 +432,7 @@ export async function pressDialog(
     if (seen && !asked && shows(seen, button)) asked = seen.names;
     else await (pace.wait ?? sleep)(pace.pause ?? 2000);
   }
-  return null;
+  return asked;
 }
 
 /** Whether `look` is the app's one window, answering, on the ordinary data folder. */
