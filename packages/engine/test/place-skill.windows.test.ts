@@ -1,6 +1,14 @@
 // A skill an import puts in a bot on a real Windows disk, where a folder is moved into its place, a
 // name has no capitals of its own, and a program may hold a file open.
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -72,7 +80,8 @@ describe.runIf(process.platform === "win32")("a skill the import puts in a bot o
       closeSync(held);
     }
     tidyImported(bot, 1, idsOf(bot));
-    if (!readdirSync(brew).includes("docs")) expect(build(bot).place()).toBe("placed");
+    // Where the move was refused, the old one is still there, and the next try takes its place.
+    if (!existsSync(join(brew, "docs", "a.md"))) expect(build(bot).place()).toBe("placed");
     tidyImported(bot, 1, idsOf(bot));
     expect(readdirSync(join(bot, "skills"))).toEqual(["brew"]);
     expect(readFileSync(join(brew, "docs", "a.md"), "utf8")).toBe("Grind.\n");

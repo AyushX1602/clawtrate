@@ -382,21 +382,20 @@ it("#2112: a bot's folder swapped once it got a skill alone is said to have got 
   expect(await e.bringOver()).toMatchObject({ came: { skills: 1 }, left: { folderReplaced: 1 } });
 }, 120_000);
 
-// Windows can't hold a file of such a name to bring over.
-it.runIf(process.platform !== "win32")(
-  "#2112: a bot's folder swapped once it got part of a skill alone is said to have got some of it",
-  async () => {
-    const e = await broughtOnce(false);
-    write(join(e.workspace, BREW), ALL[BREW]);
-    write(join(e.workspace, "skills/brew/aux.md"), "Beans.\n");
-    // A chat to come after it.
-    makeAgentDatabase(join(e.workspace, "../agents/main/agent/openclaw-agent.sqlite"));
-    swap.at = { file: BREW, when: "after", act: e.putAnother };
-    const { came, left } = await e.bringOver();
-    expect(came).toEqual({});
-    expect(left).toMatchObject({ skillsIncomplete: 1, folderReplaced: 1 });
-    expect(left).not.toHaveProperty("botReplaced");
-    expect(existsSync(join(e.away, BREW))).toBe(true);
-  },
-  120_000,
-);
+it("#2112: a bot's folder swapped once it got part of a skill alone is said to have got some of it", async () => {
+  const e = await broughtOnce(false);
+  write(join(e.workspace, BREW), ALL[BREW]);
+  // A file that can't come: on Windows another program holds it, elsewhere Windows can't have its name.
+  const onWindows = process.platform === "win32";
+  const more = join(e.workspace, "skills/brew", onWindows ? "more.md" : "aux.md");
+  write(more, "Beans.\n");
+  if (onWindows) await heldOpen(more, "None");
+  // A chat to come after it.
+  makeAgentDatabase(join(e.workspace, "../agents/main/agent/openclaw-agent.sqlite"));
+  swap.at = { file: BREW, when: "after", act: e.putAnother };
+  const { came, left } = await e.bringOver();
+  expect(came).toEqual({});
+  expect(left).toMatchObject({ skillsIncomplete: 1, folderReplaced: 1 });
+  expect(left).not.toHaveProperty("botReplaced");
+  expect(existsSync(join(e.away, BREW))).toBe(true);
+}, 120_000);
