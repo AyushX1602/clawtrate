@@ -127,6 +127,26 @@ describe.runIf(process.platform === "win32")("deleting a bot's files on Windows"
     }, 60_000);
   }
 
+  it("#6133: Delete in Settings says a file is still open, and finishes once it's released", async () => {
+    const { home, folder, file, original, release } = await pending();
+    const me = await peer((await engine([], { home })).address);
+    const list = () => me.apply({ type: "listUnfinishedDeletions" });
+    // Windows can give either for a file that is open.
+    const filesLeft = expect.stringMatching(/^(busy|unavailable)$/);
+    const [left, ...rest] = await list();
+    expect(rest).toEqual([]);
+    expect(left).toMatchObject({ name: "Notes", path: folder, filesLeft });
+    const finish = () => me.apply({ type: "finishDeletion", id: left!.id });
+    expect(await finish()).toEqual({ filesLeft });
+    expect(identity(folder)).toEqual(original);
+    expect(readFileSync(file, "utf8")).toBe("Mine");
+    expect(await list()).toMatchObject([{ id: left!.id, path: folder, filesLeft }]);
+    await release();
+    expect(await finish()).toEqual({ folder: "deleted" });
+    expect(existsSync(folder)).toBe(false);
+    expect(await list()).toEqual([]);
+  }, 60_000);
+
   for (const copied of [false, true]) {
     const which = copied ? "with a copy of bot.json" : "without bot.json";
     it(`#6116: a replacement folder ${which} survives restart intact`, async () => {

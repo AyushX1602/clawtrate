@@ -18,7 +18,7 @@ import {
 
 const BOTS = "/Users/you/clawtrate/bots/.removed";
 const LEFT: UnfinishedDeletion[] = [
-  { id: "ada-1", name: "Ada", botId: "ada", path: `${BOTS}/ada-1` },
+  { id: "ada-1", name: "Ada", botId: "ada", path: `${BOTS}/ada-1`, trash: true },
   {
     id: "2",
     name: "Quartermaster of the weekend sailing club",
@@ -31,6 +31,10 @@ const LEFT: UnfinishedDeletion[] = [
     name: "Iris",
     path: `${BOTS}/iris-3`,
     filesLeft: "changed",
+    triedAt: NOW.getTime() - 86_400_000,
+  },
+  {
+    ...{ id: "4", name: "Marlow", missing: "folder", filesLeft: "busy" },
     triedAt: NOW.getTime() - 86_400_000,
   },
 ];
@@ -55,7 +59,7 @@ const unfinished = (page: Page, given: UnfinishedDeletion[]) =>
           if (command.type !== "finishDeletion" && command.type !== "dismissDeletion")
             return invoke(command);
           left = left.filter(({ id }) => id !== command.id);
-          return {};
+          return command.type === "finishDeletion" ? { folder: "trash" } : undefined;
         };
         fixture = value;
       },
@@ -91,7 +95,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.name === 
         await picture(page, name("sure"));
         await question.getByRole("button", { name: "Delete" }).click();
         await expect(question).toHaveCount(0);
-        await expect(group).toHaveCount(0);
+        // What it was on has gone: the keyboard is on the heading, not back at the page's start.
+        await expect(group).toContainText("Its folder is in the Trash on");
+        await expect(group.getByRole("heading")).toBeFocused();
+        await expect(group.getByRole("button")).toHaveCount(0);
+        await picture(page, name("done"));
       });
 
       test("#6133: each unfinished deletion says what is still there, why, and where its folder is", async ({
@@ -115,6 +123,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.name === 
         await picture(page, name("list"));
         await rows.nth(1).getByRole("button", { name: "Delete" }).click();
         await expect(rows.nth(1)).toContainText("It still couldn't be deleted.");
+        await expect(rows.nth(1).getByRole("button", { name: "Delete" })).toBeFocused();
         await rows
           .nth(1)
           .getByRole("button", { name: /^About/ })
@@ -125,5 +134,19 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.name === 
         await rows.nth(2).getByRole("button", { name: "Dismiss" }).click();
         await expect(page.getByRole("alertdialog")).toContainText("The folder stays on");
         await picture(page, name("unsure"));
+        // Each press takes a row away, the last one the last row.
+        await page.getByRole("alertdialog").getByRole("button", { name: "Dismiss" }).click();
+        await expect(rows).toHaveCount(LEFT.length - 1);
+        await expect(group.getByRole("heading")).toBeFocused();
+        for (const next of ["Quartermaster", "Marlow"]) {
+          const row = rows.filter({ hasText: next });
+          await row.getByRole("button", { name: "Dismiss" }).click();
+          await expect(row).toHaveCount(0);
+          await expect(group.getByRole("heading")).toBeFocused();
+        }
+        await rows.first().getByRole("button", { name: "Dismiss" }).click();
+        await page.getByRole("alertdialog").getByRole("button", { name: "Dismiss" }).click();
+        await expect(group).toContainText("Nothing is left to finish.");
+        await expect(group.getByRole("heading")).toBeFocused();
       });
     });
