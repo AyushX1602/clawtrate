@@ -236,6 +236,23 @@ describe("memory edge cases", () => {
     expect(listMemory(place, id).items).toEqual([]);
   });
 
+  it("a bot's save to its task's notes is refused once the task is deleted, and writes no file", () => {
+    const { place, record, botsRoot, id } = setUp();
+    remember(place, id, TASK, "task", "The hotel is by the lake.", PLANNER, 100);
+    const stop = watchMemory(place, () => 200);
+    record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 200 });
+    const notes = join(botsRoot, id, "memory", "tasks", `${TASK}.md`);
+    expect(existsSync(notes)).toBe(false);
+    expect(() =>
+      remember(place, id, TASK, "task", "The train leaves at nine.", PLANNER, 300),
+    ).toThrow("this task was deleted, and its notes with it");
+    expect(existsSync(notes)).toBe(false);
+    // Its other scopes stay open to it.
+    remember(place, id, TASK, "bot", "Likes trains.", PLANNER, 300);
+    expect(items(place, id).map(({ text }) => text)).toEqual(["Likes trains."]);
+    stop();
+  });
+
   it("#3546: notes of a task deleted while the engine was stopped go when it starts again", () => {
     const { place, record, botsRoot, id } = setUp();
     remember(place, id, TASK, "task", "Draft the cover letter.", PLANNER, 1000);

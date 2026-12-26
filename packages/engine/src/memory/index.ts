@@ -388,6 +388,10 @@ export function remember(
 ): { text: string; existed: boolean } {
   const line = itemText(text);
   const file = fileFor(scope, taskId);
+  // A turn can still go on for a moment after its task was deleted.
+  if (scope === "task" && place.record.view((state) => state.task(taskId)) === undefined) {
+    throw new BotError("not-found", "this task was deleted, and its notes with it");
+  }
   let saved = { text: line, existed: false };
   change(
     place,
