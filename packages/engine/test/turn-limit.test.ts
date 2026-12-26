@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import {
   CodexAdapter,
@@ -316,7 +317,7 @@ describe("the turn limit", () => {
     expect(e.record.eventsAfter(0).filter((event) => event.payload.reason === "limit")).toEqual([]);
   });
 
-  it("#NNNN: leaves out of the limit the time the computer slept, and stops the turn once it has worked that long", async () => {
+  it("#6208: leaves out of the limit the time the computer slept, and stops the turn once it has worked that long", async () => {
     const e = engine([WORKS]);
     e.command("message.send", { taskId: e.taskId, text: "Hello" });
     await atWork(e);
@@ -340,7 +341,7 @@ describe("the turn limit", () => {
     expect(e.clock.waiting(TURN_LIMIT_CHECK_MS)).toBe(0);
   });
 
-  it("#NNNN: leaves it out where a timer counts time asleep too, so the check comes the moment it wakes", async () => {
+  it("#6208: leaves it out where a timer counts time asleep too, so the check comes the moment it wakes", async () => {
     const e = engine([WORKS]);
     e.command("message.send", { taskId: e.taskId, text: "Hello" });
     await atWork(e);
@@ -349,7 +350,7 @@ describe("the turn limit", () => {
     expect(turns(e.record, e.taskId)[0]).toMatchObject({ status: "running", stopRequested: false });
   });
 
-  it("#NNNN: a sleep that began while it waited on a person is left out once", async () => {
+  it("#6208: a sleep that began while it waited on a person is left out once", async () => {
     const e = engine([[...ASKS, ...WORKS]]);
     e.command("message.send", { taskId: e.taskId, text: "Hello" });
     await vi.waitFor(() => expect(e.record.snapshot(e.taskId).requests).toHaveLength(1));
@@ -368,7 +369,7 @@ describe("the turn limit", () => {
     );
   });
 
-  it("#NNNN: a restart after a sleep doesn't name the limit either", async () => {
+  it("#6208: a restart after a sleep doesn't name the limit either", async () => {
     const path = recordPath();
     const first = engine([WORKS], path);
     first.command("message.send", { taskId: first.taskId, text: "Hello" });
@@ -384,7 +385,38 @@ describe("the turn limit", () => {
     expect(turn?.recovery?.reasons ?? []).not.toContain("time-limit");
   });
 
-  it("#NNNN: a run whose program lost its connection in the sleep ends with what the program says", async () => {
+  it("#6208: a run a restart put back goes on when the computer slept while its program opened", async () => {
+    const path = recordPath();
+    const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Done."] }]] });
+    let open = () => {};
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    let opens = 0;
+    const slow: AgentAdapter = {
+      kind: agent.kind,
+      capabilities: () => agent.capabilities(),
+      async openSession(input) {
+        opens += 1;
+        await Promise.race([opened, once(input.signal!, "abort")]);
+        input.signal?.throwIfAborted();
+        return agent.openSession(input);
+      },
+    };
+    const first = engine([], path, false, slow);
+    first.command("message.send", { taskId: first.taskId, text: "Hello" });
+    await vi.waitFor(() => expect(opens).toBe(1));
+    await first.runner.close();
+    await first.worker.stop();
+    first.record.close();
+    const again = engine([], path, false, slow);
+    await vi.waitFor(() => expect(opens).toBe(2));
+    again.clock.sleep(120 * MINUTE);
+    open();
+    await vi.waitFor(() =>
+      expect(turns(again.record, first.taskId)[0]).toMatchObject({ status: "finished" }),
+    );
+  });
+
+  it("#6208: a run whose program lost its connection in the sleep ends with what the program says", async () => {
     const lost = "stream disconnected before completion";
     const e = engine([
       [
@@ -670,8 +702,9 @@ describe("the turn limit", () => {
     e.command("settings.set", { turnLimitMinutes: 3 });
     e.command("message.send", { taskId: e.taskId, text: "Hello" });
     await atWork(e);
-    // Asleep past its limit, so no check has run since; then it asks.
-    e.clock.sleep(3 * MINUTE);
+    // The next check is a little late, so none has run since it passed its limit; then it asks.
+    e.clock.advance(3 * MINUTE - TURN_LIMIT_CHECK_MS);
+    e.clock.sleep(TURN_LIMIT_CHECK_MS);
     e.paused.shift()!();
     await vi.waitFor(() =>
       expect(e.record.snapshot(e.taskId).requests).toMatchObject([{ status: "open" }]),
