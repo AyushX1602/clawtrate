@@ -2442,6 +2442,8 @@ export type ClawtrateState = {
   markedAlready?: AlreadyNotice;
   /** Another device joined as this person: said until they close it or the device is gone. */
   deviceJoined?: JoinedNotice;
+  /** Only this desktop's cancelled joins. An unlisted computer may have no known name. */
+  pendingRemovals?: { homeId?: string; computer?: string }[];
   computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];

@@ -103,6 +103,7 @@ import { AddPage, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
 import { AddComputer, ComputerBots, ComputersList } from "../settings/ComputersPage.tsx";
 import { ComputerDetails, MacUse, type ComputerPages } from "../settings/ComputerDetails.tsx";
 import { PEOPLE_WORDS } from "../settings/people-words.ts";
+import { computersWords } from "../settings/computers-words.ts";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -912,10 +913,12 @@ export function MachinePage({
     engineUpdate,
     botHomeId,
     botHomes,
+    pendingRemovals,
     connections,
     joining,
     workMachines = [],
   } = useClawtrateState();
+  const homeId = machine.homeId ?? (machine.current ? botHomeId : undefined);
   const live =
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
@@ -1104,7 +1107,7 @@ export function MachinePage({
               : undefined
           }
           // The app's only computer is in no list: its id is said alone.
-          homeId={machine.homeId ?? botHomeId}
+          homeId={homeId}
           connectedOn={
             live ? `${connection.gatewayId} ${connection.target} ${connection.hello}` : null
           }
@@ -1112,6 +1115,11 @@ export function MachinePage({
           opened={ownMark}
           announce={announce}
         />
+      )}
+      {homeId && pendingRemovals?.some((removal) => removal.homeId === homeId) && (
+        <p className="settings-note" role="status">
+          {computersWords.pendingRemoval(homeInside(machine))}
+        </p>
       )}
       {live && lets && (
         <>
