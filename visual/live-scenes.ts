@@ -113,6 +113,11 @@ export const LIVE_VIEWS: Array<{
     ready: (page) => expect(page.getByTestId("shelf-row")).toContainText("Sends when it's done"),
   },
   {
+    scene: "run-queued-files",
+    rows: "F-061",
+    ready: (page) => expect(page.getByTestId("shelf-files")).toContainText("garden-plan.pdf"),
+  },
+  {
     scene: "run-stopping",
     rows: "F-097 F-421",
     ready: (page) => expect(page.getByTestId("status-line")).toContainText("Stopping…"),

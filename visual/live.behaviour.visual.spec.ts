@@ -1645,6 +1645,24 @@ test.describe("steering, queueing and holding", () => {
     }
   });
 
+  test("#ISSUE: a waiting message shows the files that go with it, under its words", async ({
+    page,
+  }) => {
+    await open(page, "run-queued-files");
+    const row = page.getByTestId("shelf-row");
+    const files = row.getByTestId("shelf-files");
+    await expect(files.locator(".shelf-file")).toHaveText([
+      /^garden-plan\.pdf\s+\S.*$/u,
+      /^beds\.csv\s+\S.*$/u,
+    ]);
+    const words = (await row.getByText("Then add these to the plan.").boundingBox())!;
+    const under = (await files.boundingBox())!;
+    expect(under.y).toBeGreaterThanOrEqual(words.y + words.height - 1);
+    // The buttons keep their place beside both.
+    const edit = (await row.getByRole("button", { name: "Edit" }).boundingBox())!;
+    expect(under.x + under.width).toBeLessThanOrEqual(edit.x);
+  });
+
   test("F-061: Alt+Enter queues one message without changing the mode", async ({ page }) => {
     // The gateway's choice: on the engine a turn that takes steers offers no queue.
     await open(page, "run-working", "&gateway=on");

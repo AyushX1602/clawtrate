@@ -4435,6 +4435,17 @@ export function ShelfRow({
         <span>
           {message.quotes?.map((q) => q.comment || q.text).join(" ")} {message.text}
         </span>
+        {message.attachments.length > 0 && (
+          <span className="shelf-files" data-testid="shelf-files">
+            {message.attachments.map((file, index) => (
+              <span key={index} className="shelf-file">
+                <FileIcon aria-hidden="true" />
+                <span className="shelf-file-name">{file.fileName}</span>{" "}
+                <span>{file.sizeBytes === null ? "" : size(file.sizeBytes)}</span>{" "}
+              </span>
+            ))}
+          </span>
+        )}
       </span>
       {!going && canEdit && !message.cantChange && edit}
       {!held && !message.cantChange && !stopping && !asking && steers && !closed && !waits && (

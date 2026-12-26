@@ -1297,6 +1297,34 @@ button.status-line[data-tool]:hover > .status-meter {
   font-size: var(--text-xs);
 }
 
+/* The files that go with a waiting message, under its words. */
+.shelf-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding-bottom: 2px;
+  font-size: var(--text-sm);
+}
+
+.shelf-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.shelf-file > * {
+  flex: none;
+}
+
+.shelf-file > .shelf-file-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* A message held for its files says why in full: the reason wraps instead of being cut. */
 .shelf-row[data-reason] .shelf-text {
   white-space: normal;
