@@ -370,6 +370,7 @@ export interface StateView
       person: string | null;
       sender: string | null | undefined;
       owners: boolean;
+      directInstruction: boolean;
       moved?: KeptWriter;
     }
   >;
@@ -596,6 +597,14 @@ export interface StateView
    * said it took them, which gives them a run of their own when it doesn't.
    */
   waitingMessages(taskId: string): Set<string>;
+  /**
+   * The turns waiting in the task of `message`, for the computer its run was on, in the order they
+   * go, but for one being started already. `later`: that turn's message was accepted after `message`. `now`: it came back from a run
+   * the person sent it into with Send now, and goes ahead of the rest.
+   */
+  waitingTurns(
+    message: Pick<Message, "id" | "taskId" | "turnId">,
+  ): { id: string; messageId: string; later: boolean; now: boolean }[];
   /** Whether the turn's `turn.start` is waiting, or was taken by a process that ended. */
   turnStart(turnId: string): "pending" | "running" | undefined;
   canUseMac(botId: string, taskId: string): boolean;
@@ -695,7 +704,7 @@ export interface UntoldUnlink {
 export type Decision =
   /**
    * `made`: ids the decider chose itself, given back before those `newId` made. `seal`: for
-   * `import.settle` and `call.settle`, the start id whose receipt is written now as settled.
+   * `import.settle`, `call.settle` and `message.settle`, the id whose receipt is written now as settled.
    * Any other kind that gives one fails its commit, and nothing of it is written.
    */
   | { events: NewEvent[]; effects: NewEffect[]; made?: string[]; seal?: string }

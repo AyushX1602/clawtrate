@@ -9,7 +9,14 @@ import {
   type UpdateTrack,
 } from "@clawtrate/core";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { ENGINE_PROGRAM } from "./setup/machine-words.ts";
@@ -22,6 +29,7 @@ import {
   updatedElsewhere,
   updatedSaid,
   updateName,
+  updateOffered,
   workingBots,
   type EngineCard,
   type EngineResult,
@@ -224,8 +232,12 @@ function updateRow(
         action: "Check for updates",
       };
     case "verified":
-      if (s.install.kind === "unavailable-in-this-build" && s.install.reason === "artifact-changed")
-        return { line: refusalLine(s.install.reason), action: "Check for updates" };
+      if (s.install.kind === "unavailable-in-this-build") {
+        if (s.install.reason === "artifact-changed")
+          return { line: refusalLine(s.install.reason), action: "Check for updates" };
+        if (s.install.reason === "inspection-failed")
+          return { line: `Clawtrate ${offered(state.version)} was downloaded.` };
+      }
       if (restartCapability(s))
         return {
           line: `Clawtrate ${offered(state.version)} is downloaded and checked. Ready to install.`,
@@ -323,6 +335,18 @@ function focusResultOnRemoval(button: HTMLButtonElement | null) {
     return () => {
       if (document.activeElement === button)
         button.closest<HTMLElement>(".update-result, .engine-update")?.focus();
+    };
+}
+
+/**
+ * The same for what goes for good: a row with its button, as after Cancel where it is only `offered`,
+ * or a button alone.
+ */
+export function focusTitleOnRemoval(node: HTMLElement | null) {
+  if (node)
+    return () => {
+      if (node.contains(document.activeElement))
+        document.getElementById("b-section-title")?.focus();
     };
 }
 
@@ -439,15 +463,18 @@ export function useEngineResult(open: boolean): EngineResult | null {
 /**
  * The engine's own update, in the title bar's panel and in Settings › Updates: where it stands and
  * what can be done. `quiet` beside the app's own filled button, as a card has one (rule 9).
+ * `offered`: only where `updateOffered`, under a line that says why it has to be updated.
  */
 export function EngineUpdate({
   engine,
   quiet = false,
+  offered = false,
   visible = true,
   result = null,
 }: {
   engine: ReturnType<typeof useDesktopUpdateSnapshot>["engine"];
   quiet?: boolean;
+  offered?: boolean;
   visible?: boolean;
   result?: EngineResult | null;
 }) {
@@ -457,6 +484,13 @@ export function EngineUpdate({
     result !== null ? { title: updatedSaid(result), actions: [] } : engineCard(engine, state);
   const scene = result !== null ? "updated" : repairFor(state.engineUpdate);
   const row = useRef<HTMLDivElement>(null);
+  const placed = useCallback(
+    (node: HTMLDivElement | null) => {
+      row.current = node;
+      return offered ? focusTitleOnRemoval(node) : undefined;
+    },
+    [offered],
+  );
   // When the illustration replaces the focused button in a short window, keep the
   // status below it in view. Leave anyone reading another part of the panel alone.
   useLayoutEffect(() => {
@@ -473,10 +507,10 @@ export function EngineUpdate({
   useEffect(() => {
     if (due) void bridge.invoke({ type: "checkEngineUpdate" }).catch(() => {});
   }, [due, bridge]);
-  if (!card) return null;
+  if (!card || (offered && !updateOffered(card, state.engineUpdate))) return null;
   return (
     <div
-      ref={row}
+      ref={placed}
       className="settings-card-row engine-update"
       data-scene={visible && scene ? scene : undefined}
       aria-busy={card.busy}
@@ -656,10 +690,13 @@ export function Updates({
   moveToApplications,
   moving = false,
   waitingMessages = "",
+  onOpenSending = null,
   version,
   device,
 }: ReturnType<typeof useDesktopUpdateSnapshot> & {
   waitingMessages?: string;
+  /** Opens the chat with a message still on its way, which an install by itself waits for. */
+  onOpenSending?: (() => void) | null;
   /** This copy's version, said until a reading says it. */
   version?: string | undefined;
   /** What this device is, in a word: "Mac". Absent where the host doesn't say. */
@@ -1009,6 +1046,14 @@ export function Updates({
                 Only when the screen is locked, the Mac has been idle for 10 minutes, and no bot is
                 working or waiting for you.
               </small>
+              {state.kind === "verified" && s.installsByItself && onOpenSending && (
+                <small className="sp-line update-waits">
+                  Waiting for a message that hasn't been sent yet.{" "}
+                  <button type="button" className="link-button" onClick={onOpenSending}>
+                    Open chat
+                  </button>
+                </small>
+              )}
             </span>
             <button
               type="button"

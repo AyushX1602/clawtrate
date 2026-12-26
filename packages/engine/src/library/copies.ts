@@ -93,18 +93,29 @@ export const LIBRARY_COPY_MISSING = "Some of this skill's files are missing, so 
 export const LIBRARY_COPY_LATER =
   "Copying took too long, so this skill comes with a later run of the bot.";
 
+const ownIsKept = "The bot's own skill is still in its archive";
+const notUpToDate = "This skill isn't up to date for this bot";
+const notRemoved = "This skill couldn't be removed";
+/** Why a skill waits, in short, for a person who may not change the bot. */
+export const inShort = (why: string): string => {
+  const begins = [ownIsKept, notUpToDate, notRemoved].find((each) =>
+    why.startsWith(`${each}, because `),
+  );
+  return begins === undefined ? why : `${begins}.`;
+};
+
 /** Why one of the bot's own is still in its archive: `path` is where it goes back to, or in its way. */
 export const libraryOwnWaits = (path: string): string =>
-  `The bot's own skill is still in its archive, because something else is at ${path} in the bot's folder. Move or delete that, and the bot's next run puts the skill back.`;
+  `${ownIsKept}, because something else is at ${path} in the bot's folder. Move or delete that, and the bot's next run puts the skill back.`;
 
 const unchecked = (folder: string): string =>
   `Clawtrate can't check ${folder} in the bot's folder. It may be a file, a link, or a folder that can't be opened. The bot's next run tries again.`;
 /** The same where that can't be told: `folder` is the first on the way that can't be checked. */
 export const libraryOwnUnchecked = (folder: string): string =>
-  `The bot's own skill is still in its archive, because ${unchecked(folder)}`;
+  `${ownIsKept}, because ${unchecked(folder)}`;
 /** Why a skill isn't put under a new name, when none of the bot's own waits for that. */
 export const libraryCopyUnchecked = (folder: string): string =>
-  `This skill isn't up to date for this bot, because ${unchecked(folder)}`;
+  `${notUpToDate}, because ${unchecked(folder)}`;
 
 /** Why a skill isn't turned on for a bot: whether it has its own of that name can't be told. */
 export const libraryOnUnchecked = (bot: string, folder: string): string =>
@@ -116,7 +127,7 @@ export const libraryBackUnchecked = (folder: string): string =>
 
 /** Why a skill that is off is still in the way at `path`, where its copy was. */
 export const libraryCopyBlocked = (path: string): string =>
-  `This skill couldn't be removed, because something else is at ${path} in the bot's folder. Move or delete that, and the bot's next run tries again.`;
+  `${notRemoved}, because something else is at ${path} in the bot's folder. Move or delete that, and the bot's next run tries again.`;
 
 /** Why a copy was left as it was, as a person's sentence. */
 class CopyLeft extends Error {}
