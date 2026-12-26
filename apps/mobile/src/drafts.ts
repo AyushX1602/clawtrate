@@ -411,6 +411,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   const earlyChips = new Map<string, MenuRow | null>();
   const earlyTasks = new Map<string, readonly string[]>();
   let held: Holding[] = [];
+  /** Those whose send hasn't answered: `back` can still bring one that has left `held`. */
+  const open = new Set<Holding>();
   const listeners = new Set<() => void>();
   // Written before the kept drafts were read: these follow what was kept of the same draft.
   const early = new Map<string, { text: string; question: DraftQuestion }>();
@@ -924,7 +926,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       // a send of this draft that is refused later.
       if (text === "") {
         lost.delete(key);
-        for (const each of held) if (each.key === key) each.lost = false;
+        for (const each of [...held, ...open]) if (each.key === key) each.lost = false;
       }
       assign(key, text, question);
       if (chip !== undefined) assignChip(key, chip);
@@ -998,6 +1000,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         cameBack: false,
       };
       held.push(each);
+      open.add(each);
       // The draft goes in the same store change, its chip too: no write keeps the words twice.
       assign(key, "", separate(key));
       assignChip(key, null);
@@ -1017,6 +1020,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
           notify();
         },
         sent: (task, id) => {
+          open.delete(each);
           // A queued message also gets an engine ID. Keep it until it leaves the outbox.
           // An accepted send may have no transcript left if the chat already closed.
           const current = state?.get();
@@ -1034,18 +1038,21 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
           if (each.files > 0) void write();
         },
         went: () => {
+          open.delete(each);
           held = held.filter((other) => other !== each);
           void write();
         },
         release: () => {
+          open.delete(each);
           if (each.lost && held.includes(each)) loseFiles(key);
           held = held.filter((other) => other !== each);
           void write();
         },
         back: () => {
+          open.delete(each);
           // Refused for certain, they came back as core said so (`backIfRefused`): not twice.
           if (each.cameBack || each.ended) return;
-          if (each.lost && held.includes(each)) loseFiles(key);
+          if (each.lost) loseFiles(key);
           held = held.filter((other) => other !== each);
           bringBack(each, key);
           if (read) mergeNew(key);

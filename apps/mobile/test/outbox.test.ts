@@ -604,6 +604,7 @@ describe("drafts (F-073)", () => {
       drafts: Record<string, string>;
       held: Array<[string, string]>;
       returned: string[];
+      lost?: string[];
     } | null;
   /** Core's state as the drafts follow it, changed by the test. */
   function core(gatewayId: string | null = "gw-1", target = 1, gatewayUrl: string | null = null) {
@@ -983,6 +984,9 @@ describe("drafts (F-073)", () => {
     expect(held.tracked()).toBe(true);
     state.change((s) => ({ ...s, creations: [] }));
     expect(held.tracked()).toBe(false);
+    held.back();
+    expect([drafts.get(slot), drafts.lostFiles(slot)]).toEqual(["Start a report", false]);
+    drafts.set(slot, "");
     // Dropped or forgotten meanwhile: nothing comes back.
     const dropped = drafts.hold(slot, "Start a report", "otto");
     void drafts.drop(slot);
@@ -991,6 +995,42 @@ describe("drafts (F-073)", () => {
     void drafts.forget();
     expect(forgotten.tracked()).toBe(true);
   });
+
+  it.each([
+    ["with the line about their files", false],
+    ["without the line about their files once the box was emptied", true],
+  ])(
+    "#1282: a new task's words whose creation is gone before the gateway was asked come back %s",
+    async (_, emptied) => {
+      const state = core();
+      const slot = draftKey(state.get().connection, "new:otto");
+      const storage = memoryStorage({
+        [DRAFTS_KEY]: JSON.stringify({
+          ...{ drafts: { [slot]: "Start a report" }, held: [], lost: [slot] },
+        }),
+      });
+      const drafts = createDrafts(storage, state);
+      await drafts.ready;
+      expect(drafts.lostFiles(slot)).toBe(true);
+      const held = drafts.hold(slot, "Start a report", "otto");
+      const creation: TaskCreation = {
+        ...{ id: "c-1", botId: "otto", text: "Start a report", label: null, status: "creating" },
+        ...{ createdAt: 1, error: null, key: null, gatewayBootId: null, gatewayId: null },
+      };
+      state.change((s) => ({ ...s, creations: [creation] }));
+      state.change((s) => ({ ...s, creations: [] }));
+      expect([held.tracked(), drafts.lostFiles(slot)]).toEqual([false, false]);
+      if (emptied) {
+        drafts.set(slot, "Another");
+        drafts.set(slot, "");
+      }
+      held.back();
+      expect([drafts.get(slot), drafts.lostFiles(slot)]).toEqual(["Start a report", !emptied]);
+      // Kept with the draft, as any line about files.
+      await sleep(0);
+      expect(stored(storage)?.lost).toEqual(emptied ? undefined : [slot]);
+    },
+  );
 
   it("hand sent words over in one store change: no write keeps them as both the draft and held", async () => {
     const storage = memoryStorage();
