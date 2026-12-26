@@ -429,6 +429,7 @@ export abstract class InstallationRoom implements InstallationPort {
     this.#expireAddresses(this.parts.now());
     const addressed = reply && begins(delivery);
     if (addressed) this.#addresses.set(`${linkId} ${eventId}`, reply);
+    let twice = false;
     const answer = this.parts
       .engine(engineId)
       .deliver(delivery)
@@ -438,6 +439,7 @@ export abstract class InstallationRoom implements InstallationPort {
         if (settles(delivery)) return "running";
         if (delivery.kind !== "message" && delivery.kind !== "ask") return "away";
         // The engine takes a question by its id, once.
+        twice = true;
         return this.parts
           .engine(engineId)
           .deliver(delivery)
@@ -445,7 +447,8 @@ export abstract class InstallationRoom implements InstallationPort {
       });
     if (!addressed || this.service !== "discord") return answer;
     return answer.then((result) => {
-      this.#finishAddress(delivery, result);
+      // Handed over twice, it may be running since the first time.
+      if (!twice || result !== "duplicate") this.#finishAddress(delivery, result);
       return result;
     });
   }
