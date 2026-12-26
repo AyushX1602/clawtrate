@@ -598,7 +598,10 @@ export function DisconnectConfirm({
   useEffect(() => {
     const words = title.current;
     const card = words?.parentElement;
-    if (words && card && card.scrollHeight > card.clientHeight) words.focus();
+    if (words && card && card.scrollHeight > card.clientHeight) {
+      words.focus();
+      card.scrollTop = 0;
+    }
   }, []);
   const answer = (id: string, yes: boolean) =>
     bridge.invoke({ type: "googleRemovalAnswer", id, yes });

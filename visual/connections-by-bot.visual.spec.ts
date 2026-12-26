@@ -268,6 +268,10 @@ test("#6358: a bot's page opens the account that needs its sign-in again, and Ba
   await expect(title(page)).toBeFocused();
   await expect(shown.getByTestId("access-address")).toHaveText("desk@example.com");
   await expect(shown.getByRole("button", { name: "Sign in again" })).toBeVisible();
+  await expect(shown.getByRole("tab", { name: "Otto", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   // Nothing was signed in by opening it.
   expect(
     await page.evaluate(() =>

@@ -328,13 +328,12 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           const body = line.closest(".b-section-body")!.getBoundingClientRect();
           return {
             aside: Math.abs((left + right) / 2 - (body.left + body.right) / 2),
-            above: top - body.top,
-            below: body.bottom - bottom,
+            // The body's space above and below its content differs by 20.
+            off: Math.abs((top + bottom) / 2 - (body.top + body.bottom) / 2),
           };
         });
         expect(at.aside).toBeLessThan(12);
-        expect(at.above).toBeGreaterThan(80);
-        expect(at.below).toBeGreaterThan(80);
+        expect(at.off).toBeLessThan(12);
         await picture(page, name("not-shown"));
       });
     });
@@ -367,6 +366,8 @@ const withoutAccounts = (
           ...(reason === "own computer" && { computer: "this Mac" }),
           googleAccounts: true,
           scopes: owner ? ["read", "operate", "owner"] : ["read", "operate"],
+          // Its owner could connect one, which is Add app's to do.
+          ...(reason === "none" && { google: { groups: ["calendar" as const], disconnect: true } }),
         },
         discovery: {
           ...state.discovery,
@@ -760,32 +761,44 @@ const whole = (words: Locator) =>
 test.describe("Long bot names at phone width", () => {
   test.use(contextFor(SIZES.find((each) => each.phone)!));
 
-  test("#6358: a long bot name is whole on the tab and the choice that have the keyboard", async ({
-    page,
-  }) => {
-    await connections(page, "on");
-    await longNames(page);
-    await account(page, "desk@example.com");
-    const one = tab(page, `${LONG} one`);
-    const words = one.locator("span").last();
-    await expect(words).toHaveAttribute("title", `${LONG} one`);
-    await one.click();
-    await page.keyboard.press("ArrowLeft");
-    await page.keyboard.press("ArrowRight");
-    await expect(one).toBeFocused();
-    await expect.poll(() => whole(words)).toBe(true);
+  for (const width of [390, 320])
+    test(`#6358: ${width} wide, a long bot name is whole on the tab and each choice that have the keyboard`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await connections(page, "on", "dark", "&google=mail,calendar");
+      await longNames(page);
+      await account(page, "desk@example.com");
+      const one = tab(page, `${LONG} one`);
+      const words = one.locator("span").last();
+      await expect(words).toHaveAttribute("title", `${LONG} one`);
+      await one.click();
+      await page.keyboard.press("ArrowLeft");
+      await page.keyboard.press("ArrowRight");
+      await expect(one).toBeFocused();
+      await expect.poll(() => whole(words)).toBe(true);
 
-    await page.getByRole("button", { name: "Back to Connections" }).click();
-    await page.getByRole("button", { name: "Activity", exact: true }).click();
-    await pickFrom(page.getByRole("button", { name: "Bot: All bots" }), `${LONG} two`);
-    const pick = page.getByRole("button", { name: `Bot: ${LONG} two` });
-    const chosen = pick.locator("span").first();
-    await expect(chosen).toHaveAttribute("title", `${LONG} two`);
-    await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("Tab");
-    await expect(pick).toBeFocused();
-    await expect.poll(() => whole(chosen)).toBe(true);
-  });
+      await page.getByRole("button", { name: "Back to Connections" }).click();
+      await page.getByRole("button", { name: "Activity", exact: true }).click();
+      await pickFrom(page.getByRole("button", { name: "Bot: All bots" }), `${LONG} two`);
+      const chosenIsWhole = async () => {
+        const pick = page.getByRole("button", { name: `Bot: ${LONG} two` });
+        const chosen = pick.locator("span").first();
+        await expect(chosen).toHaveAttribute("title", `${LONG} two`);
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Tab");
+        await expect(pick).toBeFocused();
+        await expect.poll(() => whole(chosen)).toBe(true);
+      };
+      await chosenIsWhole();
+
+      await page.getByRole("button", { name: "Back to Connections" }).click();
+      await page.getByRole("button", { name: "Set up a task", exact: true }).click();
+      const task = page.getByTestId("connections-task");
+      await task.getByRole("button", { name: "Check availability", exact: true }).click();
+      await pickFrom(task.getByRole("button", { name: /^Bot: / }), `${LONG} two`);
+      await chosenIsWhole();
+    });
 });
 
 /** The engine's record changes while the page is open: its accounts, or its bots. */

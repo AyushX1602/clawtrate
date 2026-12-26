@@ -107,8 +107,8 @@ export function ActivityPage({
   const bridge = useBridge();
   const { gatewayId, target, hello, unknownAccounts } = useClawtrateState().connection;
   const [reads, setReads] = useState<Readonly<Record<string, Read>>>({});
-  // When everything was last read, all of it; null while something couldn't be.
-  const [updated, setUpdated] = useState<number | null>(null);
+  // When all of it was last read, and of which accounts; null once some of it couldn't be.
+  const [updated, setUpdated] = useState<{ at: number; ids: string } | null>(null);
   // Try again was pressed and its answers aren't all here; and how many have been.
   const [retrying, setRetrying] = useState(false);
   const [retried, setRetried] = useState(0);
@@ -155,17 +155,21 @@ export function ActivityPage({
       asked ||= again;
       if (busy) return;
       busy = true;
-      let answers: boolean;
+      let answers = false;
+      let more: boolean;
       do {
-        answers = asked;
+        answers ||= asked;
         asked = false;
         // Today from this device's midnight, never a fixed 24 hours: a clock change makes a day 23
         // or 25 hours long.
         const at = Date.now();
-        const read = await Promise.all(each.map((id) => readOne(id, startOfDay(at))));
+        const day = startOfDay(at);
+        const read = await Promise.all(each.map((id) => readOne(id, day)));
         if (!current) return;
-        setUpdated(read.every(Boolean) ? at : null);
-      } while (asked);
+        setUpdated(read.every(Boolean) ? { at, ids } : null);
+        // Read while the day turned, it says nothing of the new one.
+        more = asked || startOfDay(Date.now()) !== day;
+      } while (more);
       busy = false;
       if (!answers) return;
       setRetrying(false);
@@ -203,8 +207,11 @@ export function ActivityPage({
   const failedLine = ACCESS_WORDS.readFailed(
     failed.map((each) => (each.id === UNKNOWN ? ACCESS_WORDS.notConnectedIn : each.address)),
   );
+  // Only while it holds for all that is listed: the same accounts, and none that failed since.
   const updatedLine =
-    updated !== null && updated >= today ? ACCESS_WORDS.updatedAt(clockTime(updated)) : null;
+    updated !== null && updated.ids === ids && updated.at >= today && failed.length === 0
+      ? ACCESS_WORDS.updatedAt(clockTime(updated.at))
+      : null;
 
   // What Try again came to, said once, as the page has it by then.
   const told = useRef(0);
