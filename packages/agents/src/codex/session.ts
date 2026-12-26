@@ -463,6 +463,10 @@ export class CodexSession implements AgentSession {
     return taken;
   }
 
+  saysWhenTaken(): boolean {
+    return this.#saysTaken;
+  }
+
   /**
    * Ends the turn, every helper's turn and the commands of either that started during this turn.
    * Once the turn is over, whatever Codex has not answered for `STOP_TASKS_WAIT_MS` after the Stop
