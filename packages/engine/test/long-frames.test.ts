@@ -1,5 +1,6 @@
 // A long frame, which an app that joins them gets in pieces.
-import { expect, it } from "vitest";
+import type { Socket } from "node:net";
+import { expect, it, vi } from "vitest";
 import type { WebSocket } from "ws";
 import type { EngineRecord } from "../src/index.ts";
 import { MAX_BUFFERED_BYTES, PART_CHARS } from "../src/server.ts";
@@ -62,7 +63,7 @@ it("#5913: an app that joins pieces gets a long frame in pieces, and any other a
   expect(kinds).toEqual(["part", "pong", "part", "pong"]);
 });
 
-/** The owner's app that joins pieces, on a line that takes nothing: all it is sent still waits. */
+/** The owner's app joins pieces. Nothing leaves the server's buffer until the test lets it. */
 async function stuck(record: EngineRecord) {
   let waiting: number | undefined;
   let line: WebSocket | undefined;
@@ -92,7 +93,23 @@ async function stuck(record: EngineRecord) {
       if (frame.last === true) return JSON.parse(text) as Frame;
     }
   };
-  return { app, next, waiting: () => waiting! };
+  const stream = (line as unknown as { _socket: Socket })._socket;
+  const drain = () => {
+    waiting = 0;
+    stream.emit("drain");
+  };
+  /** Wait for the server to take every request, even when its answers are still waiting. */
+  const ping = () =>
+    new Promise<void>((resolve) => {
+      const heard = (data: Buffer) => {
+        if (String(data) !== '{"t":"ping"}') return;
+        line!.off("message", heard);
+        resolve();
+      };
+      line!.on("message", heard);
+      app.send({ t: "ping" });
+    });
+  return { app, next, waiting: () => waiting!, drain, ping };
 }
 const MIB = 1024 * 1024;
 const steps = (count: number) => Array.from({ length: count }, () => "y".repeat(MIB));
@@ -111,7 +128,7 @@ it("#5913: a chat in pieces longer than the limit doesn't close the connection w
 it.each([
   { what: "a chat with a long run at work", sizes: [9], ended: false },
   { what: "a chat with a long finished run", sizes: [9], ended: true },
-  { what: "each open chat", sizes: [5, 5, 5], ended: false },
+  { what: "each open chat", sizes: [9, 9, 9], ended: false },
 ])(
   "#5913: $what comes whole behind the shell, then what happens in it, on one connection",
   async ({ sizes, ended }) => {
@@ -121,9 +138,11 @@ it.each([
     if (ended)
       for (const { id } of record.snapshot(taskIds[0]!, 1).turns)
         expect(run(record, "turn.end", { turnId: id, status: "finished" }).committed).toBe(true);
-    const { app, next, waiting } = await stuck(record);
+    const { app, next, waiting, drain, ping } = await stuck(record);
     app.send({ t: "follow", stream: "shell" });
     for (const taskId of taskIds) follow(app, taskId);
+    app.send({ t: "unfollow", stream: "shell" });
+    await ping();
     expect(await next()).toMatchObject({ t: "shell" });
     const heads = new Map<string, number>();
     for (const [at, taskId] of taskIds.entries()) {
@@ -131,10 +150,10 @@ it.each([
       expect(snapshot).toMatchObject({ t: "task.snapshot", taskId });
       expect(snapshot.items).toHaveLength(sizes[at]!);
       heads.set(taskId, Number(snapshot.sequence));
+      expect(waiting()).toBeGreaterThan(MAX_BUFFERED_BYTES);
+      expect(waiting()).toBeLessThan(10 * MIB);
+      if (at + 1 < taskIds.length) drain();
     }
-    expect(waiting()).toBeGreaterThan(MAX_BUFFERED_BYTES);
-    app.send({ t: "unfollow", stream: "shell" });
-    app.send({ t: "ping" });
     expect(await next()).toEqual({ t: "pong" });
     for (const taskId of taskIds) {
       const { events } = run(record, "message.send", { taskId, text: "More" });
@@ -151,5 +170,139 @@ it("#5913: an app that takes nothing and asks for one chat again and again is st
   const taskId = chat(record, ...steps(5));
   const { app } = await stuck(record);
   for (let n = 0; n < 5; n += 1) follow(app, taskId);
+  expect(await app.closed).toBe(1006);
+});
+
+it("#5913: many different chats wait their turn before the server reads them", async () => {
+  const record = testRecord();
+  const ids = Array.from({ length: MAX_BUFFERED_BYTES / MIB + 1 }, () => chat(record, ...steps(1)));
+  const { app, next, waiting, drain, ping } = await stuck(record);
+  const reads = vi.spyOn(record, "snapshot");
+  for (const id of ids) follow(app, id);
+  await ping();
+  expect(waiting()).toBeLessThan(2 * MIB);
+  expect(reads).toHaveBeenCalledTimes(1);
+  for (const taskId of ids) {
+    expect(await next()).toMatchObject({ t: "task.snapshot", taskId });
+    expect(waiting()).toBeLessThan(2 * MIB);
+    drain();
+  }
+  expect(await next()).toEqual({ t: "pong" });
+});
+
+it("#5913: a phone reconnects with 514 unseen chats behind a blocked first snapshot", async () => {
+  const record = testRecord();
+  const ids = [chat(record, ...steps(9))];
+  for (let i = 0; i < 513; i++) ids.push(taskIdOf(createTask(record, `open-${i}`)));
+  const { app, next, waiting, drain, ping } = await stuck(record);
+  for (const taskId of ids) {
+    follow(app, taskId);
+    app.send({
+      t: "call",
+      id: "task-unseen",
+      kind: "task.unseen",
+      payload: { taskId, unseen: true },
+    });
+  }
+  await Promise.race([ping(), app.closed]);
+  expect(waiting()).toBeGreaterThan(MAX_BUFFERED_BYTES);
+  for (const taskId of ids) {
+    expect(await next()).toMatchObject({ t: "task.snapshot", taskId });
+    expect(await next()).toMatchObject({ t: "answer", id: "task-unseen", ok: true });
+    if (waiting() >= MIB) drain();
+  }
+  expect(await next()).toEqual({ t: "pong" });
+});
+
+it("#5913: A, B, A opens in order and a reload includes what changed while it waited", async () => {
+  const record = testRecord();
+  const a = chat(record, ...steps(9));
+  const b = chat(record, ...steps(9));
+  const { app, next, drain, ping } = await stuck(record);
+  follow(app, a);
+  follow(app, b);
+  follow(app, a);
+  await ping();
+  const { events } = run(record, "message.send", { taskId: a, text: "More" });
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: a });
+  drain();
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: b });
+  drain();
+  expect(await next()).toMatchObject({
+    t: "task.snapshot",
+    taskId: a,
+    sequence: events.at(-1)!.sequence,
+  });
+  expect(await next()).toEqual({ t: "pong" });
+});
+
+it("#5913: closing then reopening a waiting chat keeps its place and replays from the cursor", async () => {
+  const record = testRecord();
+  const a = chat(record, ...steps(1));
+  const b = chat(record);
+  const after = record.snapshot(b).sequence;
+  const { app, next, drain, ping } = await stuck(record);
+  const reads = vi.spyOn(record, "snapshot");
+  follow(app, a);
+  follow(app, b);
+  app.send({ t: "unfollow", stream: "task", taskId: b });
+  app.send({ t: "follow", stream: "task", taskId: b, after });
+  const unseen = app.call("task.unseen", { taskId: b, unseen: true });
+  await ping();
+  const { events } = run(record, "message.send", { taskId: b, text: "Meanwhile" });
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: a });
+  drain();
+  expect(await next()).toEqual({ t: "task.events", taskId: b, events: [] });
+  expect(await next()).toMatchObject({
+    t: "task.events",
+    taskId: b,
+    events: events.map(({ sequence }) => ({ sequence })),
+  });
+  expect(await unseen).toMatchObject({ ok: true });
+  expect(await next()).toEqual({ t: "pong" });
+  expect(reads).toHaveBeenCalledTimes(1);
+});
+
+it("#5913: automatic refreshes wait for room, and closing cancels a waiting read", async () => {
+  const record = testRecord();
+  const a = chat(record, ...steps(1));
+  const b = chat(record, ...steps(1));
+  const { app, next, drain, ping } = await stuck(record);
+  follow(app, a);
+  follow(app, b);
+  await ping();
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: a });
+  drain();
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: b });
+  expect(await next()).toEqual({ t: "pong" });
+
+  const reads = vi.spyOn(record, "snapshot");
+  run(record, "person.join", { personId: "kit", name: "Kit", role: "manager" });
+  await ping();
+  expect(await next()).toEqual({ t: "pong" });
+  expect(reads).not.toHaveBeenCalled();
+  drain();
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: a, upToDate: true });
+  expect(reads).toHaveBeenCalledTimes(1);
+  app.socket.close();
+  await app.closed;
+  drain();
+  expect(reads).toHaveBeenCalledTimes(1);
+});
+
+it("#5913: events ahead of and behind a waiting follow share the same byte limit", async () => {
+  const record = testRecord();
+  const a = chat(record, ...steps(1));
+  const b = chat(record);
+  const { app, next, ping } = await stuck(record);
+  follow(app, a);
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: a });
+  const say = () =>
+    run(record, "message.send", { taskId: a, text: "x".repeat(MAX_BUFFERED_BYTES / 2) });
+  say();
+  expect(await next()).toMatchObject({ t: "task.events", taskId: a });
+  follow(app, b);
+  await ping();
+  say();
   expect(await app.closed).toBe(1006);
 });

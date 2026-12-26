@@ -3,10 +3,13 @@
 // may ask for. Each person here is a stand-in written into the row; `people.test.ts` has how someone
 // joins, is given another role and is removed. No agent runs.
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type { Socket } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
+import type { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { hashText } from "../src/bots/files.ts";
 import { createBot } from "../src/bots/index.ts";
@@ -1216,6 +1219,45 @@ describe("#3617: what each role may ask for", () => {
     expect(after?.messages).toMatchObject([{ text: "Hello" }]);
     expect((after!.messages as Frame[])[0]).not.toHaveProperty("directInstruction");
     expect(after?.upToDate).toBe(true);
+  });
+
+  it.each([
+    ["the owner unmarks the device", true],
+    ["the first teammate joins", false],
+  ])("#5913: a slow device discards queued history when %s", async (_, marked) => {
+    const e = engine();
+    const credential = deviceOf(e, null, DEVICES, marked);
+    const { taskId, ask } = asking(e);
+    const { messageId: before } = e.send(taskId, OWNERS);
+    const prompt = "Read calendar: Example";
+    ask("approval", { prompt });
+    let line: WebSocket | undefined;
+    let blocked = true;
+    const { port } = await serve(e.record, {
+      bufferedAmount(socket) {
+        line ??= socket;
+        return blocked && socket === line ? 1024 * 1024 : 0;
+      },
+    });
+    const { peer } = await welcomed(port, { credential });
+    const history = (app: Peer) => request(app, "read", "task.history", { taskId, before });
+    expect(await history(peer)).toMatchObject({ value: { requests: [{ prompt }] } });
+    peer.send({ t: "follow", stream: "task", taskId });
+    await once(line!, "message");
+    const page = history(peer).catch(() => undefined);
+    await once(line!, "message");
+    if (marked) await markOwn(await owner(port), peer, e.record.deviceRows().all()[0]!.id, false);
+    else e.commit("person.join", { personId: "sam", name: "Sam", role: "member" });
+    blocked = false;
+    (line as unknown as { _socket: Socket })._socket.emit("drain");
+    expect(await page).toBeUndefined();
+    expect(await peer.closed).toBe(1006);
+
+    const again = await welcomed(port, { credential });
+    const { value } = await history(again.peer);
+    const { messages, requests } = value as { messages: Frame[]; requests: Frame[] };
+    expect(messages[0]).not.toHaveProperty("directInstruction");
+    if (!marked) expect(requests[0]!.prompt).not.toContain(prompt);
   });
 
   it("#5961: an old answer without its question and both copies of a handoff are never direct instructions", async () => {

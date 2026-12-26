@@ -239,12 +239,11 @@ import {
 import { settingKey } from "./setting-written.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
-/**
- * A socket with more than this waiting is closed; its client follows again from its cursor. The
- * frame it is sending isn't counted, nor is a snapshot of each chat it follows: it would only ask
- * for the same ones again (#5913).
- */
+/** A socket with more than this waiting behind the frame going out is closed. */
 export const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
+/** Above the stream's high water mark, so a blocked follow always gets a drain (#5913). */
+const FOLLOW_BELOW_BYTES = 1024 * 1024;
+const MAX_PENDING_PER_TASK = 3;
 /**
  * A frame longer than this goes in pieces of as many characters to an app that joins them
  * (`connection.understands` with `parts`): each is a sign that the engine is still there.
@@ -591,6 +590,9 @@ const APP_SETTINGS_ANSWER = "app-settings.answer";
 const MAX_ACTIONS_NAMED = 32;
 const MAX_ACTION_CHARS = 64;
 
+type TaskFollow = Extract<ClientFrame, { t: "follow"; stream: "task" }>;
+type PendingReply = TaskFollow | { text: string; out?: () => void };
+
 interface Connection {
   /** A cursor belongs to one socket, including across reconnects of the same device. */
   inventoryKey: string;
@@ -617,8 +619,8 @@ interface Connection {
   nth: number;
   /** The tasks in which a run ended or a request opened since the last of them. */
   news: Set<string>;
-  /** Each followed task, with the last sequence this connection has of it. */
-  tasks: Map<string, number>;
+  /** Last sequence sent, or the follows still waiting for their page or replay. */
+  tasks: Map<string, number | TaskFollow[]>;
   /** Each followed task's unfollow of `live`. */
   live: Map<string, () => void>;
   /**
@@ -630,13 +632,13 @@ interface Connection {
   present: { taskId: string; until: number } | undefined;
   /** It said it joins the pieces of a long frame (`connection.understands` with `parts`). */
   parts: boolean;
-  /**
-   * The size of the last frame sent while nothing was waiting, and of the first snapshot of each
-   * chat in `snapshots` sent since: they may still be going out.
-   */
+  /** Bytes waiting at last look, and how many at the front are still going out. */
+  buffered: number;
   inFlight: number;
-  /** One snapshot a chat, so an app that asks again and again and reads nothing is still closed. */
-  snapshots: Set<string>;
+  /** Follows and replies in arrival order, each with its size in bytes. */
+  pending: Map<PendingReply, number>;
+  pendingBytes: number;
+  refreshes: Map<string, number>;
   /** A shell is on its way out, and whether something changed since: then the newest goes next. */
   shellOut: "no" | "out" | "out, changed since";
   /** Aborts when the socket closes: a call still running for it is ended. */
@@ -872,6 +874,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       for (const connection of connections)
         if (!connection.refused && which(connection)) connection.socket.close(1001);
     });
+  // Follows are checked again on drain, but a queued answer already holds the old view.
+  const hasQueuedAnswer = ({ pending }: Connection): boolean => {
+    for (const reply of pending.keys()) if ("text" in reply) return true;
+    return false;
+  };
   const names = computerNames(record.deviceRows(), options.computer?.host);
   /** Each connection of the device that asked to be marked is told how its request ended. */
   const markEnded = (id: string, end: MarkEnd): void => {
@@ -933,8 +940,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // A mark changes which instructions an open chat can offer, even without a team.
       for (const connection of connections) {
         if (connection.deviceId !== id || connection.refused) continue;
-        for (const taskId of [...connection.tasks.keys()])
-          sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE), true);
+        if (!ownerDevice && hasQueuedAnswer(connection)) {
+          connection.socket.terminate();
+          continue;
+        }
+        for (const taskId of [...connection.tasks.keys()]) refreshTask(connection, taskId);
       }
       queueEnded();
       // One that joined once there was a team may do more or less now, which its welcome says.
@@ -1101,28 +1111,39 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   let lastError: unknown;
 
-  /** `snapshotOf`: the chat `text` is a snapshot of, never one that isn't there. */
-  const sendText = (
+  const overLimit = (connection: Connection, waiting: number): boolean => {
+    const drained = Math.max(0, connection.buffered - waiting);
+    connection.buffered = waiting;
+    connection.inFlight = Math.max(0, connection.inFlight - drained);
+    return waiting - connection.inFlight + connection.pendingBytes > MAX_BUFFERED_BYTES;
+  };
+  const writeText = (
     connection: Connection,
     text: string,
     out?: () => void,
-    snapshotOf?: string,
+    snapshot = false,
   ): void => {
     const { socket } = connection;
     if (socket.readyState !== WebSocket.OPEN) return;
-    const pieces = connection.parts && text.length > PART_CHARS ? inParts(text) : [text];
     const waiting = bufferedAmount(socket);
-    if (waiting === 0) {
-      connection.inFlight = 0;
-      connection.snapshots.clear();
-    } else if (waiting - connection.inFlight > MAX_BUFFERED_BYTES) return void socket.terminate();
-    const first = snapshotOf !== undefined && !connection.snapshots.has(snapshotOf);
-    if (first) connection.snapshots.add(snapshotOf);
-    if (waiting === 0 || first)
-      connection.inFlight += pieces.reduce((sum, piece) => sum + Buffer.byteLength(piece), 0);
+    if (overLimit(connection, waiting)) return void socket.terminate();
+    const pieces = connection.parts && text.length > PART_CHARS ? inParts(text) : [text];
     const last = pieces.pop()!;
     for (const piece of pieces) socket.send(piece);
     socket.send(last, out);
+    connection.buffered = bufferedAmount(socket);
+    if (waiting === 0 || snapshot) connection.inFlight = connection.buffered;
+  };
+  const holdReply = (connection: Connection, reply: PendingReply): void => {
+    const { pending, socket } = connection;
+    const bytes = Buffer.byteLength("text" in reply ? reply.text : JSON.stringify(reply));
+    connection.pendingBytes += bytes;
+    if (overLimit(connection, bufferedAmount(socket))) return void socket.terminate();
+    pending.set(reply, bytes);
+  };
+  const sendText = (connection: Connection, text: string, out?: () => void): void => {
+    if (connection.pending.size === 0 || connection.refused) writeText(connection, text, out);
+    else holdReply(connection, { text, ...(out && { out }) });
   };
   const send = (connection: Connection, frame: ServerFrame): void =>
     sendText(connection, JSON.stringify(frame));
@@ -2101,8 +2122,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       try {
         for (const connection of connections) {
           if (connection.refused) continue;
-          for (const taskId of [...connection.tasks.keys()])
-            sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE), true);
+          for (const taskId of [...connection.tasks.keys()]) refreshTask(connection, taskId);
         }
       } catch (error) {
         lastError = error;
@@ -2117,6 +2137,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (before !== undefined && before !== now) queueChats();
   };
   queueMicrotask(devicesChanged);
+  let hasTeam = record.view((state) => state.team());
   /**
    * Someone joined, was given another role or was removed. A removal ends their devices; either
    * ends the codes they made and those for them. A device whose role changed connects again, as its
@@ -2130,6 +2151,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return;
     }
     if (!["person.joined", "person.role.changed", "person.removed"].includes(kind)) return;
+    if (kind === "person.joined" && !hasTeam) {
+      hasTeam = true;
+      for (const connection of connections)
+        if (!connection.refused && hasQueuedAnswer(connection) && accountsClosed(connection))
+          connection.socket.terminate();
+    }
     const person = String(payload.personId);
     peopleRead();
     if (kind !== "person.joined") devices.dropCodesOf(person);
@@ -2228,7 +2255,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           if (connection.refused) continue;
           for (const taskId of [...connection.tasks.keys()])
             if (record.view((state) => state.endedByDevice(taskId)) !== undefined)
-              sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE), true);
+              refreshTask(connection, taskId);
         }
       } catch (error) {
         lastError = error;
@@ -2250,8 +2277,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           if (connection.refused || !tasks.some((taskId) => connection.tasks.has(taskId))) continue;
           if (!accountsClosed(connection)) continue;
           for (const taskId of tasks)
-            if (connection.tasks.has(taskId))
-              sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE), true);
+            if (connection.tasks.has(taskId)) refreshTask(connection, taskId);
         }
       } catch (error) {
         lastError = error;
@@ -3099,7 +3125,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         let encoded: string | undefined;
         for (const follower of [...followers]) {
           // A slow socket never holds a turn up: the piece is dropped, the stored message follows.
-          if (bufferedAmount(follower.socket) > MAX_LIVE_BUFFERED_BYTES) continue;
+          if (
+            typeof follower.tasks.get(taskId) !== "number" ||
+            bufferedAmount(follower.socket) > MAX_LIVE_BUFFERED_BYTES
+          )
+            continue;
           encoded ??= JSON.stringify({ t: "task.live", ...piece } satisfies ServerFrame);
           sendText(follower, encoded);
         }
@@ -3120,6 +3150,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
 
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
+    const { pending, socket } = connection;
     // Answered once and followed no more: it connects again when the owner says it is theirs. Its
     // shell is an empty one, and as it follows none, no other is ever sent after it.
     if (isUnclaimed(connection))
@@ -3139,6 +3170,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     const { taskId } = frame;
     connection.delivered = true;
+    const last = connection.tasks.get(taskId);
+    const waiting = Array.isArray(last) ? last : [];
+    if (
+      waiting[0] !== frame &&
+      (pending.size > 0 || bufferedAmount(socket) >= FOLLOW_BELOW_BYTES)
+    ) {
+      if (waiting.length >= MAX_PENDING_PER_TASK) return void socket.terminate();
+      // A reload must get its answer before any more events, even if it already had a cursor.
+      waiting.push(frame);
+      connection.tasks.set(taskId, waiting);
+      return holdReply(connection, frame);
+    }
     if (live !== undefined && !connection.live.has(taskId)) {
       connection.live.set(taskId, subscribeLive(connection, taskId));
     }
@@ -3164,7 +3207,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ? eventFor(event, connection, reader, undefined, labels)
           : eventFor(event, connection),
       );
-      send(connection, { t: "task.events", taskId, events: sent });
+      writeText(
+        connection,
+        JSON.stringify({ t: "task.events", taskId, events: sent } satisfies ServerFrame),
+      );
       // A device marked, or no longer, while it was away: no event says so, so its open email
       // or card for the owner alone does, with a team any about a connected account, and to anyone a
       // line that names a device.
@@ -3177,8 +3223,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             (state.team() &&
               state.openRequests(taskId).some((each) => cardAsked(state, each) !== undefined)))) ||
         (closed && events.some((event) => settlesAccounts(state, event)));
-      if (record.view(waits))
-        sendSnapshot(connection, taskId, record.snapshot(taskId, limit), true);
+      if (record.view(waits)) refreshTask(connection, taskId, limit);
       return;
     }
     sendSnapshot(connection, taskId, result.snapshot);
@@ -3196,6 +3241,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   ): void => {
     const { sequence, task, ...rest } = snapshot;
     connection.tasks.set(taskId, sequence);
+    connection.refreshes.delete(taskId);
     const held = heldFor(rest, connection);
     const shown = task && chatsFor([task], viewerOf(connection))[0];
     const frame: ServerFrame = {
@@ -3204,10 +3250,52 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       sequence,
       task: shown ?? null,
       ...held,
-      ...(upToDate && { upToDate }),
+      ...(upToDate && task && { upToDate }),
     };
-    sendText(connection, JSON.stringify(frame), undefined, task && taskId);
+    writeText(connection, JSON.stringify(frame), undefined, task !== undefined);
     if (task === undefined) unfollowTask(connection, taskId);
+  };
+
+  // Until a refresh can go out the task keeps receiving events, so upToDate stays true.
+  const refreshTask = (connection: Connection, taskId: string, limit = FOLLOW_PAGE): void => {
+    if (connection.pending.size > 0 || bufferedAmount(connection.socket) >= FOLLOW_BELOW_BYTES) {
+      connection.refreshes.set(taskId, limit);
+      return;
+    }
+    sendSnapshot(connection, taskId, record.snapshot(taskId, limit), true);
+  };
+
+  const drain = (connection: Connection): void => {
+    const { socket, pending, refreshes } = connection;
+    for (const [reply, bytes] of pending) {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      if ("taskId" in reply && bufferedAmount(socket) >= FOLLOW_BELOW_BYTES) return;
+      pending.delete(reply);
+      connection.pendingBytes -= bytes;
+      if ("text" in reply) {
+        writeText(connection, reply.text, reply.out);
+        continue;
+      }
+      const { taskId } = reply;
+      const waiting = connection.tasks.get(taskId);
+      // Even a cancelled follow counts as an answer before a later reopening.
+      if (!Array.isArray(waiting) || waiting[0] !== reply) {
+        writeText(
+          connection,
+          JSON.stringify({ t: "task.events", taskId, events: [] } satisfies ServerFrame),
+        );
+        continue;
+      }
+      // Recheck the device and its access before reading the task.
+      receive(connection, reply);
+      waiting.shift();
+      if (waiting.length && connection.tasks.has(taskId)) connection.tasks.set(taskId, waiting);
+    }
+    for (const [taskId, limit] of refreshes) {
+      if (socket.readyState !== WebSocket.OPEN || bufferedAmount(socket) >= FOLLOW_BELOW_BYTES)
+        return;
+      sendSnapshot(connection, taskId, record.snapshot(taskId, limit), true);
+    }
   };
 
   /**
@@ -3217,14 +3305,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const tasksGone = (): void => {
     for (const connection of connections) {
       for (const taskId of [...connection.tasks.keys()]) {
-        if (record.view((state) => state.task(taskId)) !== undefined) continue;
-        sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE));
+        if (
+          typeof connection.tasks.get(taskId) !== "number" ||
+          record.view((state) => state.task(taskId)) !== undefined
+        )
+          continue;
+        refreshTask(connection, taskId);
       }
     }
   };
 
   const unfollowTask = (connection: Connection, taskId: string): void => {
     connection.tasks.delete(taskId);
+    connection.refreshes.delete(taskId);
     connection.unseen.delete(taskId);
     if (connection.present?.taskId === taskId) connection.present = undefined;
     connection.live.get(taskId)?.();
@@ -3974,7 +4067,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
-  const accept = (socket: WebSocket, host: string, deviceHost: boolean, lanDoor: boolean): void => {
+  const accept = (
+    socket: WebSocket,
+    stream: Duplex,
+    host: string,
+    deviceHost: boolean,
+    lanDoor: boolean,
+  ): void => {
     if (closing !== undefined) return void socket.terminate();
     const connection: Connection = {
       inventoryKey: randomUUID(),
@@ -3996,8 +4095,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       unseen: new Set(),
       present: undefined,
       parts: false,
+      buffered: 0,
       inFlight: 0,
-      snapshots: new Set(),
+      pending: new Map(),
+      pendingBytes: 0,
+      refreshes: new Map(),
       shellOut: "no",
       gone: new AbortController(),
       answered: true,
@@ -4018,6 +4120,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       appSettings: new Set(),
     };
     connections.add(connection);
+    stream.on("drain", () => {
+      if (closing || connection.gone.signal.aborted) return;
+      try {
+        drain(connection);
+      } catch (error) {
+        lastError = error;
+        socket.close(1011);
+      }
+    });
     const cancelDeadline = clock.after(HELLO_DEADLINE_MS, () => {
       if (connection.scopes === undefined && connection.waiting === undefined) socket.terminate();
     });
@@ -4036,6 +4147,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     });
     socket.on("close", () => {
       cancelDeadline();
+      connection.pending.clear();
+      connection.refreshes.clear();
       connection.gone.abort();
       cancelSaves(connection);
       if (connection.waiting !== undefined) devices.drop(connection.waiting);
@@ -4120,7 +4233,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const open = (asked: IncomingMessage, on: Duplex, first: Buffer, taken?: () => void): void =>
       sockets.handleUpgrade(asked, on, first, (ws) => {
         taken?.();
-        accept(ws, door.host, door.deviceHost, door.lan);
+        accept(ws, on, door.host, door.deviceHost, door.lan);
       });
     if (!keyed) return open(request, socket, head);
     // Let in as what carried it was: by its host, and never by one named inside.
@@ -4400,7 +4513,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const texts = new Map<string, string>();
     for (const connection of connections) {
       const last = connection.tasks.get(event.taskId);
-      if (last === undefined || event.sequence <= last) continue;
+      if (typeof last !== "number" || event.sequence <= last) continue;
       connection.tasks.set(event.taskId, event.sequence);
       if (!sentTo(event, connection) || !isSent(event, connection)) continue;
       const taskId = event.taskId;
