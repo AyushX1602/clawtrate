@@ -21,6 +21,7 @@ import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
 
 const keyboard = vi.hoisted(() => ({ hidden: new Set<() => void>() }));
+const screen = vi.hoisted(() => ({ fontScale: 1 }));
 /** The system's action sheets shown, each with what it offers and how to choose. */
 const sheets = vi.hoisted(
   () => [] as Array<{ options: Record<string, unknown>; choose: (index: number) => void }>,
@@ -62,7 +63,7 @@ vi.mock("react-native", async () => ({
   ScrollView: "ScrollView",
   Pressable: "Pressable",
   Switch: "Switch",
-  useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
+  useWindowDimensions: () => ({ fontScale: screen.fontScale, width: 390, height: 844 }),
 }));
 vi.mock("expo-haptics", () => ({ selectionAsync: vi.fn(async () => {}) }));
 vi.mock("react-native-gesture-handler", () => ({
@@ -664,6 +665,45 @@ it("#6387: the system's time picker shows a routine's time and saves the one pic
       }),
     }),
   );
+});
+
+it("#6387: at the largest text size the time scale's labels follow the phone's 12- or 24-hour clock", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  const real = Intl.DateTimeFormat.prototype.resolvedOptions;
+  const options = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions");
+  const clock = (hour12: boolean) =>
+    options.mockImplementation(function (this: Intl.DateTimeFormat) {
+      return { ...real.call(this), hour12 };
+    });
+  const open = async (fontScale: number) => {
+    if (view) await act(async () => view!.unmount());
+    view = undefined;
+    screen.fontScale = fontScale;
+    await render(fixture(), initialRoutine.id);
+    await press("routine-edit");
+    await act(async () =>
+      byId("routine-time-scale").props.onLayout({ nativeEvent: { layout: { width: 352 } } }),
+    );
+  };
+  const labels = () =>
+    byId("routine-time-scale")
+      .findAll((node) => node.type === nativeType("Text"))
+      .map(textOf);
+  try {
+    clock(true);
+    await open(1);
+    expect(labels()).toEqual(["12 AM", "6 AM", "Noon", "6 PM", "12 AM"]);
+    await open(3.1);
+    expect(labels()).toEqual(["12 AM", "Noon", "12 AM"]);
+    clock(false);
+    await open(3.1);
+    expect(labels()).toEqual(["00", "06", "12", "18", "24"]);
+    await open(1);
+    expect(labels()).toEqual(["12 AM", "6 AM", "Noon", "6 PM", "12 AM"]);
+  } finally {
+    options.mockRestore();
+    screen.fontScale = 1;
+  }
 });
 
 it("#3293: sliding previews a time, cancel restores the exact minute and VoiceOver adjusts it by a quarter hour", async () => {
