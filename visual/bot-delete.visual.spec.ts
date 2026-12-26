@@ -997,9 +997,9 @@ for (const [beside, size] of [
       const dialog = await openDelete(page, "access=admin");
       await dialog.getByTestId("delete-type").fill("Pip");
       await dialog.getByRole("button", { name: "Delete Pip" }).click();
-      await dialog.getByRole("button", { name: "Close" }).last().focus();
+      await expect(dialog.getByRole("heading", { name: "Pip was deleted" })).toBeFocused();
       await holdFrames(page);
-      await page.keyboard.press("Enter");
+      await dialog.getByRole("button", { name: "Close" }).last().press("Enter");
       await expect(dialog).toHaveCount(0);
     };
     /** The frame comes, and any move that waits for one more. */
