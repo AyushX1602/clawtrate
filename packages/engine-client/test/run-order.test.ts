@@ -1,7 +1,7 @@
 // The order of a chat's runs in the app, as the engine keeps it, also once its older messages are
 // loaded a page at a time. Every text is invented, and no agent runs.
 import { randomUUID } from "node:crypto";
-import type { Snapshot } from "@clawtrate/engine/wire";
+import type { Snapshot } from "../../engine/src/types.ts";
 import { expect, it } from "vitest";
 import { createTask, taskIdOf, testRecord } from "../../engine/test/helpers.ts";
 import { fromSnapshot, withEarlier, type EarlierPage } from "../src/fold/record.ts";
