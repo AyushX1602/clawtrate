@@ -235,7 +235,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/notifications.ts:createNotifier>told":
     "at most `MAX_REQUESTS_TOLD` requests told of, each with its engine and task, the oldest let go first; cleared on stop",
   "packages/core/src/notifications.ts:createNotifier>held":
-    "at most `MAX_NOTICES_HELD` task keys with a timer and their notice each, until the timer fires or the task's status changes",
+    "at most one task key for each task the state lists, with a timer and its notice, until the timer fires, the task's status changes or the task goes",
   "apps/desktop/src/main/call-listen.ts:listenCall>answers":
     "the pauses and resumes a call's helper has not answered yet: one it doesn't answer within `QUIET_MS` ends the listening, and all go with it",
   "apps/desktop/src/main/dictate-record.ts:record>recording.samples":
@@ -392,6 +392,12 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/google.ts:OUTCOMES.forget": "static, the two outcomes of a forget",
   "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>held":
     "up to 100 pairings or unsaved removals across all computers, released on connection, a pairing that makes no device, removal or a sealed write",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>confirmed":
+    "one hashed name per confirmed removal until its sealed file and temporary copies are deleted",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>reading":
+    "one per active startup or retry read, dropped on abort, completion, confirmation or a matching save",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>notices":
+    "one per sealed or held removal, dropped on confirmation or a matching saved sign-in",
   "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>writes":
     "one per file being sealed or deleted, dropped as soon as that operation settles",
   "apps/desktop/src/host/machines.ts:withMachines>endings":

@@ -148,7 +148,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }, TEXT);
       const row = page.getByTestId("waiting-send");
       await expect(row).toContainText("Goes to Juniper");
-      await expect(row).toContainText("The connection was lost. Your message is back here.");
+      await expect(row).toContainText("The connection was lost.");
+      await expect(row).toContainText("It goes back to the message box once that's empty.");
+      await expect(row).not.toContainText("Your message is back here.");
       for (const name of ["Copy", "Delete"])
         await expect(row.getByRole("button", { name })).toBeEnabled();
       await expect(field(page)).toHaveValue("Typed since");
@@ -202,11 +204,9 @@ test.describe("A message whose connection was lost", () => {
     await field(page).fill(TEXT);
     await field(page).press("Enter");
     await expect(field(page)).toHaveValue("");
-    await end(page, 0, "If it already went out, it's in the chat.", "send-taken-back");
+    await end(page, 0, "", "send-taken-back");
     await expect(field(page)).toHaveValue(TEXT);
-    await expect(notices(page)).toContainText(
-      "Message taken back. If it already went out, it's in the chat.",
-    );
+    await expect(notices(page).locator(".shelf-text")).toHaveText("Message taken back.");
   });
 
   test("#5864: words that come back while Routines is open say why once the chat is, also after a restart, until they are changed", async ({

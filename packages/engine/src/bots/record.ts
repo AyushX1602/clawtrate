@@ -1468,17 +1468,20 @@ export const duplicateBot = (
     if (source === undefined) return { refused: "That bot does not exist." };
     if (source.status === "creating") return { refused: "That bot is still being made." };
     if (source.status !== "ready") return { refused: `That bot is ${source.status}.` };
+    // A copy works on this computer: made of one that doesn't, it would move without a word.
+    if (source.worksOn !== null) {
+      const works = `${source.name} works on another computer`;
+      return { refused: `${works}, so Clawtrate can't duplicate it yet.` };
+    }
     // Its files are read as they are: never while its agent may be writing them.
     if (state.botActiveTurns(source.id).some((id) => id !== ownTurn))
       return { refused: BUSY_SOURCE };
     const name = checkName(command.payload.name);
     const other = namedOther(state, name);
     if (other !== undefined) return { refused: nameTaken(other) };
-    const { label, picture, agent, model, effort, fast, permissions } = source;
+    const { label, picture, agent, model, effort, fast, permissions, closedTo } = source;
     // A bot a newer build made on an agent this one doesn't offer is never copied.
     if (!isOffered(agent)) return { refused: NOT_OFFERED_LINE };
-    // Duplicate opens its copy to every bot; a bot can't open one that way.
-    const closedTo = ownTurn === undefined ? null : source.closedTo;
     const bot: Bot = {
       id: newBotId(state, name),
       name,
@@ -1489,6 +1492,7 @@ export const duplicateBot = (
       effort,
       fast,
       permissions,
+      // A copy is never more open than its source: this, and About you below.
       ...withClosedTo(closedTo),
       createdAt: command.at,
     };
@@ -1507,6 +1511,7 @@ export const duplicateBot = (
             ...(source.runsADay === null ? {} : { runsADay: source.runsADay }),
             ...(source.weekLimit === null ? {} : { weekLimit: source.weekLimit }),
             ...(source.macViewOnly && { macViewOnly: true }),
+            ...(!source.usesProfile && { usesProfile: false }),
           },
         },
         ...(closedTo === null
@@ -2251,9 +2256,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.others-files": (db) => keepOthersFiles(db),
   /**
    * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules`,
-   * `askFirst`, `runsADay` or `macViewOnly`, a copy's or a made bot's: its source's or its maker's. With
-   * `usesProfile` false, a made bot's whose maker has the profile off. `filesFrom`: the bot whose
-   * files, or instructions, it starts with.
+   * `askFirst`, `runsADay`, `macViewOnly` or `usesProfile` false, a copy's or a made bot's: its
+   * source's or its maker's. `filesFrom`: the bot whose files, or instructions, it starts with.
    */
   "bot.reserved": (db, event) => {
     const {
@@ -2414,7 +2418,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       botId,
     );
   },
-  /** A `bot.update` naming `closedTo`, an id taken off a list, or a bot's copy of a closed bot. */
+  /** A `bot.update` naming `closedTo`, an id taken off a list, or the copy of a closed bot. */
   "bot.closed"(db, event) {
     const { botId, closedTo } = event.payload;
     db.prepare("UPDATE bots SET closed_to_json = ? WHERE id = ?").run(

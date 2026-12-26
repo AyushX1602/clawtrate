@@ -91,7 +91,7 @@ import { OwnMark } from "./OwnMark.tsx";
 import { cannotMark } from "./own-mark-words.ts";
 import { PairedDevices } from "./PairedDevices.tsx";
 import { useComputerName } from "./ComputerName.tsx";
-import { BACKGROUND_WORDS, botsInApp, notYetOf } from "../background-engine.ts";
+import { BACKGROUND_WORDS, backgroundShown, botsInApp, notYetOf } from "../background-engine.ts";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
@@ -101,7 +101,9 @@ import { namesNone, opensOnRun, tailscaleName, WhereBotsLive } from "./WhereBots
 import { engineToForget, forgetComputer } from "../bots/forget-typed.ts";
 import { AddPage, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
 import { AddComputer, ComputerBots, ComputersList } from "../settings/ComputersPage.tsx";
+import { ComputerDetails, MacUse, type ComputerPages } from "../settings/ComputerDetails.tsx";
 import { PEOPLE_WORDS } from "../settings/people-words.ts";
+import { computersWords } from "../settings/computers-words.ts";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -863,6 +865,7 @@ export function MachinePage({
   hereState,
   other,
   onDetails,
+  pages,
   onRemove,
   onConnectAgain,
   onInstall,
@@ -882,6 +885,7 @@ export function MachinePage({
   /** The other computer as the connection gives it, for its cards. */
   other: OtherComputer | null;
   onDetails: (() => void) | null;
+  pages?: ComputerPages | undefined;
   onRemove: () => void;
   /** Connect again over SSH, or Paste a setup code: for this computer, in use or not. */
   onConnectAgain: () => void;
@@ -909,10 +913,12 @@ export function MachinePage({
     engineUpdate,
     botHomeId,
     botHomes,
+    pendingRemovals,
     connections,
     joining,
     workMachines = [],
   } = useClawtrateState();
+  const homeId = machine.homeId ?? (machine.current ? botHomeId : undefined);
   const live =
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
@@ -1085,6 +1091,10 @@ export function MachinePage({
     <div className="settings-cards mh-cards" data-testid="machine-page" onClickCapture={held}>
       {state}
       <ComputerBots machine={machine} />
+      {live &&
+        isThisMac(machine) &&
+        (backgroundShown(connection, botHomes) || connection.scopes.includes("owner")) &&
+        pages && <MacUse pages={pages} />}
       {/* On this Mac's own page too: the app may be a device of its background engine. */}
       {machine.current && (
         <OwnMark
@@ -1097,7 +1107,7 @@ export function MachinePage({
               : undefined
           }
           // The app's only computer is in no list: its id is said alone.
-          homeId={machine.homeId ?? botHomeId}
+          homeId={homeId}
           connectedOn={
             live ? `${connection.gatewayId} ${connection.target} ${connection.hello}` : null
           }
@@ -1105,6 +1115,11 @@ export function MachinePage({
           opened={ownMark}
           announce={announce}
         />
+      )}
+      {homeId && pendingRemovals?.some((removal) => removal.homeId === homeId) && (
+        <p className="settings-note" role="status">
+          {computersWords.pendingRemoval(homeInside(machine))}
+        </p>
       )}
       {live && lets && (
         <>
@@ -1190,20 +1205,7 @@ export function MachinePage({
           onNames={setPaired}
         />
       )}
-      {onDetails && (
-        <div className="facts settings-card">
-          <div>
-            <button type="button" className="b-open settings-card-row" onClick={onDetails}>
-              <span className="settings-card-text">
-                <span className="settings-card-title">{W.details}</span>
-              </span>
-              <span className="settings-card-open" aria-hidden="true">
-                <ChevronIcon />
-              </span>
-            </button>
-          </div>
-        </div>
-      )}
+      <ComputerDetails machine={machine} live={live} pages={pages} onDetails={onDetails} />
       {removable(machine, connection) && (
         <button
           type="button"
@@ -1634,6 +1636,7 @@ export function useEngineMachines({
   phoneAsk,
   onPhone,
   machineAsk = null,
+  pages,
 }: {
   active: boolean;
   connection: ConnectionState;
@@ -1656,6 +1659,7 @@ export function useEngineMachines({
   onPhone: () => void;
   /** The computer a row on another page opens here, a new one for each press. */
   machineAsk?: Pick<Machine, "kind" | "homeId"> | null;
+  pages?: ComputerPages;
 }): SectionView {
   const bridge = useBridge();
   const [at, setAt] = useState<At>(() =>
@@ -2010,6 +2014,7 @@ export function useEngineMachines({
       <>
         <MachinePage
           machine={shown}
+          pages={pages}
           connection={connection}
           here={here}
           hereState={hereState}

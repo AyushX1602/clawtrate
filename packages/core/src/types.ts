@@ -1268,6 +1268,11 @@ export type TranscriptItem = {
    */
   cantChange?: true;
   /**
+   * On the engine, to its writer alone: a message an accepted send of theirs made
+   * (`directInstruction`). Make routine can start from its words (#5961).
+   */
+  directInstruction?: true;
+  /**
    * On the engine, a system line the screen draws from these fields, in its own words; the item
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
    */
@@ -2434,6 +2439,8 @@ export type ClawtrateState = {
   markedAlready?: AlreadyNotice;
   /** Another device joined as this person: said until they close it or the device is gone. */
   deviceJoined?: JoinedNotice;
+  /** Only this desktop's cancelled joins. An unlisted computer may have no known name. */
+  pendingRemovals?: { homeId?: string; computer?: string }[];
   computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];
@@ -2930,6 +2937,8 @@ export interface ServiceLinksState {
   offered: ChatServiceName[];
   /** False while the engine and the channel service can't reach each other: no link answers. */
   reachable: boolean;
+  /** Not reachable because the engine is too old for the channel service: it has to be updated. */
+  outdated?: true;
   links: ServiceLink[];
   /**
    * The bots that can't be linked now, and why: the id of its agent, such as `codex`, when that

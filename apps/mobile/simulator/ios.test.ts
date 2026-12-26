@@ -7809,7 +7809,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-063 F-065: on iPhone, a task's chat opens on its title under the navigation bar, puts a stamp before the first message and after a pause, shows your messages as bubbles and the bot's words across the chat with its markdown and tables that scroll sideways, and opens the run's activity to show its action lines",
+    "on the engine: F-063 F-065: on iPhone, a task's chat opens on its title under the navigation bar, puts a stamp before the first message and after a pause, shows your messages as bubbles and the bot's words across the chat with its markdown and tables that scroll sideways, masks a setup code the bot repeats, and opens the run's activity to show its action lines",
     // Ten minutes between its two messages, on a runner four times slower than here.
     { tags: ["engine"], timeout: 60 * 60_000 },
     async ({ annotate }) => {
@@ -7830,6 +7830,9 @@ describe("the iOS app", () => {
       const ASK =
         "The media box says the disk is 94% full. What is eating the space? Read me disk.md.";
       const LATER = `${LATER_NOTE} Read me links.md.`;
+      // Review teaches the app the code. Rue repeats only a sample the engine never issued.
+      const sample = refusedLink(url);
+      const code = new URL(sample).searchParams.get("code")!;
       onTestFinished(() => engineRemoveBots(url, credential, ["Rue"]));
       const [rue] = await engineBots(url, credential, ["Rue"], ENGINE_READER);
       await engineFile(
@@ -7837,7 +7840,11 @@ describe("the iOS app", () => {
         credential,
         rue!,
         "memory/disk.md",
-        "Most of it is the **transcode cache**, old copies of films.\n\n- Films: 1.2 TB\n- Backups: 340 GB",
+        [
+          "Most of it is the **transcode cache**, old copies of films.",
+          "- Films: 1.2 TB\n- Backups: 340 GB",
+          `The setup code was ${code}.`,
+        ].join("\n\n"),
       );
       await engineFile(
         url,
@@ -7881,22 +7888,35 @@ describe("the iOS app", () => {
       const through = new URL(await proxy.start());
       // The joins check counts the devices the engine lets in: this one goes once the check ends.
       onTestFinished(async () => void (await revokeDevices(url, credential)));
+      const checkLog = watchForLogTokens();
       launch({ fresh: true, engine: "joined" });
+      await steps("engine-reading-review", [
+        waitFor({ id: "welcome" }, 120_000),
+        scrollTo({ id: "paste-setup-code" }, "DOWN"),
+        tap({ id: "paste-setup-code" }),
+        typeInto("setup-code-field", sample, { secret: true, from: "setup-code-field" }),
+        { pressKey: "Enter" },
+        waitFor({ id: "setup-code-review" }),
+        scrollTo({ id: "setup-code-back" }, "UP"),
+        tap({ id: "setup-code-back" }),
+        waitFor({ id: "setup-code-field" }),
+      ]);
       const link = await engineLink(url, credential, through.host);
       await withSetupCode("engine-reading-join", link, () =>
-        steps("engine-reading-join", [
-          waitFor({ id: "welcome" }, 120_000),
-          scrollTo({ id: "paste-setup-code" }, "DOWN"),
-          tap({ id: "paste-setup-code" }),
-          typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
-          { pressKey: "Enter" },
-          waitFor({ id: "setup-code-review" }),
-          scrollTo({ id: "connect-setup-code" }, "DOWN"),
-          tap({ id: "connect-setup-code" }),
-          // Joining takes its time: Home first, then the row on it.
-          waitFor({ id: "home" }, 120_000),
-          homeRow({ id: `bot-${rue}` }),
-        ]),
+        steps(
+          "engine-reading-join",
+          [
+            typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+            { pressKey: "Enter" },
+            waitFor({ id: "setup-code-review" }),
+            scrollTo({ id: "connect-setup-code" }, "DOWN"),
+            tap({ id: "connect-setup-code" }),
+            // Joining takes its time: Home first, then the row on it.
+            waitFor({ id: "home" }, 120_000),
+            homeRow({ id: `bot-${rue}` }),
+          ],
+          { discardArtifacts: true },
+        ),
       );
       const openTask = [
         // Home fills in after joining, and after Back: the row is brought on screen as it is now.
@@ -7919,9 +7939,12 @@ describe("the iOS app", () => {
         // Short enough that, opened at its end, its start is in view too.
         see({ id: "stamp", text: stampOf(askedFrom, askedTo), below: { id: "transcript-start" } }),
         see(lit(ASK)),
-        // The markdown is drawn, not shown as marks.
-        notSee(".*\\*\\*.*"),
+        see(said("Most of it is the transcode cache, old copies of films.")),
+        notSee(said("**")),
+        see(said("The setup code was •••.")),
       ]);
+      expect((await screenText()).includes(code)).toBe(false);
+      checkLog(code);
       await shoot("engine-transcript");
       // Your bubble on the right in your colour; the bot's words on the left with no fill behind
       // them (#2874).
@@ -14365,7 +14388,12 @@ describe("the iOS app", () => {
         "Read your instructions",
         "Instructions",
       );
-      // F-090: the engine reports no model, so the task's effort is what the run's record names.
+      // #5922: the chat never saw this run in progress. High belongs only to the task now.
+      await until(
+        "Yarrow's first reply",
+        async () => (await engineTaskPlace(url, credential, yarrow!, key)).status === "done",
+        120_000,
+      );
       await engineTaskEffort(url, credential, key, "high");
       // The agent's read of the bot's instructions, as a command, as the card's line starts.
       const read = ".*cat AGENTS\\.md.*";
@@ -14399,8 +14427,10 @@ describe("the iOS app", () => {
         tap({ id: "run-line", text: ".*actions?.*" }),
         scrollTo({ id: "action-line", text: read }, "DOWN", TRANSCRIPT_SCROLL_MS),
         still,
+        see({ id: "action-line", text: read }),
         notSee({ id: "action-readable" }),
-        see({ id: "run-record", text: "requested effort high" }),
+        // F-090: the agent reported no model either, so the open run has no record.
+        notSee({ id: "run-record" }),
       ]);
       await shoot("engine-action-closed");
       const view = (await layout()).get("transcript")![0]!;
