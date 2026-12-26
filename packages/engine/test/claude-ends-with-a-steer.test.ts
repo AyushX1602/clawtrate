@@ -433,6 +433,29 @@ it("#6186: when Claude Code never says anything and ends, the message its run be
   expect(e.turns()[1]).toMatchObject({ failureMessage: line });
 });
 
+it("#6186: when Claude Code says after a while that it took the first message and then ends, only one sent in after it goes again", async () => {
+  const e = await threeWait(["Second"]);
+  e.at.next = () => {};
+  await e.opens(2);
+  await e.passes(START_ANSWER_MS);
+  await e.given({ Second: 1 });
+  const [program] = e.programs.slice(1);
+  const [uuid] = program!.uuids;
+  program!.says({ type: "command_lifecycle", state: "started", command_uuid: uuid });
+  e.send("Extra");
+  await e.given({ Extra: 1 });
+  program!.ends();
+  await vi.waitFor(() =>
+    expect(e.statuses()).toEqual(["process-ended", "process-ended", "queued"]),
+  );
+  // It had the first one: nothing to check.
+  expect(e.turns()[1]).toMatchObject({ handed: true, failureMessage: null });
+  await settled();
+  e.at.next = (next) => next.starts();
+  await e.opens(3);
+  await e.given({ Second: 1, Extra: 2 });
+});
+
 it("#6186: Stop while Claude Code starts ends the run at once, and its message is kept and never given", async () => {
   const e = await threeWait();
   e.at.next = () => {};
