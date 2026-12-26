@@ -241,7 +241,9 @@ const roleOf = (message: OpenClawMessage) => (message.role === "user" ? "person"
  * read. Hermes can write a whole chat again, each message under a new number. One whose number the
  * task doesn't have keeps the source of a message with its role, time and words that came before,
  * each of those once: two alike stay two, and a third is new. Hermes can write words again without
- * the spaces and line breaks at their edges, so those don't tell two messages apart.
+ * the spaces and line breaks at their edges, so those don't tell two messages apart. A message
+ * whose own source went to one alike that is shown before it looks for another in the same way, or
+ * takes the number of that one, so neither is lost.
  */
 function writtenAgain(
   record: EngineRecord,
@@ -272,13 +274,18 @@ function writtenAgain(
     words.set(source, read);
     return read;
   };
+  // By each source that went to another message: a number the task doesn't have.
+  const free = new Map<string, string>();
   return (message) => {
     const source = messageSource(message);
     const when = numbers.get(source);
-    if (when !== undefined) taken(when, (each) => each === source);
-    if (when !== undefined || message.role === "toolResult") return source;
+    const instead = when === undefined ? source : free.get(source);
+    if (instead === undefined) return taken(when!, (each) => each === source) ?? source;
+    if (message.role === "toolResult") return instead;
     const own = hash(message.text.trim());
-    return taken(`${roleOf(message)} ${message.at}`, (each) => said(each) === own) ?? source;
+    const kept = taken(`${roleOf(message)} ${message.at}`, (each) => said(each) === own);
+    if (kept !== undefined) free.set(kept, instead);
+    return kept ?? instead;
   };
 }
 

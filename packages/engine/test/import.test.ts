@@ -1413,6 +1413,20 @@ describe("bringing bots over", () => {
       db.close();
     };
     const long = (e: Engine) => tasksOf(e).find((task) => task.title === "Long chat")!.messages;
+    /** An import during which Hermes `writes`, once the chat's first page is read and none given. */
+    const importWhile = async (e: Engine, writes: () => void) => {
+      let release = () => {};
+      pulled.byChat.clear();
+      const reached = new Promise<void>((resolve) => {
+        const until = new Promise<void>((resume) => (release = resume));
+        pulled.hold = { chat: "s-plain", at: 1, reached: resolve, until };
+      });
+      const running = importAll(e);
+      await reached;
+      writes();
+      release();
+      return await running;
+    };
     const LINES = Array.from(
       { length: 250 },
       (_, n) => `${n % 2 === 0 ? "person" : "bot"}: line ${n}`,
@@ -1424,18 +1438,7 @@ describe("bringing bots over", () => {
     ])("#6249: one %s is there whole and once after a second import", async (_, sql, first) => {
       const made = makeHermesHome();
       const e = await engine({ home: made.root, env: {} });
-      // The first page is read, and none of it is given yet.
-      let release = () => {};
-      pulled.byChat.clear();
-      const reached = new Promise<void>((resolve) => {
-        const until = new Promise<void>((resume) => (release = resume));
-        pulled.hold = { chat: "s-plain", at: 1, reached: resolve, until };
-      });
-      const running = importAll(e);
-      await reached;
-      hermesWrites(made.dir, sql);
-      release();
-      const { left } = (await running).bots[0]!;
+      const { left } = (await importWhile(e, () => hermesWrites(made.dir, sql))).bots[0]!;
       expect(left.messagesNotReadYet ?? 0).toBe(250 - first);
       expect(long(e)).toEqual(LINES.slice(0, first));
 
@@ -1476,6 +1479,28 @@ describe("bringing bots over", () => {
       hermesWrites(made.dir, `DELETE FROM messages WHERE display_order = 1004; ${add(1005, "No")}`);
       expect(await cameNow()).toEqual({ messages: 1 });
       expect(long(e)).toEqual([...LINES, ...yes(4), "person: No"]);
+    });
+
+    it("#6249: of two alike, the first written again alone during the import comes with the next one", async () => {
+      const made = makeHermesHome();
+      const yes = (slot: number) =>
+        `INSERT INTO messages (session_id, role, content, timestamp, display_order, display_identity)
+          VALUES ('s-plain', 'user', 'Yes', ${T0 + 300}, ${slot}, 'slot-${slot}');`;
+      hermesWrites(
+        made.dir,
+        `UPDATE messages SET display_order = id, display_identity = 'slot-' || id
+          WHERE session_id = 's-plain';
+         ${yes(1001)} ${yes(1002)}`,
+      );
+      const e = await engine({ home: made.root, env: {} });
+      const again = `DELETE FROM messages WHERE display_order = 1001; ${yes(1001)}`;
+      const first = await importWhile(e, () => hermesWrites(made.dir, again));
+      expect(first.bots[0]?.left.messagesNotReadYet).toBe(1);
+      expect(long(e)).toEqual([...LINES, "person: Yes"]);
+
+      expect((await importAll(e)).bots[0]?.came).toEqual({ messages: 1 });
+      expect(long(e)).toEqual([...LINES, "person: Yes", "person: Yes"]);
+      expect((await importAll(e)).bots[0]?.came).toEqual({});
     });
 
     it("#6249: words written again without the spaces and line breaks at their edges come once", async () => {
