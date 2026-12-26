@@ -38,6 +38,7 @@ import {
   readsToHere,
   remembersGroup,
   THIS_CONVERSATION,
+  TOO_LARGE_TO_FORGET,
   tooLongLine,
   type MemoryNames,
 } from "./memory-groups.ts";
@@ -420,16 +421,23 @@ export function useMemoryItems({
             >
               Edit
             </button>
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              disabled={locked || draft !== null}
-              onClick={() => void forget(item)}
-            >
-              Forget
-            </button>
+            {!item.tooLarge && (
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                disabled={locked || draft !== null}
+                onClick={() => void forget(item)}
+              >
+                Forget
+              </button>
+            )}
           </div>
+        )}
+        {canEdit && !item.cantChange && item.tooLarge && (
+          <small>
+            {TOO_LARGE_TO_FORGET} <code>{item.file}</code>
+          </small>
         )}
         {unopened && unopenedAt === item && (
           <p role="alert" ref={intoView}>

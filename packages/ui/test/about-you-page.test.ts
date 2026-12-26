@@ -369,6 +369,19 @@ describe("#6390: Undo of a Forget in About you", () => {
     expect(page.facts()).toEqual(before);
   });
 
+  it("#6390: a fact too large to forget says so and names its file before anyone tries", async () => {
+    const page = await general(`- ${"a".repeat(48 * 1024)}\n- ${JAZZ}\n`);
+    await page.open();
+    const [large, jazz] = await page.shown(() => page.facts().length === 2 && page.facts());
+    expect(large).toMatch(
+      /This note is too large to forget here\. Edit the original file to remove it\. USER\.md$/,
+    );
+    expect(large).not.toContain("Forget");
+    expect(large).toContain("Edit");
+    expect(jazz).toContain("Forget");
+    expect(jazz).not.toContain("too large");
+  });
+
   it("#6390: when the file changed since, it stays, and the forgotten fact is there to copy", async () => {
     const page = await general(`${PLAN}- ${JAZZ}\n`);
     await page.open();

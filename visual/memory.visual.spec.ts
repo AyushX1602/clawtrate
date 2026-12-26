@@ -370,6 +370,38 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       ).toBeVisible();
     });
 
+    test("#6390: a note too large to forget says so in place of Forget, and names its file", async ({
+      page,
+    }) => {
+      await openSettings(page, "admin");
+      await page.evaluate((large) => {
+        type Item = { text: string; tooLarge?: true };
+        const fixture = (window as unknown as { clawtrateFixture: Fixture })
+          .clawtrateFixture as Fixture & { invoke(command: { type: string }): Promise<unknown> };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          const answer = await invoke(command);
+          if (command.type !== "listMemoryItems") return answer;
+          const { items, unread } = answer as { items: Item[]; unread: unknown[] };
+          return {
+            items: items.map((item) => (item.text === large ? { ...item, tooLarge: true } : item)),
+            unread,
+          };
+        };
+      }, BOT_ITEM);
+      await page.getByRole("button", { name: "Memory", exact: true }).click();
+      const item = group(page, "Otto remembers")
+        .getByRole("listitem")
+        .filter({ hasText: BOT_ITEM });
+      await expect(item).toContainText(
+        "This note is too large to forget here. Edit the original file to remove it. MEMORY.md",
+      );
+      await expect(item.getByRole("button")).toHaveText(["Edit"]);
+      await item.scrollIntoViewIfNeeded();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-too-large-${size.name}.png`);
+    });
+
     test("#6390: an Undo that can't put a note back says why and leaves its words to copy", async ({
       page,
     }) => {

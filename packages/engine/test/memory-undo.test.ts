@@ -158,6 +158,30 @@ describe("#6390: Undo of a Forget", () => {
     expect(e.text()).toBe("- Runs.\n");
   });
 
+  it.each(FILES)(
+    "#6390: a note too large to come back is listed so, and Forget leaves all of %s",
+    (file) => {
+      // As JSON: two quotes, "- " and "\\n", then two bytes for each letter. The limit is one of bytes.
+      const most = "\u00e9".repeat((48 * 1024 - 6) / 2);
+      const fits = `- ${most}\n- Likes tea.\n`;
+      const e = setUp(file, fits);
+      expect(e.notes().map((note) => note.tooLarge)).toEqual([undefined, undefined]);
+      expect(e.undo(e.forget(e.notes()[0]!))).toEqual({ value: {} });
+      expect(e.text()).toBe(fits);
+
+      const over = `- ${most}a\n- Likes tea.\n`;
+      e.write(over);
+      const [large, tea] = e.notes();
+      expect([large!.tooLarge, tea!.tooLarge]).toEqual([true, undefined]);
+      expect(() => e.forget(large!)).toThrow(
+        "This note is too large to forget here. Edit the original file to remove it.",
+      );
+      expect(e.text()).toBe(over);
+      e.forget(tea!);
+      expect(e.text()).toBe(`- ${most}a\n`);
+    },
+  );
+
   it("#6390: a deleted chat's note stays gone", () => {
     const e = setUp(`memory/tasks/${TASK}.md`, "- Likes tea.\n- Runs.\n");
     const cut = e.forget(e.notes()[0]!);

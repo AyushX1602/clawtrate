@@ -2776,6 +2776,8 @@ export interface MemoryEntry {
   cantChange?: true;
   /** The size limit cuts it, or leaves it out, when the bot's next turn starts (#5363). */
   leftOut?: true;
+  /** `bot.memory.remove` refuses it: it is too large to come back with Undo (#6390). */
+  tooLarge?: true;
   /** Its file: `USER.md` of the profile, or a path in the bot's folder. */
   file: string;
   text: string;

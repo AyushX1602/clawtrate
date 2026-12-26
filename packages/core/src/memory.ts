@@ -48,6 +48,8 @@ export type MemoryEntry = {
    * engine never says so.
    */
   leftOut?: true;
+  /** Too large to forget from the app, as Undo couldn't bring it back (#6390). */
+  tooLarge?: true;
   file: string;
   text: string;
   source: MemorySource;
