@@ -37,10 +37,12 @@ export function unreadReplies(
   const replies = [];
   for (const bot of bots) {
     for (const task of tasksByBot[bot.id] ?? []) {
+      // A reply handed back by another bot can leave the original chat idle.
+      const replied = task.status === "done" || (task.status === "idle" && !task.waitsForReset);
       if (
         task.key === onScreenKey ||
         !isUnread(task, seen) ||
-        (task.unreadMarker == null && (task.status !== "done" || task.noMessages)) ||
+        (task.unreadMarker == null && (!replied || task.noMessages)) ||
         (task.cantWrite && (!task.whose || task.unreadMarker == null)) ||
         task.waitsForOthers ||
         waitsForPerson(task)
