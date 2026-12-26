@@ -253,6 +253,7 @@ export abstract class InstallationRoom implements InstallationPort {
         found,
         runs.flatMap((run) => this.#signOf(run) ?? []),
       );
+      this.#forgetLink(found);
     }
     const revoking = await this.leave(engineId, true);
     return revoking === null ? null : { revoking };
@@ -288,6 +289,7 @@ export abstract class InstallationRoom implements InstallationPort {
     if (this.host.kept.get<Link>(name)?.linkId !== link.linkId) return;
     this.host.kept.delete(name);
     this.#unhold(link);
+    this.#forgetLink(link);
   }
 
   /** Every link here ends, at its engine too. */
@@ -323,7 +325,8 @@ export abstract class InstallationRoom implements InstallationPort {
             true,
           );
         })
-        .catch(() => {}),
+        .catch(() => {})
+        .finally(() => this.#forgetLink(link)),
     );
   }
 
@@ -400,28 +403,51 @@ export abstract class InstallationRoom implements InstallationPort {
     this.plan(day.at + DAY);
     return true;
   }
-  protected hand(engineId: string, delivery: ChatDelivery): Promise<Delivered> {
-    const { eventId, linkId, reply } = delivery;
-    const now = this.parts.now();
+  #expireAddresses(now: number): void {
     for (const [event, { until }] of this.#addresses)
       if (until <= now) this.#addresses.delete(event);
-    if (reply && begins(delivery)) this.#addresses.set(`${linkId} ${eventId}`, reply);
-    return (
-      this.parts
-        .engine(engineId)
-        .deliver(delivery)
-        // It may have got there all the same. Of a press on a card nothing is said then, as it may
-        // still count, and the card stands to be pressed again.
-        .catch((): Delivered | Promise<Delivered> => {
-          if (settles(delivery)) return "running";
-          if (delivery.kind !== "message" && delivery.kind !== "ask") return "away";
-          // The engine takes a question by its id, once.
-          return this.parts
-            .engine(engineId)
-            .deliver(delivery)
-            .catch(() => "away" as const);
-        })
-    );
+  }
+
+  #finishAddress({ linkId, eventId }: Pick<Run, "linkId" | "eventId">, result: Delivered): void {
+    if (
+      this.service === "discord" &&
+      result !== "running" &&
+      result !== "waiting" &&
+      result !== "held"
+    )
+      this.#addresses.delete(`${linkId} ${eventId}`);
+  }
+
+  #forgetLink(link: Link): void {
+    if (this.service !== "discord") return;
+    for (const event of this.#addresses.keys())
+      if (event.startsWith(`${link.linkId} `)) this.#addresses.delete(event);
+  }
+
+  protected hand(engineId: string, delivery: ChatDelivery): Promise<Delivered> {
+    const { eventId, linkId, reply } = delivery;
+    this.#expireAddresses(this.parts.now());
+    const addressed = reply && begins(delivery);
+    if (addressed) this.#addresses.set(`${linkId} ${eventId}`, reply);
+    const answer = this.parts
+      .engine(engineId)
+      .deliver(delivery)
+      // It may have got there all the same. Of a press on a card nothing is said then, as it may
+      // still count, and the card stands to be pressed again.
+      .catch((): Delivered | Promise<Delivered> => {
+        if (settles(delivery)) return "running";
+        if (delivery.kind !== "message" && delivery.kind !== "ask") return "away";
+        // The engine takes a question by its id, once.
+        return this.parts
+          .engine(engineId)
+          .deliver(delivery)
+          .catch(() => "away" as const);
+      });
+    if (!addressed || this.service !== "discord") return answer;
+    return answer.then((result) => {
+      this.#finishAddress(delivery, result);
+      return result;
+    });
   }
 
   // --- Out -------------------------------------------------------------------------------------
@@ -455,6 +481,7 @@ export abstract class InstallationRoom implements InstallationPort {
     await this.turn(`${run.linkId} ${run.threadId}`, async () => {
       const link = this.find(engineId, run.linkId);
       const sign = this.#signOf(run);
+      this.#finishAddress(run, now);
       if (link && sign) await this.showHeld(link, sign, now);
     });
   }
@@ -520,6 +547,7 @@ export abstract class InstallationRoom implements InstallationPort {
   async wake(): Promise<void> {
     const { kept } = this.host;
     const now = this.parts.now();
+    this.#expireAddresses(now);
     let next = sweep(kept, this.keeps, now);
     let engineId: string | undefined;
     for (const [name, hold] of kept.list<Hold>("hold:"))

@@ -154,3 +154,21 @@ it("#5897: when Discord refuses thread writes the answer waits in Clawtrate and 
   expect(await ends.engine.waiting()).toMatchObject([{ reply: { text: ANSWER } }]);
   expect(person.sees("channel")).toEqual(only);
 });
+
+it("#5897: a mention still gets a card and Post after sixteen quiet minutes", async () => {
+  const ends = await bothEnds();
+  const person = WRITTEN.at(ends);
+  await ends.link(person, "channel");
+  const before = person.sees("channel");
+  const release = ends.holds(ANSWER);
+  await person.types("Is the light on?", "channel");
+  await soon(() => expect(ends.given).toHaveLength(1));
+  await ends.passes(16 * MINUTE);
+  await soon(() => expect(ends.engine.links()?.reachable).toBe(true));
+  release();
+  await soon(() => expect(person.sees("channel")).toEqual([...before, ...WRITTEN.ready!]));
+  await person.presses("See it", "channel");
+  await soon(() => expect(person.sees("channel")).toEqual([...before, ...WRITTEN.card(ANSWER)]));
+  await person.presses("Post", "channel");
+  await soon(() => expect(person.sees("channel")).toEqual([...before, ANSWER]));
+});

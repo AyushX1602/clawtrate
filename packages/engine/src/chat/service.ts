@@ -131,7 +131,7 @@ interface Sign {
   /** What it is about: the service has that as running until it hears what came of it. */
   eventId?: string;
   reply?: string;
-  /** Only the address that came with it may be used, and this engine lost it. */
+  /** Only the address that came with it may be used. */
   alone?: true;
   /** What stands there says that its run waits in Clawtrate. */
   paused?: true;
@@ -140,6 +140,9 @@ interface Sign {
   /** When its card first went, while nobody knows whether that arrived. */
   unsure?: number;
 }
+
+/** Only the timed address book keeps a running command's reply token. */
+type WorkingSign = Omit<Sign, "reply"> & { reply?: never };
 
 export interface ChatServicesOptions {
   config: ChatServiceConfig;
@@ -287,7 +290,7 @@ export class ChatServices {
   /** The links being made: the service may have one before the record does. */
   readonly #making = new Set<string>();
   /** Each event whose thread says that its bot works, or that it waits, as `chat_signs` has them. */
-  readonly #signs = new Map<number, Sign>();
+  readonly #signs = new Map<number, WorkingSign>();
   #key: ChatKey | undefined;
   /** How far the service's clock is ahead of this one, as the last connection began. */
   #ahead = 0;
@@ -581,6 +584,7 @@ export class ChatServices {
       this.#cards();
       this.#pauses();
       this.#unsign();
+      this.#retireAddresses();
       this.#dress();
     }
     this.#socket.update();
@@ -738,7 +742,7 @@ export class ChatServices {
         this.#addresses();
       }
       const { threadId } = place;
-      const sign = { linkId, threadId, eventId, ...(reply && { reply: reply.token }) };
+      const sign: WorkingSign = { linkId, threadId, eventId, ...(reply && { alone: true }) };
       this.#signs.set(received.seq, sign);
       this.#db.prepare("INSERT INTO chat_signs (seq) VALUES (?)").run(received.seq);
     }
@@ -878,6 +882,10 @@ export class ChatServices {
       this.#showCards();
       this.#takeCards();
     }
+  }
+
+  /** The final line has taken its address by now, if it still had one. */
+  #retireAddresses(): void {
     for (const seq of [...this.#tokens.keys(), ...this.#copies.keys()]) {
       const outcome = this.chat.outcome(seq);
       if (outcome === undefined) continue;
@@ -1054,6 +1062,14 @@ export class ChatServices {
     return true;
   }
 
+  /** Resolve the address only for this send. A sign waiting for a reconnect keeps none. */
+  #address(seq: number, sign: WorkingSign): Sign {
+    const reply = this.#tokens.get(seq);
+    if (!reply || reply.until <= this.#options.clock.now()) return sign;
+    const { alone: _, ...to } = sign;
+    return { ...to, reply: reply.token };
+  }
+
   /**
    * Says in the thread that a run waits for its person in Clawtrate, and that it goes on once they
    * answered. It still runs there, so neither names its event.
@@ -1065,8 +1081,8 @@ export class ChatServices {
       const now = this.chat.paused(seq);
       if (now === undefined || now === paused) continue;
       this.#signs.set(seq, { ...sign, ...(now && { paused: true }) });
-      const { eventId: _, ...to } = sign;
-      this.#say(to, now ? "waiting" : "working");
+      const { eventId: _, ...to } = this.#address(seq, sign);
+      if (!to.alone) this.#say(to, now ? "waiting" : "working");
     }
   }
 
@@ -1080,8 +1096,9 @@ export class ChatServices {
     for (const [seq, sign] of this.#signs) {
       if (this.chat.outcome(seq) === undefined) continue;
       this.#signs.delete(seq);
-      const what = this.#lastWord(seq, sign);
-      void this.#send(sign, what, fixedId("last", sign)).then(() => {
+      const to = this.#address(seq, sign);
+      const what = this.#lastWord(seq, to);
+      void this.#send(to, what, fixedId("last", sign)).then(() => {
         if (this.#closed) return;
         // Cut off on the way, it may not have arrived.
         if (this.#socket.reachable) this.#signOver(seq);
