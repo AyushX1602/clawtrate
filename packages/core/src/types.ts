@@ -3144,6 +3144,7 @@ export type ServiceLinking =
   | ({
       step: "confirm";
       request: string;
+      person?: string;
       /** When the command or mention that chose the place was used; null where none chose it. */
       chosenAt: number | null;
       /** The person mentioned the app somewhere else since: the place stays the first. */
