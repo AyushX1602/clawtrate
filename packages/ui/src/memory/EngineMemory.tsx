@@ -6,6 +6,7 @@
 import {
   gatewayStamp,
   type ConnectionState,
+  type MemoryCut,
   type MemoryEntry,
   type MemoryFile,
   type MemoryItems,
@@ -144,6 +145,8 @@ export function useMemoryItems({
     asked.current = null;
     setUnopened(null);
   };
+  // A forgotten item that Undo couldn't put back, and why: its words stay to copy until dismissed.
+  const [lost, setLost] = useState<{ text: string; error: string } | null>(null);
   const [revision, setRevision] = useState(0);
   const online = connection.status === "connected";
   const canEdit = online && connection.canManage;
@@ -209,7 +212,12 @@ export function useMemoryItems({
     };
   }, [bridge, botId, online, revision, visible, connection.connectedAt, missingFolder, onList]);
 
-  async function write(run: () => Promise<void>, said: string): Promise<boolean> {
+  /** Runs a change and says so once it is made; `failed` takes the reason when it isn't. */
+  async function write(
+    run: () => Promise<void>,
+    said: string,
+    failed: (error: string) => void = setActionError,
+  ): Promise<boolean> {
     setBusy(true);
     setActionError(null);
     try {
@@ -217,7 +225,7 @@ export function useMemoryItems({
       announce(said);
       return true;
     } catch (error) {
-      setActionError(errorText(error));
+      failed(errorText(error));
       return false;
     } finally {
       setBusy(false);
@@ -236,12 +244,6 @@ export function useMemoryItems({
           text,
           stamp: gatewayStamp(connection),
         });
-  const remove = (id: string): Promise<void> => {
-    const removal = { id, text: null, stamp: gatewayStamp(connection) };
-    return botId === null
-      ? bridge.invoke({ type: "changeProfileItem", ...removal })
-      : bridge.invoke({ type: "changeMemoryItem", botId, ...removal });
-  };
 
   /** Opens an item's editor on what its file holds, its links, code and line breaks among it. */
   async function edit(item: MemoryEntry) {
@@ -294,15 +296,36 @@ export function useMemoryItems({
 
   async function forget(item: MemoryEntry) {
     openNone();
-    if (!(await write(() => remove(item.id), "Memory forgotten"))) return;
+    const { id, revision } = item;
+    const stamp = gatewayStamp(connection);
+    let cut: MemoryCut | undefined;
+    const done = await write(async () => {
+      if (revision !== undefined) {
+        cut = await bridge.invoke({ type: "removeMemoryItem", botId, id, revision, stamp });
+        return;
+      }
+      // An engine from before goes by the id alone, and Undo there adds the words again.
+      const removal = { id, text: null, stamp };
+      await (botId === null
+        ? bridge.invoke({ type: "changeProfileItem", ...removal })
+        : bridge.invoke({ type: "changeMemoryItem", botId, ...removal }));
+    }, "Memory forgotten");
+    if (!done) return;
+    const putBack = () =>
+      cut
+        ? bridge.invoke({ type: "putMemoryItemBack", botId, ...cut, stamp })
+        : add(item.scope, item.text, item.taskId);
+    // Its words without the list mark, as an editor has them.
+    const words = cut ? cut.text.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, "") : item.text;
     notices.tell({
       tone: "info",
       text: forgotLine(item.text),
       action: {
         label: "Undo",
         undo: true,
-        // Put back as the person's: the engine keeps no source for a removed item.
-        onSelect: () => void write(() => add(item.scope, item.text, item.taskId), "Memory saved"),
+        // The very text goes back where it was, with who saved it and when (#6390).
+        onSelect: () =>
+          void write(putBack, "Memory saved", (error) => setLost({ text: words, error })),
       },
     });
   }
@@ -492,7 +515,7 @@ export function useMemoryItems({
     );
   };
 
-  /** What stands over the groups: a forgotten item's Undo, and why there is no list. */
+  /** What stands over the groups: a forgotten item's Undo or its words, and why there is no list. */
   const head = (
     <>
       {notices.notice && (
@@ -505,6 +528,20 @@ export function useMemoryItems({
           dismiss={notices.dismiss}
           onHold={notices.hold}
         />
+      )}
+      {lost && (
+        <div className="b-note memory-item">
+          <p role="alert">{lost.error}</p>
+          <label>
+            Memory text
+            <textarea className="input" readOnly rows={3} value={lost.text} />
+          </label>
+          <div className="b-actions">
+            <button type="button" className="button" onClick={() => setLost(null)}>
+              Dismiss
+            </button>
+          </div>
+        </div>
       )}
       {!online && <p className="b-hint">Connect to {machineName(connection)} to read memory.</p>}
       {loadError && (

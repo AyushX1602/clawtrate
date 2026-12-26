@@ -256,6 +256,25 @@ it.each(["bot", "profile"])(
   },
 );
 
+it.each(["bot", "profile"])(
+  "#6390: a Forget of a note in a held %s file is tried again, and its Undo still puts it back",
+  async (whose) => {
+    const e = await setUp(whose === "bot" ? "MEMORY.md" : "profile/USER.md", "EBUSY");
+    const { id, revision } = e.memory()[0]!;
+    const removed = e.peer.call(`${whose}.memory.remove`, { botId, id, revision });
+    await e.ping();
+    e.clock.advance(100);
+    const answer = await removed;
+    expect(answer).toMatchObject({ ok: true });
+    expect(e.attempts).toEqual([0, 100]);
+    expect(e.read()).toBe("");
+    const cut = (answer as unknown as { value: { undo: string; text: string } }).value;
+    const back = await e.peer.call(`${whose}.memory.put-back`, { botId, ...cut });
+    expect(back).toMatchObject({ ok: true });
+    expect(e.read()).toBe(before);
+  },
+);
+
 it.each(["add", "item"])("#6117: profile.memory.%s retries the same held profile", async (kind) => {
   const e = await setUp("profile/USER.md", "EBUSY");
   const payload = kind === "add" ? { text } : { id: e.memory()[0]!.id, text };
