@@ -24,6 +24,43 @@ it("#4187: unlinked at Slack, the row stays until Slack confirms that the app's 
   expect(world.slack.of("auth.revoke")).toHaveLength(1);
 });
 
+it("#5895: the bot gets the first person's mention in a direct message, a channel and Ask", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  const { world } = ends;
+  await ends.link(person, "own");
+  await ends.link(person, "channel");
+  const direct = "<@U0SAM> is on call. Who's on call?";
+  const channel = "<@U0SAM> new chat";
+  const quoted = `<@${BOT}> <@U0SAM> is on call.`;
+  await person.types(direct);
+  await soon(() => expect(person.sees()).toEqual([ANSWER]));
+  await person.types(channel, "channel");
+  await soon(() => expect(person.sees("channel").join()).toContain("[Post]"));
+  await world.post(
+    world.slackAction({
+      type: "message_action",
+      callback_id: "ask",
+      trigger_id: "trigger-1",
+      response_url: "https://hooks.slack.com/actions/T0/1/abc",
+      channel: { id: "C0GENERAL" },
+      message: { user: "U0OTHER", text: quoted, ts: world.stamp() },
+    }),
+  );
+  await soon(() => expect(world.slack.of("respond").at(-1)?.body.text).toBe(ANSWER));
+  await ends.quiet();
+  const questions = (await ends.chats()).map(([first]) => first);
+  expect(questions).toEqual(
+    expect.arrayContaining([
+      `person: ${direct}`,
+      `person: ${channel}`,
+      `person: [Someone else wrote this in Slack, and the person asks about it.]\n\n${quoted}`,
+    ]),
+  );
+  for (const [index, text] of [direct, channel, quoted].entries())
+    expect(ends.given[index]).toContain(text);
+});
+
 it("#5895: mentioning only the app gives private help and a file alone starts a run", async () => {
   const ends = await bothEnds();
   const person = atSlack(ends);

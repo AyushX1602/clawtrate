@@ -628,9 +628,9 @@ export class SlackRoom extends InstallationRoom {
     if ("text" in what && utf8Length(what.text) > CHAT_TEXT_MAX_BYTES)
       return this.#say(spot, LINES.tooLong(bot), link);
     if (what.kind === "message" && botUserId !== undefined) {
-      const text = questionOf(what.text, botUserId);
+      what.text = questionOf(what.text, botUserId);
       if (
-        !text.trim() &&
+        !what.text.trim() &&
         !what.files.some((file) => chatFileIsTheirs(what, file) && !file.unreadable)
       )
         return this.#say(spot, LINES.askQuestion(), link);

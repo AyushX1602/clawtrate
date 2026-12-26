@@ -108,6 +108,34 @@ describe("a message from Slack", () => {
     expect(world.slack.unknown).toEqual([]);
   });
 
+  it("#5895: Slack takes only the app's leading mentions from a question and keeps all of a quoted message", async () => {
+    const engine = await world.engine();
+    await linkChannel(engine);
+    await world.link(engine);
+    const words = `<@U0SAM> is on call. Ask <@${BOT}>?`;
+    const addressed = `  <@${BOT}|Clawtrate><@${BOT}>  ${words}`;
+    await world.post(world.event(world.mention(addressed)));
+    await world.host.settled();
+    await world.post(world.event(world.direct(words)));
+    await world.host.settled();
+    await world.post(
+      world.slackAction({
+        type: "message_action",
+        callback_id: "ask",
+        trigger_id: "trigger-1",
+        response_url: "https://hooks.slack.com/actions/T0/1/abc",
+        channel: { id: "C0GENERAL" },
+        message: { user: "U0OTHER", text: addressed, ts: world.stamp() },
+      }),
+    );
+    await world.host.settled();
+    expect(engine.deliveries).toMatchObject([
+      { kind: "message", text: words },
+      { kind: "message", text: words },
+      { kind: "ask", text: addressed, own: false },
+    ]);
+  });
+
   it("#5895: a bare mention gets one private prompt unless the person attached a file to pass on", async () => {
     const engine = await world.engine();
     await linkChannel(engine);

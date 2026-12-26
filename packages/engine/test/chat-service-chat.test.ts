@@ -391,6 +391,20 @@ it("#4187: each thread is a chat of its own, and a new one in a thread leaves th
   );
 });
 
+it("#5895: new chat in a mention's label or after a mention is a question", async () => {
+  const service = await chatService();
+  const seen: string[] = [];
+  const engine = await chatEngine(service, { answer: (given) => (seen.push(given), "Yes.") });
+  const linkId = await engine.link();
+  const threadId = "100.1";
+  service.deliver(linkId, { threadId, text: "<@U9> New chat." });
+  await soon(() => expect(service.texts()).toEqual(["Yes."]));
+  service.deliver(linkId, { threadId, text: "<@U9|new chat>" });
+  await soon(() => expect(service.texts()).toEqual(["Yes.", "Yes."]));
+  expect(seen.map((one) => givenIn(one).text)).toEqual(["<@U9> New chat.", "new chat"]);
+  expect(engine.tasks()).toHaveLength(1);
+});
+
 it('#4187: "new chat" begins one, in any case, and is no message to the bot', async () => {
   const service = await chatService();
   const seen: string[] = [];
@@ -398,7 +412,7 @@ it('#4187: "new chat" begins one, in any case, and is no message to the bot', as
   const linkId = await engine.link();
   service.deliver(linkId, { threadId: "100.1" });
   await soon(() => expect(service.texts()).toHaveLength(1));
-  const typed = service.deliver(linkId, { threadId: "100.1", text: "<@U9> New chat." });
+  const typed = service.deliver(linkId, { threadId: "100.1", text: "New chat." });
   expect(await service.got(typed)).toBe("duplicate");
   await soon(() => expect(service.texts().at(-1)).toBe("New chat. What should Maple do?"));
   // Handed over twice, it counts once.

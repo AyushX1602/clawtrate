@@ -450,10 +450,17 @@ describe("a question whose computer can't be reached", () => {
     expect(told.filter(([, now]) => now === "taken-back")).toHaveLength(1);
   });
 
+  it("#5895: a mention before new chat keeps both questions waiting in that thread", async () => {
+    const { connects, room } = createRoom();
+    await room.deliver(question("e1", { sentAt: Date.now() - 1 }));
+    await room.deliver(question("e2", { text: "<@U0SAM> new chat", files: [] }));
+    expect((await connects()).events).toEqual(["e1", "e2"]);
+  });
+
   it("#5721: is over with a Stop or a new chat in its own chat, and in no other", async () => {
     for (const [what, more] of [
       ["stop", { kind: "stop", text: undefined, files: undefined }],
-      ["new chat", { text: "<@U0BOT> new chat", files: [] }],
+      ["new chat", { text: "new chat", files: [] }],
       ["press", { kind: "press", press: "new-chat", card: "c1", text: undefined }],
     ] as const) {
       const { connects, room } = createRoom();
