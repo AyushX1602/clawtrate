@@ -669,9 +669,9 @@ test("#6358: Try again keeps the keyboard, asks once, and says once what came of
   await expect.poll(club.asked).toBe(2);
   await club.answer(true);
   await expect(again).toHaveCount(0);
-  await expect(activity.getByText("Updated at 5:40 PM.")).toBeVisible();
+  await expect(activity.getByText("Updated at 5:40 PM", { exact: true })).toBeVisible();
   await expect(activity.getByRole("heading", { name: "Today" })).toBeFocused();
-  await expect.poll(said).toEqual([failed, "Updated at 5:40 PM."]);
+  await expect.poll(said).toEqual([failed, "Updated at 5:40 PM"]);
 });
 
 test("#6358: a keyboard that left Try again stays where it went", async ({ page }) => {
@@ -758,6 +758,17 @@ const whole = (words: Locator) =>
     );
   });
 
+/** No word of `words` goes on in the next line. */
+const unbroken = (words: Locator) =>
+  words.evaluate((at) =>
+    [...at.firstChild!.textContent!.matchAll(/\S+/g)].every(({ 0: word, index }) => {
+      const range = document.createRange();
+      range.setStart(at.firstChild!, index);
+      range.setEnd(at.firstChild!, index + word.length);
+      return range.getClientRects().length === 1;
+    }),
+  );
+
 test.describe("Long bot names at phone width", () => {
   test.use(contextFor(SIZES.find((each) => each.phone)!));
 
@@ -796,8 +807,10 @@ test.describe("Long bot names at phone width", () => {
       await page.getByRole("button", { name: "Set up a task", exact: true }).click();
       const task = page.getByTestId("connections-task");
       await task.getByRole("button", { name: "Check availability", exact: true }).click();
-      await pickFrom(task.getByRole("button", { name: /^Bot: / }), `${LONG} two`);
+      const pick = task.getByRole("button", { name: /^Bot: / });
+      await pickFrom(pick, `${LONG} two`);
       await chosenIsWhole();
+      expect(await unbroken(pick.locator("span").first())).toBe(true);
     });
 });
 

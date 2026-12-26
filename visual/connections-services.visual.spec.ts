@@ -1639,7 +1639,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         page,
       }) => {
         const list = await connections(page, "offered", theme, { google: false });
-        await expect(list).toContainText("No connections yet");
+        await expect(list).toContainText("No connections to show");
         await expect(list).not.toContainText("Google");
         await picture(page, name("viewer"));
 
