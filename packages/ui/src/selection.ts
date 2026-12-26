@@ -527,22 +527,29 @@ export function useSelection(
     [forgetReadHere, setKeptUnread],
   );
 
+  const releaseUnread = useCallback(
+    (key: string) => {
+      setKeptUnread((current) => {
+        if (!current.has(key)) return current;
+        const next = new Set(current);
+        next.delete(key);
+        return next;
+      });
+    },
+    [setKeptUnread],
+  );
+
   /** "Mark as read": as if this viewer had just read it. */
   const markReadHere = useCallback(
     (target: Task) => {
-      setKeptUnread((current) => {
-        if (!current.has(target.key)) return current;
-        const next = new Set(current);
-        next.delete(target.key);
-        return next;
-      });
+      releaseUnread(target.key);
       setSeen((current) => {
         const next = markSeen(current, target);
         if (next !== current) writePreference(seenKey, JSON.stringify(next));
         return next;
       });
     },
-    [setKeptUnread, setSeen, seenKey],
+    [releaseUnread, setSeen, seenKey],
   );
 
   // Only an explicit unfold survives leaving the bot.
@@ -581,6 +588,16 @@ export function useSelection(
     [scopeOf, folds, scope, bot, setFolded],
   );
 
+  // Choosing the same chat again starts a visit even though the host still holds it.
+  const [visit, setVisit] = useHomeValue(home, () => 0);
+  const beginVisit = useCallback(
+    (key: string) => {
+      releaseUnread(key);
+      setVisit((n) => n + 1);
+    },
+    [releaseUnread, setVisit],
+  );
+
   /**
    * Open a bot: its main conversation, also for the bot already open on one of its tasks
    * (docs/design/bot-opens-main.md). Nothing is written to the gateway to open it.
@@ -593,17 +610,14 @@ export function useSelection(
       });
       // Opening a bot shows its tasks under it, also the open bot folded by hand.
       setFolded(null);
-      if (!opening) return;
+      if (!opening) {
+        if (task) beginVisit(task.key);
+        return;
+      }
       const { key } = opening;
+      beginVisit(key);
       markRead();
       keepIfLeftOut(id);
-      // Opening it reads it again from now on, as opening a task kept unread does.
-      setKeptUnread((current) => {
-        if (!current.has(key)) return current;
-        const next = new Set(current);
-        next.delete(key);
-        return next;
-      });
       if (opening.otherBot) {
         setBotId(id);
         writePreference(botKey, id);
@@ -622,7 +636,7 @@ export function useSelection(
       keepIfLeftOut,
       state.tasksByBot,
       setFolded,
-      setKeptUnread,
+      beginVisit,
       setBotId,
       botKey,
       setTaskByBot,
@@ -638,19 +652,11 @@ export function useSelection(
       const linkedTo = linkTarget(state.tasksByBot[id], id, key, linkedTask);
       setLinked(linkedTo && { task: linkedTo, gatewayId });
       keepIfLeftOut(id);
+      beginVisit(key);
       // The task shown may be only the bot's newest, nothing chosen: choosing it remembers it,
       // so a newer task of the bot does not take its place.
       if (id === bot?.id && key === remembered) return;
-      if (id !== bot?.id || key !== task?.key) {
-        markRead();
-        // Opening a task kept unread reads it again from now on.
-        setKeptUnread((current) => {
-          if (!current.has(key)) return current;
-          const next = new Set(current);
-          next.delete(key);
-          return next;
-        });
-      }
+      if (id !== bot?.id || key !== task?.key) markRead();
       if (id !== bot?.id) {
         setBotId(id);
         writePreference(botKey, id);
@@ -672,7 +678,7 @@ export function useSelection(
       setFolded,
       setOpenedAs,
       setLinked,
-      setKeptUnread,
+      beginVisit,
       setBotId,
       botKey,
       setTaskByBot,
@@ -709,6 +715,7 @@ export function useSelection(
       kept,
       tasks,
       task,
+      visit,
       readingChat,
       seen,
       unreadSeen,
@@ -734,6 +741,7 @@ export function useSelection(
       kept,
       tasks,
       task,
+      visit,
       readingChat,
       seen,
       unreadSeen,

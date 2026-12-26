@@ -302,7 +302,14 @@ test("#6366: a manually marked empty task can be read", async ({ page }) => {
   ).toMatchObject({ opened: true, unreadMarker: 123 });
 });
 
-for (const scenario of ["loading", "refused", "refused cached", "behind", "marked again"]) {
+for (const scenario of [
+  "loading",
+  "refused",
+  "refused cached",
+  "behind",
+  "marked again",
+  "marked again before Settings",
+]) {
   test(`#6366: leaving an unread chat (${scenario}) preserves it until a successful reopen`, async ({
     page,
   }) => {
@@ -338,7 +345,13 @@ for (const scenario of ["loading", "refused", "refused cached", "behind", "marke
             tasksByBot: {
               ...state.tasksByBot,
               otto: state.tasksByBot.otto!.map((task) =>
-                task.key === key ? { ...task, unread: true } : task,
+                task.key === key
+                  ? {
+                      ...task,
+                      unread: true,
+                      ...(scenario === "marked again before Settings" && { unreadMarker: 10 }),
+                    }
+                  : task,
               ),
             },
           };
@@ -358,7 +371,7 @@ for (const scenario of ["loading", "refused", "refused cached", "behind", "marke
     await expect(page.locator(".title-pill-task")).toHaveText("Old tickets cleanup");
     if (scenario === "refused")
       await expect(page.getByText("Could not load this conversation")).toBeVisible();
-    if (scenario === "marked again") {
+    if (scenario.startsWith("marked again")) {
       await page.evaluate((key) => {
         const host = (window as unknown as Fixture).clawtrateFixture;
         host.setState((state) => ({
@@ -366,12 +379,17 @@ for (const scenario of ["loading", "refused", "refused cached", "behind", "marke
           tasksByBot: {
             ...state.tasksByBot,
             otto: state.tasksByBot.otto!.map((task) =>
-              task.key === key ? { ...task, unreadMarker: Date.now() } : task,
+              task.key === key ? { ...task, unreadMarker: 20 } : task,
             ),
           },
         }));
-        host.release();
       }, key);
+      if (scenario === "marked again before Settings") {
+        await page.keyboard.press("ControlOrMeta+,");
+        await expect(settingsPage(page).first()).toBeVisible();
+        await escapeSettings(page);
+      }
+      await page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.release());
       await expect
         .poll(() =>
           page.evaluate(
@@ -381,6 +399,7 @@ for (const scenario of ["loading", "refused", "refused cached", "behind", "marke
           ),
         )
         .toBe("ready");
+      await settle(page);
     }
     const reads = () =>
       page.evaluate((key) => {
@@ -392,7 +411,7 @@ for (const scenario of ["loading", "refused", "refused cached", "behind", "marke
     await expect(page.locator(".title-pill-task")).not.toHaveText("Old tickets cleanup");
     await page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.release());
     expect(await reads()).toEqual([]);
-    if (scenario !== "marked again")
+    if (!scenario.startsWith("marked again"))
       expect(await page.evaluate(() => localStorage.getItem("clawtrate.seen"))).not.toContain(key);
     await choose();
     await expect(page.getByTestId("transcript")).toContainText("Closed 19 that were already done.");
@@ -490,6 +509,49 @@ test.describe("phone", () => {
 for (const size of SIZES.filter((each) => each.phone || each.name === "1440")) {
   test.describe(size.name, () => {
     test.use(contextFor(size));
+    test(`#6366: reopening the selected task from ${size.phone ? "Unread" : "the rail"} reads its manual mark`, async ({
+      page,
+    }) => {
+      const key = "agent:pip:week";
+      await openFixture(page, `scene=rail-write&bot=pip&task=${key}&panel=closed`);
+      await expect(page.getByTestId("transcript")).toContainText("Here is the week");
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).tap();
+      const row = page.locator(`[data-testid="task"][data-key="${key}"]`);
+      await expect(row).toHaveAccessibleName("Plan the week");
+      await row.click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Mark as unread" }).click();
+      await expect(row).toHaveAccessibleName("Plan the week, unread");
+      await page.evaluate((key) => {
+        const host = (window as unknown as Fixture).clawtrateFixture;
+        host.sent.length = 0;
+        host.setState((state) => ({
+          ...state,
+          tasksByBot: {
+            ...state.tasksByBot,
+            pip: state.tasksByBot.pip!.map((task) =>
+              task.key === key ? { ...task, unreadMarker: 10 } : task,
+            ),
+          },
+        }));
+      }, key);
+      if (size.phone) {
+        await page.getByRole("button", { name: "Search", exact: true }).tap();
+        await page.getByRole("button", { name: "Unread", exact: true }).tap();
+        await page.getByRole("option", { name: /Plan the week, Pip/ }).tap();
+      } else await row.click();
+      await expect
+        .poll(() =>
+          page.evaluate(
+            (key) =>
+              (window as unknown as Fixture).clawtrateFixture.sent.filter(
+                (c) => c.type === "markTask" && c.key === key,
+              ),
+            key,
+          ),
+        )
+        .toEqual([{ type: "markTask", key, unread: false, opened: true, unreadMarker: 10 }]);
+    });
+
     test("#6366: Search on the bots list opens Unread and the chosen chat", async ({ page }) => {
       await openFixture(
         page,

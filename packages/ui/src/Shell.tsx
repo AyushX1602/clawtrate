@@ -1437,16 +1437,16 @@ export function Shell({
     gatewaySeen();
     onOpenSettings("accounts");
   }, [signedInBacks, gatewaySeen, onOpenSettings]);
-  // A refused reopen belongs to the task on screen only until a newer open.
+  // A reconnect can restore a chat whose first open lost its reply.
   useEffect(
     () =>
-      bridge.onReopenRefused?.((key, error) => {
+      bridge.onReopen?.((key, error) => {
         if (shown.current === key && !opens.current.latest.has(key)) {
-          setHeldChat(null);
+          setHeldChat(error === null ? { home: botHomeId, key } : null);
           setRefusal(key, error);
         }
       }),
-    [bridge, setRefusal],
+    [bridge, botHomeId, setRefusal],
   );
 
   // Opening a task reads it on the gateway too (F-022), and so do new replies while it
@@ -1458,7 +1458,7 @@ export function Shell({
   // The view kept of the machine reads nothing there: what it shows wasn't seen live.
   const savedView = state.connection.saved !== undefined;
   const savedRef = useRef(savedView);
-  const { readingChat } = selection;
+  const { readingChat, visit } = selection;
   const readingRef = useRef(readingChat);
   const taskUnread = task?.unread === true;
   const marker = task?.unreadMarker ?? null;
@@ -1504,10 +1504,15 @@ export function Shell({
   );
   // One effect, so opening a task makes one read however its row changes meanwhile: the
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
-  const openedChat = useRef<{ key: string; marker: number | null; read: boolean } | null>(null);
+  const openedChat = useRef<{
+    key: string;
+    visit: number;
+    marker: number | null;
+    read: boolean;
+  } | null>(null);
   useEffect(() => {
-    // Returning to the same task after it was hidden opens it again.
-    if (!conversationVisible) openedChat.current = null;
+    // Returning from Routines opens the chat again. Temporary covers only pause the read.
+    if (routinesOpen) openedChat.current = null;
     if (
       !taskKey ||
       !connectedNow ||
@@ -1517,8 +1522,8 @@ export function Shell({
     )
       return;
     // A mark another device added while history loaded is newer than this opening.
-    if (openedChat.current?.key !== taskKey)
-      openedChat.current = { key: taskKey, marker, read: false };
+    if (openedChat.current?.key !== taskKey || openedChat.current.visit !== visit)
+      openedChat.current = { key: taskKey, visit, marker, read: false };
     if (!readingChat) return;
     if (!openedChat.current.read) {
       openedChat.current.read = true;
@@ -1526,6 +1531,8 @@ export function Shell({
     } else if (taskUnread && marker === null) readTask(taskKey, false);
   }, [
     taskKey,
+    visit,
+    routinesOpen,
     taskUnread,
     marker,
     connectedNow,
