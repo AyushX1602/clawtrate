@@ -92,6 +92,17 @@ describe("F-557: your files on your message", () => {
     expect(html.match(/data-testid="sent-files"/g)).toHaveLength(1);
   });
 
+  it("#6185: a message sent again with the files of a whole run shows each of them, and says of none that it is missing", () => {
+    const files = Array.from({ length: 24 }, (_, n) => ({ ...notes, fileName: `notes-${n}.txt` }));
+    const { html, kinds } = render(files, "m1:user", "Read these");
+    expect(kinds).toEqual(files.map(() => "sent-file"));
+    const rows = render([notes], "m1:user", "Read these").html.match(/>[^<]+</gu)!;
+    const texts = files.flatMap(({ fileName }) =>
+      rows.slice(0, -1).map((text) => text.replaceAll("notes.txt", fileName)),
+    );
+    expect(html.match(/>[^<]+</gu)).toEqual([...texts, rows.at(-1)]);
+  });
+
   it("#4640: words with no files are drawn as they are", () => {
     expect(render([], "m1:user", "Just words").html).toBe('<div class="bubble">Just words</div>');
   });

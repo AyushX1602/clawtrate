@@ -46,11 +46,12 @@ import { shellModels, shownModels, withKnownPrices, type KeptModel } from "./age
 import { FOLLOW_LOOK_MS, LOOK_DEADLINE_MS } from "./agents/setup.ts";
 import {
   type FileToCarry,
+  MAX_CARRY_BYTES,
   type NotCarried,
   NotCarriedError,
   notCarriedOf,
+  RUN_TOO_MUCH_TO_CARRY,
   sendParts,
-  TOO_MUCH_TO_CARRY,
   tooMuchToCarry,
 } from "./carry.ts";
 import {
@@ -220,9 +221,10 @@ export const MOVE_BOTS_MAX = 100;
 export const NO_FILES_THERE = "Files can't go with a message to a bot on another machine yet.";
 /** A computer bots work on whose name isn't known, where a sentence names it mid-way. */
 const THAT_COMPUTER = "the computer this bot works on";
+const MB = 1024 * 1024;
 /** Files that didn't go with their turn to a machine: why, and the name of the one it was for. */
 export class FilesNotSentError extends Error {
-  readonly why: NotCarried | "too-old" | keyof typeof TOO_MUCH_TO_CARRY;
+  readonly why: NotCarried | "too-old" | "too-many" | "too-large";
   readonly file: string;
 
   constructor(why: FilesNotSentError["why"], file = "") {
@@ -237,8 +239,9 @@ export class FilesNotSentError extends Error {
       case "too-old":
         return NO_FILES_THERE;
       case "too-many":
+        return RUN_TOO_MUCH_TO_CARRY;
       case "too-large":
-        return TOO_MUCH_TO_CARRY[this.why];
+        return `These files are over ${MAX_CARRY_BYTES / MB} MB together. That's the most you can send at once to a bot on another computer.`;
       case "changed":
       case "not-whole":
         return `${this.file} didn't arrive whole on ${machine}. Send the message again.`;

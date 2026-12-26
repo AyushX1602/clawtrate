@@ -34,7 +34,14 @@ export async function say(who: Peer, key: string, text: string) {
 export async function team(
   asks = true,
   role: "member" | "manager" | "owner" = "member",
-  before?: string | ((db: DatabaseSync, botId: string, home: string) => void),
+  before?:
+    | string
+    | ((
+        db: DatabaseSync,
+        botId: string,
+        home: string,
+        chat: { record: ReturnType<typeof testRecord>; key: string },
+      ) => void),
 ) {
   const { e, me, botId, key } = await alone();
   me.client.stop();
@@ -57,7 +64,7 @@ export async function team(
   ]);
   /** One of the owner's kind of devices, from before the team, that nobody was given. */
   const unmarked = addDevice(record, db, null, ["read", "operate", "manage"]);
-  if (typeof before === "function") before(db, botId, e.home);
+  if (typeof before === "function") before(db, botId, e.home, { record, key });
   db.close();
   record.close();
   const agent = { clock: { sleep }, capabilities: { asksEveryTime: asks } };

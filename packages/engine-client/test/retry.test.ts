@@ -17,9 +17,12 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { readWhole } from "../src/commands/files.ts";
 import { NOT_TO_RETRY } from "../src/commands/retry.ts";
 import { OutcomeUnknownError } from "../src/errors.ts";
+import type { From } from "../../engine/src/turns/speaker.ts";
 import { accountIdOf, createEngineSession, DEFAULT_MODEL } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+import { team } from "./team.ts";
 
+const OWNER: From = { allowed: "owner", owner: true };
 const NOTES = Buffer.from("Water the beds on Tuesday.\n");
 
 /** The host's store, as the desktop app's attach handler keeps a person's files. */
@@ -429,7 +432,7 @@ describe("#6185: Try again on a run given several messages", () => {
     expect(run()).not.toHaveProperty("sendsAgain");
   });
 
-  it("#6185: gives the bot all the files of both messages, more than one is sent with, and again when that fails too", async () => {
+  it("#6185: gives the bot all the files of each message, more than one is sent with, and again when that fails too, and the chat shows them all", async () => {
     const held = Promise.withResolvers<void>();
     const { address, agent } = await engine([[{ type: "pause", ms: 1 }, ...FAIL], FAIL, ANSWER], {
       agent: { clock: { sleep: () => held.promise }, capabilities: { canSteer: true } },
@@ -439,7 +442,7 @@ describe("#6185: Try again on a run given several messages", () => {
     const session = createEngineSession(me.client, { attachments: store });
     const { key } = await session.apply({ type: "newTask", botId: await bot(me), label: "Plan" });
     await session.apply({ type: "openSession", key });
-    const names = (text: string) => [1, 2, 3, 4, 5, 6].map((n) => `${text}${n}.txt`);
+    const names = (text: string) => [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `${text}${n}.txt`);
     const send = (text: string) => {
       const attachmentIds = names(text).map(
         (name) =>
@@ -452,8 +455,10 @@ describe("#6185: Try again on a run given several messages", () => {
     const { messageId } = await send("One");
     await until(me.client, () => me.client.record(key)?.turns[0]?.canSteer);
     await send("Two");
-    await vi.waitFor(() => expect(agent.steered).toHaveLength(1));
+    await send("Three");
+    await vi.waitFor(() => expect(agent.steered).toHaveLength(2));
     held.resolve();
+    const all = ["One", "Two", "Three"].flatMap(names);
     const failed = (n: number) =>
       until(me.client, () => me.client.record(key)?.turns[n]?.status === "failed");
     await failed(0);
@@ -462,12 +467,53 @@ describe("#6185: Try again on a run given several messages", () => {
     await session.apply({ type: "sendAgain", key, messageId: copy! });
     await answered(me, key);
     for (const turn of agent.started.slice(1)) {
-      expect(turn.files?.map(({ name }) => name)).toEqual([...names("One"), ...names("Two")]);
+      expect(turn.files?.map(({ name }) => name)).toEqual(all);
       expect(turn.files?.map(({ path }) => readFileSync(path, "utf8"))).toEqual(
         turn.files?.map(({ name }) => name),
       );
     }
     expect(agent.started).toHaveLength(3);
+    const item = me.client.state.transcripts[key]!.items.find((each) => each.messageId === copy)!;
+    expect(item.attachments?.map(({ fileName }) => fileName)).toEqual(all);
+    expect(item.cut).toBeUndefined();
+    expect(item.truncated).toBeUndefined();
+  });
+
+  it("#6185: with a team, the number on the card is how many messages go, without an answer someone else gave", async () => {
+    const { owner, key } = await team(true, "owner", (db, _botId, _home, chat) => {
+      let at = Date.now();
+      const commit = (kind: string, payload: Record<string, unknown>, from: From = OWNER) => {
+        const { receipt } = chat.record.commit({ id: randomUUID(), kind, payload, at: ++at, from });
+        expect(receipt.error).toBeNull();
+        return receipt.made[0]!;
+      };
+      const says = (text: string) => commit("message.send", { taskId: chat.key, text });
+      const first = says("One");
+      const turnId = chat.record.view((state) => state.turnsOfMessage(first)).at(-1)!.id;
+      commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
+      commit("message.hand", { messageId: says("Two") });
+      const asked = { kind: "question", prompt: "Which bed?", options: [], status: "open" };
+      for (const [requestId, text, from] of [
+        ["q1", "Theirs", { allowed: "owner", owner: false, person: "sam" }],
+        ["q2", "Mine", OWNER],
+      ] as const) {
+        commit("turn.request", { turnId, requestId, ...asked });
+        commit("request.answer", { turnId, requestId, answer: { text } }, from);
+      }
+      db.exec("UPDATE effects SET status = 'succeeded' WHERE status IN ('pending', 'running')");
+      commit("turn.end", { turnId, status: "failed", failureKind: "other" });
+    });
+    await owner.apply({ type: "openSession", key });
+    const run = await until(owner.client, (state) =>
+      state.transcripts[key]?.runs.find((each) => each.state === "failed"),
+    );
+    expect(run.sendsAgain).toBe(3);
+    const messageId = run.anchorItemId!;
+    const { messageId: copy } = await owner.apply({ type: "sendAgain", key, messageId });
+    const sent = await until(owner.client, () =>
+      persons(owner, key).find((each) => each.id === copy),
+    );
+    expect(sent.text).toBe('One\n\nTwo\n\nAnswer to "Which bed?": Mine');
   });
 
   it("#6185: pressed on two devices at once makes one run, and neither offers it again", async () => {

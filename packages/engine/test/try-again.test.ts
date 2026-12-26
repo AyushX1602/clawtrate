@@ -210,15 +210,16 @@ describe("#6185: Try again sends everything the person said into a run that fail
   });
 
   it.each([
-    ["files", 6, 1, "These are more than 10 files together."],
-    ["bytes", 2, 20 * 1024 * 1024, "These files are over 64 MB together."],
+    ["files", 6, 1],
+    ["bytes", 2, 20 * 1024 * 1024],
   ])(
     "#6185: refuses more %s together than a bot on another computer is sent, before anything is sent, and sends them once it works here",
-    (_, each, size, why) => {
+    (_, each, size) => {
       const { e, first, works } = withFiles(each, size);
       const count = e.messages().length;
       works("studio");
-      const said = `${why} That's the most you can send at once to a bot on another computer.`;
+      const said =
+        "A bot on another computer takes at most 10 files and 64 MB at once, and this run has more. Send them in parts.";
       expect(e.again(first).error).toBe(said);
       expect(e.messages()).toHaveLength(count);
       expect(e.marks()).toEqual([]);

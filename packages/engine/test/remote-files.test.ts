@@ -1643,7 +1643,7 @@ describe("files as they are carried between two computers", () => {
     const many = Array.from({ length: 11 }, () => file(1));
     const tooMany = await hub.carry(one, many, how).catch((error: unknown) => error);
     expect((tooMany as { line(): string }).line()).toBe(
-      "These are more than 10 files together. That's the most you can send at once to a bot on another computer.",
+      "A bot on another computer takes at most 10 files and 64 MB at once, and this run has more. Send them in parts.",
     );
     expect(sent).toHaveLength(before);
 

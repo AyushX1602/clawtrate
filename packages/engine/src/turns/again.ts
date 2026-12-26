@@ -5,7 +5,7 @@
 // go, as a run isn't given that either.
 import type { Command, Decision, Message, StateView, Task, TaskLink, Turn } from "../types.ts";
 import type { MessageQuote, MessageReply } from "../wire/frames.ts";
-import { TOO_MUCH_TO_CARRY, tooMuchToCarry } from "../carry.ts";
+import { RUN_TOO_MUCH_TO_CARRY, tooMuchToCarry } from "../carry.ts";
 import { saidInto } from "../wire/again.ts";
 import { messageFiles, type NamedFile } from "../tools/put.ts";
 import { retriedTurns } from "../tools/tool.ts";
@@ -81,8 +81,7 @@ export function goesAgain(
   if ("refused" in named) return named;
   const { files } = named;
   const elsewhere = (state.bot(task.botId)?.worksOn ?? null) !== null;
-  const tooMuch = elsewhere ? tooMuchToCarry(files) : undefined;
-  if (tooMuch !== undefined) return { refused: TOO_MUCH_TO_CARRY[tooMuch] };
+  if (elsewhere && tooMuchToCarry(files) !== undefined) return { refused: RUN_TOO_MUCH_TO_CARRY };
   const links = new Map<string, TaskLink>();
   for (const link of said.flatMap((message) => message.links))
     if (link.state === "open" && link.taskId !== task.id) links.set(link.taskId, link);
