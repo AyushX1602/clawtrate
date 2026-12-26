@@ -1717,6 +1717,28 @@ it.each(["line", "card", "parent"])(
   },
 );
 
+it.each(["refused", "new chat"])(
+  "#5897: a denied first line that would stay gets the same notice, once (%s)",
+  async (how) => {
+    const { gateway } = server;
+    const refused = how === "refused";
+    gateway.next.push(null, ...(refused ? [denied()] : []));
+    const { engine, delivery, message } = await mentioned(() => (refused ? how : "duplicate"));
+    await server.world.host.settled();
+    if (!refused)
+      for (let times = 0; times < 2; times += 1) {
+        gateway.next.push(denied());
+        const offer = { as: "offer", card: delivery.eventId, text: "canary-answer" };
+        expect(await server.send(engine, delivery, offer)).toMatchObject({
+          value: { outcome: "failed", why: "permission-missing" },
+        });
+      }
+    expect(gateway.next).toEqual([]);
+    expect(gateway.texts(CHANNEL)).toEqual([threadNotice]);
+    expect(gateway.texts(message.id)).toEqual([]);
+  },
+);
+
 it.each(["unknown", "existing", "missing", "edit", "answer"])(
   "#5897: only a denied line or card post in a thread the app opened gets a notice (%s)",
   async (which) => {

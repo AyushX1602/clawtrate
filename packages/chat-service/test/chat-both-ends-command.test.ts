@@ -3,7 +3,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { soon } from "../../engine/test/chat-service-stand-in.ts";
 import { InstallationRoom } from "../src/installation-room.ts";
 import { ANSWER, COMMAND, MINUTE, talks } from "./chat-both-ends.ts";
-import { atDiscord, bothEnds, chosen } from "./chat-ends.ts";
+import { atDiscord, bothEnds, chosen, losesNext } from "./chat-ends.ts";
 import { CHANNEL as SERVER_CHANNEL } from "./listener/server.ts";
 
 talks(COMMAND);
@@ -195,3 +195,61 @@ it("#5897: a command can report a failure at its live address after the service 
   release();
   await soon(() => expect(person.sees("channel")).toEqual([...before, ...COMMAND.failed.channel]));
 });
+
+it.each(["while the line is cut", "and its last line is lost"])(
+  "#5897: a command that fails %s says so once at its own address, though the service forgot it",
+  async (how) => {
+    const ends = await bothEnds();
+    const person = COMMAND.at(ends);
+    await ends.link(person, "channel");
+    const before = person.sees("channel");
+    const release = ends.holds([
+      { type: "end", outcome: "failed", failure: { kind: "not_signed_in", message: "signed out" } },
+    ]);
+    await person.types("Is the light on?", "channel");
+    await soon(() => expect(ends.given).toHaveLength(1));
+    await ends.world.host.settled();
+    const lost = how === "while the line is cut" ? undefined : losesNext(ends);
+    if (!lost) await ends.offline();
+    release();
+    await (lost?.() ??
+      soon(async () => {
+        const [task] = ends.engine.tasks();
+        expect((await ends.engine.snapshot(task!.id)).turns).toMatchObject([{ status: "failed" }]);
+      }));
+    await ends.world.restart();
+    await ends.online();
+    await soon(() =>
+      expect(person.sees("channel")).toEqual([...before, ...COMMAND.failed.channel]),
+    );
+    await ends.quiet();
+    expect(person.sees("channel")).toEqual([...before, ...COMMAND.failed.channel]);
+  },
+);
+
+it.each(["live", "held"])(
+  "#5897: a new chat's confirmation that was lost on its way comes once the line is back (%s)",
+  async (how) => {
+    const ends = await bothEnds();
+    const person = COMMAND.at(ends);
+    await ends.link(person, "channel");
+    const before = person.sees("channel");
+    ends.world.still();
+    if (how === "held") await ends.offline();
+    const lost = losesNext(ends);
+    await person.types("new chat", "channel");
+    if (how === "held") {
+      await ends.waits(1);
+      await ends.passes(11_000);
+      await ends.online();
+    }
+    await lost();
+    await ends.online();
+    const line = COMMAND.own("New chat. What should Maple do?");
+    await soon(() => expect(person.sees("channel")).toEqual([...before, line]));
+    await ends.quiet();
+    expect(person.sees("channel")).toEqual([...before, line]);
+    expect(ends.given).toEqual([]);
+    expect(await ends.chats()).toEqual([]);
+  },
+);
