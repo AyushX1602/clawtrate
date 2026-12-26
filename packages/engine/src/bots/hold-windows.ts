@@ -260,7 +260,10 @@ async function warm(): Promise<void> {
     const worker = (pipe = start());
     if (!worker) return;
     worker.ref();
-    const timer = setTimeout(() => unavailable(worker), START_MS);
+    // Its "ready" can have come while the engine was busy, as it is when it opens a large record: that
+    // is read first, and only one that hasn't come by then is too late.
+    const late = () => void (starting === ready && unavailable(worker));
+    const timer = setTimeout(() => setImmediate(late), START_MS);
     const ready = new Promise<void>((resolve) => {
       worker.once("message", () => resolve());
       worker.once("exit", () => resolve());
@@ -297,13 +300,15 @@ export async function prepareReports(): Promise<() => void> {
 }
 
 /**
- * Warm the shared helper on startup. The last engine waits for its child on shutdown: one that still
- * starts is stopped at once, so nothing waits for it, and any other once `rest` has ended.
+ * Warm the shared helper on startup, which doesn't wait for it: what reads a file or a folder waits
+ * itself (`warm`), as a run does for a while (`warmSoon`). The last engine waits for its child on
+ * shutdown: one that still starts is stopped at once, so nothing waits for it, and any other once
+ * `rest` has ended.
  */
-export async function prepareFolderReads(): Promise<(rest?: Promise<unknown>) => Promise<void>> {
+export function prepareFolderReads(): (rest?: Promise<unknown>) => Promise<void> {
   engines++;
   closed = false;
-  await warmSoon();
+  void warm();
   return async (rest) => {
     if (--engines !== 0) return;
     closed = true;

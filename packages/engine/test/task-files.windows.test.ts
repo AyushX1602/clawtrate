@@ -121,6 +121,34 @@ async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Fram
   }
 }
 
+/**
+ * From here on an engine imported anew runs, in place of its helper's `own` script, what `script`
+ * makes of it. Each start of one is added to what this returns.
+ */
+function replaceHelper(script: (own: string) => string): string[] {
+  const starts: string[] = [];
+  vi.resetModules();
+  vi.doMock("node:worker_threads", async (load) => {
+    const threads = await load<typeof Threads>();
+    return {
+      ...threads,
+      Worker: class extends threads.Worker {
+        constructor(code: string, options: Threads.WorkerOptions) {
+          const own = Buffer.from(String(options.workerData), "base64").toString("utf16le");
+          const workerData = Buffer.from(script(own), "utf16le").toString("base64");
+          super(code, { ...options, workerData });
+          starts.push("helper");
+        }
+      },
+    };
+  });
+  onTestFinished(() => {
+    vi.doUnmock("node:worker_threads");
+    vi.resetModules();
+  });
+  return starts;
+}
+
 let ids = 0;
 async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
   const id = `c-${++ids}`;
@@ -309,26 +337,8 @@ describe.runIf(process.platform === "win32")("a task's files and a bot's folder 
   });
 
   it("#6099: an engine closes within five seconds while a folder waits for a helper that hasn't started", async () => {
-    vi.resetModules();
-    const starts: string[] = [];
-    vi.doMock("node:worker_threads", async (load) => {
-      const threads = await load<typeof Threads>();
-      return {
-        ...threads,
-        Worker: class extends threads.Worker {
-          constructor(code: string, options: Threads.WorkerOptions) {
-            // A real PowerShell that never says it is ready.
-            const script = Buffer.from("[Threading.Thread]::Sleep(60000)", "utf16le");
-            super(code, { ...options, workerData: script.toString("base64") });
-            starts.push("helper");
-          }
-        },
-      };
-    });
-    onTestFinished(() => {
-      vi.doUnmock("node:worker_threads");
-      vi.resetModules();
-    });
+    // A real PowerShell that never says it is ready.
+    const starts = replaceHelper(() => "[Threading.Thread]::Sleep(60000)");
     const { startEngine: start } = await import("../src/index.ts");
     const e = await engine(undefined, start);
     const { botId } = await newBot(e);
@@ -340,6 +350,48 @@ describe.runIf(process.platform === "win32")("a task's files and a bot's folder 
     expect(performance.now() - from).toBeLessThan(5_000);
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(starts).toEqual(["helper"]);
+  }, 40_000);
+
+  /** A task whose run is over and reported `plan.md`, in an engine with the helper `replaceHelper` set. */
+  async function reported() {
+    const { startEngine: start } = await import("../src/index.ts");
+    const e = await engine(undefined, start);
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    writeFileSync(join(folder, "plan.md"), NOTES);
+    e.plan(() => [[changed("first", [{ path: "plan.md", kind: "made" }])]]);
+    await turn(e.peer, taskId, 1);
+    return { ...e, taskId };
+  }
+
+  it("#6400: an engine opens and works while its helper still starts, and a file a run made opens once the helper has checked it", async () => {
+    const resume = join(tempDir("engine-late-helper-"), "resume");
+    const waits = `while (![IO.File]::Exists('${resume.replaceAll("'", "''")}')) { [Threading.Thread]::Sleep(20) }`;
+    const starts = replaceHelper((own) => `${waits}\n${own}`);
+    const { started, peer, taskId } = await reported();
+    let given = false;
+    const page = read(await owner(started.port), "task.files", { taskId });
+    void page.finally(() => (given = true));
+    await read(peer, "devices.list", {});
+    expect(given).toBe(false);
+    writeFileSync(resume, "");
+    const made = { path: "plan.md", outside: false, present: true, size: NOTES.length };
+    const { files: listed, unchecked } = await page;
+    expect(listed).toMatchObject([made]);
+    expect(unchecked).toBeUndefined();
+    expect((await readAll(peer, taskId, "plan.md", 3)).bytes).toBe(NOTES);
+    expect(starts).toEqual(["helper"]);
+    // The run waits five seconds for the helper before it goes on.
+  }, 40_000);
+
+  it("#6400: with a helper that ends and never answered, an engine opens and works, and gives no file a run made", async () => {
+    replaceHelper(() => "[Threading.Thread]::Sleep(6000)");
+    const { peer, taskId } = await reported();
+    expect(await read(peer, "task.files", { taskId })).toMatchObject({ files: [], unchecked: 1 });
+    expect(await read(peer, "task.files.file", { taskId, path: "plan.md" })).toEqual({
+      refused: FILE_UNREADABLE,
+    });
+    // The run waits five seconds for the helper before it goes on.
   }, 40_000);
 
   it("#2111: a turn prepares file reports before opening the session and releases them at the end", async () => {

@@ -614,7 +614,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   /** A port only suggested, given way to a free one when a closed start found it taken. */
   let suggested = options.port;
   const folderReads = new Map<AbortSignal, Promise<unknown>>();
-  let closeFolderReads: Awaited<ReturnType<typeof prepareFolderReads>> | undefined;
+  let closeFolderReads: ReturnType<typeof prepareFolderReads> | undefined;
 
   const folderChecks = new AbortController();
   const shutDown = async (): Promise<void> => {
@@ -681,7 +681,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   try {
     const { botsRoot } = prepareHome(folder);
-    if (process.platform === "win32") closeFolderReads = await prepareFolderReads();
+    if (process.platform === "win32") closeFolderReads = prepareFolderReads();
     const checkFolders = (record: EngineRecord) => {
       const checks = checkBots({ record, botsRoot, at: clock.now(), signal: folderChecks.signal });
       void checks?.catch(() => log?.("Some bot folders could not be checked at startup."));
