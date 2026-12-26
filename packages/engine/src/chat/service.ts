@@ -412,6 +412,9 @@ export class ChatServices {
 
   #ready({ at, ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
     this.#ahead = at - this.#options.clock.now();
+    // The service takes this engine, so no update is needed to link.
+    for (const [device, step] of this.#ended)
+      if (step.step === "ended" && step.why === "outdated") this.#ended.delete(device);
     this.chat.setRight();
     this.#canRead = reads === true;
     // Before anything else, as anything else may send. Nothing goes until all of it is read.

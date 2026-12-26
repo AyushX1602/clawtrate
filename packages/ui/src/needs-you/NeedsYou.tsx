@@ -6,6 +6,7 @@
 
 import type { Bot, Task } from "@clawtrate/core";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useMinuteClock } from "../cards/context.tsx";
 import { ComputerRow, useComputerQuestion } from "../joining/ComputerQuestion.tsx";
 import { useJoinQuestion } from "../joining/JoinQuestion.tsx";
 import { JoinRow } from "../joining/JoinRow.tsx";
@@ -31,7 +32,9 @@ export function NeedsYou({
   asked: boolean;
   onOpen: (botId: string, key: string) => void;
 }) {
-  const open = useMemo(() => needsYouRows(bots, tasksByBot), [bots, tasksByBot]);
+  // A row can say when its channel was linked, with the day once that is another one.
+  const now = useMinuteClock();
+  const open = useMemo(() => needsYouRows(bots, tasksByBot, now), [bots, tasksByBot, now]);
   const empty = {
     place,
     tasksByBot,

@@ -118,7 +118,7 @@ async function shows(
   from: Pick<
     Parameters<typeof useServiceLinks>[0],
     "asked" | "first" | "engine" | "openUpdates"
-  > = {
+  > & { announce?: (words: string) => void } = {
     asked: null,
     first: null,
   },
@@ -205,19 +205,53 @@ it("#5898: Link and Move identify the signed-in account and only Discord explain
     expect(tree!.root.findAllByType("dt").map(words).at(-1)).toBe("Signed in as");
     expect(tree!.root.findAllByType("dd").map(words).at(-1)).toBe(person);
   };
+  /** What is read with the button that the keyboard starts on. */
+  const described = () => {
+    const [button] = tree!.root.findAllByProps({ "data-link": "" });
+    const ids = String(button!.props["aria-describedby"] ?? "").split(" ");
+    return ids.filter(Boolean).map((id) => words(tree!.root.findAllByProps({ id })[0]!));
+  };
   signed();
+  expect(described()).toEqual([`Signed in as${person}`, hint]);
   expect(words(tree!.root)).toContain(hint);
   await at.says({ links: [linkIn(channel)], linking: { ...asks(channel, "r2"), person } });
   await choosePip();
   expect(titles()[0]).toMatch(/^Move /);
   signed();
+  expect(described()).toEqual([`Signed in as${person}`, hint]);
   expect(words(tree!.root)).toContain(hint);
   await at.says({ linking: asks(direct, "r3") });
   expect(words(tree!.root)).not.toContain("Signed in as");
   expect(words(tree!.root)).not.toContain(hint);
+  expect(described()).toEqual([]);
   await at.says({ linking: { ...asks(DIRECT, "r4"), person } });
   signed();
   expect(words(tree!.root)).not.toContain(hint);
+  expect(described()).toEqual([`Signed in as${person}`]);
+});
+
+it.each<ServiceLinking>([
+  { step: "linked", service: "slack", linkId: "link-1" },
+  { step: "ended", service: "slack", why: "expired" },
+  { step: "ended", service: "slack", why: "refused" },
+])("#5898: a new link says nothing of how the one before it came out (%o)", async (before) => {
+  const announce = vi.fn();
+  const at = await shows(
+    { links: [linkIn(DIRECT)], linking: before },
+    { asked: { service: "discord" }, first: null, announce },
+  );
+  const dialogs = () => tree!.root.findAllByType("dialog");
+  const { promise, reject } = Promise.withResolvers<never>();
+  at.invoke.mockReturnValueOnce(promise);
+  await press({ "data-add": "discord" });
+  expect(dialogs()).toEqual([]);
+  await act(async () => reject(new Error("Discord can't be reached.")));
+  expect(dialogs()).toEqual([]);
+  expect(alerts()).toEqual(["Discord can't be reached."]);
+  expect(announce).not.toHaveBeenCalled();
+  await at.says({ linking: { step: "browser", service: "discord" } });
+  await at.says({ linking: { step: "ended", service: "discord", why: "expired" } });
+  expect(dialogs()).toHaveLength(1);
 });
 
 it("#4187: the bot that answers in a place already is offered there before the one the person came from", async () => {
