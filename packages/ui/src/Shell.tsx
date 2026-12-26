@@ -3221,7 +3221,10 @@ export function Shell({
                 state.bots.find((each) => each.isDefault);
               if (deleted && main) {
                 // The Work drawer closes first, so the conversation behind it can take focus.
-                if (drawerOpen) setPanel(false);
+                if (drawerOpen) {
+                  keepFocus.current = true;
+                  setPanel(false);
+                }
                 const latest = summarize(state.tasksByBot[main.id] ?? [], {}, null).latest;
                 if (latest) selection.selectTask(main.id, latest.key);
                 else selection.selectBot(main.id);
