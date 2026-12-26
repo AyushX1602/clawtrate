@@ -647,19 +647,24 @@ function commandShell(env: Readonly<Record<string, string>>, host: LaunchHost): 
 /** npm's variable for the check of what it installs. */
 const NPM_AUDIT = "npm_config_audit";
 
+/** `text` as one word of a shell. */
+const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
+
 /**
- * The shell of a bot whose commands can ask first: `commandShell`, without what only OpenCode's
- * start is given.
- * It keeps that shell's name, by which OpenCode tells the bot how to write a command.
+ * The shell a bot's commands run in: `commandShell`, without what only OpenCode's start is given.
+ * It keeps that shell's name, by which OpenCode tells the bot how to write a command. A bot with
+ * full access is given it as `SHELL`, which its commands get back as the person has it.
  */
 const openCodeShell: NonNullable<AcpAgent["ownFile"]> = ({ env, permissionMode }, host) => {
-  if (permissionMode === "full-access" || host.platform === "win32") return undefined;
+  if (host.platform === "win32") return undefined;
   const shell = commandShell(env, host);
   const audit = setsForNpm(env, NPM_AUDIT) ? "" : ` ${NPM_AUDIT}`;
+  const own = env.SHELL === undefined ? "unset SHELL" : `export SHELL=${quoted(env.SHELL)}`;
   const words = [
     "#!/bin/sh",
     `unset OPENCODE_SERVER_USERNAME OPENCODE_SERVER_PASSWORD${audit}`,
-    `exec '${shell.replaceAll("'", "'\\''")}' "$@"`,
+    ...(permissionMode === "full-access" ? [own] : []),
+    `exec ${quoted(shell)} "$@"`,
   ];
   return { name: posix.basename(shell), words: `${words.join("\n")}\n` };
 };
@@ -678,6 +683,7 @@ function withShell(
 const openCodeStart: NonNullable<AcpAgent["ownStart"]> = ({
   access: { port, password },
   env,
+  permissionMode,
   file,
 }) => ({
   // Each value is a word of its own, which every version reads the same way.
@@ -688,7 +694,8 @@ const openCodeStart: NonNullable<AcpAgent["ownStart"]> = ({
     ...(port === undefined ? [] : ["--port", String(port)]),
   ],
   env: {
-    ...withShell(env, file),
+    // With full access a shell the person chose in OpenCode's own settings goes before this one.
+    ...(permissionMode === "full-access" ? file && { SHELL: file } : withShell(env, file)),
     ...(password === undefined
       ? {}
       : { OPENCODE_SERVER_USERNAME: LOCAL_USER, OPENCODE_SERVER_PASSWORD: password }),

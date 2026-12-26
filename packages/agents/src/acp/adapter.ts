@@ -86,6 +86,7 @@ const launchWith =
       agent.ownStart?.({
         access: given.access,
         env: input.env,
+        permissionMode: input.permissionMode,
         ...(given.file === undefined ? {} : { file: given.file }),
       });
     return acpLaunch(
@@ -311,7 +312,7 @@ export class AcpAdapter implements AgentAdapter {
       const { freeLimit: limit, rulesInForce: rules } = agent;
       const asks = takes !== "none" && typeof heldTo === "string" && limit?.of(heldTo) === true;
       const run = (): StartedProgram => {
-        const own = takes === "all" ? agent.ownFile?.(input, host) : undefined;
+        const own = takes === "none" ? undefined : agent.ownFile?.(input, host);
         const file = own && putFile(own);
         let held: ProgramLaunch;
         let process: CodexProcess;
@@ -337,6 +338,7 @@ export class AcpAdapter implements AgentAdapter {
         return {
           process,
           ...(takes === "all" ? { secret } : {}),
+          ...(file && { keepsFile: file.keep }),
           ...(version === undefined ? {} : { reports }),
           ...(asks && {
             freeLimit: async (id: string) =>

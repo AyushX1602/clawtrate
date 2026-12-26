@@ -80,6 +80,8 @@ export interface StartedProgram {
   readonly process: AgentProcess;
   /** What only this start of it was given, never to be shown. */
   readonly secret?: string;
+  /** Puts the start's own file back when it is gone: called as each turn starts. */
+  readonly keepsFile?: () => void;
   /** Told the version it reports as it starts, before anything else is sent: a throw refuses it. */
   readonly reports?: (version: string) => void;
   /** Whether the agent's own free models are used up for the conversation `id`, as it says now. */
@@ -200,6 +202,7 @@ export class AcpSession implements AgentSession {
   readonly #restart: (() => Promise<() => StartedProgram>) | undefined;
   #reports: StartedProgram["reports"];
   #freeLimit: StartedProgram["freeLimit"];
+  #keepsFile: StartedProgram["keepsFile"];
   #rulesInForce: StartedProgram["rulesInForce"];
   #openQuestion: StartedProgram["openQuestion"];
   /** What the bot does without while it asks first, as its program said last. */
@@ -274,6 +277,7 @@ export class AcpSession implements AgentSession {
     this.#mode = input.mode;
     this.#reports = started.reports;
     this.#freeLimit = started.freeLimit;
+    this.#keepsFile = started.keepsFile;
     this.#rulesInForce = started.rulesInForce;
     this.#openQuestion = started.openQuestion;
     this.#otherFolder = started.otherFolder;
@@ -447,6 +451,7 @@ export class AcpSession implements AgentSession {
       this.#gone = started.gone;
       this.#reports = reports;
       this.#freeLimit = freeLimit;
+      this.#keepsFile = started.keepsFile;
       this.#rulesInForce = rulesInForce;
       this.#openQuestion = openQuestion;
       this.#secrets = this.#secretsWith(secret);
@@ -663,6 +668,7 @@ export class AcpSession implements AgentSession {
       this.#end(turn, { failure: { kind: "other", message: may } });
       return void (await this.close());
     }
+    this.#keepsFile?.();
     // From here to the prompt's write nothing is awaited, so no update can come between them.
     const refused = this.#confirmed(plan.wanted);
     const mode = plan.wanted.find(([name]) => name === "mode")?.[1];
