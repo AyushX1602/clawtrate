@@ -1389,7 +1389,8 @@ function exceptionFrames(trace: unknown): string[] {
   for (const entry of trace) {
     const raw = record(entry)?.symbol;
     if (typeof raw !== "string" || /[\\=?]/.test(raw)) continue;
-    const symbol = frameName(raw);
+    // Check the whole frame for paths before dropping Swift and C++ parameters.
+    const symbol = frameName(raw)?.replace(/\([^()]+\)$/, "");
     if (!symbol || !CALL_NAME.test(symbol)) continue;
     // A setup code can look like a function name, including after frameName strips an address.
     if (/[A-Z2-7]{20}/.test(symbol) || /^[a-z2-7]{20}$/i.test(symbol)) continue;

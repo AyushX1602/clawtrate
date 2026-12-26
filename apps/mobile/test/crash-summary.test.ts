@@ -49,6 +49,23 @@ it("#6261: an uncaught native exception names its class and the first five calls
   });
 });
 
+it("#6261: Swift and C++ calls keep their names without revealing their parameters", () => {
+  expect(
+    crashSummary({
+      ...body,
+      lastExceptionBacktrace: [
+        { symbol: "SampleView.render(_:)" },
+        { symbol: "facebook::react::handleError(int)" },
+        { symbol: `SampleView.update(${code})` },
+        { symbol: "SampleView.load(/private/example)" },
+        { symbol: `${code}(int)` },
+        { symbol: "a private message(int)" },
+        { symbol: "__cxa_throw(void*)" },
+      ],
+    }).frames,
+  ).toEqual(["SampleView.render", "facebook::react::handleError", "SampleView.update"]);
+});
+
 it("#6261: a React Native fatal exception names the unhandled JS error without its message", () => {
   expect(
     crashSummary({
