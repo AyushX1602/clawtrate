@@ -197,7 +197,7 @@ export const STOP_UNCONFIRMED =
 export const INPUT_UNCONFIRMED =
   "The machine this bot works on didn't confirm it took that, so the run was stopped. Nothing was sent again.";
 /** How long a chat's next run waits at most for a message that comes back from the one before. */
-const RETURNED_WAIT_MS = 5_000;
+export const RETURNED_WAIT_MS = 5_000;
 /** A Stop that hasn't ended its turn in this long is taken as not confirmed. */
 export const STOP_CONFIRM_MS = 30_000;
 
@@ -3966,6 +3966,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * write that fails runs the effect again, and the program may have the words.
    */
   const steersOver = new Map<string, { said: Payload; later: UnansweredError["later"] }>();
+  /** Each message being given to a run, by its steer: called once what came of it is written. */
+  const beingGiven = new Map<string, () => void>();
 
   const handlers: Record<string, EffectHandler> = {
     "turn.start": startTurn,
@@ -4103,15 +4105,25 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return undefined;
     },
   };
-  // The task's next run waits for each message being given to this one (`Running.returned`).
+  // The task's next run waits for each message being given to this one (`Running.returned`), until
+  // what came of it is written: a write that fails is tried again, for the same effect.
   const giveSteer = handlers["turn.steer"]!;
   handlers["turn.steer"] = (effect, rest) => {
+    const { effectId } = effect;
     const given = giveSteer(effect, rest);
-    const settled = given.then(
-      () => {},
-      () => {},
-    );
-    runningFor(effect.payload)?.steers.add(settled);
+    const turn = runningFor(effect.payload);
+    if (turn !== undefined && !beingGiven.has(effectId)) {
+      const written = Promise.withResolvers<void>();
+      beingGiven.set(effectId, written.resolve);
+      turn.steers.add(written.promise);
+    }
+    const over = () => {
+      beingGiven.get(effectId)?.();
+      beingGiven.delete(effectId);
+    };
+    given.then(over, () => {
+      if (closing) over();
+    });
     return given;
   };
 
@@ -4220,6 +4232,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     },
     async close() {
       closing = true;
+      for (const over of beingGiven.values()) over();
       unsubscribe();
       stopLimitCheck();
       stopLinks.abort();
