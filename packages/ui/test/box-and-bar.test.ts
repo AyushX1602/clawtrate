@@ -4,13 +4,14 @@
 import type { BridgeCommand, BridgeResultFor, ClawtrateBridge } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
+import { bot, engine, peer, stamp, until } from "../../engine-client/test/engine.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { focusChat } from "../src/chat-focus.ts";
 import { ClosedChat, type StopThere } from "../src/ClosedChat.tsx";
 import { Composer } from "../src/Composer.tsx";
 import { isKeptSend } from "../src/kept-sends.ts";
 import { shelfMessages } from "../src/live.ts";
+import { takeBackBeforeSettling } from "../src/settle-waiting.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { TAKEN_BACK_WORDS } from "../src/whose.ts";
 import {
@@ -59,7 +60,7 @@ async function chat() {
       return { ...(result as BridgeResultFor<TakeBack>), attachments: [FILE] };
     },
   } as ClawtrateBridge;
-  const scope = `engine:${key}`;
+  const scope = `engine:${me.client.state.connection.gatewayId}`;
   const Here = ({ closed }: { closed: boolean }) => {
     const state = useClawtrateState();
     const transcript = state.transcripts[key];
@@ -106,6 +107,10 @@ async function chat() {
   });
   const field = () => tree.root.findAllByProps({ "data-testid": "composer-input" })[0];
   return {
+    me,
+    key,
+    real,
+    send,
     answer: () => act(async () => answer()),
     draw: (now: "box" | "bar") => act(() => tree.update(at(now === "bar"))),
     text: () => field()?.props.value,
@@ -278,4 +283,31 @@ it("#5884: a device with room for the words only once has those of a message edi
   await here.answer();
   await waitUntil(() => names(isKeptSend).length === 0, "its copy let go");
   expect(names(isDraft).map((name) => kept.get(name))).toEqual(["Then the pots."]);
+});
+
+it("#5883: an open box shows two returned messages ahead of the draft and keeps them on Reopen", async () => {
+  const here = await chat();
+  const { real, me, key } = here;
+  await here.type("Half a thought");
+  const at = stamp(me.client);
+  await act(async () => {
+    await here.send("Then the path.");
+    await until(me.client, () => here.waiting() === 2);
+    const waiting = await real.invoke({ type: "waitingToSettle", key, stamp: at });
+    expect(waiting.count).toBe(2);
+    await takeBackBeforeSettling(real, key, at, waiting);
+  });
+  const words = "Then the pots.\n\nThen the path.\n\nHalf a thought";
+  expect(here.text()).toBe(words);
+  await act(async () => {
+    await real.invoke({ type: "archiveTask", key, stop: true, stamp: at });
+  });
+  await here.draw("bar");
+  expect(here.text()).toBeUndefined();
+  await act(async () => {
+    await real.invoke({ type: "restoreTask", key, stamp: at });
+  });
+  await here.draw("box");
+  expect(here.text()).toBe(words);
+  expect(here.waiting()).toBe(0);
 });
