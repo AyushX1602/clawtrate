@@ -419,6 +419,37 @@ describe("a bot's folder that another takes the place of", () => {
     expect(lost).toBeLessThanOrEqual(1);
   });
 
+  it("#2112: a tidy looks at the folder again before it puts each skill back", () => {
+    const bot = botWith();
+    const skills = join(bot, "skills");
+    for (const [name, digit] of Object.entries({ brew: 0, tea: 1 })) {
+      const id = `${digit}f8fad5b-d9cb-469f-a165-70867728950e`;
+      write(join(skills, `.import-old-${name}.${id}.tmp`, "SKILL.md"), `# ${name}\n`);
+      mkdirSync(join(skills, `.import-new-${name}.${id}.tmp`));
+    }
+    const ids = idsOf(bot);
+    const own = join(bot, "..", "own");
+    let found: All = [{}, []];
+    // Another folder comes once the first is back: a copy, so the second waits in it too.
+    disk.after = () => {
+      disk.after = undefined;
+      renameSync(bot, own);
+      cpSync(own, bot, { recursive: true });
+      found = all(bot);
+    };
+    expect(() => tidyImported(bot, 1, ids)).toThrow(expect.objectContaining({ code: "invalid" }));
+    expect(found[1].filter((name) => name.includes(".import-old-"))).toHaveLength(2);
+    expect(all(bot)).toEqual(found);
+    renameSync(bot, join(bot, "..", "other"));
+    renameSync(own, bot);
+    tidyImported(bot, 1, ids);
+    expect(all(bot)[0]).toEqual({
+      "skills/brew/SKILL.md": "# brew\n",
+      "skills/tea/SKILL.md": "# tea\n",
+    });
+    expect(skillsOf(bot).sort()).toEqual(["brew", "tea"]);
+  });
+
   it.each<[string, Files | undefined]>([
     ["a new skill", undefined],
     ["the rest of a skill", HALF],

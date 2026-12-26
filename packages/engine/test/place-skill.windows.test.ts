@@ -77,4 +77,33 @@ describe.runIf(process.platform === "win32")("a skill the import puts in a bot o
     expect(readdirSync(join(bot, "skills"))).toEqual(["brew"]);
     expect(readFileSync(join(brew, "docs", "a.md"), "utf8")).toBe("Grind.\n");
   });
+
+  it("#2112: puts back every skill that waits, and one with a file held open once it is let go", () => {
+    const { bot } = botWith({});
+    const skills = join(bot, "skills");
+    const aside = Object.entries({ brew: 0, tea: 1 }).map(([name, digit]) => {
+      const id = `${digit}f8fad5b-d9cb-469f-a165-70867728950e`;
+      const old = join(skills, `.import-old-${name}.${id}.tmp`);
+      mkdirSync(old);
+      writeFileSync(join(old, "SKILL.md"), `# ${name}\n`);
+      mkdirSync(join(skills, `.import-new-${name}.${id}.tmp`));
+      return old;
+    });
+    const held = openSync(join(aside[0]!, "SKILL.md"), "r");
+    try {
+      // Windows may refuse to move that folder now.
+      try {
+        tidyImported(bot, 1, idsOf(bot));
+      } catch (error) {
+        expect((error as NodeJS.ErrnoException).syscall).toBe("rename");
+        expect(readFileSync(join(aside[0]!, "SKILL.md"), "utf8")).toBe("# brew\n");
+      }
+      expect(readFileSync(join(skills, "tea", "SKILL.md"), "utf8")).toBe("# tea\n");
+    } finally {
+      closeSync(held);
+    }
+    tidyImported(bot, 1, idsOf(bot));
+    expect(readdirSync(skills).sort()).toEqual(["brew", "tea"]);
+    expect(readFileSync(join(skills, "brew", "SKILL.md"), "utf8")).toBe("# brew\n");
+  });
 });
