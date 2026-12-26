@@ -53,8 +53,9 @@ function openChannel(
   stands: ServiceWaitCard["stands"],
   links: readonly ServiceLink[],
 ) {
-  if (stands !== "post" || link.by !== null || link.trouble !== null || link.direct)
-    return undefined;
+  // After a post that lacked a permission the link still stands, and so does what waits for it.
+  const there = link.trouble === null || link.trouble === "permission-missing";
+  if (stands !== "post" || link.by !== null || !there || link.direct) return undefined;
   // Settings groups Slack by workspace, and Discord across all servers and bots.
   return serviceChannel(
     link,

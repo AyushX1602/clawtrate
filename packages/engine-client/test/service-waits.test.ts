@@ -177,6 +177,27 @@ it.each(["slack", "discord"] as const)(
   },
 );
 
+it("#5898: what waits in a channel says which one it is after a post there lacked a permission", async () => {
+  const { linkId, service, window } = await asked();
+  const me = await window();
+  const { card, digest, key, seq } = await shown(me);
+  service.deliver(linkId, { threadId: "100.2" });
+  const other = await until(me.client, () =>
+    tasksOf(me).find((task) => task.serviceWaits && task.key !== key),
+  );
+  service.sending = ({ what }) =>
+    what.as === "post" ? { outcome: "failed", why: "permission-missing" } : { outcome: "posted" };
+  await decide(me, seq, "post", digest);
+  const link = await until(me.client, () =>
+    me.client.state.serviceLinks!.links.find(({ trouble }) => trouble === "permission-missing"),
+  );
+  const { channel } = card;
+  expect(channel).toEqual({ linkedAt: link.linkedAt });
+  const waits = tasksOf(me).find((task) => task.key === other.key)!.serviceWaits;
+  expect(waits).toMatchObject([{ channel }]);
+  expect(await read(me, other.key)).toMatchObject([{ channel, link }]);
+});
+
 it("#4187: why an answer waits is on its card as the engine said it", async () => {
   const { engine } = await asked();
   const [waits] = await engine.waiting();

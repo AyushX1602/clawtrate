@@ -351,14 +351,13 @@ export function useServiceLinks({
     if (!lateStands) setAnswer(null);
   }, [step, gatewayId, known, lateStands]);
   const saw = sawOn === (gatewayId ?? "");
-  const ending =
-    !saw || !linking
-      ? null
-      : linking.step === "linked"
-        ? `linked:${linking.linkId}`
-        : linking.step === "ended"
-          ? `ended:${linking.service}:${linking.why}`
-          : null;
+  const result =
+    linking?.step === "linked"
+      ? `linked:${linking.linkId}`
+      : linking?.step === "ended"
+        ? `ended:${linking.service}:${linking.why}`
+        : null;
+  const ending = saw ? result : null;
   // The card shown: a step the person hasn't closed here, or an ending they haven't seen yet.
   const showing = step ?? ending;
   const carded = linking !== null && showing !== null && showing !== closed ? linking : null;
@@ -373,6 +372,7 @@ export function useServiceLinks({
   // How it ended is said as it is shown; an end with a card takes the keyboard itself.
   const endedWords =
     ending !== null &&
+    ending !== closed &&
     linking?.step === "ended" &&
     linking.why !== "admin" &&
     linking.why !== "expired"
@@ -450,8 +450,9 @@ export function useServiceLinks({
     setUnlinked(null);
     setChoice(null);
     setChannelFrom(from);
-    // A refusal can arrive in the same draw as the browser step.
+    // A refusal can arrive in the same draw as the browser step. How the one before ended is over.
     setSawOn(gatewayId ?? "");
+    if (result !== null) setClosed(result);
     void run(work, null).then((started) => {
       // A step closed here that the engine kept is this new linking's now.
       if (started) setClosed((now) => (now === step ? null : now));

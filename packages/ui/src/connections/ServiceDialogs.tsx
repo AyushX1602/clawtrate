@@ -104,11 +104,11 @@ export function Means({ id, lines }: { id?: string; lines: readonly string[] }) 
 }
 
 /** Facts in a card: a name and its value on each line. */
-function Facts({ rows }: { rows: [string, ReactNode][] }) {
+function Facts({ rows }: { rows: [name: string, value: ReactNode, id?: string][] }) {
   return (
     <dl className="cx-facts">
-      {rows.map(([name, value]) => (
-        <div key={name}>
+      {rows.map(([name, value, id]) => (
+        <div key={name} id={id}>
           <dt>{name}</dt>
           <dd>{value}</dd>
         </div>
@@ -287,6 +287,7 @@ export function LinkingDialog({
   /** The person is done with a card that says how linking ended. */
   onClose: () => void;
 }) {
+  const id = useId();
   const { service } = linking;
   if (linking.step === "browser") return null;
 
@@ -456,7 +457,7 @@ export function LinkingDialog({
         : SERVICE_WORDS.letAnswerIn(name, SERVICE_NAMES[service]);
   // The title says the place. What it can't say of a channel: its workspace, and which one it is
   // where the service gave no name for it or, as Discord, for its server.
-  const facts: [string, ReactNode][] = [];
+  const facts: [string, ReactNode, string?][] = [];
   if (confirm && !confirm.direct) {
     if (confirm.workspace !== null) facts.push([SERVICE_WORDS.workspace, confirm.workspace]);
     if (opensPlace(confirm)) facts.push([SERVICE_WORDS.place, <OpenPlace at={confirm} />]);
@@ -471,7 +472,9 @@ export function LinkingDialog({
           ? SERVICE_WORDS.onlyYouSlack(confirm.workspace)
           : SERVICE_WORDS.onlyYou,
     ]);
-  if (confirm?.person) facts.push([SERVICE_WORDS.signedIn, confirm.person]);
+  // The keyboard starts on the button, so it says whose account that is.
+  const switches = service === "discord";
+  if (confirm?.person) facts.push([SERVICE_WORDS.signedIn, confirm.person, `${id}-account`]);
   const action = moving ? SERVICE_WORDS.move : SERVICE_WORDS.link;
   return (
     <Card
@@ -496,6 +499,7 @@ export function LinkingDialog({
             data-variant="primary"
             data-link=""
             data-b-focus=""
+            aria-describedby={confirm?.person && `${id}-account${switches ? ` ${id}-switch` : ""}`}
             disabled={busy || making || !chosen || !confirm}
             onClick={() => chosen && onConfirm(chosen.id, stands ? replaces!.id : null)}
           >
@@ -514,8 +518,10 @@ export function LinkingDialog({
         />
       )}
       {facts.length > 0 && <Facts rows={facts} />}
-      {confirm?.person && service === "discord" && (
-        <p className="cx-can-use">{SERVICE_WORDS.wrongAccount}</p>
+      {confirm?.person && switches && (
+        <p id={`${id}-switch`} className="cx-can-use">
+          {SERVICE_WORDS.wrongAccount}
+        </p>
       )}
       {confirm?.laterIgnored && <p className="cx-can-use">{SERVICE_WORDS.laterIgnored}</p>}
       {chosen && <p className="cx-can-use">{SERVICE_WORDS.canUse(name)}</p>}

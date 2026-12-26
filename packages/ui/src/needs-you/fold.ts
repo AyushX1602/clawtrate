@@ -17,6 +17,7 @@ import type { NeedsYouRow } from "./words.ts";
 export function needsYouRows(
   bots: readonly Bot[],
   tasksByBot: Readonly<Record<string, readonly Task[] | undefined>>,
+  now = Date.now(),
 ): NeedsYouRow[] {
   const rows: NeedsYouRow[] = [];
   for (const bot of bots)
@@ -34,7 +35,7 @@ export function needsYouRows(
           asking: {
             requestId: serviceWaitId(service.seq),
             kind: "approval",
-            prompt: waitTitle(service),
+            prompt: waitTitle(service, now),
             createdAt: service.at,
           },
           service,
