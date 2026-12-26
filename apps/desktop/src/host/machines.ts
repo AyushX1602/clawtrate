@@ -84,7 +84,12 @@ import {
   type StepId,
   type Transport,
 } from "@clawtrate/machines";
-import { cancelledDevices, revokeCancelled, type RemovalSlot } from "./cancelled-devices.ts";
+import {
+  cancelledDevices,
+  NO_SUCH_DEVICE,
+  revokeCancelled,
+  type RemovalSlot,
+} from "./cancelled-devices.ts";
 import { windowSession } from "./engine-runtime.ts";
 import { deviceJoins, deviceMarks, markedAlready } from "./device-marks.ts";
 import type { JoinedDevice } from "./paired-devices.ts";
@@ -1139,7 +1144,21 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const state = withAlready(
       withNewEngine(withJoined(withMarked(withHomes(withShownWork(shown()))))),
     );
-    return computerAsks === undefined ? state : { ...state, computerAsks };
+    const pendingRemovals = cancelled.pending((engineId, key, via) => {
+      if (via === undefined) {
+        const machine = machines.find(
+          ({ kept }) => kept?.engineId === engineId && kept.key === key,
+        );
+        if (machine) return machine.id;
+      }
+      return computers.removalHome(engineId, key, via);
+    });
+    if (pendingRemovals.length === 0 && computerAsks === undefined) return state;
+    return {
+      ...state,
+      ...(pendingRemovals.length && { pendingRemovals }),
+      ...(computerAsks && { computerAsks }),
+    };
   };
   const withHomes = (state: ClawtrateState): ClawtrateState => {
     const homes = state.botHomes;
@@ -1261,6 +1280,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     store.set(snapshot());
   };
   const unfollowComputers = computers.client.store.subscribe(refresh);
+  const unfollowRemovals = cancelled.follow(() => store.set(snapshot()));
   /**
    * Keeps the key of a machine added before the app kept one, as `learnKey` does for a computer
    * added with a code: the one its welcome named, once the engine there shows it.
@@ -1322,8 +1342,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       !closed &&
       machine.forward !== null &&
       on.state.connection.status === "reconnecting";
-    const restarting = (on: EngineClient) =>
-      (machine.update?.state ?? on.state.engineUpdate)?.phase === "restarting";
     const dialAgain = (on: EngineClient) => {
       const { status } = on.state.connection;
       if (status === "connected") failed = 0;
@@ -1336,7 +1354,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       was = status;
       if (dial !== undefined || !waiting(on)) return;
       if (machine.forward?.dropped) return machine.forward.dropped();
-      const forRestart = restarting(on);
+      const forRestart = restarts(machine, on);
       const wait = forRestart ? restartRetryMs : Math.min(retryFirstMs * 2 ** failed, RETRY_MAX_MS);
       failed = forRestart ? 0 : failed + 1;
       dial = setTimeout(() => {
@@ -1348,7 +1366,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           if (!forRestart) failed -= 1;
           return;
         }
-        if (restarting(on) !== forRestart) {
+        if (restarts(machine, on) !== forRestart) {
           if (forRestart) failed = 0;
           return dialAgain(on);
         }
@@ -1719,7 +1737,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         was
           .call("device.revoke", { deviceId })
           .then(() => (taken = true))
-          .catch(() => {}),
+          .catch(
+            (error) => (taken = error instanceof EngineRefusal && error.reason === NO_SUCH_DEVICE),
+          ),
         new Promise((done) => (timer = setTimeout(done, revokeWaitMs))),
         quitWaited.promise,
       ]);
@@ -2390,13 +2410,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (machine.kept?.current) machine.kept = { ...machine.kept, current: false };
   };
 
+  /** Its engine restarts on its update, as the app that started it says, or the engine's client. */
+  function restarts(machine: Machine, on = machine.client) {
+    return (machine.update?.state ?? on?.state.engineUpdate)?.phase === "restarting";
+  }
+
   /**
    * Reconnects a machine by itself, with this device's session only, waiting longer after each
    * failed try (`now`: at once, as Try now; nothing more while a try is under way). Never once that
    * engine ended the session or after a quit. It gives up on a try that failed `giveUpMs` or more
-   * into the wait, and then still tries every `quietRetryMs` (`quiet`), the card staying until one
-   * gets in. It gives up for good, at once, when `ssh` says why it can't get in and trying again
-   * can't change that, or after Tailscale's check held a try unanswered. Try now starts a new wait.
+   * into the wait, but not while its engine restarts on its update, which has its own end. Then it
+   * still tries every `quietRetryMs` (`quiet`), the card staying until one gets in. It gives up for
+   * good, at once, when `ssh` says why it can't get in and trying again can't change that, or after
+   * Tailscale's check held a try unanswered. Try now starts a new wait.
    */
   function reconnect(machine: Machine, now = false, quiet = false) {
     if (now) machine.update?.pressed();
@@ -2466,7 +2492,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         } else if (stops === machine.retryStops) {
           machine.attempt += 1;
           if (failed !== undefined && "why" in failed) machine.gaveUp = failed;
-          else if (machine.gaveUp !== null || Date.now() - machine.waitSince >= giveUpMs)
+          else if (
+            machine.gaveUp !== null ||
+            (Date.now() - machine.waitSince >= giveUpMs && !restarts(machine))
+          )
             machine.gaveUp = { why: "unreachable" };
           if (machine.gaveUp === null) reconnect(machine);
           // Only a machine that didn't answer, or didn't show its key, may do so later; never a try a
@@ -3530,6 +3559,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       return closed;
     },
     pairings: computers.pairings,
+    removalHome: computers.removalHome,
     atLaunch: computers.atLaunch,
     written: async () => {
       await Promise.all([computers.written(), written()]);
@@ -3563,6 +3593,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const limit = setTimeout(quitWaited.resolve, quitWaitMs);
       atLaunch.giveUp();
       unfollowComputers();
+      unfollowRemovals();
       marks.stop();
       joins.stop();
       already.stop();
