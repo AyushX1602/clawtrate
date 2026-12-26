@@ -5,6 +5,8 @@ import {
   CHAT_SERVICES,
   MAX_BOTS,
   MAX_SERVICE_LINKS,
+  serviceChannel,
+  type ServiceLink,
   type ChatServiceName,
   type ClawtrateState,
   type ServiceLinksState,
@@ -46,18 +48,44 @@ const CARD_STANDS: readonly ServiceWaitCard["stands"][] = [
   "expired",
 ];
 
+function openChannel(
+  link: ServiceLink,
+  stands: ServiceWaitCard["stands"],
+  links: readonly ServiceLink[],
+) {
+  if (stands !== "post" || link.by !== null || link.trouble !== null || link.direct)
+    return undefined;
+  // Settings groups Slack by workspace, and Discord across all servers and bots.
+  return serviceChannel(
+    link,
+    link.service === "slack"
+      ? links.filter((each) => each.workspaceId === link.workspaceId)
+      : links,
+  );
+}
+
 /**
  * What waits for this device's person from Slack and Discord, by the task it is in, oldest first.
  * What a newer engine tells of and this app can't show is left out: it would lead to no card.
  */
 export function serviceWaitsIn({ serviceLinks }: Shell): Map<string, TaskServiceWait[]> {
-  const links = new Map(serviceLinks?.links.map((link) => [link.id, link]));
+  const all = serviceLinks?.links ?? [];
+  const links = new Map(all.map((link) => [link.id, link]));
   const byTask = new Map<string, TaskServiceWait[]>();
-  for (const { at, linkId, seq, stands, taskId } of serviceLinks?.waiting ?? []) {
+  for (const { at, botId, linkId, seq, stands, taskId } of serviceLinks?.waiting ?? []) {
     const link = links.get(linkId);
-    if (link === undefined || !known(link.service) || !STANDS.includes(stands)) continue;
+    if (
+      link === undefined ||
+      link.botId !== botId ||
+      !known(link.service) ||
+      !STANDS.includes(stands)
+    )
+      continue;
     const { place, service } = link;
-    byTask.set(taskId, [...(byTask.get(taskId) ?? []), { seq, stands, service, place, at }]);
+    const wait: TaskServiceWait = { seq, stands, service, place, at };
+    const channel = openChannel(link, stands, all);
+    if (channel) wait.channel = channel;
+    byTask.set(taskId, [...(byTask.get(taskId) ?? []), wait]);
   }
   return byTask;
 }
@@ -74,6 +102,11 @@ export function serviceWaitCardOf(
   const { cameAt: at, messageId, place, reply, sentAt, seq, service, stands, turnId } = waiting;
   const { read, readFirst } = waiting;
   if (!known(service) || !CARD_STANDS.includes(stands)) return undefined;
+  const link = links.find(
+    (each) =>
+      each.id === waiting.linkId && each.service === service && each.botId === waiting.botId,
+  );
+  const channel = link && openChannel(link, stands, links);
   const text = hideOwn(reply?.text ?? "");
   const hidden = reply !== undefined && text !== reply.text;
   return {
@@ -85,7 +118,8 @@ export function serviceWaitCardOf(
     messageId,
     turnId,
     sentAt,
-    ...(links.find(({ id }) => id === waiting.linkId)?.direct && { direct: true as const }),
+    ...(link?.direct && { direct: true as const }),
+    ...(link && channel && { link, channel }),
     ...(reply && {
       reply: {
         text,
