@@ -886,7 +886,7 @@ function lockDownSession(): void {
       details.url.startsWith("devtools:") ||
       details.url.startsWith("data:") ||
       (details.resourceType === "image" && details.url.startsWith("https://"));
-    // A bot's page in its frame reaches nothing, whatever the address (`framed.ts`).
+    // A request known to come from a bot's page is refused, whatever the address (`framed.ts`).
     const framed = !details.url.startsWith("devtools:") && fromFramedPage(details);
     callback({ cancel: !allowed || framed });
   });
@@ -1546,7 +1546,9 @@ async function startInterface(): Promise<void> {
       use(await updater.promise, ...args);
   ipcMain.handle(
     "clawtrate:update:restart",
-    withUpdates((updates, id: unknown) => updates.restart(id, () => confirmQuit(true))),
+    withUpdates((updates, id: unknown, seen: unknown) =>
+      updates.askRestart(id, seen, () => confirmQuit(true)),
+    ),
   );
   ipcMain.handle(
     "clawtrate:update:get",

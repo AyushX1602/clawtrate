@@ -20,7 +20,8 @@ export interface EffectReport {
 
 /**
  * Runs an effect. `rest` says whether it waits on a person now: while it does, a task's lane takes
- * no place among `MAX_LANES`.
+ * no place among `MAX_LANES`. One with no task that rests has done its work and only waits to hear
+ * what came of it: it takes no place among `MAX_TASKLESS_LANES` from then on.
  */
 export type EffectHandler = (
   effect: Effect,
@@ -98,7 +99,8 @@ export const MAX_LANES = 8;
  * the tasks' lanes. What only reaches a running turn (an answer, a stop, steering) has no task, so
  * it never waits behind turns: those it serves may hold every task lane. Nor can these lanes fill
  * up for good: an effect with no task never waits on an effect still queued (steering waits at
- * most for a turn already running to start), so each one ends and frees its lane.
+ * most for a turn already running to start, and gives its place back once the program has its
+ * words, however long it takes to take them), so each one ends or frees its lane.
  */
 export const MAX_TASKLESS_LANES = 8;
 
@@ -136,6 +138,8 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   let inPools = 0;
   /** How many busy lanes are of effects with no task, outside the pools. */
   let taskless = 0;
+  /** How many busy lanes of effects with no task gave their place back (`EffectHandler`). */
+  let away = 0;
   /** The busy lanes whose effect waits on a person. */
   const resting = new Set<string>();
   /** A database error met in a lane, raised by the round. */
@@ -219,7 +223,7 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     }
   };
 
-  const tasksBusy = (): number => busy.size - taskless - inPools;
+  const tasksBusy = (): number => busy.size - taskless - inPools - away;
 
   const hasRoom = (effect: Effect): boolean => {
     const pool = poolOf(effect);
@@ -249,8 +253,17 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     const woken = effect.taskId === null ? options.wakes?.(effect) : undefined;
     if (woken !== undefined) resting.delete(woken);
     let over = false;
+    let left = false;
     const rest = (on: boolean): void => {
-      if (over || on === resting.has(lane)) return;
+      if (over) return;
+      if (effect.taskId === null) {
+        if (!on || left) return;
+        left = true;
+        count(effect, -1);
+        away += 1;
+        return poke();
+      }
+      if (on === resting.has(lane)) return;
       if (on) resting.add(lane);
       else resting.delete(lane);
       poke();
@@ -261,7 +274,8 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
         over = true;
         resting.delete(lane);
         busy.delete(lane);
-        count(effect, -1);
+        if (left) away -= 1;
+        else count(effect, -1);
         poke();
       });
     busy.set(lane, done);

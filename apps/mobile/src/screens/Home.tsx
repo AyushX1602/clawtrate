@@ -845,8 +845,12 @@ function HomeInner({
   const reduceMotion = useReduceMotion(true);
   const [hosts] = useState(() => createStore<ReadonlyMap<string, TaskActions>>(new Map()));
   const { c } = useTheme();
-  const refresh = useHomeRefresh<Entry>(active && !embedded);
   const actions = useBotActions({ state, kept, onNewTask, onProfile, onDuplicate, active });
+  // The list's ref reports its removal after render. Stop following it in the render that
+  // replaces it, even if iOS turns motion on in that same update.
+  const refresh = useHomeRefresh<Entry>(
+    active && !embedded && !actions.orderEditor && !firstBot?.first,
+  );
   const navBar = useNavBar();
   // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
   // either way, and the list keeps clear of it.
