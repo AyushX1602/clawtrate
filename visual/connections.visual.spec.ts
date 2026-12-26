@@ -133,7 +133,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await connections(page, "on", theme);
         const shown = await account(page, "desk@example.com");
         await tab(page, "Pip").click();
-        const calendar = shown.getByRole("switch", { name: "Read calendar", exact: true });
+        const calendar = shown.getByRole("switch", { name: "Read calendar" });
         await calendar.focus();
         await record(page, { without: "pip" });
         await expect(shown.getByTestId("access-bot-gone")).toHaveText(
@@ -163,13 +163,17 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await connections(page, "granted", theme);
         const shown = await account(page, "desk@example.com");
         await tab(page, "Otto").click();
-        const calendar = shown.getByRole("switch", { name: "Read calendar", exact: true });
+        const calendar = shown.getByRole("switch", { name: "Read calendar" });
         await expect(calendar).toHaveAttribute("aria-checked", "true");
-        await expect(
-          shown.getByRole("switch", { name: "Read Gmail", exact: true }),
-        ).toHaveAttribute("aria-checked", "false");
+        await expect(shown.getByRole("switch", { name: "Read Gmail" })).toHaveAttribute(
+          "aria-checked",
+          "false",
+        );
         await expect(shown.getByText("Not available yet.")).toBeVisible();
-        const remove = shown.getByRole("button", { name: "Remove Otto's access", exact: true });
+        const remove = shown.getByRole("button", {
+          name: "Remove Otto's access, desk@example.com",
+          exact: true,
+        });
         await expect(remove).toBeVisible();
         await picture(page, name("account"));
 
@@ -202,7 +206,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const shown = await account(page, "desk@example.com");
         // Otto holds the stale grant, so the page opens on Otto.
         await expect(tab(page, "Otto")).toHaveAttribute("aria-selected", "true");
-        const calendar = shown.getByRole("switch", { name: "Read calendar", exact: true });
+        const calendar = shown.getByRole("switch", { name: "Read calendar" });
         await expect(calendar).toHaveAttribute("aria-checked", "false");
         await expect(
           shown.getByText(
@@ -320,7 +324,7 @@ test.describe("Connections at phone width, with a long bot name", () => {
     await connections(page, "calendar", "dark", "&google=mail");
     const shown = await account(page, "desk@example.com");
     const switches = ["Read Gmail", "Save drafts", "Read calendar"].map((name) =>
-      shown.getByRole("switch", { name, exact: true }),
+      shown.getByRole("switch", { name }),
     );
     await tab(page, "The allotment society's newsletter helper").click();
     /** What around the panel a person could scroll sideways, if anything, beside the bot tabs. */
@@ -404,7 +408,7 @@ test("#3635: a refused change says why and leaves the switch as it was", async (
   await connections(page, "failing");
   const shown = await account(page, "desk@example.com");
   await tab(page, "Otto").click();
-  const gmail = shown.getByRole("switch", { name: "Read Gmail", exact: true });
+  const gmail = shown.getByRole("switch", { name: "Read Gmail" });
   await gmail.click();
   await expect(shown.getByRole("alert")).toHaveText("The bot or account has changed.");
   await expect(gmail).toHaveAttribute("aria-checked", "false");
@@ -414,7 +418,7 @@ test("#4249: a switch acts as it is pressed, on and off, with no question", asyn
   await connections(page, "on");
   const shown = await account(page, "desk@example.com");
   await tab(page, "Pip").click();
-  const drafts = shown.getByRole("switch", { name: "Save drafts", exact: true });
+  const drafts = shown.getByRole("switch", { name: "Save drafts" });
   await drafts.click();
   await expect(drafts).toHaveAttribute("aria-checked", "true");
   await expect(drafts).toBeFocused();
@@ -445,7 +449,7 @@ test("#4249: Remove asks first, then takes the bot's access, and the keyboard go
   await expect(ask.getByRole("heading")).toHaveText("Remove Otto's access?");
   await ask.getByRole("button", { name: "Remove access" }).click();
   await expect(ask).toHaveCount(0);
-  await expect(shown.getByRole("switch", { name: "Read calendar", exact: true })).toHaveAttribute(
+  await expect(shown.getByRole("switch", { name: "Read calendar" })).toHaveAttribute(
     "aria-checked",
     "false",
   );
@@ -456,8 +460,11 @@ test("#4249: Remove asks first, then takes the bot's access, and the keyboard go
   ).toBeVisible();
 
   // From the page's own Remove, the keyboard goes to Otto's tab once the button is gone.
-  await shown.getByRole("switch", { name: "Read Gmail", exact: true }).click();
-  const remove = shown.getByRole("button", { name: "Remove Otto's access", exact: true });
+  await shown.getByRole("switch", { name: "Read Gmail" }).click();
+  const remove = shown.getByRole("button", {
+    name: "Remove Otto's access, desk@example.com",
+    exact: true,
+  });
   await remove.click();
   await page.getByTestId("confirm").getByRole("button", { name: "Remove access" }).click();
   await expect(remove).toHaveCount(0);
@@ -701,7 +708,7 @@ test("#4249: a bot whose allowed access stopped working has no face on the list,
   await expect(tab(page, "Otto")).toHaveAttribute("aria-selected", "true");
   await expect(shown.getByRole("button", { name: "Remove Otto's access" })).toBeVisible();
   // Turned on again, it has access: its face is back.
-  await shown.getByRole("switch", { name: "Read calendar", exact: true }).click();
+  await shown.getByRole("switch", { name: "Read calendar" }).click();
   await page.getByRole("button", { name: "Back to Connections" }).click();
   await expect(
     row(page, "desk@example.com").getByRole("img", { name: "Otto has access" }),
