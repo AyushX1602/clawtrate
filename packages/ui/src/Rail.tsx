@@ -1218,8 +1218,8 @@ export const Rail = memo(function Rail({
   onNewBot: (() => void) | null;
   /** "Duplicate…" in a bot's menu (bots.md section 24); absent where the host offers no copy. */
   onDuplicateBot?: ((bot: Bot) => void) | null;
-  /** Why Duplicate… isn't offered on this connection, for a bot of this name; null when it is. */
-  duplicateReason?: (name: string) => string | null;
+  /** Why Duplicate… isn't offered for this bot on this connection; null when it is. */
+  duplicateReason?: (bot: Bot) => string | null;
   /** "Export…" in a bot's menu (section 26): it only reads, so every tier has it. */
   onExportBot?: ((bot: Bot) => void) | null;
   /** "Import a bot…" in the gateway menu and the "+" menu (section 26). */
@@ -2719,10 +2719,8 @@ export const Rail = memo(function Rail({
               kind: "item" as const,
               label: "Duplicate…",
               icon: <CopyIcon />,
-              // Shown, and not offered, with why, on a connection that can't make the copy.
-              ...(duplicateReason(bot.name)
-                ? { disabled: true, note: duplicateReason(bot.name)! }
-                : {}),
+              // Shown, and not offered, with why, where the copy can't be made.
+              ...(duplicateReason(bot) ? { disabled: true, note: duplicateReason(bot)! } : {}),
               onSelect: () => {
                 // Focus goes back to the bot's row first, so the dialog returns it there.
                 closeMenu(true);

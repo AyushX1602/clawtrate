@@ -1,6 +1,6 @@
 // The skills bots share, through the bridge's commands, on a real engine in this process: what
 // Settings › Skills reads and what each press there does.
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { refusedOwnSkill, type BridgeCommand, type SkillLibrary } from "@clawtrate/core";
@@ -323,6 +323,106 @@ describe("the skills bots share, through the bridge", () => {
       if (action === "Delete" && name !== "tide") expect(after.deleted).toEqual([]);
     },
   );
+
+  it("#2112: a bot's own skill that waits in its archive says why in the list and on the bot's page, once, until it is back", async () => {
+    const said = [{ type: "say" as const, pieces: ["Done."] }];
+    const { address, home } = await engine([said, said, said, said]);
+    const me = await peer(address);
+    const otto = await bot(me, "Otto");
+    const folder = join(home, "bots", otto);
+    const put = (place: string, text: string) => {
+      rmSync(join(folder, place, "tide"), { recursive: true, force: true });
+      mkdirSync(join(folder, place, "tide"), { recursive: true });
+      writeFileSync(join(folder, place, "tide", "SKILL.md"), text);
+    };
+    const run = async () => {
+      const { key } = await me.apply({ type: "createTask", botId: otto, text: "Hi", label: null });
+      await until(me.client, ({ transcripts }) => transcripts[key]?.runs[0]?.state === "completed");
+    };
+    const looks = async () => {
+      const { shared, waiting } = await me.apply({ type: "listSharedSkills" });
+      const its = await me.apply({ type: "listBotSkills", botId: otto });
+      expect(its.waiting).toEqual(waiting);
+      return { waiting, left: its.left, standing: shared[0]!.bots[0] };
+    };
+    put(".claude/skills", "Mine.\n");
+    const { skillId, versionId } = await me.apply({
+      type: "shareSkill",
+      name: "tide",
+      from: { description: "Reads the tide.", text: "Ask which harbor.\n" },
+      botIds: [otto],
+      archiveOwn: true,
+      stamp: stamp(me.client),
+    });
+    await run();
+    expect(await looks()).toMatchObject({ waiting: undefined, left: undefined });
+
+    // A rename that can't look in a folder: the run's reason is about the bot's own skill as well.
+    await me.client.call("library.rename", { skillId, versionId, name: "tides" });
+    const shut = join(folder, ".agents/skills");
+    chmodSync(shut, 0o000);
+    try {
+      await run();
+      const { waiting, left, standing } = await looks();
+      expect(waiting).toEqual([
+        { botId: otto, skillId, name: "tide", why: expect.stringContaining(".agents/skills") },
+      ]);
+      expect(left).toBeUndefined();
+      expect(standing).toEqual({ botId: otto, on: true, current: false, changed: false });
+    } finally {
+      chmodSync(shut, 0o755);
+    }
+
+    put(".agents/skills", "Newer.\n");
+    await run();
+    const { waiting, left } = await looks();
+    const why = expect.stringContaining("something else is at .agents/skills/tide in");
+    expect(waiting).toEqual([{ botId: otto, skillId, name: "tide", why }]);
+    expect(left).toBeUndefined();
+    rmSync(join(shut, "tide"), { recursive: true });
+    await run();
+    expect(await looks()).toMatchObject({ waiting: undefined, left: undefined });
+    expect(readFileSync(join(folder, ".claude/skills/tide/SKILL.md"), "utf8")).toBe("Mine.\n");
+  });
+
+  it("#2112: once a share is undone, the bot's page says why its own skill still waits, though no skill is shared or deleted any more", async () => {
+    const said = [{ type: "say" as const, pieces: ["Done."] }];
+    const { address, home } = await engine([said, said]);
+    const me = await peer(address);
+    const [ada, otto] = [await bot(me), await bot(me, "Otto")];
+    const put = (botId: string, place: string, text: string) => {
+      mkdirSync(join(home, "bots", botId, place, "tide"), { recursive: true });
+      writeFileSync(join(home, "bots", botId, place, "tide", "SKILL.md"), text);
+    };
+    const run = async () => {
+      const { key } = await me.apply({ type: "createTask", botId: otto, text: "Hi", label: null });
+      await until(me.client, ({ transcripts }) => transcripts[key]?.runs[0]?.state === "completed");
+    };
+    put(ada, "skills", "Ask which harbor.\n");
+    put(otto, ".claude/skills", "Mine.\n");
+    const { skillId } = await me.apply({
+      type: "shareSkill",
+      name: "tide",
+      from: { botId: ada },
+      botIds: [otto],
+      archiveOwn: true,
+      stamp: stamp(me.client),
+    });
+    await run();
+    rmSync(join(home, "bots", otto, ".agents/skills/tide"), { recursive: true, force: true });
+    put(otto, ".agents/skills", "Newer.\n");
+    const undo = { type: "undoSharedSkill", skillId, what: "share" } as const;
+    await me.apply({ ...undo, stamp: stamp(me.client) });
+    await run();
+    const { shared, deleted } = await me.apply({ type: "listSharedSkills" });
+    expect([shared, deleted]).toEqual([[], []]);
+    expect((await me.apply({ type: "listBotSkills", botId: otto })).waiting).toEqual([
+      {
+        ...{ botId: otto, skillId, name: "tide" },
+        why: expect.stringContaining("something else is at .agents/skills/tide in"),
+      },
+    ]);
+  });
 
   it("#4860: a skill that didn't reach a bot says why in the list and on the bot's own page, until a run brought it", async () => {
     const said = [{ type: "say" as const, pieces: ["Done."] }];
