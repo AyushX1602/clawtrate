@@ -124,6 +124,13 @@ export const BASH = "/bin/bash";
 /** A lock tool's answer when another holds the lock: the script was never run. */
 export const LOCK_BUSY = 75;
 
+/**
+ * On Linux, how long an installer may run, in seconds from its start: then the system asks it to
+ * end, and what still runs after the grace is killed.
+ */
+export const INSTALL_END_S = 60 * 60;
+export const INSTALL_END_GRACE_S = 10;
+
 /** The tool that holds an install's lock on one system, and what its ends say. */
 export interface InstallLock {
   readonly tool: string;
@@ -137,9 +144,21 @@ export interface InstallLock {
   readonly neverStarted: readonly number[];
   /** Whether the lock stays held for as long as the installer runs: a free one says that none does. */
   readonly tellsRunning: boolean;
-  /** What, before the lock tool, starts it apart from the engine's own service. */
-  readonly scope?: { readonly tool: string; readonly flags: readonly string[] };
+  /** What runs the script, after the lock file, and ends it at its limit. */
+  readonly limit?: readonly string[];
+  /**
+   * What, before the lock tool, starts it apart from the engine's own service. `limit` goes before
+   * `flags` where the service manager knows it, and ends all that the install started.
+   */
+  readonly scope?: {
+    readonly tool: string;
+    readonly limit: readonly string[];
+    readonly flags: readonly string[];
+  };
 }
+
+/** How a start is made apart from the engine's service: in a scope with the limit, in one without, or not. */
+export type Scoped = "limited" | "unlimited" | false;
 
 /**
  * The systems the engine installs on, each with its own lock tool.
@@ -156,6 +175,9 @@ export interface InstallLock {
  *   under the home: `XDG_STATE_HOME` can differ between two engines, which would then take two
  *   locks. In a scope, `systemd-run` is replaced by `flock`, so each end is still `flock`'s; one
  *   that can't make the scope ends with 1, which is why the same start tries the lock first.
+ *   An install that never ends by itself is ended after `INSTALL_END_S`, with no engine needed:
+ *   `timeout` ends the script and its process group, and the scope all that it started, whatever
+ *   group that is in. A service manager from before systemd 244 has no such limit for a scope.
  */
 export const INSTALL_LOCKS: Readonly<Partial<Record<NodeJS.Platform, InstallLock>>> = {
   darwin: {
@@ -173,8 +195,13 @@ export const INSTALL_LOCKS: Readonly<Partial<Record<NodeJS.Platform, InstallLock
     unsure: [LOCK_BUSY],
     neverStarted: [65, 66, 69, 71, 73],
     tellsRunning: true,
+    limit: ["/usr/bin/timeout", "-k", String(INSTALL_END_GRACE_S), String(INSTALL_END_S)],
     scope: {
       tool: "/usr/bin/systemd-run",
+      limit: [
+        `--property=RuntimeMaxSec=${INSTALL_END_S}`,
+        `--property=TimeoutStopSec=${INSTALL_END_GRACE_S}`,
+      ],
       flags: ["--user", "--scope", "--collect", "--quiet", "--"],
     },
   },
@@ -601,14 +628,15 @@ export const canRun = (path: string): boolean => {
   }
 };
 
-/** Whether the lock tool and bash are there and may be run. */
+/** Whether the lock tool, bash and what ends an install at its limit are there and may be run. */
 export const lockRunnable = (
   lock: InstallLock,
   runnable: (path: string) => boolean = canRun,
-): boolean => runnable(lock.tool) && runnable(BASH);
+): boolean =>
+  [lock.tool, BASH, ...(lock.limit ?? []).slice(0, 1)].every((program) => runnable(program));
 
 /**
- * Whether an install may start at all: the lock tool and `/bin/bash` there and runnable, and the
+ * Whether an install may start at all: its programs there and runnable (`lockRunnable`), and the
  * shared lock's folder and file this person's own, not links, and writable by no one else.
  * The folder is made 0700 and the file 0600 when they are absent. Anything else: no usable lock,
  * which never starts an install. It never waits, so it can be asked again right before the start.
@@ -641,20 +669,35 @@ const control = (text: string) =>
 const same = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((value, index) => value === b[index]);
 
+/** The scope's own command before a start. */
+const scopeStart = ({ tool, limit, flags }: NonNullable<InstallLock["scope"]>, scoped: Scoped) => [
+  tool,
+  ...(scoped === "limited" ? limit : []),
+  ...flags,
+];
+
+/** What comes before the program that runs under `lockFile`: the lock tool's arguments, then the limit. */
+export const lockArgs = (lock: InstallLock, lockFile: string): string[] => [
+  ...lock.flags,
+  lockFile,
+  ...(lock.limit ?? []),
+];
+
 /** `launch` in a scope of its own when `scoped`, with the one variable `systemd-run` needs. */
 export const inScope = (
   { scope }: InstallLock,
-  scoped: boolean,
+  scoped: Scoped,
   { command, args, env, ...rest }: ProgramLaunch,
-): ProgramLaunch =>
-  !scoped || scope === undefined
-    ? { command, args, env, ...rest }
-    : {
-        command: scope.tool,
-        args: [...scope.flags, command, ...args],
-        env: { ...env, XDG_RUNTIME_DIR: runtimeFolder() },
-        ...rest,
-      };
+): ProgramLaunch => {
+  if (!scoped || scope === undefined) return { command, args, env, ...rest };
+  const [tool, ...before] = scopeStart(scope, scoped);
+  return {
+    command: tool!,
+    args: [...before, command, ...args],
+    env: { ...env, XDG_RUNTIME_DIR: runtimeFolder() },
+    ...rest,
+  };
+};
 
 /**
  * The start of an attempt's script under `lockFile`, as it must be: the person's home, the
@@ -668,11 +711,11 @@ export const installLaunch = (
   script: string,
   home: string,
   lang: string,
-  scoped = false,
+  scoped: Scoped = false,
 ): ProgramLaunch =>
   inScope(lock, scoped, {
     command: lock.tool,
-    args: [...lock.flags, lockFile, BASH, script, ...(spec.args ?? [])],
+    args: [...lockArgs(lock, lockFile), BASH, script, ...(spec.args ?? [])],
     env: { HOME: home, LANG: lang, PATH: installPath(home), ...spec.env },
     cwd: dirname(script),
   });
@@ -687,30 +730,29 @@ export const lockTry = (
   lockFile: string,
   home: string,
   lang: string,
-  scoped = false,
+  scoped: Scoped = false,
 ): ProgramLaunch =>
   inScope(lock, scoped, {
     command: lock.tool,
-    args: [...lock.flags, lockFile, BASH, "-c", "exit 0"],
+    args: [...lockArgs(lock, lockFile), BASH, "-c", "exit 0"],
     env: { HOME: home, LANG: lang, PATH: SYSTEM_PATH },
     cwd: dirname(lockFile),
   });
 
-/** Linux's lock tried and waited for: it ends with 0 once it is free, `LOCK_BUSY` after `seconds`. */
+/** Linux's lock waited for: it ends with 0 once it is free. */
 export const lockWait = (
   lock: InstallLock,
   lockFile: string,
   home: string,
   lang: string,
-  seconds: number,
 ): ProgramLaunch => ({
   ...lockTry(lock, lockFile, home, lang),
-  args: ["-w", String(seconds), "-E", String(LOCK_BUSY), lockFile, BASH, "-c", "exit 0"],
+  args: [lockFile, BASH, "-c", "exit 0"],
 });
 
 /**
- * The check of an install's start: exactly `<lock tool> <its flags> <lockFile> /bin/bash <script>`
- * and the installer's own arguments, the script an attempt's own in `root`, run in its folder,
+ * The check of an install's start: exactly `<lock tool> <its flags> <lockFile> <its limit>
+ * /bin/bash <script>` and the installer's own arguments, the script an attempt's own in `root`, run in its folder,
  * with only its variables, `HOME` the person's `home` and `PATH` the one `installPath` makes of it.
  * `scoped`, exactly the scope's own command before all that, and `XDG_RUNTIME_DIR` this person's.
  * It throws before anything starts.
@@ -722,13 +764,13 @@ export const installCheck =
     lockFile: string,
     root: string,
     home: string,
-    scoped = false,
+    scoped: Scoped = false,
   ) =>
   (launch: ProgramLaunch): void => {
     const scope = scoped ? lock.scope : undefined;
     const [command, ...fixed] = [
-      ...(scope === undefined ? [] : [scope.tool, ...scope.flags]),
-      ...[lock.tool, ...lock.flags, lockFile, BASH],
+      ...(scope === undefined ? [] : scopeStart(scope, scoped)),
+      ...[lock.tool, ...lockArgs(lock, lockFile), BASH],
     ];
     const script = launch.args[fixed.length];
     const fine =

@@ -101,6 +101,7 @@ import {
   startRecord,
   type InstallerGet,
   type Reservation,
+  type Scoped,
 } from "./install.ts";
 import { installLine, signedInBy, signInCommand } from "./installers.ts";
 import { copyOf, npmLaunch, UPDATES, type Copy, type CopyHost } from "./update.ts";
@@ -117,7 +118,8 @@ export const LOOK_AGAIN_MS = 5_000;
 /**
  * How long the engine waits for an installer. Then it stops waiting and answers `timed-out`; the
  * installer, the lock and the start record are left as they are, as the desktop app's copy of this
- * install leaves them: neither ever ends an installer.
+ * install leaves them: neither ever ends an installer. On Linux the system does, much later
+ * (`INSTALL_END_S`).
  */
 export const INSTALL_LIMIT_MS = 15 * 60_000;
 /**
@@ -642,7 +644,7 @@ const DEFAULT_LANG = "en_US.UTF-8";
 /** What a try of an install's lock found, and whether it was made in a scope of its own. */
 interface LockTried {
   lock: "free" | "held" | "unknown";
-  scoped: boolean;
+  scoped: Scoped;
 }
 
 /** What the engine last saw of an agent's default subscription. */
@@ -1016,10 +1018,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** The agents whose program an update left so that no look at it could finish since. */
   const broken = new Set<BotAgent>();
   /**
-   * Linux only: installs under way that this engine did not start, each by the wait for its lock.
-   * They show `installing` too.
+   * Linux only: installs under way that this engine doesn't wait for itself, each by the wait for
+   * its lock. Those of `following` show `installing` too.
    */
-  const following = new Map<BotAgent, SetUpChild>();
+  const lockWaits = new Map<BotAgent, SetUpChild>();
+  const following = new Set<BotAgent>();
   const signIns = new Map<string, SignIn>();
   /** By subscription, its last sign-in to end, until that one's program has exited. */
   const leaving = new Map<string, Leaving>();
@@ -1080,8 +1083,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const trying = new Set<SetUpChild>();
   /**
    * Whether `agent`'s lock is free now, on Linux, by the very start an install would have: in a
-   * scope of its own, and only when that is neither free nor held, without one, as where no service
-   * manager answers. One try at a time, so that none is ever held by another of this engine's.
+   * scope of its own with the limit, and only when that is neither free nor held, in one without,
+   * as where the service manager is too old for it, and last with no scope, as where none answers
+   * (a try that had to be ended says so at once). One try at a time, so that none is ever held by another of this engine's.
    */
   const tryLock = (agent: BotAgent): Promise<LockTried> => {
     const under = tries.get(agent);
@@ -1092,8 +1096,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       const lockFile = installLockFile(lock, home, INSTALLERS[agent]!);
       if (!lockUsable(lock, lockFile, runnable)) return { lock: "unknown", scoped: false };
       const scope = lock.scope !== undefined && runnable(lock.scope.tool) && inOwnRuntime();
-      for (const scoped of scope ? [true, false] : [false]) {
+      let answers = scope;
+      for (const scoped of ["limited", "unlimited", false] as const) {
         if (closed) break;
+        if (scoped !== false && !answers) continue;
         const child = start(lockTry(lock, lockFile, home, lang, scoped));
         trying.add(child);
         const cancel = clock.after(LOCK_TRY_MS, () => void child.end());
@@ -1102,6 +1108,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         trying.delete(child);
         if (code === 0) return { lock: "free", scoped };
         if (code === LOCK_BUSY) return { lock: "held", scoped };
+        answers = code !== null;
       }
       return { lock: "unknown", scoped: false };
     })().catch((): LockTried => ({ lock: "unknown", scoped: false }));
@@ -1111,41 +1118,56 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   };
   const inOwnRuntime = (): boolean => setUp?.ownRuntime?.() ?? ownRuntime();
 
+  /** The look after an install, never the answer of one that began before its end. */
+  const lookAfter = async (agent: BotAgent): Promise<LookResult> => {
+    await looks.get(lookKey(defaultTarget(agent)));
+    return look(defaultTarget(agent));
+  };
+
   /**
-   * On Linux, an install that this engine did not start and that holds its lock: its row says so
-   * until the lock is free, at most `INSTALL_LIMIT_MS` from its start. Then its script goes, and a
-   * look says what came of it.
+   * On Linux, an install that holds its lock and that this engine did not start or no longer waits
+   * for: its row says so for `INSTALL_LIMIT_MS` from its start, and then a look what is there.
+   * Once the lock is free, however late, its script goes and a look says what came of it.
    */
   const follow = (agent: BotAgent, at: number): void => {
-    const left = Math.min(at + INSTALL_LIMIT_MS - clock.now(), INSTALL_LIMIT_MS);
-    if (closed || left <= 0 || following.has(agent) || installersAlive.has(agent)) return;
+    if (closed || lockWaits.has(agent) || installersAlive.has(agent)) return;
     const { home, lang = DEFAULT_LANG, start } = setUp!;
     const lockFile = installLockFile(installLock!, home, INSTALLERS[agent]!);
     const scripts = scriptsOf(agent);
     let wait: SetUpChild;
     try {
-      wait = start(lockWait(installLock!, lockFile, home, lang, Math.ceil(left / 1000)));
+      wait = start(lockWait(installLock!, lockFile, home, lang));
     } catch {
       return;
     }
-    following.set(agent, wait);
-    changed();
+    lockWaits.set(agent, wait);
+    let cancel = (): void => {};
+    const left = Math.min(at + INSTALL_LIMIT_MS - clock.now(), INSTALL_LIMIT_MS);
+    if (left > 0) {
+      following.add(agent);
+      changed();
+      cancel = clock.after(left, () => {
+        following.delete(agent);
+        if (!closed) void lookAfter(agent).then(changed);
+      });
+    }
     void wait.exited.then(async ({ code }) => {
+      cancel();
+      lockWaits.delete(agent);
       following.delete(agent);
       if (closed) return;
-      if (code === 0) for (const folder of scripts) quietly(() => removeEnded(folder));
-      // One under way may have begun before the program was there. A wait that failed says nothing,
-      // and the next look a client asks for tries the lock again.
-      if (code === 0 || code === LOCK_BUSY) {
-        await looks.get(lookKey(defaultTarget(agent)));
-        await look(defaultTarget(agent));
+      // A wait that failed says nothing, and the next look a client asks for tries the lock again.
+      if (code === 0) {
+        for (const folder of scripts) quietly(() => removeEnded(folder));
+        await lookAfter(agent);
       }
       changed();
     });
   };
 
   /**
-   * What a start on record means. On Linux the lock says it: held, an install running (`busy`),
+   * What a start on record means. One of this engine's whose installer still runs is `busy`,
+   * whatever its age. Else, on Linux the lock says it: held, an install running (`busy`),
    * which is then followed; free, one that did not finish (`unfinished`). On macOS its age does, by
    * the desktop app's rule: one younger than `INSTALL_HOLD_MS` is `busy`; one older, from a time to
    * come or that can't be read is `unfinished`.
@@ -1153,8 +1175,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const startState = async (agent: BotAgent): Promise<"none" | "busy" | "unfinished"> => {
     const found = startRecordOf(agent)?.read() ?? null;
     if (found === null) return "none";
+    if (installersAlive.has(agent)) return "busy";
     if (installLock?.tellsRunning === true) {
-      if (installersAlive.has(agent)) return "busy";
       const { lock } = await tryLock(agent);
       if (lock === "held" && found !== "malformed") follow(agent, found.at);
       return lock === "free" ? "unfinished" : "busy";
@@ -1640,7 +1662,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const clearToStart = async (
     { agent, lock, record }: Start,
     person: boolean,
-  ): Promise<{ there: readonly string[]; scoped: boolean } | Failed> => {
+  ): Promise<{ there: readonly string[]; scoped: Scoped } | Failed> => {
     // The records there first, then what they mean: one published in between is never set aside.
     let there: readonly string[];
     try {
@@ -1658,7 +1680,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       tried === undefined ? await startState(agent) : there.length > 0 ? "unfinished" : "none";
     if (onRecord === "busy") return failed("busy");
     if (onRecord === "unfinished" && !person) return failed("unfinished");
-    return { there, scoped: tried?.scoped === true };
+    return { there, scoped: tried?.scoped ?? false };
   };
 
   /** What `copyOf` reads a copy with: npm is asked here, for `NPM_ASK_MS` at most. */
@@ -1707,7 +1729,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   };
 
   /** A fetched installer's start, checked: only the command built here goes through. */
-  const scriptLaunch = ({ spec, lock, lockFile }: Start, script: string, scoped: boolean) => {
+  const scriptLaunch = ({ spec, lock, lockFile }: Start, script: string, scoped: Scoped) => {
     const { home, lang = DEFAULT_LANG } = setUp!;
     const launch = installLaunch(lock, spec, lockFile, script, home, lang, scoped);
     installCheck(lock, spec, lockFile, installRoot, home, scoped)(launch);
@@ -1723,17 +1745,18 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    */
   const runInstaller = async (
     { agent, lock, record }: Start,
-    clear: { there: readonly string[]; scoped: boolean },
-    launch: (scoped: boolean) => ProgramLaunch,
+    clear: { there: readonly string[]; scoped: Scoped },
+    launch: (scoped: Scoped) => ProgramLaunch,
     clean: () => void,
     began: () => void,
   ): Promise<LookResult | Failed> => {
+    const at = clock.now();
     let mine: Reservation | null;
     try {
       // Of an install that did not finish. The lock is held for as long as that start's lock tool
       // runs its installer, and this start then ends `busy`.
       record.remove(clear.there);
-      mine = record.reserve(clock.now());
+      mine = record.reserve(at);
     } catch {
       mine = null;
     }
@@ -1746,7 +1769,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     let child: SetUpChild;
     try {
       // As the lock was tried, while the person's runtime folder is still their own.
-      child = setUp!.start(launch(clear.scoped && inOwnRuntime()));
+      child = setUp!.start(launch(inOwnRuntime() && clear.scoped));
     } catch {
       release();
       clean();
@@ -1754,28 +1777,31 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     }
     installersRunning.add(agent);
     installersAlive.add(agent);
-    void child.exited.then(() => installersAlive.delete(agent));
+    let left = false;
+    void child.exited.then(() => {
+      installersAlive.delete(agent);
+      // Something it started may hold the lock still.
+      if (left && lock.tellsRunning) follow(agent, at);
+    });
     began();
     changed();
-    // Never the answer of a look that began before the installer's end.
-    const lookAfter = async (): Promise<LookResult> => {
-      await looks.get(lookKey(defaultTarget(agent)));
-      return look(defaultTarget(agent));
-    };
     try {
       // The engine waits for its end, its time limit or the engine's close, whichever is first.
       // Neither the limit nor the close ends the installer: ended partway, it could leave a
       // program half in place. It is left with its lock, its record and its script, as they are.
       let cancel = (): void => {};
       const late = new Promise<"late">((resolve) => {
-        cancel = clock.after(INSTALL_LIMIT_MS, () => resolve("late"));
+        cancel = clock.after(INSTALL_LIMIT_MS, () => {
+          left = true;
+          resolve("late");
+        });
       });
       const ended = await Promise.race([child.exited, late, shut]);
       cancel();
       if (ended === "closed") return failed("cannot-start");
       installersRunning.delete(agent);
       if (ended === "late") {
-        await lookAfter();
+        await lookAfter(agent);
         return failed("timed-out");
       }
       if (!ended.started) {
@@ -1786,14 +1812,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       if (ended.signal !== null || ended.code === null || lock.unsure.includes(ended.code)) {
         // An end the engine can't tell from the lock tool's own, or not normal: its writer may
         // still run.
-        await lookAfter();
+        await lookAfter(agent);
         return failed(ended.code === LOCK_BUSY ? "busy" : "installer-failed");
       }
       clean();
       release();
       // The lock tool started nothing.
       if (lock.neverStarted.includes(ended.code)) return failed("cannot-start");
-      const after = await lookAfter();
+      const after = await lookAfter(agent);
       return ended.code === 0 ? after : failed("installer-failed");
     } finally {
       installersRunning.delete(agent);
@@ -1840,7 +1866,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       clean();
       return failed("cannot-start");
     }
-    const launch = (scoped: boolean) => scriptLaunch(start, script, scoped);
+    const launch = (scoped: Scoped) => scriptLaunch(start, script, scoped);
     const after = await runInstaller(start, clear, launch, clean, began);
     if ("result" in after) return after;
     return after.state === "not-found" ? failed("still-not-found") : { result: "installed" };
@@ -1902,7 +1928,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       clean();
       return "at-work";
     }
-    const launch = (scoped: boolean): ProgramLaunch =>
+    const launch = (scoped: Scoped): ProgramLaunch =>
       by === "script"
         ? scriptLaunch(start, script!, scoped)
         : npmLaunch(start.lock, start.lockFile, by, home, lang, scoped);
@@ -2639,7 +2665,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       });
       signIns.clear();
       // Only the tries of a lock and the waits for one: the installs themselves go on.
-      for (const each of [...trying, ...following.values()]) ending.push(each.end());
+      for (const each of [...trying, ...lockWaits.values()]) ending.push(each.end());
       await Promise.all(ending);
     },
   };

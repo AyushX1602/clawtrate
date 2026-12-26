@@ -329,6 +329,26 @@ describe("the update of an old OpenCode", () => {
     expect(await updating).toEqual(failed("installer-failed"));
   });
 
+  it("#5588: on Linux an update by npm ends by the system after an hour, as an install does", async () => {
+    const here = computer("linux");
+    const prefix = join(here.home, ".npm-global");
+    byNpm(prefix);
+    node(prefix);
+    here.env.PATH = `${prefix}/bin`;
+    const updating = here.update();
+    await until(() => expect(here.launches).toHaveLength(1));
+    const { command, args } = here.launches[0]!;
+    const all = [command, ...args];
+    const at = all.indexOf(here.lockFile);
+    expect(at).toBeGreaterThan(0);
+    expect(all.slice(at + 1, at + 7)).toEqual([
+      ...["/usr/bin/timeout", "-k", "10", "3600"],
+      ...[`${prefix}/bin/npm`, "install"],
+    ]);
+    here.children[0]!.exit(1);
+    expect(await updating).toEqual(failed("installer-failed"));
+  });
+
   /** OpenCode as Homebrew puts it there from `tap`, its file at `inside` in its own folder. */
   const byHomebrew = (here: Here, tap: string | undefined, inside: string): string => {
     const keg = join(here.home, "homebrew/Cellar/opencode/1.14.33");
