@@ -452,6 +452,32 @@ it("#6401: Cancel ends the linking it was pressed beside, and none that began si
   await expect(engine.call("cancel", { linkingId })).rejects.toThrow("can't be finished");
 });
 
+it("#6401: an engine lets go of the linkings the service names that it isn't at", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  await engine.link();
+  const { request } = await start(engine);
+  const signsInAgain = async (ready: object) => {
+    const times = service.signedIn.length;
+    service.ready = ready;
+    service.cut();
+    await soon(() => expect(engine.links()?.reachable).toBe(false));
+    await engine.call("retry");
+    await soon(() => expect(service.signedIn).toHaveLength(times + 1));
+    await soon(() => expect(engine.links()?.reachable).toBe(true));
+  };
+  await signsInAgain({ requests: [request, "gone.r1", null, "gone.r2"] });
+  const cancels = () => service.calls.filter(({ kind }) => kind === "cancel");
+  await soon(() =>
+    expect(cancels()).toMatchObject([{ request: "gone.r1" }, { request: "gone.r2" }]),
+  );
+  // A service that names none has nothing taken away.
+  await signsInAgain({});
+  await engine.call("finish", { request, code: "good" });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm", request }));
+  expect(cancels()).toHaveLength(2);
+});
+
 it("#6401: a late Cancel leaves how the linking after it ended", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
