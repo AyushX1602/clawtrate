@@ -197,6 +197,17 @@ describe("The listener and the service", () => {
     await server.world.restart();
   });
 
+  it("#6281: something else that connects to the stand-in for Discord takes no message from the listener", async () => {
+    const listener = server.listen();
+    await server.ready(listener);
+    // Another test's program can still be trying the port its own server had.
+    const stranger = new WebSocket(`ws://127.0.0.1:${server.gateway.port}/`);
+    await new Promise((resolve) => stranger.addEventListener("open", resolve));
+    say("hello");
+    await soon(() => expect(listener.health()).toContain("heard=1 "));
+    stranger.close();
+  });
+
   it("#4187: one person is heard so many times a day, and then reads once an hour that nothing runs", async () => {
     const listener = server.listen();
     await server.ready(listener);
