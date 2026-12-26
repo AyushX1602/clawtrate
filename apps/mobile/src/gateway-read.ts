@@ -60,7 +60,10 @@ export function useOpenedOn(
 type Opening = { marker: number | null; read: boolean };
 
 // A reconnect can remount the chat. Only navigating to the task again starts a new visit.
-export function useTaskVisit(route: Route) {
+export function useTaskVisit(shown: Route) {
+  const profile =
+    shown.name === "profile" ? shown : shown.name === "routines" ? shown.profile : null;
+  const route = profile?.fromChat ?? shown;
   return useMemo(() => {
     if (route.name !== "task" && route.name !== "new") return null;
     let opening: Opening | undefined;
