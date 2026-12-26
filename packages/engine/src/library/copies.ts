@@ -55,6 +55,7 @@ import {
 import type { EngineRecord } from "../record.ts";
 import type { FileStore } from "../tools/files.ts";
 import type { From } from "../turns/speaker.ts";
+import type { BotAgent } from "../wire/frames.ts";
 import {
   agreedNow,
   comingBack,
@@ -93,15 +94,28 @@ export const LIBRARY_COPY_MISSING = "Some of this skill's files are missing, so 
 export const LIBRARY_COPY_LATER =
   "Copying took too long, so this skill comes with a later run of the bot.";
 
-/** Why one of the bot's own is still in its archive: `path` is where it goes back to, or in its way. */
-export const libraryOwnWaits = (path: string): string =>
-  `The bot's own skill is still in its archive, because something else is at ${path} in the bot's folder. Move or delete that, and the bot's next run puts the skill back.`;
+/** What a reason about one of the bot's own that waits begins with, whichever of these it is. */
+const ownIsKept = "The bot's own skill is still in its archive";
+export const isOwnReason = (why: string): boolean => why.startsWith(ownIsKept);
+/** Why one of the bot's own is still in its archive: each path is where it goes back to, or in its way. */
+export const libraryOwnWaits = (...paths: string[]): string =>
+  `${ownIsKept}, because something else is at ${paths.join(" and at ")} in the bot's folder. Move or delete ${paths.length > 1 ? "them" : "that"}, and the bot's next run puts the skill back.`;
+/** The same where another shared skill has the name, `name`: its copy is none of the person's to move. */
+export const libraryOwnShared = (name: string): string =>
+  `${ownIsKept}, because a shared skill named ${name} is on for this bot. Turn that one off for the bot or rename it, and the bot's next run tries to put the bot's own back.`;
+/** The same where a rename doesn't move that copy, as the bot changed it, or it can't be compared. */
+export const libraryOwnCopy = (name: string): string =>
+  `${ownIsKept}, because the bot's copy of the shared skill named ${name} is in its place. Turn that one off for the bot, and the bot's next run tries to put the bot's own back.`;
+/** The same to a person who may not change the bot: no path of its folder. */
+export const LIBRARY_OWN_KEPT = `${ownIsKept}.`;
+/** The same with nothing in its way any more, or where only the move had failed. */
+export const LIBRARY_OWN_NEXT_RUN = `${ownIsKept}. The bot's next run tries to put it back.`;
 
 const unchecked = (folder: string): string =>
   `Clawtrate can't check ${folder} in the bot's folder. It may be a file, a link, or a folder that can't be opened. The bot's next run tries again.`;
 /** The same where that can't be told: `folder` is the first on the way that can't be checked. */
 export const libraryOwnUnchecked = (folder: string): string =>
-  `The bot's own skill is still in its archive, because ${unchecked(folder)}`;
+  `${ownIsKept}, because ${unchecked(folder)}`;
 /** Why a skill isn't put under a new name, when none of the bot's own waits for that. */
 export const libraryCopyUnchecked = (folder: string): string =>
   `This skill isn't up to date for this bot, because ${unchecked(folder)}`;
@@ -155,6 +169,11 @@ interface LinkInWay extends SeenLink {
   at: string;
   as: string;
 }
+/** What is in the way of one of a bot's own, by their paths in its folder, or why that isn't known. */
+interface InWay {
+  at: string[];
+  shut?: CopyLeft | undefined;
+}
 /** What a skill waits for: this version, built. */
 interface ToBuild {
   build: CopyVersion;
@@ -194,6 +213,17 @@ export interface OwnSkill {
   hash: string | null;
 }
 
+/** One of a bot's own skills that should be back where it stood and is still in its archive. */
+export interface OwnWaiting {
+  botId: string;
+  /** The shared skill it stood aside for. */
+  skillId: string;
+  name: string;
+  why: string;
+  /** The bot's agent program, when it can't see a newer skill of the bot's with this name meanwhile. */
+  unseenBy?: BotAgent;
+}
+
 const ASIDE = /^\.old-(.+)\.[0-9a-f-]{36}\.tmp$/;
 /** A name the engine alone gives: `old` for a copy moved aside, not yet compared again. */
 const tempName = (what: "new" | "old" | "gone", name: string): string =>
@@ -223,6 +253,11 @@ export interface LibraryCopies {
   isChanged(botId: string, copy: Pick<BotCopy, "has" | "placing">, room: LookRoom): boolean | null;
   /** The bot's own skills, one a step. */
   own(botId: string, room: LookRoom): Generator<void, OwnSkill[]>;
+  /**
+   * Its own that wait in the archive though nothing keeps them aside, and why, as it is right now: one
+   * for each name, also when several stood in different places.
+   */
+  ownWaiting(botId: string): OwnWaiting[];
   /**
    * Before the run `turnId` of the bot opens its session: each shared skill put, updated or taken out,
    * and what the run begins with kept. With another run of the bot going (`beside`), only the latter.
@@ -431,18 +466,19 @@ export function createCopies(options: {
     own: OwnMove,
     entry: OwnAside,
     made?: string,
-  ): { at?: string; unknown?: { folder: string; error: CopyLeft } } => {
+  ): { at?: string; all: string[]; unknown?: { folder: string; error: CopyLeft } } => {
     // Those that stood there side by side do again, beside a shared one too.
     const beside = [...own.places, ...rows.copyNames(botId).map((name) => `skills/${name}`)];
     const name = basename(entry.at);
+    const all: string[] = [];
     let unknown: { folder: string; error: CopyLeft } | undefined;
     for (const place of KEPT_IN) {
       const folder = place.join("/");
       try {
-        const at = takenIn(botId, place, name, made === undefined ? [] : [made]).find(
-          (each) => folded(each) === folded(entry.at) || !beside.includes(each),
+        const taken = takenIn(botId, place, name, made === undefined ? [] : [made]);
+        all.push(
+          ...taken.filter((each) => folded(each) === folded(entry.at) || !beside.includes(each)),
         );
-        if (at !== undefined) return { at };
       } catch (error) {
         const isOther =
           folder !== dirname(entry.at) &&
@@ -451,7 +487,8 @@ export function createCopies(options: {
         if (!isOther) unknown ??= { folder, error: new CopyLeft(libraryOwnUnchecked(shut)) };
       }
     }
-    return unknown === undefined ? {} : { unknown };
+    if (all[0] !== undefined) return { at: all[0], all };
+    return unknown === undefined ? { all } : { all, unknown };
   };
   /** `lookAgain`'s `at`; throws what is said when it isn't known. */
   const takenAgain = (...look: Parameters<typeof lookAgain>): string | undefined => {
@@ -592,7 +629,148 @@ export function createCopies(options: {
         unknown ??= whyLeft(error);
       }
     }
-    return { links, why: taken === undefined ? unknown : libraryOwnWaits(taken) };
+    return { links, why: taken === undefined ? unknown : takenWhy(botId, copy.skillId, taken) };
+  };
+  /** The other shared skill whose copy is at `at`, or on Windows the engine's link to that copy. */
+  const sharedAt = (botId: string, skillId: string, at: string): BotCopy | undefined => {
+    const folder = folderOf(botId);
+    return rows
+      .copyIds(botId)
+      .filter((id) => id !== skillId)
+      .map((id) => rows.copy(id, botId))
+      .find(({ has }) => {
+        if (has === null) return false;
+        const copy = `skills/${has.name}`;
+        return folded(at) === folded(copy)
+          ? entryAt(join(folder, at))?.isDirectory() === true
+          : linkTo(join(folder, at), join(folder, copy)) !== undefined;
+      });
+  };
+  /** What is said where another shared skill's copy is in the way: on, or going at the next run. */
+  const sharedWhy = (botId: string, { on, has, now: next }: BotCopy): string => {
+    if (!on) return LIBRARY_OWN_NEXT_RUN;
+    let changed = true;
+    try {
+      changed = isChangedCopy(botId, has);
+    } catch {
+      // Turned off it goes, changed or not.
+    }
+    if (changed) return libraryOwnCopy(next.name);
+    return folded(has!.name) === folded(next.name)
+      ? libraryOwnShared(next.name)
+      : LIBRARY_OWN_NEXT_RUN;
+  };
+  /** Why an original isn't back while something is at `at`. */
+  const takenWhy = (botId: string, skillId: string, at: string): string => {
+    const other = sharedAt(botId, skillId, at);
+    return other === undefined ? libraryOwnWaits(at) : sharedWhy(botId, other);
+  };
+  /** `LibraryCopies.ownWaiting`. */
+  const ownWaiting = (botId: string): OwnWaiting[] =>
+    Object.entries(rows.owns(botId)).flatMap(([skillId, own]) => {
+      const copy = rows.copy(skillId, botId);
+      const names = new Map<string, { inWay: InWay[]; unseenBy?: BotAgent | undefined }>();
+      for (const entry of waitingOf(botId, own, copy)) {
+        try {
+          if (!isArchived(botId, entry.as)) continue;
+          const inWay = inWayOf(botId, own, copy, entry);
+          if (inWay === undefined) continue;
+          const name = basename(entry.at);
+          const known = names.get(name) ?? { inWay: [] };
+          known.inWay.push(inWay);
+          known.unseenBy ??= unseenBy(botId, entry);
+          names.set(name, known);
+        } catch {
+          // Its archive can't be looked at now.
+        }
+      }
+      return [...names].map(([name, { inWay, unseenBy: agent }]) => {
+        const why = whyWaiting(botId, skillId, inWay);
+        return { botId, skillId, name, why, ...(agent && { unseenBy: agent }) };
+      });
+    });
+  /** Why originals of one name wait, in one sentence for all of them. */
+  const whyWaiting = (botId: string, skillId: string, each: readonly InWay[]): string => {
+    const all = [...new Set(each.flatMap(({ at }) => at))];
+    const shared = all
+      .flatMap((at) => sharedAt(botId, skillId, at) ?? [])
+      .map((other) => sharedWhy(botId, other));
+    // Nothing a person moves brings it back while that one is on.
+    const stays = shared.find((why) => why !== LIBRARY_OWN_NEXT_RUN);
+    if (stays !== undefined) return stays;
+    const theirs = all.filter((at) => sharedAt(botId, skillId, at) === undefined);
+    // The engine's own link is named only when nothing else is in the way.
+    const named = theirs.filter((at) => !isOwnLink(botId, at));
+    if (theirs.length > 0) return libraryOwnWaits(...(named.length > 0 ? named : theirs));
+    return each.find(({ shut }) => shut !== undefined)?.shut?.message ?? LIBRARY_OWN_NEXT_RUN;
+  };
+  const isOwnLink = (botId: string, at: string): boolean => {
+    const place = at.split("/").slice(0, -1);
+    return (
+      place.length > 1 && isEngineSkillEntry(join(folderOf(botId), ...place), place, basename(at))
+    );
+  };
+  /**
+   * What is in an original's way now, or can't be looked at. Undefined while it only waits for the
+   * bot's next run, which takes the shared copy away first.
+   */
+  const inWayOf = (
+    botId: string,
+    own: OwnMove,
+    copy: BotCopy,
+    entry: OwnAside,
+  ): InWay | undefined => {
+    const { has } = copy;
+    const windows = process.platform === "win32";
+    const { all: inWay, unknown } = lookAgain(botId, own, entry, has?.name);
+    let shut = unknown?.error;
+    try {
+      const place = standing(botId, entry);
+      // The engine takes its own link away, on Windows only the one to the copy that goes.
+      if (windows && place && !(isGoing(botId, copy, own) && linkInWay(botId, copy, place, entry)))
+        inWay.push(entry.at);
+    } catch (error) {
+      if (!(error instanceof CopyLeft)) throw error;
+      shut = error;
+    }
+    if (windows && has !== null) {
+      // What isn't a folder in the shared copy's place stops the run there (`settle`).
+      const skills = walk(folderOf(botId), ["skills"], false);
+      const there = skills && entryAt(join(skills.at(-1)!.path, has.name));
+      if (there && !there.isDirectory()) inWay.unshift(`skills/${has.name}`);
+    }
+    const waits = has !== null && folded(has.name) === folded(basename(entry.at));
+    return waits && inWay.length === 0 && shut === undefined ? undefined : { at: inWay, shut };
+  };
+  /**
+   * The bot's agent program, when that is the one that looks where `at` is and finds no newer one
+   * there. Undefined when that can't be told.
+   */
+  const unseenBy = (botId: string, entry: OwnAside): BotAgent | undefined => {
+    try {
+      return cantSee(botId, entry);
+    } catch {
+      return undefined;
+    }
+  };
+  const cantSee = (botId: string, { at }: OwnAside): BotAgent | undefined => {
+    const agent = record.view((state) => state.bot(botId)?.agent);
+    const place = agent === "claude" ? SKILL_PLACES[0] : SKILL_PLACES[1];
+    if ((agent !== "claude" && agent !== "codex") || dirname(at) !== place.join("/"))
+      return undefined;
+    const name = basename(at);
+    const skills = walk(folderOf(botId), ["skills"], false);
+    const newer = skills && join(skills.at(-1)!.path, name);
+    if (!newer || rows.copyNames(botId).includes(name)) return undefined;
+    if (entryAt(newer)?.isDirectory() !== true || !entryAt(join(newer, "SKILL.md")))
+      return undefined;
+    const folders = walk(folderOf(botId), place, false);
+    const looked = folders?.at(-1)!.path;
+    // Elsewhere the engine puts its link there as the next run begins.
+    if (looked === undefined || !entryAt(join(looked, name)))
+      return process.platform === "win32" ? agent : undefined;
+    const isLinked = isEngineSkillEntry(looked, place, name) || linkTo(join(looked, name), newer);
+    return isLinked ? undefined : agent;
   };
   /** `LibraryCopies.waiting`. */
   const waiting = (botId: string): string[] =>
@@ -676,7 +854,7 @@ export function createCopies(options: {
     const next = { ...own, move, entries: left } as const;
     rows.setOwn(skillId, botId, isToDo || left.length > 0 ? next : undefined);
     // A taken place is told first: the person can free it. Then one that couldn't be checked.
-    if (taken !== undefined) throw new CopyLeft(libraryOwnWaits(taken));
+    if (taken !== undefined) throw new CopyLeft(takenWhy(botId, skillId, taken));
     if (failed.length > 0)
       throw (failed.find(({ error }) => error instanceof CopyLeft) ?? failed[0]!).error;
   };
@@ -1315,6 +1493,7 @@ export function createCopies(options: {
       going.set(botId, work);
       return work;
     },
+    ownWaiting,
     remove(botId, name, at, from) {
       const copy = rows
         .copyIds(botId)

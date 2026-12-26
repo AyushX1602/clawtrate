@@ -128,6 +128,41 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
     });
   });
 
+for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
+  test.describe(`bots' own skills that wait in Settings at ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
+
+    test("#2112: a skill's page and Deleted say which bot's own skill is still in its archive, and why", async ({
+      page,
+    }) => {
+      const skills = await openSkills(page, "dark", "waiting");
+      const deleted = skills.getByTestId("skills-deleted");
+      await deleted.locator("summary").click();
+      const harbor = deleted.locator(".sp-row", { hasText: "harbor-guide" });
+      await expect(harbor).toContainText("Otto The bot's own skill is still in its archive");
+      await picture(page, `settings-page-skills-waiting-dark-${size.name}.png`);
+      const open = (name: RegExp) => skills.getByRole("button", { name }).first().click();
+      await open(/^trip-costs/u);
+      // On for the bot and up to date, under another name than its own had.
+      await expect(botRow(page, "Marlow").locator(".sp-line")).toContainText(
+        "still in its archive. The bot's next run tries to put it back.",
+      );
+      await page.getByRole("button", { name: "Back to Skills" }).click();
+      await open(/^tide-table/u);
+      const line = botRow(page, "Otto").locator(".sp-line");
+      await expect(line).toContainText("Has its own tide-table.");
+      await expect(line).toContainText("Codex doesn't see the newer skill now.");
+      await expect(botRow(page, "Quartermaster")).not.toContainText("archive");
+      expect(
+        await line.evaluate(
+          (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
+        ),
+      ).toBe(true);
+      await line.scrollIntoViewIfNeeded();
+      await picture(page, `settings-page-skills-waiting-bot-dark-${size.name}.png`);
+    });
+  });
+
 /** Tall enough for a whole page. */
 const WIDE = { ...SIZES[0]!, height: 1300 };
 
