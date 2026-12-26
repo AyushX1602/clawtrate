@@ -2259,6 +2259,44 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect((await snapshot(at.me, at.taskId)).messages.at(-1)).toMatchObject({ text: "Ran them." });
   });
 
+  it("#6256: a question that takes several answers says so here, and the program there is told each one chosen", async () => {
+    const told: unknown[] = [];
+    const agent = scripted([
+      {
+        type: "ask",
+        id: "q1",
+        kind: "question",
+        prompt: "Which beds?",
+        options: [
+          { id: "1", label: "North" },
+          { id: "2", label: "South" },
+          { id: "3", label: "East" },
+          { id: "decline", label: "Decline" },
+        ],
+        several: true,
+        reply: (answer) => {
+          told.push(answer);
+          return "Planted.";
+        },
+      },
+    ]);
+    const at = await machineAndHome(agent);
+    await at.send("Plan the beds.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([
+        { id: "q1", status: "open", several: true },
+      ]),
+    );
+    const [turn] = await at.turns();
+    const answered = await command(at.me, "request.answer", {
+      turnId: turn!.id,
+      requestId: "q1",
+      answer: { optionIds: ["1", "3"] },
+    });
+    expect(answered).toMatchObject({ ok: true });
+    await settle(async () => expect(told).toEqual([{ text: "North, East" }]));
+  });
+
   it("#2531: the bot's tools reach the home through the machine's loopback proxy", async () => {
     const agent = scripted([
       { type: "tool", id: "t1", tool: "rename_bot", input: { name: "Pip the Second" } },
