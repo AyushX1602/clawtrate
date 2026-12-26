@@ -958,6 +958,18 @@ export function Shell({
       ...{ id, name, isDefault },
       open: selection.bot?.id === id ? (selection.task?.key ?? null) : null,
     });
+  /** Set as a delete closes its dialog. */
+  const focusAfterDelete = useRef(false);
+  // The composer, or, for a Main Bot with no task to write in, the page's heading. As the dialog
+  // goes, after it gave the focus back itself, and not a frame later: a move made since stays.
+  useEffect(() => {
+    if (!focusAfterDelete.current) return;
+    focusAfterDelete.current = false;
+    (
+      document.querySelector<HTMLElement>(".composer-input") ??
+      document.querySelector<HTMLElement>(".conversation h1")
+    )?.focus();
+  }, [deleting]);
   /** A chat of one's own with the bot, from another person's: open, with the cursor in its composer. */
   const newChat = async ({ id }: { id: string }) => {
     const { key } = await bridge.invoke({ type: "newTask", botId: id, label: null });
@@ -3213,13 +3225,7 @@ export function Shell({
                 const latest = summarize(state.tasksByBot[main.id] ?? [], {}, null).latest;
                 if (latest) selection.selectTask(main.id, latest.key);
                 else selection.selectBot(main.id);
-                // The composer, or, for a Main Bot with no task to write in, the page's heading.
-                requestAnimationFrame(() =>
-                  (
-                    document.querySelector<HTMLElement>(".composer-input") ??
-                    document.querySelector<HTMLElement>(".conversation h1")
-                  )?.focus(),
-                );
+                focusAfterDelete.current = true;
               }
             }}
           />

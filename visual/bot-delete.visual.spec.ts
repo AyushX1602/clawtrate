@@ -5,6 +5,7 @@
 // delete; bot-delete.ts in the fixture lists its states.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { holdFrames, releaseFrames } from "./bots-helpers.ts";
 import { contextFor, expect, hold, openFixture, release, settle, SIZES } from "./fixture.ts";
 
 // The gateway's delete, with its workspace folder box (`gateway=on`).
@@ -983,6 +984,54 @@ test.describe("Work as a drawer", () => {
     await expect(page.locator(".composer-input")).toBeFocused();
   });
 });
+
+for (const [beside, size] of [
+  ["beside the chat", SIZES[0]!],
+  ["as a drawer", SIZES[2]!],
+] as const) {
+  test.describe(`Work ${beside}, a frame that comes late`, () => {
+    test.use(contextFor(size, "light"));
+
+    /** Pip deleted and its dialog closed, before the page draws a frame. */
+    const deleteHeld = async (page: Page) => {
+      const dialog = await openDelete(page, "access=admin");
+      await dialog.getByTestId("delete-type").fill("Pip");
+      await dialog.getByRole("button", { name: "Delete Pip" }).click();
+      await dialog.getByRole("button", { name: "Close" }).last().focus();
+      await holdFrames(page);
+      await page.keyboard.press("Enter");
+      await expect(dialog).toHaveCount(0);
+    };
+    /** The frame comes, and any move that waits for one more. */
+    const drawn = async (page: Page) => {
+      await releaseFrames(page);
+      await page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+      );
+    };
+
+    test("#531: after a delete, focus moved before the page draws stays where the person put it", async ({
+      page,
+    }) => {
+      await deleteHeld(page);
+      await page.keyboard.press("Tab");
+      const reached = await page.evaluateHandle(() => document.activeElement);
+      expect(await reached.evaluate((at) => at !== null && at !== document.body)).toBe(true);
+      await drawn(page);
+      expect(await page.evaluate((at) => at === document.activeElement, reached)).toBe(true);
+      await expect(page.locator(".composer-input")).not.toBeFocused();
+    });
+
+    test("#531: after a delete, the composer has the focus when nobody moved it, and keeps it", async ({
+      page,
+    }) => {
+      await deleteHeld(page);
+      await expect(page.locator(".composer-input")).toBeFocused();
+      await drawn(page);
+      await expect(page.locator(".composer-input")).toBeFocused();
+    });
+  });
+}
 
 // A delete whose cleanup the gateway couldn't finish (#1648). Dark, at desktop and phone width.
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
