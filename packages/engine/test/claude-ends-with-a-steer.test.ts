@@ -150,11 +150,34 @@ async function firstRuns() {
       .flatMap(({ got }) => got)
       .filter((words) => words.split("</task-history>").at(-1)!.includes(text)).length;
   const turns = () => record.snapshot(taskId).turns;
-  const messages = () => record.snapshot(taskId).messages.map(({ text }) => text);
+  const sent = () => record.snapshot(taskId).messages;
+  const messages = () => sent().map(({ text }) => text);
   const statuses = () => turns().map((turn) => turn.failureKind ?? turn.status);
   const stop = (turnId: string) =>
     record.commit({ id: randomUUID(), kind: "turn.stop", payload: { turnId }, at: clock.now() });
-  return { at, programs, clock, send, times, statuses, version, turns, messages, stop, close };
+  /** Send now on the waiting message `text`. */
+  const sendNow = (text: string) => {
+    const messageId = sent().find((each) => each.text === text)!.id;
+    const payload = { messageId };
+    record.commit({ id: randomUUID(), kind: "queued.send-now", payload, at: clock.now() });
+  };
+  return {
+    ...{
+      at,
+      programs,
+      clock,
+      send,
+      sendNow,
+      times,
+      statuses,
+      version,
+      turns,
+      sent,
+      messages,
+      stop,
+    },
+    close,
+  };
 }
 
 /** `firstRuns` with more waiting, three unless `texts` says, and "First" ended with its program. */
@@ -325,6 +348,30 @@ it.each<[string, (program: Program) => void]>([
     await e.given({ Second: 1, Third: 1 });
   },
 );
+
+it("#6186: messages sent with Send now into a run that waits for Claude Code again go behind it, in the order they were sent so", async () => {
+  const e = await threeWait(["Second", "Third", "Fourth", "Fifth"]);
+  const order = () => {
+    const text = new Map(e.sent().map(({ id, text }) => [id, text]));
+    return e.turns().map(({ messageId }) => text.get(messageId));
+  };
+  e.at.next = () => {};
+  await e.opens(2);
+  e.sendNow("Fourth");
+  e.sendNow("Third");
+  e.programs[1]!.ends();
+  await vi.waitFor(() => expect(order()).toEqual(["First", "Second", "Fourth", "Third", "Fifth"]));
+  // Once more: it starts, takes one more, and ends before it was given anything.
+  await e.opens(3);
+  e.sendNow("Fifth");
+  e.programs[2]!.ends();
+  await vi.waitFor(() => expect(order()).toEqual(["First", "Second", "Fourth", "Third", "Fifth"]));
+  await settled();
+  expect(e.statuses()).toEqual(["process-ended", "queued", "queued", "queued", "queued"]);
+  e.at.next = (program) => program.starts();
+  await e.opens(4);
+  await e.given({ Second: 1, Third: 0, Fourth: 0, Fifth: 0 });
+});
 
 it("#6186: when Claude Code never says anything and ends, the message its run began with asks to check, and one sent in after it goes by itself", async () => {
   const e = await threeWait(["Second"]);
