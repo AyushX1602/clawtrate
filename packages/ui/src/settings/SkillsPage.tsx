@@ -61,7 +61,7 @@ import {
   skillRows,
   type SkillRow,
 } from "./skills-list.ts";
-import { SKILLS_WORDS as W, waitingLine } from "./skills-words.ts";
+import { SKILLS_WORDS as W, waitingBeside } from "./skills-words.ts";
 import "./skills.css";
 
 /** From this many skills on, the list has a search field. */
@@ -172,14 +172,14 @@ function removalLines(skill: SharedSkill | DeletedSkill, bots: readonly Bot[]) {
   });
 }
 
-/** The bots' own that wait for the deleted skill's copy to go, each beside its bot's name. */
-const waitingLines = (waiting: readonly WaitingSkill[], bots: readonly Bot[]) =>
+/** The bots' own that wait for the deleted skill `name`'s copy to go, each beside its bot's name. */
+const waitingLines = (waiting: readonly WaitingSkill[], name: string, bots: readonly Bot[]) =>
   waiting.flatMap((each, at) => {
     const bot = bots.find(({ id }) => id === each.botId);
     return bot
       ? [
           <span key={`waits-${at}`}>
-            <strong>{bot.name}</strong> {waitingLine(each)}{" "}
+            <strong>{bot.name}</strong> {waitingBeside(each, name)}{" "}
           </span>,
         ]
       : [];
@@ -1684,6 +1684,7 @@ export function useSkillsSection({
                       ...removalLines(each, bots),
                       ...waitingLines(
                         listed?.waiting?.filter(({ skillId }) => skillId === each.id) ?? [],
+                        each.name,
                         bots,
                       ),
                     ];
@@ -1851,7 +1852,10 @@ function BotRow({
               : W.hasOwn(theirs.name)
             : undefined;
   // Beside how it stands with this skill, whether that is on, off or under a new name.
-  const said = [...(stands ? [stands] : []), ...waits.map(waitingLine)];
+  const said = [
+    ...(stands ? [stands] : []),
+    ...waits.map((each) => waitingBeside(each, row.skill.name)),
+  ];
   const line =
     said.length < 2
       ? said[0]

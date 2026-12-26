@@ -385,6 +385,45 @@ describe("the skills bots share, through the bridge", () => {
     expect(readFileSync(join(folder, ".claude/skills/tide/SKILL.md"), "utf8")).toBe("Mine.\n");
   });
 
+  it("#2112: once a share is undone, the bot's page says why its own skill still waits, though no skill is shared or deleted any more", async () => {
+    const said = [{ type: "say" as const, pieces: ["Done."] }];
+    const { address, home } = await engine([said, said]);
+    const me = await peer(address);
+    const [ada, otto] = [await bot(me), await bot(me, "Otto")];
+    const put = (botId: string, place: string, text: string) => {
+      mkdirSync(join(home, "bots", botId, place, "tide"), { recursive: true });
+      writeFileSync(join(home, "bots", botId, place, "tide", "SKILL.md"), text);
+    };
+    const run = async () => {
+      const { key } = await me.apply({ type: "createTask", botId: otto, text: "Hi", label: null });
+      await until(me.client, ({ transcripts }) => transcripts[key]?.runs[0]?.state === "completed");
+    };
+    put(ada, "skills", "Ask which harbor.\n");
+    put(otto, ".claude/skills", "Mine.\n");
+    const { skillId } = await me.apply({
+      type: "shareSkill",
+      name: "tide",
+      from: { botId: ada },
+      botIds: [otto],
+      archiveOwn: true,
+      stamp: stamp(me.client),
+    });
+    await run();
+    rmSync(join(home, "bots", otto, ".agents/skills/tide"), { recursive: true, force: true });
+    put(otto, ".agents/skills", "Newer.\n");
+    const undo = { type: "undoSharedSkill", skillId, what: "share" } as const;
+    await me.apply({ ...undo, stamp: stamp(me.client) });
+    await run();
+    const { shared, deleted } = await me.apply({ type: "listSharedSkills" });
+    expect([shared, deleted]).toEqual([[], []]);
+    expect((await me.apply({ type: "listBotSkills", botId: otto })).waiting).toEqual([
+      {
+        ...{ botId: otto, skillId, name: "tide" },
+        why: expect.stringContaining("something else is at .agents/skills/tide in"),
+      },
+    ]);
+  });
+
   it("#4860: a skill that didn't reach a bot says why in the list and on the bot's own page, until a run brought it", async () => {
     const said = [{ type: "say" as const, pieces: ["Done."] }];
     const { address, home } = await engine([said, said]);

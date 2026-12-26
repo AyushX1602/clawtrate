@@ -16,6 +16,11 @@ export const waitingLine = ({ why, unseenBy }: WaitingSkill) => {
   const program = unseenBy && ENGINE_AGENT_NAMES[unseenBy];
   return program ? `${why} ${program} doesn't see the newer skill now.` : why;
 };
+/** The same where the skill `shown` is what a person looks at, so another name is said first. */
+export const waitingBeside = (skill: WaitingSkill, shown: string) =>
+  skill.name === undefined || skill.name === shown
+    ? waitingLine(skill)
+    : `${skill.name}: ${waitingLine(skill)}`;
 
 export const SKILLS_WORDS = {
   loading: "Loading skills…",

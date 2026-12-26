@@ -2224,6 +2224,46 @@ describe("a bot's own skill of a shared one's name", () => {
     },
   );
 
+  it.each(["win32", "linux"])(
+    "#2112: on %s a renamed skill's copy that the bot changed is said to be in the place of the bot's own skill, which comes back once that one is off",
+    async (system) => {
+      const at = await aside("skills");
+      if (system === "linux") for (const path of at.paths) rmSync(path);
+      at.put("skills/tide/SKILL.md", main("Changed."));
+      await at.next("Rename", system);
+      for (const when of ["after the rename", "after another run"]) {
+        expect(await at.waits(system), when).toEqual(waits(at, libraryOwnCopy("tides")));
+        // The run says the same.
+        expect(at.why(at.tide.id), when).toBe(libraryOwnCopy("tides"));
+        await at.next(undefined, system);
+      }
+      await at.next("Off", system);
+      expect(await at.waits(system)).toBeUndefined();
+      expect(at.own("skills")).toEqual(OWN);
+      expect(Object.values(at.archived())).toContain(main("Changed."));
+    },
+  );
+
+  it.each(["readdirSync", "lstatSync", "both"] as const)(
+    "#2112: on Windows what waits is still said while `skills` can't be looked in (%s), and that it can't be checked when nothing else is known",
+    async (what) => {
+      onTestFinished(() => void (disk.shut = undefined));
+      for (const places of [[PLACES[0]!], ["skills", PLACES[0]!]]) {
+        const at = await aside(...places);
+        at.off();
+        const shut = { path: join(at.folder(), "skills"), what };
+        disk.shut = shut;
+        expect(await at.waits(), what).toEqual(waits(at, libraryOwnUnchecked("skills")));
+        disk.shut = undefined;
+        rmSync(at.paths[1]!);
+        at.put(`${PLACES[1]}/tide/SKILL.md`, "Newer.\n");
+        disk.shut = shut;
+        expect(await at.waits(), what).toEqual(waits(at, libraryOwnWaits(`${PLACES[1]}/tide`)));
+        disk.shut = undefined;
+      }
+    },
+  );
+
   it("#2112: what waits is still said when it can't be told whether the bot's program sees the newer skill", async () => {
     for (const how of ["a link", "shut"]) {
       onTestFinished(() => void (disk.shut = undefined));

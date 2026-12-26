@@ -183,6 +183,8 @@ interface LinkInWay extends SeenLink {
 interface InWay {
   at: string[];
   shut?: CopyLeft | undefined;
+  /** The bot's own copy of the skill it stood aside for stays in its place, and this says so. */
+  stays?: string | undefined;
 }
 /** What a skill waits for: this version, built. */
 interface ToBuild {
@@ -673,7 +675,24 @@ export function createCopies(options: {
   /** Why an original isn't back while something is at `at`. */
   const takenWhy = (botId: string, skillId: string, at: string): string => {
     const other = sharedAt(botId, skillId, at);
-    return other === undefined ? libraryOwnWaits(at) : sharedWhy(botId, other);
+    if (other !== undefined) return sharedWhy(botId, other);
+    return staysAt(botId, rows.copy(skillId, botId), at) ?? libraryOwnWaits(at);
+  };
+  /**
+   * What is said when the skill's own copy is at `at` and a run leaves it there: under its old name
+   * after a rename, as the bot changed it.
+   */
+  const staysAt = (botId: string, copy: BotCopy, at: string): string | undefined => {
+    const { on, has, now: next, skillId } = copy;
+    if (!on || has === null || folded(at) !== folded(`skills/${has.name}`)) return undefined;
+    if (folded(has.name) === folded(next.name) || givesWay(rows.owns(botId)[skillId], copy))
+      return undefined;
+    try {
+      if (entryAt(join(folderOf(botId), at))?.isDirectory() !== true) return undefined;
+      return isChangedCopy(botId, has) ? libraryOwnCopy(next.name) : undefined;
+    } catch {
+      return undefined; // The run says that itself.
+    }
   };
   /** `LibraryCopies.ownWaiting`. */
   const ownWaiting = (botId: string): OwnWaiting[] =>
@@ -706,7 +725,9 @@ export function createCopies(options: {
       .flatMap((at) => sharedAt(botId, skillId, at) ?? [])
       .map((other) => sharedWhy(botId, other));
     // Nothing a person moves brings it back while that one is on.
-    const stays = shared.find((why) => why !== LIBRARY_OWN_NEXT_RUN);
+    const stays =
+      each.find((one) => one.stays !== undefined)?.stays ??
+      shared.find((why) => why !== LIBRARY_OWN_NEXT_RUN);
     if (stays !== undefined) return stays;
     const theirs = all.filter((at) => sharedAt(botId, skillId, at) === undefined);
     // The engine's own link is named only when nothing else is in the way.
@@ -722,7 +743,7 @@ export function createCopies(options: {
   };
   /**
    * What is in an original's way now, or can't be looked at. Undefined while it only waits for the
-   * bot's next run, which takes the shared copy away first.
+   * bot's next run, which takes the shared copy away first, unless that one stays (`staysAt`).
    */
   const inWayOf = (
     botId: string,
@@ -734,23 +755,36 @@ export function createCopies(options: {
     const windows = process.platform === "win32";
     const { all: inWay, unknown } = lookAgain(botId, own, entry, has?.name);
     let shut = unknown?.error;
+    let unseen: CopyLeft | undefined;
+    if (windows && has !== null) {
+      // What isn't a folder in the shared copy's place stops the run there (`settle`).
+      try {
+        const skills = walk(folderOf(botId), ["skills"], false);
+        const there = skills && entryAt(join(skills.at(-1)!.path, has.name));
+        if (there && !there.isDirectory()) inWay.unshift(`skills/${has.name}`);
+      } catch {
+        unseen = new CopyLeft(libraryOwnUnchecked("skills"));
+      }
+    }
     try {
       const place = standing(botId, entry);
       // The engine takes its own link away, on Windows only the one to the copy that goes.
-      if (windows && place && !(isGoing(botId, copy, own) && linkInWay(botId, copy, place, entry)))
-        inWay.push(entry.at);
+      // Whether it leads to that copy isn't known while `skills` can't be looked in.
+      const isUnknown = unseen !== undefined && isOwnLink(botId, entry.at);
+      if (windows && place && !isUnknown)
+        if (!isGoing(botId, copy, own) || !linkInWay(botId, copy, place, entry))
+          inWay.push(entry.at);
     } catch (error) {
-      if (!(error instanceof CopyLeft)) throw error;
-      shut = error;
+      // Only the look at the shared copy, in `skills`, has no words of its own.
+      if (error instanceof CopyLeft) shut = error;
+      else unseen ??= new CopyLeft(libraryOwnUnchecked("skills"));
     }
-    if (windows && has !== null) {
-      // What isn't a folder in the shared copy's place stops the run there (`settle`).
-      const skills = walk(folderOf(botId), ["skills"], false);
-      const there = skills && entryAt(join(skills.at(-1)!.path, has.name));
-      if (there && !there.isDirectory()) inWay.unshift(`skills/${has.name}`);
-    }
+    shut ??= unseen;
+    const stays = staysAt(botId, copy, entry.at);
     const waits = has !== null && folded(has.name) === folded(basename(entry.at));
-    return waits && inWay.length === 0 && shut === undefined ? undefined : { at: inWay, shut };
+    return waits && inWay.length === 0 && shut === undefined && stays === undefined
+      ? undefined
+      : { at: inWay, shut, stays };
   };
   /**
    * The bot's agent program, when that is the one that looks where `at` is and finds no newer one

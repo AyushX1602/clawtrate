@@ -471,7 +471,7 @@ describe("Settings › Skills", () => {
     const page = await mount(library);
     await page.open("shared:s-tide");
     expect(page.row("otto")).toBe(`Otto${W.hasOwn("tide")}${why} ${newer}`);
-    expect(page.row("wren")).toBe(`Wren${why}`);
+    expect(page.row("wren")).toBe(`Wrentides: ${why}`);
     expect(page.row("pip")).toBe("Pip");
     // The words of a program this app doesn't know by name are left out.
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -479,16 +479,47 @@ describe("Settings › Skills", () => {
     library.waiting = [waits("otto", { unseenBy: "later" }), waits("otto", { name: "tides" })];
     library.own = [];
     await page.focus();
-    expect(page.row("otto")).toBe(`Otto${why}${why}`);
+    expect(page.row("otto")).toBe(`Otto${why}tides: ${why}`);
     expect(errors.mock.calls.filter(([said]) => String(said).includes("same key"))).toEqual([]);
     expect(page.row("wren")).toBe("Wren");
     delete library.waiting;
     await page.focus();
     expect(page.row("otto")).toBe("Otto");
 
-    library.waiting = [waits("pip", { skillId: "s-gone", name: "gone" })];
-    const list = await mount(library);
-    expect(list.shown()).toContain(`${W.wasOn("Pip")}Pip ${why}`);
+    // Of one deleted, by its name where that is another; a person it isn't said to sees none.
+    for (const [name, said] of [
+      ["gone", why],
+      ["tides", `tides: ${why}`],
+      [undefined, why],
+    ]) {
+      library.waiting = [{ botId: "pip", skillId: "s-gone", why, ...(name && { name }) }];
+      const list = await mount(library);
+      expect(list.shown()).toContain(`${W.wasOn("Pip")}Pip ${said}`);
+    }
+  });
+
+  it("#2112: where Settings has no row for a bot's own skill that waits, with one bot or once the share is undone, the bot's own list says why", async () => {
+    const why =
+      "The bot's own skill is still in its archive. The bot's next run tries to put it back.";
+    const waiting = [{ botId: "wren", skillId: "s-tide", name: "tide", why }];
+    const on = { shared: [shared("tide", stands("wren"))], own: [], waiting };
+    const undone = { shared: [], own: [own("wren", "wind")], waiting, deleted: [] };
+    for (const [library, bots] of [
+      [on, 1],
+      [undone, BOTS.length],
+    ] as const) {
+      const state = stateOf(BOTS.slice(0, bots));
+      const page = await mount(library, { state });
+      if (library === on) await page.open("shared:s-tide");
+      expect(page.shown()).not.toContain(why);
+      const tree = await botPage(state, {
+        getState: () => state,
+        subscribe: () => () => {},
+        invoke: async () => ({ own: library.own, agent: [], waiting }),
+      } as unknown as ClawtrateBridge);
+      const lines = tree.root.findAll((node) => node.type === "small");
+      expect(lines.map((node) => node.children.join(""))).toContain(why);
+    }
   });
 
   it("#4321: turning a bot's own skill on for another bot shares it, and the page goes on as the shared one's", async () => {
