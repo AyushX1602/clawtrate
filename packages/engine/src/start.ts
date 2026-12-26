@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
-import { type AgentAdapter, unusedSkills } from "@clawtrate/agents";
+import { type AgentAdapter, asksNotYet, unusedSkills } from "@clawtrate/agents";
 import { googleAccounts, offeredGroups, type GoogleOptions } from "./connections/accounts.ts";
 import { grantSet } from "./connections/record.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
@@ -30,6 +30,8 @@ import {
   botCreate,
   botUpdate,
   heldToAsking,
+  CAN_COME_TO_ASK,
+  heldWhereItAsks,
   moveFromTwoLine,
   onceChosen,
   STARTS_ON_AGENT,
@@ -140,7 +142,7 @@ import {
   type TurnRunner,
 } from "./turns/runner.ts";
 import { createLimitReads } from "./subscriptions/limit-reads.ts";
-import type { Command, CommitResult } from "./types.ts";
+import type { Command, CommitResult, Decider } from "./types.ts";
 import { DECIDERS } from "./commands.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
 import { updateRuns } from "./update.ts";
@@ -688,7 +690,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       machine == null ? undefined : (machines || undefined)?.sendsFiles(machine);
     const asking = {
       here: says,
-      there: (worksOn: string, { id, agent }: AskingBot) =>
+      there: (worksOn: string, { id, agent }: Pick<AskingBot, "id" | "agent">) =>
         (machines || undefined)
           ?.adapter(worksOn, { botId: id, agent, subscription: agent })
           ?.capabilities(),
@@ -702,12 +704,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     });
     const asksFirst = (agent: unknown) => canAskFirst(agents, agent);
     const keepsAsking = heldToAsking(asksFirst);
+    const whereItAsks = heldWhereItAsks((agent, worksOn) =>
+      asksNotYet(worksOn === null ? says(agent) : asking.there(worksOn, { id: "", agent })),
+    );
     // A bot's change of its own list is held to the same as a person's.
     const onlyFree = (agent: unknown) => programs?.foundOnlyFree(agent);
     const updateBot = keepsAsking(onceChosen(botUpdate(canAskOf), onlyFree));
     // A subscription's home is never the engine's own folder or inside it. A bot's add is undone
     // only while its own last look hasn't found it signed in.
-    const deciders = {
+    const deciders: Record<string, Decider> = {
       ...subscriptionDeciders({
         engineHome: folder,
         signedIn: (subscription) => programs?.foundSignedIn(subscription) === true,
@@ -726,6 +731,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       "grant.set": grantSet(offeredGroups(options.google), (id) => accounts?.stopping(id) === true),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
     };
+    for (const kind of CAN_COME_TO_ASK) deciders[kind] = whereItAsks(deciders[kind]!);
     const version = options.version ?? ENGINE_VERSION;
     const sentBack = sentBackFrom(folder, version, options.programRoot);
     const opened = openForStart(folder, {

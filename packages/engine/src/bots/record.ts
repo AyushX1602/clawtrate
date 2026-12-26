@@ -31,7 +31,7 @@ import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
 import { leaveBotTeams } from "./teams.ts";
-import { tooOldToAskLine } from "./ask-words.ts";
+import { asksNotYetLine, tooOldToAskLine } from "./ask-words.ts";
 import { askRefused, type AskingBot } from "./can-ask.ts";
 import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
@@ -1433,6 +1433,48 @@ export const heldToAsking =
     return agent === row.agent || command.payload.withoutAsking === agent
       ? decided
       : { refused: asksNow(row.name, agent) };
+  };
+
+/** The commands that can leave a bot asking before changes where it didn't before. */
+export const CAN_COME_TO_ASK = [
+  "bot.create",
+  "bot.update",
+  "bot.make",
+  "bot.copy",
+  "bot.duplicate",
+  "bot.relocate",
+  "bot.runs-on.undo",
+  "bot.setting.change",
+] as const;
+
+/**
+ * One of those commands (`CAN_COME_TO_ASK`), held to where an agent can ask before
+ * changes (`asksNotYet`, with the machine the bot works on, null for this engine's computer): no bot
+ * comes to ask first where its agent can't. Nothing turns the setting off instead: that is the
+ * person's to choose. A bot that is there already keeps its settings, and any other change of it goes
+ * through.
+ */
+export const heldWhereItAsks =
+  (cantAsk: (agent: BotAgent, worksOn: string | null) => boolean) =>
+  (decider: Decider): Decider =>
+  (state, command, newId) => {
+    const decided = decider(state, command, newId);
+    if ("refused" in decided) return decided;
+    const of = (kind: string) => decided.events.find((event) => event.kind === kind)?.payload;
+    const made = of("bot.reserved")?.bot as Bot | undefined;
+    if (made !== undefined)
+      return made.permissions === "ask" && cantAsk(made.agent, null)
+        ? { refused: asksNotYetLine(AGENT_NAMES[made.agent], nameInLine(made.name)) }
+        : decided;
+    const [written, moved] = [of("bot.set"), of("bot.relocated")];
+    const row = state.bot(String((written ?? moved)?.botId));
+    if (row === undefined) return decided;
+    const set = (written?.set ?? {}) as Payload;
+    const agent = (set.agent ?? row.agent) as BotAgent;
+    const worksOn = moved === undefined ? row.worksOn : (moved.worksOn as string | null);
+    if ((set.permissions ?? row.permissions) !== "ask" || !cantAsk(agent, worksOn)) return decided;
+    const stays = row.permissions === "ask" && agent === row.agent && worksOn === row.worksOn;
+    return stays ? decided : { refused: asksNotYetLine(AGENT_NAMES[agent], nameInLine(row.name)) };
   };
 
 /**

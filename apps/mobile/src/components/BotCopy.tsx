@@ -37,6 +37,7 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Image, Modal, Pressable, ScrollView, TextInput, View } from "react-native";
+import { cantGoHere } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
 import {
   copyOffer,
   defaultCopyName,
@@ -429,7 +430,7 @@ export function DuplicateSheet({
   onClose,
 }: {
   state: ClawtrateState;
-  bot: Pick<Bot, "id" | "name">;
+  bot: Pick<Bot, "id" | "name" | "permissions">;
   /** `open`: the copy, once it is made. */
   onClose: (open: string | null) => void;
 }) {
@@ -452,6 +453,9 @@ export function DuplicateSheet({
     close.current = onClose;
   });
   const named = copyName(name);
+  // The copy would ask before changes as this one does, where its agent can't yet.
+  const agent = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider;
+  const notYet = cantGoHere(state.accounts, bot, agent);
   const ended = (outcome: BotCopyOutcome) => {
     if (!live.current) return;
     if (outcome.kind === "made") return close.current(outcome.plan.botId);
@@ -471,7 +475,7 @@ export function DuplicateSheet({
   };
   const refusedName = error?.name === true;
   const duplicate = () => {
-    if (named === null || phase !== "form" || refusedName) return;
+    if (named === null || phase !== "form" || refusedName || notYet !== null) return;
     setPhase("making");
     send({ type: "duplicateBot", botId: bot.id, stamp, name: named, copy: [], job: "" }).then(
       ended,
@@ -487,7 +491,7 @@ export function DuplicateSheet({
       done={phase === "unconfirmed"}
       action={{
         label: phase === "making" ? "Duplicating…" : "Duplicate",
-        disabled: phase !== "form" || named === null || refusedName,
+        disabled: phase !== "form" || named === null || refusedName || notYet !== null,
         onPress: duplicate,
       }}
       onCancel={() => onClose(null)}
@@ -496,7 +500,7 @@ export function DuplicateSheet({
         id="duplicate"
         label={NAME_LABEL}
         value={name}
-        error={error && redact(error.text)}
+        error={error ? redact(error.text) : notYet && redact(notYet)}
         editable={phase === "form"}
         onChange={(text) => {
           setName(text);

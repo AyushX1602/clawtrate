@@ -26,6 +26,7 @@ import { WebSocket, type RawData } from "ws";
 import {
   ASK_LABEL_MAX_CHARS,
   ASK_PROMPT_MAX_CHARS,
+  asksNotYet,
   CantAskEveryTimeError,
   FolderSettingsError,
   type SettingsRefusal,
@@ -69,6 +70,7 @@ import {
   type Receiving,
   writeFailed,
 } from "./carry.ts";
+import { asksNotYetFact, asksNotYetLine } from "./bots/ask-words.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "./devices/roles.ts";
 import { HomeInUseError, prepareHome } from "./home.ts";
 import { keyedSocket, keyUrl, pinnedSocket, showsKey } from "./key-check.ts";
@@ -255,7 +257,10 @@ const HIDDEN = "[hidden]";
 export class Said extends Error {}
 /** A refusal the home says in words of its own: these are for one from before it could. */
 class SaidThere extends Said {
-  readonly why: { readonly cantAsk: true } | { readonly folderSettings: SettingsRefusal };
+  readonly why:
+    | { readonly cantAsk: true }
+    | { readonly asksNotYet: true }
+    | { readonly folderSettings: SettingsRefusal };
 
   constructor(why: SaidThere["why"], message: string) {
     super(message);
@@ -797,6 +802,9 @@ function forget(home: string, joined: Joined): void {
 const pastLimit = (mode: PermissionMode | undefined, limit: PermissionMode | null): boolean =>
   limit !== null && (mode === undefined || MODES.indexOf(mode) > MODES.indexOf(limit));
 
+/** Why a bot with full access doesn't run where the limit has each ask and its agent can't yet. */
+const LIMIT_ASKS =
+  "The machine this bot works on has every bot ask, so choose another agent for this one.";
 /** Why a turn there didn't start: the machine's person lowered its limit below its session's. */
 export const LIMIT_LOWERED =
   "The machine this bot works on now lets a bot do less there. Send the message again to run within that.";
@@ -2095,8 +2103,16 @@ export function startWork(options: WorkOptions): Work {
       const cwd = walk(botsRoot, [engineId, asked.botId], true)!.at(-1)!.path;
       const whose = `${engineId}/${asked.botId}`;
       const most = stricter(asked.permissionMode, state.limit);
+      const says = adapter.capabilities();
+      if (most === "ask" && asksNotYet(says)) {
+        const program = AGENT_NAMES[asked.agent as BotAgent];
+        if (asked.permissionMode === "ask")
+          throw new SaidThere({ asksNotYet: true }, asksNotYetLine(program));
+        // The bot has full access: it is this computer that has every bot ask.
+        throw new Said(`${asksNotYetFact(program)} ${LIMIT_ASKS}`);
+      }
       // The most the agent offers within it: an agent is never given a mode it doesn't enforce.
-      const offered = adapter.capabilities().permissionModes;
+      const offered = says.permissionModes;
       const permissionMode =
         most && MODES.slice(0, MODES.indexOf(most) + 1).findLast((mode) => offered.includes(mode));
       if (most !== undefined && permissionMode === undefined) {

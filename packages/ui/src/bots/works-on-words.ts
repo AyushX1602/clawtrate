@@ -11,6 +11,7 @@ import {
 } from "@clawtrate/core";
 import { clockTime, computerLabel, daysAgo, machineName, stampTime } from "../format.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
+import { asksNotYetLine } from "@clawtrate/engine/ask-words";
 import { tooOldLine } from "./rule-words.ts";
 import { RUNS_ON_WORDS, signedOut, subscriptionGroups, subscriptionName } from "./runs-on-words.ts";
 import { engineState, ENGINE_AGENT_NAMES } from "./words.ts";
@@ -207,7 +208,10 @@ export function moveSheet({
   picked,
   nameOf = subscriptionName,
 }: {
-  bot: Pick<Bot, "id" | "name" | "worksOn" | "needsSubscription" | "askFirst" | "rules">;
+  bot: Pick<
+    Bot,
+    "id" | "name" | "worksOn" | "needsSubscription" | "askFirst" | "rules" | "permissions"
+  >;
   to: string | null;
   machines: readonly WorkMachine[];
   accounts: Pick<AccountsState, "accounts" | "bindings">;
@@ -254,6 +258,19 @@ export function moveSheet({
   // What is signed in there is chosen, and Clawtrate there can't ask about the bot's list yet.
   const there = target?.agents?.find((each) => `${each.agent}:${each.agent}` === chosen);
   const tooOld = there?.tooOldToAsk ? tooOldLine(bot, there.tooOldToAsk, name) : null;
+  // Nor can one that asks before changes go where that agent's bots can't yet.
+  const on = choices.find((each) => each.account === chosen)?.agent;
+  const program =
+    bot.permissions === "ask" &&
+    on !== undefined &&
+    chosen !== current &&
+    !(same && accounts.bindings.find((each) => each.botId === bot.id)?.provider === on) &&
+    (to === null
+      ? accounts.accounts.some((each) => each.id === chosen && each.asksNotYet)
+      : there?.asksNotYet)
+      ? agentWord(on)
+      : null;
+  const notYet = program === null ? null : asksNotYetLine(program, bot.name);
   const notReported = target?.connected === true && target.agents === undefined;
   const states =
     away !== null
@@ -261,7 +278,7 @@ export function moveSheet({
       : notReported
         ? [WORKS_ON_WORDS.notReported(name)]
         : choices.length > 0
-          ? [gone, tooOld].filter((line) => line !== null)
+          ? [gone, tooOld, notYet].filter((line) => line !== null)
           : target?.agents?.length
             ? target.agents.map(({ agent }) => WORKS_ON_WORDS.notSignedIn(agentWord(agent), name))
             : [WORKS_ON_WORDS.nothingSignedIn(name)];
@@ -273,7 +290,12 @@ export function moveSheet({
     chosen,
     states,
     away,
-    canMove: chosen !== null && chosen !== current && tooOld === null && connection.canManage,
+    canMove:
+      chosen !== null &&
+      chosen !== current &&
+      tooOld === null &&
+      notYet === null &&
+      connection.canManage,
     title: same ? RUNS_ON_WORDS.sheetTitle(bot.name) : WORKS_ON_WORDS.moveTitle(bot.name, name),
     lead: same
       ? WORKS_ON_WORDS.runsOnLead(bot.name)

@@ -180,6 +180,16 @@ describe("where a bot works", () => {
     expect(told()).toEqual([[agent], undefined]);
   });
 
+  it("that an agent's bots can't ask before changes on a computer yet reaches the state", () => {
+    const machine = { id: MACHINE, name: "Studio", createdAt: AT, lastSeenAt: AT, connected: true };
+    const agents = [
+      { agent: "opencode" as const, state: "ready" as const, asksNotYet: true as const },
+      { agent: "claude" as const, state: "ready" as const },
+    ];
+    const state = foldShell(initialState, shell({ machines: [{ ...machine, agents }] }), read);
+    expect(state.workMachines?.[0]?.agents).toEqual(agents);
+  });
+
   it("#4529: a machine that brings its bots here says so in the state, and stops saying it once the engine does", () => {
     const machine = {
       id: MACHINE,

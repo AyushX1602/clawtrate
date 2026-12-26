@@ -1485,6 +1485,8 @@ export type EngineAgent = {
    * Absent from an engine from before it.
    */
   canAskFirst?: boolean;
+  /** Its bots can't ask before changes on this computer yet: one that is to doesn't run. */
+  asksNotYet?: true;
   canInstall: boolean;
   canSignIn: boolean;
   /**
@@ -2344,6 +2346,8 @@ export type WorkMachine = {
      * on a newer one: "connected" tools, "shell" or "web".
      */
     tooOldToAsk?: string[];
+    /** As `EngineAgent.asksNotYet`, there. */
+    asksNotYet?: true;
   }[];
   /** It brings its own engine's bots to this one now; an older engine never says so. */
   bringing?: true;

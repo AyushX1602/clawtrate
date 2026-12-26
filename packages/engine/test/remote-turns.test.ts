@@ -90,6 +90,7 @@ import {
   SESSION_CLOSED,
   SHOWN_A_TURN,
 } from "../src/remote.ts";
+import { asksNotYetLine } from "../src/bots/ask-words.ts";
 import { ACCESS_TOOLS } from "../src/tools/access-settings.ts";
 import { SETTING_CHANGE_TOOLS } from "../src/tools/change-setting.ts";
 import { DEVICE_TOOLS } from "../src/tools/devices.ts";
@@ -3037,6 +3038,40 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       expect(JSON.stringify(await at.turns())).toMatch(words);
     },
   );
+
+  it("a bot that asks before changes isn't started on another computer where its agent can't yet, and says so by its name", async () => {
+    // As OpenCode offers them on Windows.
+    const agent = Object.assign(
+      new ScriptedAgent({
+        turns: [[{ type: "say", pieces: ["Planned."] }]],
+        capabilities: { permissionModes: ["full-access"] },
+      }),
+      { look: async () => ({ found: true, signedIn: true }) as const },
+    );
+    const at = await machineAndHome(agent, "permissions = 'ask'");
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+    expect(await at.turns()).toMatchObject([
+      {
+        failureMessage: asksNotYetLine("Codex", "Pip"),
+      },
+    ]);
+    expect(agent.opened).toEqual([]);
+    // The screens say it beforehand, and nothing brings the bot back to it.
+    at.me.send({ t: "follow", stream: "shell" });
+    const { machines } = await until(
+      at.me,
+      (frame) => frame.t === "shell" && (frame.machines as Frame[])[0]?.agents !== undefined,
+    );
+    expect((machines as Frame[])[0]!.agents).toMatchObject([{ agent: "codex", asksNotYet: true }]);
+    const set = (permissions: string) =>
+      command(at.me, "bot.update", { botId: at.botId, permissions });
+    expect(await set("full")).toMatchObject({ ok: true });
+    expect(await set("ask")).toMatchObject({ ok: false, reason: asksNotYetLine("Codex", "Pip") });
+    await at.send("Plan the launch.");
+    await settle(async () => expect(agent.opened).toHaveLength(1));
+    expect(agent.opened[0]!.permissionMode).toBe("full-access");
+  });
 
   it("#2531: the home holds the bot's rules on its own tools, whatever the program there does with them", async () => {
     const program = scripted([

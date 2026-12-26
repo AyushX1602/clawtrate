@@ -8,6 +8,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { request } from "node:http";
 import {
   blockedBy,
+  AsksNotYetError,
   CantAskEveryTimeError,
   RULES_NOT_TAKEN,
   RulesNotTakenError,
@@ -1546,16 +1547,18 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                     )
                   : body.cantAsk === true
                     ? new CantAskEveryTimeError()
-                    : notTaken !== undefined
-                      ? new RulesNotTakenError(notTaken, reason)
-                      : refusal !== undefined
-                        ? new FolderSettingsError(refusal)
-                        : (notCarriedOf(body.notCarried) ??
-                          (needs !== undefined
-                            ? new ProgramNeedsError(reason, needs)
-                            : untried !== undefined
-                              ? new UntriedVersionError(reason, untried)
-                              : new Error(reason))),
+                    : body.asksNotYet === true
+                      ? new AsksNotYetError(reason)
+                      : notTaken !== undefined
+                        ? new RulesNotTakenError(notTaken, reason)
+                        : refusal !== undefined
+                          ? new FolderSettingsError(refusal)
+                          : (notCarriedOf(body.notCarried) ??
+                            (needs !== undefined
+                              ? new ProgramNeedsError(reason, needs)
+                              : untried !== undefined
+                                ? new UntriedVersionError(reason, untried)
+                                : new Error(reason))),
               );
               return;
             }

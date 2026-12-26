@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
-import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD, DECLINES } from "@clawtrate/agents";
+import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD, asksNotYet, DECLINES } from "@clawtrate/agents";
 import { FOLLOW_LOOK_MS, type AgentWork } from "./agents/setup.ts";
 import {
   appSettingChange,
@@ -1335,7 +1335,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         .filter(([agent]) => kinds.has(agent) && isOffered(agent))
         .map(([agent, state]) => {
           const cant = tooOldToAsk(machine.id, agent);
-          return { agent: agent as BotAgent, state, ...(cant.length > 0 && { tooOldToAsk: cant }) };
+          const there = machines?.adapter(machine.id, { botId: "", agent, subscription: agent });
+          return {
+            agent: agent as BotAgent,
+            state,
+            ...(cant.length > 0 && { tooOldToAsk: cant }),
+            ...(asksNotYet(there?.capabilities()) && { asksNotYet: true as const }),
+          };
         });
       return { ...machine, agents, ...says };
     });

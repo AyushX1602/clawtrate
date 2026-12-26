@@ -20,6 +20,7 @@ import {
   RulesNotHeldError,
   RulesNotTakenError,
   CantAnswerOnlyError,
+  AsksNotYetError,
   CantAskEveryTimeError,
   folderChangedLine,
   FolderSettingsError,
@@ -129,6 +130,7 @@ import type { LimitReads } from "../subscriptions/limit-reads.ts";
 import { signInNeededLine, signInWithoutPluginsLine } from "../agents/installers.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
+import { asksNotYetLine } from "../bots/ask-words.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
 import { personCanSendAgain, whyNotRunnable } from "./commands.ts";
 import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
@@ -3285,6 +3287,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
               ? CANT_ASK_REFUSED
               : updateToAskLine(AGENT_NAMES[bot.agent as BotAgent], computerOf(machine)),
         );
+      if (error instanceof AsksNotYetError) {
+        const program = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
+        throw new LineError(asksNotYetLine(program, botName(task.botId)));
+      }
       if (error instanceof FolderSettingsError) {
         const { name = "this bot" } = record.view((state) => state.bot(task.botId)) ?? {};
         throw new LineError(settingsRefusalText(name, error.refusal));

@@ -1133,6 +1133,27 @@ describe("what the machine keeps for itself", () => {
     });
   });
 
+  it("a computer that has every bot ask starts none on an agent that can't there yet, and says which of the two it is", async () => {
+    const work = await joined(await home());
+    const agent = new ScriptedAgent({
+      turns: [],
+      capabilities: { permissionModes: ["full-access"] },
+    });
+    const running = working(work, { agents: new Map([["opencode", agent]]) });
+    const open = (permissionMode: PermissionMode) =>
+      running.open({ ...asked, agent: "opencode", permissionMode });
+    const cant = "Asking before changes doesn't work with OpenCode on Windows yet.";
+    await expect(open("ask")).rejects.toThrow(
+      `${cant} Choose another agent, or give this bot full access.`,
+    );
+    await (await open("full-access")).session.close();
+    setWork(work, { limit: "ask" });
+    await expect(open("full-access")).rejects.toThrow(
+      `${cant} The machine this bot works on has every bot ask, so choose another agent for this one.`,
+    );
+    expect(agent.opened).toHaveLength(1);
+  });
+
   it("F-156 the most a bot may do here starts at no limit, and the stricter of it and the bot's own setting wins", async () => {
     const at = await home();
     const work = await joined(at);

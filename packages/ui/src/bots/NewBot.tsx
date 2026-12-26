@@ -113,6 +113,8 @@ import {
 } from "./first-request.ts";
 import { AgentUpdate } from "../setup/FirstRun.tsx";
 import { FirstRequestField } from "./FirstRequestField.tsx";
+import { asksNotYetFact } from "@clawtrate/engine/ask-words";
+import { notYetOn } from "./asks-not-yet.ts";
 import {
   ASK_FIRST_CHOICES,
   ASK_FIRST_LABEL,
@@ -673,6 +675,10 @@ export function NewBot({
   const shownEffort = effortFor(rowFor(offered, provider, draft.model), draft.effort);
   // On an agent that decides by itself when it asks, a line says so in the choice's place.
   const canAskFirst = !decidesItself(state.engineAgents, provider);
+  // The agent, where its bots can't ask before changes yet: then it is the person's to choose, and
+  // nothing is chosen for them. The first bot has the choice only there.
+  const notYet = canAskFirst ? notYetOn({ accounts }, provider, null) : null;
+  const permitted = first && notYet === null ? undefined : draft.permissions;
 
   function choose(value: string) {
     const nextProvider = providerOf(value);
@@ -743,22 +749,52 @@ export function NewBot({
     accounts.accounts.some((a) => a.id === draft.account && engineState(a, computer) === null);
   /** Why this bot can't ask before changes, while it is to: Create waits for it. */
   const cantAsk =
-    canAskFirst && (draft.permissions ?? "ask") === "ask"
+    canAskFirst && (permitted ?? "ask") === "ask"
       ? cantAskLine(
           first
             ? (firstChoice?.account ?? null)
             : (accounts.accounts.find((each) => each.id === draft.account) ?? null),
           computer,
+          first && ticked.length > 0 ? "these bots" : draft.name.trim() || undefined,
         )
       : null;
+  /** Whether the bot asks before changes, and why it can't where that is so. */
+  const askFirstChoice = (disabled: boolean) => {
+    const why = cantAsk ?? (notYet === null ? null : asksNotYetFact(notYet));
+    return (
+      <>
+        <h4 className="b-group">{ASK_FIRST_LABEL}</h4>
+        <Segments
+          className="b-ask-first"
+          label={ASK_FIRST_LABEL}
+          choices={ASK_FIRST_CHOICES.map((each) => ({
+            ...each,
+            off: notYet !== null && each.id === "ask",
+          }))}
+          value={notYet !== null && permitted !== "full" ? null : (permitted ?? "ask")}
+          onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}
+          disabled={disabled}
+        />
+        {why !== null && (
+          <p className="b-hint" role="status">
+            {why}
+          </p>
+        )}
+      </>
+    );
+  };
   /** The first bot as Create sends it: the account and model first setup chose. */
-  const firstSent = (): Draft => ({
-    ...draft,
-    name,
-    account: firstChoice?.account.id ?? null,
-    model: firstChoice?.model ?? null,
-    effort: provider ? firstEffort(offered, provider, firstChoice?.model ?? null) : null,
-  });
+  const firstSent = (): Draft => {
+    const { permissions: _chosen, ...rest } = draft;
+    return {
+      ...rest,
+      ...(permitted !== undefined && { permissions: permitted }),
+      name,
+      account: firstChoice?.account.id ?? null,
+      model: firstChoice?.model ?? null,
+      effort: provider ? firstEffort(offered, provider, firstChoice?.model ?? null) : null,
+    };
+  };
   /**
    * `ask`: Create and ask, which sends the first request as the field shows it; Create sends none.
    * `request`: what a Create that goes by itself sends: what its press sent, and nothing since.
@@ -982,6 +1018,7 @@ export function NewBot({
       provider: sent.provider,
       model: sent.model,
       effort: sent.effort,
+      ...(sent.permissions === "full" && { permissions: "full" as const }),
       stamp: { gatewayId: openedOn, target },
     };
     flushSync(() => setMadeFirst({ botId: made.botId, name: botName }));
@@ -1299,6 +1336,7 @@ export function NewBot({
               now={now}
               engine={{ computer, onSetUp }}
             />
+            {notYet !== null && askFirstChoice(preparing || held)}
             {accounts.accounts.length > 0 && (
               <FirstRequestField
                 bot={name}
@@ -1342,7 +1380,8 @@ export function NewBot({
     const firstAccount =
       firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null;
     const line = offered
-      ? (engineCreateLine(firstAccount, candidates.length > 0, computer) ?? cantAsk)
+      ? (engineCreateLine(firstAccount, candidates.length > 0, computer) ??
+        (notYet === null ? cantAsk : null))
       : null;
     foot = (
       <>
@@ -1388,7 +1427,7 @@ export function NewBot({
             {line}
           </p>
         )}
-        {line && !preparing && firstAccount?.programNeeds === "asks" && (
+        {line && !preparing && notYet === null && firstAccount?.programNeeds === "asks" && (
           <AgentUpdate agent={firstAccount.provider} />
         )}
         {offered && candidates.length === 0 && !preparing && setUpAgents}
@@ -1638,21 +1677,8 @@ export function NewBot({
         {provider && !canAskFirst && <DecidesItselfRow agent={provider} />}
         {provider && canAskFirst && (
           <>
-            <h4 className="b-group">{ASK_FIRST_LABEL}</h4>
-            <Segments
-              className="b-ask-first"
-              label={ASK_FIRST_LABEL}
-              choices={ASK_FIRST_CHOICES}
-              value={draft.permissions ?? "ask"}
-              onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}
-              disabled={holding}
-            />
-            {cantAsk !== null && (
-              <p className="b-hint" role="status">
-                {cantAsk}
-              </p>
-            )}
-            {cantAsk !== null && <AgentUpdate agent={provider} />}
+            {askFirstChoice(holding)}
+            {cantAsk !== null && notYet === null && <AgentUpdate agent={provider} />}
           </>
         )}
         {admin && !loading && accounts.accounts.length > 0 && (

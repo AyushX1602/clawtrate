@@ -140,6 +140,14 @@ export function tooOldToAskLine(
   return `Clawtrate on ${computer} is too old to ask first about ${what}. Update it there, then choose it.`;
 }
 
+/** That `program` can't hold a bot to asking first where it runs yet: so far one, on Windows alone. */
+export const asksNotYetFact = (program: string): string =>
+  `Asking before changes doesn't work with ${program} on Windows yet.`;
+
+/** Why the bot `name`, which asks before changes, doesn't run on `program` there, and the ways on. */
+export const asksNotYetLine = (program: string, name = "this bot"): string =>
+  `${asksNotYetFact(program)} Choose another agent, or give ${name} full access.`;
+
 /** A computer, to whoever isn't told its name. */
 export const ANOTHER_COMPUTER = "another computer";
 

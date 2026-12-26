@@ -32,6 +32,14 @@ export class CantAskEveryTimeError extends Error {
   override readonly name = "CantAskEveryTimeError";
 }
 
+/**
+ * On this system the agent offers no session that asks before changes yet (`AcpAgent.asksNotOn`):
+ * one asked for isn't opened, and nothing is started.
+ */
+export class AsksNotYetError extends Error {
+  override readonly name = "AsksNotYetError";
+}
+
 /** How a program doesn't run by the rules of asking first (`TurnFailure`). */
 export const RULES_NOT_TAKEN = ["rulesNotTaken", "rulesOverruled"] as const;
 

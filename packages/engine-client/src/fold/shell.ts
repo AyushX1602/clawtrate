@@ -363,6 +363,7 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   agent: agent.agent,
   state: agent.state,
   ...(agent.canAskFirst === undefined ? {} : { canAskFirst: agent.canAskFirst }),
+  ...(agent.asksNotYet === true && { asksNotYet: true }),
   canInstall: agent.canInstall,
   canSignIn: agent.canSignIn,
   ...(agent.signsInBy === undefined ? {} : { signsInBy: agent.signsInBy }),
@@ -405,10 +406,11 @@ const machineOf = (
   ...(machine.agents && {
     agents: machine.agents
       .filter(({ agent }) => offers(agent))
-      .map(({ agent, state, tooOldToAsk }) => ({
+      .map(({ agent, state, tooOldToAsk, asksNotYet }) => ({
         agent,
         state,
         ...(tooOldToAsk && { tooOldToAsk: [...tooOldToAsk] }),
+        ...(asksNotYet === true && { asksNotYet: true as const }),
       })),
   }),
   ...(machine.bringing === true && { bringing: true }),

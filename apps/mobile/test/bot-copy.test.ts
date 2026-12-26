@@ -335,6 +335,28 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
     expect(all(renderer, "duplicate")).toHaveLength(0);
   });
 
+  it("on iPhone, Duplicate of a bot that asks, where its agent can't yet, says why and makes nothing", async () => {
+    const chat = await engineChat([]);
+    const drawn = (permissions: "ask" | "full") =>
+      drawOver(chat, (state) => {
+        const cant = state.accounts.accounts.map((each) => ({
+          ...each,
+          asksNotYet: true as const,
+        }));
+        return createElement(DuplicateSheet, {
+          state: { ...state, accounts: { ...state.accounts, accounts: cant } },
+          bot: { ...chat.bot(), permissions },
+          onClose: () => {},
+        });
+      });
+    const asks = await drawn("ask");
+    expect(textOf(one(asks, "duplicate-error"))).toContain(
+      "on Windows yet. Choose another agent, or give Otto full access.",
+    );
+    expect(one(asks, "duplicate-send").props.accessibilityState).toMatchObject({ disabled: true });
+    expect(all(await drawn("full"), "duplicate-error")).toHaveLength(0);
+  });
+
   it("F-049: on iPhone, Share… hands Otto's Clawtrate file, without its instruction files, to the share sheet", async () => {
     const shared: Array<{ name: string; bytes: Uint8Array }> = [];
     const shareFile = vi.fn<ShareFile>(async (name, bytes) => {

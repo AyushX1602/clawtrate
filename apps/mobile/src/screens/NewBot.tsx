@@ -20,6 +20,11 @@ import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import type Svg from "react-native-svg";
 import { jobGiven, JOB_PROMPT, type SetupAsk } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { createOutcome } from "../../../../packages/ui/src/bots/first-request.ts";
+import {
+  asksNotYetFact,
+  asksNotYetLine,
+  notYetOn,
+} from "../../../../packages/ui/src/bots/asks-not-yet.ts";
 import { DECIDES_WORDS, decidesItself } from "../../../../packages/ui/src/bots/decides-itself.ts";
 import { agentWord } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import {
@@ -239,6 +244,9 @@ function NewBot({
   // Only the engine keeps it; an agent it can't hold to ask first keeps working without asking.
   const canAskFirst = !decidesItself(state.engineAgents, plan?.provider);
   const permissions = canAskFirst ? (draft.permissions ?? "ask") : "full";
+  // Where its agent's bots can't ask yet, whether it works without asking is the person's to choose.
+  const notYet = canAskFirst && engine ? notYetOn(state, plan?.provider, null) : null;
+  const unchosen = notYet !== null && permissions === "ask";
   // On the engine, why the account chosen can't answer: Create stays off, and the line under it says.
   const chosen = on === undefined ? undefined : shared.find((a) => a.id === draft.account);
   const cantRun = chosen && on ? engineCreateLine(chosen, answering.length > 0, on) : null;
@@ -250,7 +258,7 @@ function NewBot({
     creation,
     working,
     problem,
-    admin && !!plan && hasJob && cantRun === null,
+    admin && !!plan && hasJob && cantRun === null && !unchosen,
     on,
   );
   const live = () => {
@@ -398,12 +406,12 @@ function NewBot({
     detail: string | null,
     accountId?: string,
     warn?: string,
-    picked?: { checked: boolean; onPress: () => void },
+    picked?: { checked: boolean; off?: boolean; onPress: () => void },
   ) => {
     const checked = picked?.checked ?? draft.account === id;
     // On the engine, an account that can't answer says why and can't be chosen.
     const unready = !picked && on !== undefined && !answering.some((a) => a.id === id);
-    const disabled = !admin || foot.busy || partial !== null || unready;
+    const disabled = !admin || foot.busy || partial !== null || unready || picked?.off === true;
     return (
       <Pressable
         key={id}
@@ -424,7 +432,9 @@ function NewBot({
         }}
       >
         <View style={{ flex: 1 }}>
-          <Txt weight="medium">{title}</Txt>
+          <Txt weight="medium" color={picked?.off ? "text-muted" : "text"}>
+            {title}
+          </Txt>
           {!!accountId && (
             <Txt size={13} style={{ fontFamily: FONTS.mono }}>
               {accountId}
@@ -632,9 +642,17 @@ function NewBot({
                   </Txt>
                   {ASK_FIRST_CHOICES.map(({ id, name }) =>
                     radio(`new-bot-ask-first-${id}`, name, null, undefined, undefined, {
-                      checked: permissions === id,
+                      checked: permissions === id && !(unchosen && id === "ask"),
+                      off: notYet !== null && id === "ask",
                       onPress: () => setDraft({ permissions: id }),
                     }),
+                  )}
+                  {notYet !== null && (
+                    <Txt testID="new-bot-asks-not-yet" size={13} color="text-muted">
+                      {unchosen
+                        ? asksNotYetLine(notYet, redact(draft.name.trim()) || undefined)
+                        : asksNotYetFact(notYet)}
+                    </Txt>
                   )}
                 </View>
               )}

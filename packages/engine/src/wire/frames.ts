@@ -3419,6 +3419,8 @@ export interface ShellAgent {
    * Absent from an engine from before it.
    */
   canAskFirst?: boolean;
+  /** On this computer its bots can't ask before changes yet: one that is to doesn't run. */
+  asksNotYet?: true;
   /** Whether this engine may run `installCommand` and start the sign-in here. */
   canInstall: boolean;
   canSignIn: boolean;
@@ -4114,6 +4116,8 @@ export interface ShellMachine extends DeviceSummary {
      * on the one there; absent for none, and from older engines.
      */
     tooOldToAsk?: string[];
+    /** As an agent's here (`ShellAgent.asksNotYet`), on that machine. */
+    asksNotYet?: true;
   }[];
   /** It brings its own engine's bots here now (`MachineHub.bringing`); absent from older engines. */
   bringing?: true;
