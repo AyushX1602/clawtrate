@@ -7,7 +7,7 @@
 // begins to quit, nothing the system asks opens or raises a window.
 import type { Bot, ClawtrateState, Store, Task } from "@clawtrate/core";
 import type { ComputerHost } from "@clawtrate/engine";
-import type { MenuItemConstructorOptions, Rectangle } from "electron";
+import type { MenuItemConstructorOptions, MessageBoxOptions, Rectangle } from "electron";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -2445,6 +2445,51 @@ describe("quitting with bots on this Mac", () => {
       expect(paused()).toEqual(["engine.pauseRuns true"]);
     },
   );
+
+  it("#6302: on Windows only Restart to Update asks, in a dialog a sign-out closes; a quit asks nothing", async () => {
+    const updating = vi.spyOn(
+      await import("../src/main/update/build-info.ts"),
+      "startDesktopUpdates",
+    );
+    onTestFinished(() => updating.mockRestore());
+    const { dialog } = await import("electron");
+    const shown = vi.fn(
+      (_window: unknown, { signal }: MessageBoxOptions) =>
+        new Promise((resolve) => signal!.addEventListener("abort", () => resolve({ response: 2 }))),
+    );
+    Object.assign(dialog, { showMessageBox: shown });
+    recorded.tasks = { a: [open] };
+    const window = await startWith("win32", []);
+    const heard = new Map<string, () => void>();
+    emit(
+      "browser-window-created",
+      {},
+      {
+        on: (event: string, listener: () => void) => heard.set(event, listener),
+      },
+    );
+    const updates = await updating.mock.results[0]!.value;
+    const askRestart = vi.spyOn(updates, "askRestart").mockResolvedValue({});
+    await recorded.handlers.get("clawtrate:update:restart")!({}, "offer", 1);
+    const ask = askRestart.mock.calls[0]![3] as { first(): Promise<boolean> };
+    const asked = ask.first();
+    expect(shown).toHaveBeenCalledExactlyOnceWith(
+      window,
+      expect.objectContaining({
+        message: "Otto is still working. Quit and stop it?",
+        buttons: ["Keep working", "Quit and stop", "Cancel"],
+        defaultId: 0,
+        cancelId: 2,
+      }),
+    );
+    heard.get("query-session-end")!();
+    expect(shown.mock.calls[0]![1].signal!.aborted).toBe(true);
+    expect(await asked).toBe(false);
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    expect(shown).toHaveBeenCalledOnce();
+    expect(recorded.ask).not.toHaveBeenCalled();
+  });
 
   it("F-749: Quit and stop counts bots once and asks only once through shutdown", async () => {
     recorded.tasks = { a: [open, other], b: [{ ...open, botId: "b", key: "third" }] };

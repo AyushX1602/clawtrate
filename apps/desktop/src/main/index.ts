@@ -108,6 +108,7 @@ import {
 import { movingOptions, showMoving } from "./moving-window.ts";
 import { onSessionEnd } from "./session-end.ts";
 import { updateSettings } from "./update/update-settings.ts";
+import { windowsRestartAsk } from "./update/windows-restart-ask.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
 import { typedOnDisk } from "./typed-on-disk.ts";
@@ -847,9 +848,26 @@ async function captureAndQuit(win: BrowserWindow, path: string): Promise<void> {
   app.quit();
 }
 
+const windowsRestart = windowsRestartAsk({
+  own: () => thisMac?.state ?? null,
+  async show(question, signal) {
+    // `noLink`: buttons side by side, not a list of links.
+    const options = { ...question, defaultId: 0, cancelId: 2, noLink: true, signal };
+    const { response } = await (window && !window.isDestroyed()
+      ? dialog.showMessageBox(window, options)
+      : dialog.showMessageBox(options));
+    return response;
+  },
+  quitting: () => quitting,
+});
+
 // An engine starts no run while the Windows session ends: each would only be cut off. The pause ends
 // by itself when the person cancels that.
-onSessionEnd(app, () => void engineProcess?.pauseRuns(true));
+// A question before a restart goes too, so nothing waits for its answer.
+onSessionEnd(app, () => {
+  void engineProcess?.pauseRuns(true);
+  windowsRestart.end();
+});
 
 /**
  * Every web contents, the window's and any other: no new windows (links from
@@ -1551,7 +1569,12 @@ async function startInterface(): Promise<void> {
   ipcMain.handle(
     "clawtrate:update:restart",
     withUpdates((updates, id: unknown, seen: unknown) =>
-      updates.askRestart(id, seen, () => confirmQuit(true)),
+      updates.askRestart(
+        id,
+        seen,
+        () => confirmQuit(true),
+        process.platform === "win32" ? windowsRestart : undefined,
+      ),
     ),
   );
   ipcMain.handle(

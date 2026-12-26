@@ -1311,6 +1311,83 @@ it.each([
   );
 });
 
+describe("#6302: Restart to Update on Windows, asked about first", () => {
+  /** An update ready to install, whose restart asks `first` and `ready`. */
+  async function asked() {
+    const installer = installStandIn();
+    const quitAfterLaunch = vi.fn();
+    const pauseRuns = vi.fn(async () => {});
+    const service = await start({ installer, quitAfterLaunch, pauseRuns });
+    onTestFinished(() => service.shutdown());
+    const id = await offer(service);
+    await service.download(id);
+    const ask = { first: vi.fn(async () => true), ready: vi.fn(async () => true) };
+    const restart = () => service.askRestart(id, service.get().revision, () => undefined, ask);
+    return { installer, quitAfterLaunch, pauseRuns, service, id, ask, restart };
+  }
+
+  it("#6302: a no at either question starts no installer, quits nothing and keeps the update ready", async () => {
+    for (const at of ["first", "ready"] as const) {
+      const { installer, quitAfterLaunch, pauseRuns, service, id, ask, restart } = await asked();
+      ask[at].mockResolvedValueOnce(false);
+      expect((await restart()).outcome).toBe("accepted");
+      expect(installer.launch).not.toHaveBeenCalled();
+      expect(quitAfterLaunch).not.toHaveBeenCalled();
+      expect(service.get()).toMatchObject({
+        state: { kind: "verified", offerId: id },
+        install: { kind: "restart-available", offerId: id },
+      });
+      // What it paused goes on.
+      expect(pauseRuns.mock.calls).toEqual(at === "first" ? [] : [[true], [false]]);
+      // The kept update still installs, with a yes.
+      expect((await restart()).outcome).toBe("accepted");
+      expect(installer.launch).toHaveBeenCalledOnce();
+      expect(quitAfterLaunch).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("#6302: the window hears that the restart was taken before the question, and a second press joins it", async () => {
+    const { service, ask, restart, installer } = await asked();
+    const answer = Promise.withResolvers<boolean>();
+    ask.first.mockReturnValueOnce(answer.promise);
+    const seen = service.get().revision;
+    const both = [restart(), restart()];
+    await vi.waitFor(() => expect(ask.first).toHaveBeenCalledOnce());
+    expect(snapshots.at(-1)).toMatchObject({ revision: seen + 1, state: { kind: "verified" } });
+    answer.resolve(true);
+    for (const { outcome } of await Promise.all(both)) expect(outcome).toBe("accepted");
+    expect(ask.first).toHaveBeenCalledOnce();
+    expect(installer.launch).toHaveBeenCalledOnce();
+  });
+
+  it("#6302: an update that changed while the question was up isn't installed by its yes", async () => {
+    const { service, id, ask, restart, installer, quitAfterLaunch } = await asked();
+    ask.first.mockImplementationOnce(async () => {
+      const [name] = readdirSync(join(updates, id));
+      changeFile(join(updates, id, name!));
+      watchEvent("change", name!);
+      return true;
+    });
+    expect((await restart()).outcome).toBe("stale");
+    expect(service.get().state).toMatchObject({ kind: "failed", reason: "artifact-changed" });
+    expect(installer.launch).not.toHaveBeenCalled();
+    expect(quitAfterLaunch).not.toHaveBeenCalled();
+  });
+
+  it("#6302: a restart that would be refused asks nothing, and one the app closes during asks no more", async () => {
+    const { service, ask, restart, installer } = await asked();
+    const other = service.askRestart("other", service.get().revision, () => undefined, ask);
+    expect((await other).outcome).toBe("stale");
+    expect(ask.first).not.toHaveBeenCalled();
+    ask.first.mockImplementationOnce(async () => {
+      service.shutdown();
+      return true;
+    });
+    expect((await restart()).outcome).toBe("superseded");
+    expect(installer.launch).not.toHaveBeenCalled();
+  });
+});
+
 it("quit during signature inspection retires Restart without a handoff", async () => {
   const installer = installStandIn(),
     service = await start({ installer });

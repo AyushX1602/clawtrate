@@ -16,6 +16,7 @@ import { checkFeedAddress, type LoopbackHttpForTests } from "./address.ts";
 import { watchUpdateFile } from "../update-file-watch.ts";
 import { UpdateEngine } from "./engine.ts";
 import type { UpdateInstaller } from "./install.ts";
+import type { RestartAsk } from "./windows-restart-ask.ts";
 import { readAttempt, attemptOutcome, type UpdateQuit } from "./attempt.ts";
 import { readCheck, type StoredUpdatePreferences } from "./preferences.ts";
 import { whatsNewView, type BuildNotes } from "./whats-new.ts";
@@ -1064,12 +1065,14 @@ export class DesktopUpdateService {
    * Restart to Update, as the person asked for it in the window, which had seen revision `seen`.
    * `confirmQuit` may ask them something, and the window hears no answer until they have chosen, so
    * a newer revision tells it first that the restart was taken. A request from before that answer,
-   * read only now, is the same one.
+   * read only now, is the same one. `ask` asks on Windows, where the question doesn't hold this
+   * process: it comes first, and the restart then looks at everything as it is by then.
    */
   askRestart(
     id: unknown,
     seen: unknown,
     confirmQuit: () => "keep" | "stop" | "cancel" | undefined,
+    ask?: RestartAsk,
   ): Promise<DesktopUpdateReply> {
     const last = this.asked;
     if (
@@ -1079,14 +1082,27 @@ export class DesktopUpdateService {
     )
       return last.answer.then(({ outcome }) => this.reply(outcome));
     const answer = Promise.resolve()
-      .then(() =>
-        this.restart(id, () => {
+      .then(async () => {
+        if (ask && this.mayRestart(id)) {
           this.republish();
-          const choice = confirmQuit();
-          if (choice === "cancel") this.republish();
-          return choice;
-        }),
-      )
+          const goesOn = await ask.first();
+          if (this.closed) return this.reply("superseded");
+          if (!goesOn) {
+            this.republish();
+            return this.reply("accepted");
+          }
+        }
+        return this.restart(
+          id,
+          () => {
+            this.republish();
+            const choice = confirmQuit();
+            if (choice === "cancel") this.republish();
+            return choice;
+          },
+          ask && (() => ask.ready()),
+        );
+      })
       .finally(() => {
         asked.until = this.snapshot.revision;
       });
@@ -1095,7 +1111,20 @@ export class DesktopUpdateService {
     return answer;
   }
 
-  /** `ready`: read again just before the update goes to macOS; false leaves it as it was. */
+  /** Whether a restart for `id` would begin now. One that wouldn't is refused with nothing asked. */
+  private mayRestart(id: unknown): boolean {
+    const { state, install } = this.get();
+    return (
+      !this.closed &&
+      !this.switching &&
+      !this.work &&
+      state.kind === "verified" &&
+      state.offerId === id &&
+      install.kind === "restart-available"
+    );
+  }
+
+  /** `ready`: read again just before the update goes to the system; false leaves it as it was. */
   async restart(
     id: unknown,
     confirmQuit?: () => "keep" | "stop" | "cancel" | undefined,
