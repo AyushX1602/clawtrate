@@ -883,6 +883,79 @@ describe("#6218: Stop of a run whose program ended before it was given its messa
     });
     expect(record.snapshot(other)).toMatchObject({ turns: [], messages: [] });
   });
+
+  it("#6218: archiving the chat keeps the message as sent, whether the program ended before or after", () => {
+    for (const order of [
+      ["back", "archive"],
+      ["archive", "back"],
+    ] as const) {
+      const e = begun();
+      const steps = {
+        back: e.back,
+        archive: () => e.commit("task.archive", { taskId: e.taskId, stop: true }),
+      };
+      for (const step of order) expect(refusal(steps[step]())).toBe("accepted");
+      e.commit("turn.end", { turnId: e.turnId, status: "stopped" });
+      expect(e.shown().task!.archivedAt).not.toBeNull();
+      e.isKept();
+      expect(e.turnEvents("turn.ended")).toEqual([false]);
+      // Back from the archive it is there still, and never begins again.
+      e.commit("task.restore", { taskId: e.taskId });
+      expect(e.commit("turn.begin", { turnId: e.turnId }).events).toEqual([]);
+      e.isKept();
+    }
+  });
+
+  it("#6218: archiving the chat still takes a message behind it that never began, and only that one", () => {
+    const e = begun();
+    const behind = e.send("And this", e.taskId);
+    e.back();
+    e.commit("task.archive", { taskId: e.taskId, stop: true });
+    expect(e.record.view((state) => state.message(behind.messageId))).toBeUndefined();
+    e.isKept();
+  });
+
+  it("#6218: deleting the chat removes the message with it", () => {
+    const e = begun();
+    e.back();
+    expect(refusal(e.commit("task.delete", { taskId: e.taskId }))).toBe("accepted");
+    expect(e.record.view((state) => state.task(e.taskId))).toBeUndefined();
+    expect(e.record.view((state) => state.message(e.messageId))).toBeUndefined();
+    expect(e.record.view((state) => state.turn(e.turnId))).toBeUndefined();
+  });
+
+  it("#6218: deleting the bot keeps the message as sent, so Undo brings it back with the bot", () => {
+    for (const order of [
+      ["back", "remove"],
+      ["remove", "back"],
+    ] as const) {
+      const e = begun();
+      const { botId } = e.shown().task!;
+      const behind = e.send("And this", e.taskId);
+      const steps = {
+        back: e.back,
+        remove: () => e.commit("bot.remove", { botId, stopWork: true }),
+      };
+      for (const step of order) expect(refusal(steps[step]())).toBe("accepted");
+      e.commit("turn.end", { turnId: e.turnId, status: "stopped" });
+      e.commit("bot.settle", { botId, work: "remove", ok: true, entry: "bot-1-removed" });
+      expect(e.record.view((state) => state.bot(botId))?.status).toBe("removed");
+      expect(refusal(e.commit("bot.restore", { botId }))).toBe("accepted");
+      // The one behind it never began, and is taken back as before.
+      expect(e.record.view((state) => state.message(behind.messageId))).toBeUndefined();
+      e.isKept();
+    }
+  });
+
+  it("#6218: a bot doesn't move to another computer while its message waits to go again", () => {
+    const e = begun();
+    e.back();
+    const { botId } = e.shown().task!;
+    expect(refusal(e.commit("move.dropped", { botId, joinKey: null }))).toBe(
+      "That bot is working on a task. Stop it first.",
+    );
+    expect(e.shown().messages).toMatchObject([{ id: e.messageId, files: [{ id: e.file }] }]);
+  });
 });
 
 describe("whether a turn reached the agent's program", () => {

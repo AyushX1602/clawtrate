@@ -121,7 +121,7 @@ import {
   goneHandoffs,
   needsSubscription,
   STILL_ARRIVING,
-  stopTurn,
+  stopRun,
 } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
 import { isRunsADay } from "../turns/run-limit.ts";
@@ -733,7 +733,7 @@ export function removal(row: BotRow | undefined, at: number, extra: Payload = {}
 }
 
 /**
- * `removal`, with the bot's own queued and running turns stopped first, each as `stopTurn` stops
+ * `removal`, with the bot's own queued and running turns stopped first, each as `stopRun` stops
  * one: never a run its `message_bot` calls started, which is another bot's. Their sessions close
  * before the folder moves, as for any removal.
  */
@@ -741,6 +741,7 @@ export function stoppingRemoval(
   state: StateView,
   row: BotRow | undefined,
   at: number,
+  newId: () => string,
   extra: Payload = {},
 ): Decision {
   const removed = removal(row, at, extra);
@@ -750,7 +751,7 @@ export function stoppingRemoval(
   for (const turnId of state.botActiveTurns(row!.id)) {
     const turn = state.turn(turnId);
     if (turn === undefined) continue;
-    const stopped = stopTurn(turn);
+    const stopped = stopRun(state, turn, at, newId);
     events.push(...stopped.events);
     effects.push(...stopped.effects);
   }
@@ -1886,11 +1887,12 @@ export const BOT_DECIDERS: Record<string, Decider> = {
    * A bot at work is refused, as Import Undo counts on, unless `stopWork` asks for its own turns
    * to be stopped first. An engine before `stopWork` ignores it and refuses.
    */
-  "bot.remove": (state, command) =>
+  "bot.remove": (state, command, newId) =>
     decide(() => {
       const botId = botIdOf(command);
       if (command.payload.stopWork === true) {
-        return stoppingRemoval(state, state.bot(botId), command.at, deletedBy(state, command));
+        const by = deletedBy(state, command);
+        return stoppingRemoval(state, state.bot(botId), command.at, newId, by);
       }
       if (state.botTurnRunning(botId)) return { refused: WORKING };
       return removal(state.bot(botId), command.at, deletedBy(state, command));

@@ -3,7 +3,7 @@ import { BotError } from "../bots/files.ts";
 import { chatPerson } from "../devices/writes.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
 import { googleChoiceRefused } from "../connections/google-models.ts";
-import { closedUnanswered, goneHandoffs, setAside, stopTurn } from "../turns/commands.ts";
+import { closedUnanswered, goneHandoffs, setAside, stopRun, stopTurn } from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
 import { senderOf } from "../turns/sender.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
@@ -19,6 +19,7 @@ import type {
   NewEvent,
   StateView,
   Task,
+  Turn,
 } from "../types.ts";
 
 /** A title made from a message is cut to this many characters. */
@@ -104,11 +105,13 @@ function notifySender(
     : [];
 }
 
+type Stopped = { events: NewEvent[]; effects: NewEffect[] };
+
 /**
  * Stops what the task has running or queued, each as `turn.stop` does, but an answer about to run:
- * that is set aside, its question kept answered, never taken back (`setAside`).
+ * that is set aside, its question kept answered, never taken back (`setAside`). `stop` stops one.
  */
-function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effects: NewEffect[] } {
+function stopTurns(state: StateView, taskId: string, stop: (turn: Turn) => Stopped): Stopped {
   const events: NewEvent[] = [];
   const effects: NewEffect[] = [];
   for (const turn of state.activeTurns(taskId)) {
@@ -116,7 +119,7 @@ function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effe
       turn.status === "queued" &&
       turn.retryOf === undefined &&
       state.message(turn.messageId)?.answers !== undefined;
-    const stopped = answer ? { events: [setAside(turn)], effects: [] } : stopTurn(turn);
+    const stopped = answer ? { events: [setAside(turn)], effects: [] } : stop(turn);
     events.push(...stopped.events);
     effects.push(...stopped.effects);
   }
@@ -226,7 +229,7 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "task.marked", taskId: task.id, payload }], effects: [] };
   },
 
-  "task.archive"(state, command) {
+  "task.archive"(state, command, newId) {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
@@ -239,7 +242,8 @@ export const TASK_DECIDERS: Record<string, Decider> = {
         return { refused: "That task has a question open.", refusedKind: "active-run" };
     }
     // Its turns stop and what it asked is closed, so nothing waits on the person in a hidden task.
-    const stopped = stopTurns(state, task.id);
+    // The message of one that had begun stays in the chat, also while it waits to begin again.
+    const stopped = stopTurns(state, task.id, (turn) => stopRun(state, turn, command.at, newId));
     // A retry still waiting for its time has no turn to stop: it is cancelled too, so a restore
     // never runs it. One already queued was cancelled with its turn just now.
     const retries = state
@@ -296,7 +300,8 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
-    const { events, effects } = stopTurns(state, task.id);
+    // Its messages go with it, so a turn that waits is only taken off.
+    const { events, effects } = stopTurns(state, task.id, (turn) => stopTurn(turn));
     // Its bot, for what the engine keeps of the task outside the record: its notes.
     const deleted: NewEvent = {
       kind: "task.deleted",
