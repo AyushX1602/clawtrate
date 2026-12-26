@@ -22,6 +22,7 @@ import {
   updatedElsewhere,
   updatedSaid,
   updateName,
+  updateOffered,
   workingBots,
   type EngineCard,
   type EngineResult,
@@ -443,15 +444,18 @@ export function useEngineResult(open: boolean): EngineResult | null {
 /**
  * The engine's own update, in the title bar's panel and in Settings › Updates: where it stands and
  * what can be done. `quiet` beside the app's own filled button, as a card has one (rule 9).
+ * `offered`: only where `updateOffered`, under a line that says why it has to be updated.
  */
 export function EngineUpdate({
   engine,
   quiet = false,
+  offered = false,
   visible = true,
   result = null,
 }: {
   engine: ReturnType<typeof useDesktopUpdateSnapshot>["engine"];
   quiet?: boolean;
+  offered?: boolean;
   visible?: boolean;
   result?: EngineResult | null;
 }) {
@@ -477,7 +481,7 @@ export function EngineUpdate({
   useEffect(() => {
     if (due) void bridge.invoke({ type: "checkEngineUpdate" }).catch(() => {});
   }, [due, bridge]);
-  if (!card) return null;
+  if (!card || (offered && !updateOffered(card, state.engineUpdate))) return null;
   return (
     <div
       ref={row}
