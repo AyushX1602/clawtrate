@@ -1072,10 +1072,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       assignTasks(key, NO_TASKS);
       lost.delete(key);
       files.delete(key);
-      held = held.filter((each) => {
-        if (each.key === key) each.ended = true;
-        return each.key !== key;
-      });
+      for (const each of [...held, ...open]) if (each.key === key) each.ended = true;
+      held = held.filter((each) => each.key !== key);
       notify();
       return write().then((stored) => {
         if (!stored) throw new Error("The draft could not be removed from this iPhone.");
@@ -1088,10 +1086,9 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       for (const keys of [drafts, answers, chips, tasks, returned, lost, order, edited, files]) {
         for (const key of keys.keys()) if (gatewayOf(key) === gatewayId) keys.delete(key);
       }
-      held = held.filter((each) => {
+      for (const each of [...held, ...open])
         if (gatewayOf(each.key) === gatewayId) each.ended = true;
-        return !each.ended;
-      });
+      held = held.filter((each) => !each.ended);
       notify();
       if (!(await write())) throw new Error("The drafts could not be deleted from this iPhone.");
     },
@@ -1113,7 +1110,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       order.clear();
       edited.clear();
       last = undefined;
-      for (const each of held) each.ended = true;
+      for (const each of [...held, ...open]) each.ended = true;
       held = [];
       notify();
       return write().then((stored) => {

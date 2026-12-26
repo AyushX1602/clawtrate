@@ -1032,6 +1032,29 @@ describe("drafts (F-073)", () => {
     },
   );
 
+  it.each(["dropped", "of a computer that is forgotten", "forgotten with all others"])(
+    "#1282: a new task's words whose creation is gone stay away once their draft is %s",
+    async (how) => {
+      const state = core();
+      const slot = draftKey(state.get().connection, "new:otto");
+      const kept = { drafts: { [slot]: "Start a report" }, held: [], lost: [slot] };
+      const drafts = createDrafts(memoryStorage({ [DRAFTS_KEY]: JSON.stringify(kept) }), state);
+      await drafts.ready;
+      const held = drafts.hold(slot, "Start a report", "otto");
+      const creation: TaskCreation = {
+        ...{ id: "c-1", botId: "otto", text: "Start a report", label: null, status: "creating" },
+        ...{ createdAt: 1, error: null, key: null, gatewayBootId: null, gatewayId: null },
+      };
+      state.change((s) => ({ ...s, creations: [creation] }));
+      state.change((s) => ({ ...s, creations: [] }));
+      if (how === "dropped") await drafts.drop(slot);
+      else if (how === "forgotten with all others") await drafts.forget();
+      else await drafts.forgetGateway("gw-1");
+      held.back();
+      expect([drafts.get(slot), drafts.lostFiles(slot)]).toEqual(["", false]);
+    },
+  );
+
   it("hand sent words over in one store change: no write keeps them as both the draft and held", async () => {
     const storage = memoryStorage();
     const writes: string[] = [];
