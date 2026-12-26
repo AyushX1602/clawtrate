@@ -24,11 +24,17 @@ export function focusUnmoved(): () => boolean {
   };
 }
 
-/** Focus on `target` a frame on, once it is drawn, unless the keyboard has moved meanwhile (#531). */
+let latest = 0;
+
+/**
+ * Focus on `target` a frame on, once it is drawn, unless the keyboard has moved meanwhile (#531).
+ * Of several asked for before that frame, only the last moves it.
+ */
 export function focusNextFrame(target: () => HTMLElement | null | undefined): void {
   const unmoved = focusUnmoved();
+  const mine = ++latest;
   requestAnimationFrame(() => {
-    if (unmoved()) target()?.focus();
+    if (mine === latest && unmoved()) target()?.focus();
   });
 }
 

@@ -39,6 +39,20 @@ test("#531: in Usage, a bot's page and Back focus the title and the bot's row, u
   await expect(otto).toBeVisible();
 });
 
+test("#531: in Usage, Escape pressed before a bot's page has drawn goes back to the bot's row", async ({
+  page,
+}) => {
+  const usage = await openUsage(page);
+  const otto = usage.locator('.u-bot[data-bot="otto"]');
+  await otto.focus();
+  await holdFrames(page);
+  await page.keyboard.press("Enter");
+  await expect(heading(page)).toHaveText("Otto");
+  await page.keyboard.press("Escape");
+  await releaseFrames(page);
+  await expect(otto).toBeFocused();
+});
+
 test("#531: Show more goes to the first task it adds, unless focus has moved", async ({ page }) => {
   await openFixture(page, "scene=rail-write&bot=otto&task=agent:otto:disk-space");
   const tasks = page.getByRole("list", { name: "Otto's tasks" });
