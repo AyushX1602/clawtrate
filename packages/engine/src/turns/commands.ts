@@ -2173,11 +2173,13 @@ const RUNNER: Record<string, Decider> = {
         ? state.requestsOf(turn.id).filter((request) => request.kind === "question")
         : [];
     const question = questions[0];
+    const option = (question?.answer as { optionId?: unknown } | null)?.optionId;
     const reply =
       questions.length === 1 &&
       question?.id === answeredRequest &&
       question?.status === "answered" &&
-      typeof (question.answer as { optionId?: unknown } | null)?.optionId === "string" &&
+      typeof option === "string" &&
+      option !== DECLINE &&
       !question.secret
         ? { answeredRequest, replyId }
         : {};

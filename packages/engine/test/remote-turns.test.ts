@@ -30,6 +30,7 @@ import {
   ENGINE_TICKET_ARGUMENT,
   notHeldLine,
   OPENCODE,
+  OpenWork,
   ProgramNeedsError,
   programNeedsLine,
   RulesNotHeldError,
@@ -4541,6 +4542,23 @@ describe("the home's remote adapter", () => {
     release.resolve();
     await new Promise((resolve) => setImmediate(resolve));
     expect(kept).toEqual([]);
+  });
+
+  it("#6368: a machine closing an unfinished stream keeps that distinction at home", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const work = new OpenWork();
+    const message = {
+      type: "message",
+      turnId: "t1",
+      id: "m1",
+      streaming: true,
+      text: "Par",
+    } as const;
+    work.track(message);
+    at.event(message);
+    for (const event of work.settle("t1")) at.event(event);
+    expect(at.seen.at(-1)).toMatchObject({ type: "message", streaming: false, unfinished: true });
   });
 
   it("#2531: a message from a machine longer than a run takes ends its turn, and closes its session there as here", async () => {

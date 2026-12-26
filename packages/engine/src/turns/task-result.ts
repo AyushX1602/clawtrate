@@ -130,7 +130,9 @@ export class TaskAnswer {
 
   /** Only words after the program or tool took the choice can be its reply. */
   took(requestId: string): void {
-    if (requestId === this.#requestId) this.#choiceAt = this.#since.length;
+    if (requestId !== this.#requestId) return;
+    this.#last = undefined;
+    this.#choiceAt = this.#since.length;
   }
 
   // A stored whole message alone can't distinguish partial_answer from a final reply.

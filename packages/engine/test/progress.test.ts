@@ -277,6 +277,17 @@ describe("progress notes", () => {
     expect(unmarked.ids).toEqual(["a", "b"]);
   });
 
+  it("#6368: a repeated reply cannot point to commentary from before the choice was taken", () => {
+    const answer = new TaskAnswer();
+    answer.heard("bed");
+    const message = { type: "message", turnId: "t", text: "Watered.", streaming: false } as const;
+    answer.add("before", { ...message, id: "before", phase: "commentary" });
+    answer.took("bed");
+    expect(answer.said).toBeUndefined();
+    answer.add("after", { ...message, id: "after", phase: "final_answer" });
+    expect(answer.questionReply).toEqual({ answeredRequest: "bed", replyId: "after" });
+  });
+
   it("#6368: only one selected option and one whole final reply get a link", async () => {
     const ask = {
       type: "ask",
@@ -317,6 +328,8 @@ describe("progress notes", () => {
       await answer([say("Wat", { id: "r", unfinished: true }), ask, { ...final, id: "r" }]),
     ).toBeUndefined();
     expect(await answer([ask, reply], { text: "North bed" })).toBeUndefined();
+    const skip = { ...ask, options: [...ask.options, { id: "decline", label: "Skip" }] };
+    expect(await answer([skip, reply], "decline")).toBeUndefined();
     expect(await answer([ask, { ...ask, id: "again" }, reply])).toBeUndefined();
     expect(await answer([ask, reply, { type: "end", outcome: "stopped" }])).toBeUndefined();
     expect(await answer([ask, say("Just a part.", { phase: "partial_answer" })])).toBeUndefined();

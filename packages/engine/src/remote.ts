@@ -584,6 +584,7 @@ const FIELDS: Record<string, readonly string[]> = {
 };
 const FLAGS: Record<string, readonly string[]> = {
   session: ["conversationGone", "retired"],
+  message: ["unfinished"],
   request: ["textCut", "ownerOnly", "ruleAsked", "secret", "unanswered"],
   failure: [
     "requestLimit",
