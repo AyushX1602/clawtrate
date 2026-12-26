@@ -301,6 +301,21 @@ it("#5884: with no room to keep why it is back, the message still stands there, 
   await at.close();
 });
 
+it("#5884: with no room to keep why it is back, Delete ends it at once also in a chat opened again", async () => {
+  const engine = engineId();
+  waits(engine, { said: undefined as never, edit: "m2" });
+  room = (value) => !value.includes("Message taken back.");
+  const first = await rows(engine, () => ({ found: "taken-back", reason: "" }), { box: false });
+  await first.close();
+  // Its engine would be long in saying it a second time.
+  const at = await rows(engine, () => new Promise(() => {}), { box: false });
+  expect(at.sent).toEqual([]);
+  expect(at.has("Message taken back.")).toBe(true);
+  await at.press("Delete");
+  expect([at.count(), sendings()]).toEqual([0, []]);
+  await at.close();
+});
+
 it("#5864: Copy includes my comment on a quote that waits, also with no words beside it", async () => {
   const engine = engineId();
   const writeText = vi.fn(async (_text: string) => {});

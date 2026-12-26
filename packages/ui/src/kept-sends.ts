@@ -321,6 +321,7 @@ export async function endWaiting(name: string, { id }: KeptSend): Promise<boolea
     remove(name);
   });
   again.delete(id);
+  if (ended) unwritten.delete(id);
   return ended;
 }
 /** Does `work` with the one of the id `id` in no window but this, and only once here. */
@@ -406,9 +407,11 @@ async function recoverOnce(
   settle: Settle,
   stored: () => void,
 ): Promise<boolean> {
-  const over = async (name: string, send: KeptSend) => {
-    const became: Became =
-      send.said || send.newTask ? { found: "unsure" } : await askFor(send, ask);
+  const over = async (name: string, kept: KeptSend) => {
+    // One known already, with no room to say it: its engine isn't asked again.
+    const known = kept.said ?? unwritten.get(kept.id);
+    const send: KeptSend = known ? { ...kept, emptied: true, said: known } : kept;
+    const became: Became = known || send.newTask ? { found: "unsure" } : await askFor(send, ask);
     // Gone meanwhile: with its chat, or given back in another window.
     if (read(name) === null) return;
     const said = settle(send, became);
@@ -417,7 +420,7 @@ async function recoverOnce(
       // Only now: the draft it is in is on the disk first. A full store has room for both after it.
       remove(name);
       stored();
-    } else if (!send.said && !put(name, { ...send, emptied: true, said })) {
+    } else if (!kept.said && !put(name, { ...send, emptied: true, said })) {
       unwritten.set(send.id, said);
       changed();
     }
