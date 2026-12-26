@@ -34,7 +34,7 @@ async function view(opened: Partial<Shown> = {}) {
   let now: Shown = { ...{ read: LOADING, connected: true, shown: true }, mark: null, kept: [] };
   function View(props: Shown) {
     drawn = useReadRun(
-      { key: "tides", mark: props.mark },
+      { key: "tides", mark: props.mark, unread: props.unread === true },
       props.read,
       () => (said.push("again"), again()),
       props.connected,
@@ -64,6 +64,7 @@ type Shown = {
   shown: boolean;
   /** When the chat was marked as unread by hand, on any device, and the chats marked here. */
   mark: number | null;
+  unread?: boolean;
   kept: string[];
 };
 
@@ -73,6 +74,19 @@ it("#6366: reading a run uses the last event in the conversation shown", async (
   await show({ read: { status: "ready", value: shown } });
   expect(through).toEqual([41]);
 });
+
+it.each([false, true])(
+  "#6366: after a lost read, refresh a still-unread run before reading again (new reply: %s)",
+  async (newer) => {
+    const { show, said, answer } = await view({ read: run(true), unread: true, mark: 7 });
+    await show({ connected: false });
+    answer(async () => conversation(!newer));
+    await show({ connected: true });
+    expect(said).toEqual(
+      newer ? ["reads tides", "again"] : ["reads tides", "again", "reads tides"],
+    );
+  },
+);
 
 it("#5470: a run reads its chat once it is shown in full, and only once", async () => {
   const { said, show } = await view();

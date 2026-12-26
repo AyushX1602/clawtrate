@@ -598,8 +598,10 @@ function RunView({
       : `${gateway}:${routine.id}:${run.runId ?? run.runAt}:${run.turn}:${taskStatus}`,
     readIt,
   );
-  const mark = runTask(useClawtrateState(), run)?.unreadMarker ?? null;
-  const read = useReadRun(key === null ? null : { key, mark }, first, readIt, connected, reading);
+  const task = runTask(useClawtrateState(), run);
+  const chatState =
+    key === null ? null : { key, mark: task?.unreadMarker ?? null, unread: !!task?.unread };
+  const read = useReadRun(chatState, first, readIt, connected, reading);
   const waiting = read.status === "ready" && read.value.status === "kept" && read.value.waiting;
   const chat = key !== null && (
     <OpenChat waiting={!!waiting} onClick={() => onOpenTask(routine.botId, key)} />

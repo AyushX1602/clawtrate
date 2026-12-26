@@ -852,12 +852,27 @@ test("#6366: the open chat retries an unchanged mark when a newer reply arrives"
   await reply(40, 10);
   await taskRow(page, "Weekly backup check").click();
   await expect.poll(reads).toHaveLength(1);
-  await reply(41, 10);
+  // The first read never reached the engine. The task is unchanged after reconnect.
+  const connect = (status: "reconnecting" | "connected") =>
+    page.evaluate((status) => {
+      const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+      bridge.setState((state) => ({
+        ...state,
+        connection: { ...(state.connection as object), status, hello: 2 },
+      }));
+      bridge.refuse("markTask");
+    }, status);
+  await connect("reconnecting");
+  await settle(page);
+  await connect("connected");
   await expect.poll(reads).toHaveLength(2);
-  expect((await reads())[1]).toMatchObject({ readThrough: 41, unreadMarker: 10 });
+  expect((await reads())[1]).toMatchObject({ readThrough: 40, unreadMarker: 10 });
+  await reply(41, 10);
+  await expect.poll(reads).toHaveLength(3);
+  expect((await reads())[2]).toMatchObject({ readThrough: 41, unreadMarker: 10 });
   await reply(42, 20);
   await settle(page);
-  expect(await reads()).toHaveLength(2);
+  expect(await reads()).toHaveLength(3);
 });
 
 test("F-022: leaving a task whose opening read the gateway refused keeps its dot and the badge, also with an explicit unread mark", async ({

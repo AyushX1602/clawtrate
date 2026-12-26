@@ -19,7 +19,7 @@ export type Reading = {
  * the run was opened stays. It gives the run as it was read last.
  */
 export function useReadRun(
-  chat: { key: string; mark: number | null } | null,
+  chat: { key: string; mark: number | null; unread: boolean } | null,
   first: Read<RunConversation>,
   again: () => Promise<RunConversation>,
   connected: boolean,
@@ -44,6 +44,8 @@ export function useReadRun(
   useEffect(() => {
     const through =
       read.status === "ready" && read.value.status === "kept" ? read.value.readThrough : undefined;
+    // A read lost with the connection is never replayed. Check what is still on screen first.
+    if (!connected && chat?.unread) done.current = false;
     if (through === undefined || done.current) return;
     if (!seen) {
       unseen.current = read;
@@ -65,6 +67,6 @@ export function useReadRun(
     return () => {
       live = false;
     };
-  }, [read, seen]);
+  }, [read, seen, connected, chat?.unread]);
   return read;
 }

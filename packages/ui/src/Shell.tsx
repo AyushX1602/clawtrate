@@ -1487,7 +1487,13 @@ export function Shell({
   // One effect, so opening a task makes one read however its row changes meanwhile: the
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
   const through = task?.readThrough ?? 0;
-  const opened = useRef<{ key: string; marker: number | null; through: number } | null>(null);
+  const { hello } = state.connection;
+  const opened = useRef<{
+    key: string;
+    marker: number | null;
+    through: number;
+    hello: number;
+  } | null>(null);
   useEffect(() => {
     // Covered by Routines, it is not open: coming back opens it again.
     if (!conversationVisible) opened.current = null;
@@ -1501,8 +1507,11 @@ export function Shell({
       return;
     // An intervening reply can leave the opening mark in place. A different mark stays unread.
     const last = opened.current;
-    if (last?.key !== taskKey || (taskUnread && marker === last.marker && through > last.through)) {
-      opened.current = { key: taskKey, marker, through };
+    if (
+      last?.key !== taskKey ||
+      (taskUnread && marker === last.marker && (through > last.through || last.hello !== hello))
+    ) {
+      opened.current = { key: taskKey, marker, through, hello };
       readTask(taskKey, true);
     } else if (taskUnread && marker === null) readTask(taskKey, false);
   }, [
@@ -1510,6 +1519,7 @@ export function Shell({
     taskUnread,
     marker,
     through,
+    hello,
     connectedNow,
     savedView,
     readTask,
