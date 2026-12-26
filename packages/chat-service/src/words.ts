@@ -13,6 +13,9 @@ export const LINES = {
   restarted: (bot: string) => `${bot} couldn't finish this because Clawtrate restarted. Ask again.`,
   unreachable: (bot: string) =>
     `${bot}'s computer can't be reached right now, so this won't run. Try again when it's awake.`,
+  /** Its engine is too old for this service, so waiting wouldn't help. */
+  outdated: (bot: string) =>
+    `${bot}'s computer needs an update of Clawtrate before it can answer here. Update it there, then ask again.`,
   /** Until then (`HOLD_MS`). */
   held: (bot: string) =>
     `${bot}'s computer can't be reached right now. If it's back within two minutes, the answer comes here.`,
@@ -27,6 +30,8 @@ export const LINES = {
   /** The engine never gets such a message, so there is nothing to see in Clawtrate. */
   tooLong: (bot: string) => `This is too long for ${bot}. Send it shorter or in parts.`,
   settled: () => "This was already settled.",
+  /** To a press on a card whose answer waits no more, though nobody pressed there. */
+  letGo: () => "This answer isn't waiting any more. Ask again if you still need it.",
   /** To a press on a card whose link is gone or was replaced: one with an answer, and any other. */
   cardEnded: () => "This can't be posted anymore. The bot was changed or unlinked.",
   pressEnded: () => "This doesn't work anymore. The bot was changed or unlinked.",

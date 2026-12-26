@@ -11,6 +11,7 @@ import {
   type OutgoingMessage,
   type Task,
 } from "@clawtrate/core";
+import { notificationAsync } from "expo-haptics";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { mount, stubAnimationFrames } from "./fixtures/render.ts";
@@ -23,7 +24,7 @@ import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.t
 import { historyStamps } from "../src/bot-files.ts";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
 import { linkedOn } from "../src/engine.ts";
-import { SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
+import { BACK, SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import { CANT_ASK_REFUSED } from "../../../packages/engine/src/devices/roles.ts";
 import { REDACTED } from "../src/host/secrets.ts";
@@ -1130,6 +1131,20 @@ describe("a new task on the engine (F-282)", () => {
     expect(native.announced).toEqual(["Sending"]);
   });
 
+  it("#1282: New task's first message takes the line about files that weren't kept with it once it went", async () => {
+    const chat = await engineChat([]);
+    const where = draftKey(chat.me.client.state.connection, "new:otto");
+    const kept = { drafts: { [where]: "Start a report" }, held: [], returned: [], lost: [where] };
+    const storage = memoryStorage({ [DRAFTS_KEY]: JSON.stringify(kept) });
+    const drafts = createDrafts(storage, chat.me.client.store);
+    await drafts.ready;
+    const drawn = await drawOn(chat, { newTask: true }, drafts);
+    expect(all(drawn, "composer-files-lost")).toHaveLength(1);
+    await press(one(drawn, "send"));
+    await settle(() => drawn.created.length === 1);
+    expect([drafts.get(where), drafts.lostFiles(where)]).toEqual(["", false]);
+  });
+
   it("#3617: for a bot that takes no message of a Member's, New task says why in the message box's place", async () => {
     const chat = await engineChat([]);
     // The bot as a Member's app lists it (`Bot.cantChat`, engine-team-may.test.ts).
@@ -1345,5 +1360,125 @@ describe("a new task on the engine (F-282)", () => {
     expect(field(drawn).props.value).toBe("Start a report");
     const { back } = await relaunch(chat, storage, drawn);
     expect(field(back).props.value).toBe("Start a report");
+  });
+});
+
+describe("a message waiting for the connection on the engine (#5864)", () => {
+  /**
+   * The connection in use dies but still looks open: what the phone writes reaches nothing, though
+   * it is recorded as sent, and nothing comes back.
+   */
+  function goDead(chat: EngineChat) {
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    socket.send = ((data: string) => void sent.push(JSON.parse(data))) as typeof socket.send;
+    chat.held.hold(() => true);
+    return socket;
+  }
+  /** A notice's title and the reason under it, in order. */
+  const notice = (drawn: Drawn) =>
+    one(drawn, "composer-notice")
+      .findAll((node) => node.type === ("Text" as never))
+      .map(textOf);
+
+  it("#5864: Take back puts its words back in the box once, nothing goes once the phone reconnects, and a relaunch brings no second copy", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(chat, {}, createDrafts(storage, chat.me.client.store));
+    const dead = goDead(chat);
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    chat.held.drop();
+    dead.terminate();
+    await settle(() => outboxOf(chat)[0]?.carried === "waiting");
+    expect(texts(drawn, "outgoing-caption")).toEqual([OUTBOX_WORDS.reconnect]);
+    expect(texts(drawn, "outgoing-cancelQueued")).toEqual(["Take back"]);
+    await press(one(drawn, "outgoing-cancelQueued"));
+    await settle(() => outboxOf(chat).length === 0);
+    expect(field(drawn).props.value).toBe("Check the disk");
+    // Without a connection nobody can say whether it arrived.
+    expect(notice(drawn)).toEqual(["Couldn't confirm this message.", BACK.unsure]);
+    await act(() => chat.held.release());
+    await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
+    await settle(() => chat.me.client.state.connection.status === "connected");
+    await act(() => sleep(50));
+    expect(sentOn(chat)).toEqual(["Check the disk"]);
+    expect(yours(drawn)).toEqual([]);
+    expect(field(drawn).props.value).toBe("Check the disk");
+    // iOS ends the app: the next launch has the words once, as a draft.
+    const kept = memoryStorage(Object.fromEntries(storage.data));
+    await act(async () => drawn.renderer.unmount());
+    const next = await peer(chat.address);
+    await connected(next.client);
+    await next.apply({ type: "openSession", key: chat.key });
+    await settle(() => next.client.state.transcripts[chat.key]?.status === "ready");
+    const drafts = createDrafts(kept, next.client.store);
+    const commands: BridgeCommand[] = [];
+    const runtime = chat.runtime({
+      client: next.client,
+      send: (command: BridgeCommand) => {
+        commands.push(command);
+        return next.session.apply(command);
+      },
+      drafts,
+    } as never);
+    const back = await draw(next.client, { live: chat.key }, drafts, { runtime, commands });
+    await act(() => drafts.ready);
+    expect(field(back).props.value).toBe("Check the disk");
+    expect(all(back, "composer-returned")).toHaveLength(0);
+  });
+
+  it("#5864: Message taken back is a plain note with no error buzz, as the person chose it", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const drawn = await drawOn(chat);
+    // Only the message gets lost: the engine is there, and says that it hasn't got it.
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    const write = socket.send.bind(socket);
+    socket.send = ((data: string) => {
+      const frame = JSON.parse(data) as Record<string, unknown>;
+      if (frame.kind === "message.send") sent.push(frame);
+      else write(data);
+    }) as typeof socket.send;
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    vi.mocked(notificationAsync).mockClear();
+    // Its row offers Take back only while it waits: this is a press as the connection comes back.
+    const messageId = outboxOf(chat)[0]!.id;
+    await act(() => chat.session.apply({ type: "cancelQueued", key: chat.key, messageId }));
+    await settle(() => all(drawn, "composer-notice").length === 1);
+    expect(notice(drawn)).toEqual(["Message taken back."]);
+    expect(one(drawn, "composer-notice").props.style.backgroundColor).toBe(LIGHT["bg-inset"]);
+    expect(all(drawn, "notice-dismiss")).toHaveLength(1);
+    expect(notificationAsync).not.toHaveBeenCalled();
+  });
+
+  it("#5864: a send that comes back unsure says Couldn't confirm this message, above why", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const drawn = await drawOn(chat);
+    goDead(chat);
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    vi.mocked(notificationAsync).mockClear();
+    await act(async () => chat.me.clock.advance(SENDS_ITSELF_MS));
+    await settle(() => all(drawn, "composer-notice").length === 1);
+    expect(notice(drawn)).toEqual(["Couldn't confirm this message.", BACK.unsure]);
+    expect(one(drawn, "composer-notice").props.style.backgroundColor).toBe(LIGHT["danger-soft"]);
+    expect(notificationAsync).toHaveBeenCalledExactlyOnceWith("error");
+    expect(field(drawn).props.value).toBe("Check the disk");
+  });
+
+  it("#5894: an empty chat on the engine waits for its machine by name, with the line under it", async () => {
+    const chat = await engineChat([]);
+    const drawn = await drawOn(chat);
+    chat.held.hold(() => true);
+    chat.me.sockets.at(-1)!.socket.terminate();
+    await settle(() => chat.me.client.state.connection.status !== "connected");
+    expect(
+      one(drawn, "chat-empty")
+        .findAll((node) => node.type === ("Text" as never))
+        .map(textOf),
+    ).toEqual([
+      "Waiting for your computer",
+      "This conversation loads when the connection returns.",
+    ]);
   });
 });

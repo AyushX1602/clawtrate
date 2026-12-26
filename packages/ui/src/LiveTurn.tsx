@@ -62,6 +62,7 @@ import {
   type Resend,
 } from "./live.ts";
 import { useKeptCall, useReasonInView } from "./actions/feed.tsx";
+import { NO_ROOM, useNoRoom } from "./kept-sends.ts";
 import { useShowCommands } from "./preferences.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { requestRunModel } from "./task-model-request.ts";
@@ -128,6 +129,7 @@ export function OutgoingBubble({
   );
   const goes = message.onItsWay === true && message.status === "sending" && !message.unanswered;
   const still = useStillSending(goes && connected && !message.carried);
+  const noRoom = useNoRoom(message);
   // Only a message the gateway accepted takes your colour.
   const accepted = message.status === "sent" || message.status === "unconfirmed";
   const hasText = message.text.trim() !== "";
@@ -154,7 +156,8 @@ export function OutgoingBubble({
     case "sending":
       // One the engine took, whose own message is still to come, waits for nothing.
       if (message.unanswered) break;
-      if (!connected || message.carried === "waiting")
+      if (message.takingBack) caption = <span>Taking it back…</span>;
+      else if (!connected || message.carried === "waiting")
         caption = (
           <>
             <span>Sends when reconnected</span>
@@ -237,6 +240,11 @@ export function OutgoingBubble({
       {caption && (
         <div className="msg-caption" data-tone={message.status === "failed" ? "danger" : undefined}>
           {caption}
+        </div>
+      )}
+      {noRoom && (
+        <div className="msg-caption" data-testid="no-room">
+          {NO_ROOM}
         </div>
       )}
     </div>
@@ -663,7 +671,7 @@ function RunEndingCard({
     // A run with no message of its own here (one a history window began inside) has nothing to send.
     // Only a run whose message never reached its agent offers to send it again.
     const again = restart === undefined || restart.sendAgain;
-    const messageId = again && !elses && !runNow ? persons : null;
+    const messageId = again && !elses && !runNow && !run.sentAgain ? persons : null;
     const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : [];
     const sendAgain = (pastWeek = false) => {
       if (behind || !messageId) return;
@@ -887,10 +895,15 @@ function RunEndingCard({
       ? run.error.resetsAt
       : null;
   // On the engine, Try again sends the run's own message again, with its links and files, from
-  // what the engine holds: what this device still holds of it doesn't matter there.
+  // what the engine holds: what this device still holds of it doesn't matter there. Once the copy
+  // is in the chat, it isn't offered again (`Run.sentAgain`).
   const again = connection?.engine === true ? persons : null;
   const resend: Resend | null =
-    elses || runNow ? null : again === null ? planned.resend : { kind: "again", messageId: again };
+    elses || runNow || run.sentAgain
+      ? null
+      : again === null
+        ? planned.resend
+        : { kind: "again", messageId: again };
   const retry = again === null && !othersChat && !runNow ? planned.retry : null;
   if (resentAway) return null;
   // The clock alone on the day it failed, however much later it is read.
@@ -1165,6 +1178,8 @@ function RunEndingCard({
         onClick={() => toggle(false)}
       >
         {title}
+        {/* Put away, its message still goes at the reset. */}
+        {waits !== null && ` · ${RUNS_ON_WORDS.tryingAt(untilWords(waits, Math.min(waits, now)))}`}
       </button>
     );
   }
@@ -1261,23 +1276,8 @@ function RunEndingCard({
         data-variant="quiet"
         aria-label="Dismiss this error"
         title="Dismiss this error"
-        onClick={() => {
-          toggle(true);
-          // On the engine, a message that never ran is removed with its card.
-          if (
-            notRun &&
-            !othersChat &&
-            !runNow &&
-            (again !== null || retry?.kind === "retained" || retry?.kind === "again")
-          )
-            void bridge.send({
-              type: "dismissNotRun",
-              key: taskKey,
-              runId: run.id,
-              // Held to the engine the card was drawn from, as its other writes are.
-              ...(again !== null ? { stamp: gatewayStamp(connection) } : {}),
-            });
-        }}
+        // Only the card is put away: its message stays in the chat, also one that never ran.
+        onClick={() => toggle(true)}
       >
         <CloseIcon />
       </button>
