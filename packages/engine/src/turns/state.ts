@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { stmt } from "../statements.ts";
-import { forgetAgain } from "./again-kept.ts";
+import { forgetAgain, passAgain } from "./again-kept.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
 import { broughtByCalls, broughtByYes } from "../chat/tables.ts";
@@ -1221,7 +1221,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
          (SELECT json_extract(answers_json, '$.turnId'), json_extract(answers_json, '$.requestId')
           FROM messages WHERE id = ?)`,
     ).run(messageId);
-    // One taken back that sent a failed turn again no longer did.
+    // One taken back that sent a failed turn again no longer did, but for one that sent it again.
+    passAgain(db, messageId);
     forgetAgain(db, "SELECT ? AS id", messageId);
     db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
     // Its files go with it.

@@ -30,6 +30,18 @@ export function againOf(
   return new Map(found.map((row) => [String(row.key).slice(AGAIN.length), String(row.value)]));
 }
 
+/**
+ * `messageId`, about to be removed, was itself a message sent again: the one that sent it again now
+ * sends what it did, so that never goes a second time.
+ */
+export function passAgain(db: DatabaseSync, messageId: string): void {
+  db.prepare(
+    `UPDATE meta SET value = (SELECT value FROM meta WHERE key = ?1)
+     WHERE key >= '${AGAIN}' AND key < 'sent-again;' AND value = ?2
+       AND EXISTS (SELECT 1 FROM meta WHERE key = ?1)`,
+  ).run(AGAIN + messageId, messageId);
+}
+
 /** The marks of messages about to be removed: `ids` is SQL that lists them, by `value`. */
 export function forgetAgain(db: DatabaseSync, ids: string, value: string): void {
   db.prepare(`DELETE FROM meta WHERE key IN (SELECT '${AGAIN}' || id FROM (${ids}))`).run(value);

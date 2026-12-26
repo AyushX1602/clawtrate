@@ -15,8 +15,9 @@ const ME: From = { allowed: "owner", owner: true };
 const NOOR: From = { allowed: "manage", owner: false, person: "noor" };
 const AGAIN = "That turn was tried again already.";
 
-function engine() {
-  const path = recordPath();
+/** An engine with a chat of Ada's; `before`: that one's record, opened again by the next start. */
+function engine(before?: { path: string; taskId: string }) {
+  const path = before?.path ?? recordPath();
   const record = testRecord(path, { newId: randomUUID });
   const db = new DatabaseSync(path);
   onTestFinished(() => {
@@ -24,7 +25,7 @@ function engine() {
     record.close();
   });
   db.prepare(
-    `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+    `INSERT OR IGNORE INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
      VALUES ('ada', 'Ada', 'null', 'codex', 'full', 0, 'ready', 'codex')`,
   ).run();
   let now = 1000;
@@ -37,7 +38,7 @@ function engine() {
   };
   const task = (title?: string) =>
     String(ok("task.create", { botId: "ada", ...(title && { title }) }).events[0]!.taskId);
-  const taskId = task();
+  const taskId = before?.taskId ?? task();
   const send = (text: string, more: Payload = {}, from = ME) =>
     ok("message.send", { taskId, text, ...more }, from).receipt.made[0]!;
   const turnOf = (messageId: string) =>
@@ -50,7 +51,7 @@ function engine() {
   };
   /** The words waiting to be given to a program were given. */
   const gave = () =>
-    void db.exec("UPDATE effects SET status = 'succeeded' WHERE status = 'pending'");
+    void db.exec("UPDATE effects SET status = 'succeeded' WHERE status IN ('pending', 'running')");
   /** Sent into the running turn, and given to its program. */
   const into = (text: string, more: Payload = {}, from = ME) => {
     const messageId = send(text, more, from);
@@ -94,13 +95,24 @@ function engine() {
       file,
       again,
     },
-    ...{ messages, turnOf },
+    ...{ messages, turnOf, path },
+    /** Its run begins, and waits again as its program ended before it had the message. */
+    waitsAgain: (messageId: string) => ok("turn.requeue", { turnId: begin(messageId) }),
+    /** The next start of the engine on this record. */
+    restarts: () => {
+      record.close();
+      const next = engine({ path, taskId });
+      next.ok("turns.recover", {});
+      return next;
+    },
     turns: () => record.snapshot(taskId).turns,
     /** The words of the person's messages, in order. */
     said: () => messages().flatMap((each) => (each.role === "person" ? [each.text] : [])),
     marks: () => db.prepare("SELECT value FROM meta WHERE key LIKE 'sent-again:%'").all(),
   };
 }
+
+type Engine = ReturnType<typeof engine>;
 
 /** A run given "One" and "Two", which failed. */
 function failed(e = engine()) {
@@ -286,7 +298,126 @@ describe("#6185: Try again sends everything the person said into a run that fail
     expect(e.again(first).error).toBe(AGAIN);
   });
 
-  it.each<[string, (e: ReturnType<typeof engine>) => void]>([
+  it("#6185: a run that waits again isn't sent again meanwhile, and goes again once it has failed", () => {
+    const e = engine();
+    const first = e.send("One");
+    e.waitsAgain(first);
+    expect(e.again(first).error).toBe("That message is no longer available to retry.");
+    const turnId = e.begin(first);
+    // Said into it as it began, and never given: that has a run of its own.
+    const second = e.send("Two");
+    e.fails(turnId);
+    e.ok("message.requeue", { messageId: second });
+    e.gave();
+    expect(e.again(first).error).toBeNull();
+    expect(e.again(second).error).toBe("That message is no longer available to retry.");
+    expect(e.said()).toEqual(["One", "Two", "One"]);
+  });
+
+  it.each<[string, (e: Engine, first: string) => void]>([
+    ["Stop", (e, first) => void e.ok("turn.stop", { turnId: e.turnOf(first) })],
+    [
+      "an archive",
+      (e, first) => {
+        e.ok("task.archive", { taskId: e.taskId, stop: true });
+        expect(e.again(first).error).not.toBeNull();
+        e.ok("task.restore", { taskId: e.taskId });
+      },
+    ],
+  ])("#6185: a message that waits again and that %s kept goes again, once", (_, ends) => {
+    const e = engine();
+    const first = e.send("One");
+    e.waitsAgain(first);
+    ends(e, first);
+    expect(e.turns()).toMatchObject([{ status: "stopped", handed: false }]);
+    expect(e.again(first).error).toBeNull();
+    expect(e.again(first).error).toBe(AGAIN);
+    // The app takes away the one that never ran.
+    e.ok("message.delete", { messageId: first });
+    expect(e.said()).toEqual(["One"]);
+    expect(e.turns().map((turn) => turn.status)).toEqual(["queued"]);
+    expect(e.again(first).error).toBe("That message is no longer available to retry.");
+  });
+
+  it("#6185: a removed person's message that waited stays, and nobody else sends it again", () => {
+    const e = engine();
+    addPerson(e.db, "noor", "manager");
+    const theirs = e.send("Theirs", {}, NOOR);
+    e.waitsAgain(theirs);
+    e.ok("person.remove", { personId: "noor" });
+    expect(e.turns()).toMatchObject([{ status: "stopped", handed: false }]);
+    expect(e.said()).toEqual(["Theirs"]);
+    expect(e.again(theirs).error).toBe("Only your own message is tried again.");
+  });
+
+  it("#6185: sent again from a copy that never ran, all of it still went once", () => {
+    const { e, first } = failed();
+    const copy = e.again(first).made[0]!;
+    e.ok("task.archive", { taskId: e.taskId, stop: true });
+    e.ok("task.restore", { taskId: e.taskId });
+    expect(e.turns().at(-1)).toMatchObject({ messageId: copy, status: "stopped", handed: false });
+    const newer = e.again(copy).made[0]!;
+    e.ok("message.delete", { messageId: copy });
+    // The newer one is what sent the first run again now, also for the apps.
+    expect(e.messages().at(-1)).toMatchObject({ id: newer, again: first });
+    expect(e.again(first).error).toBe(AGAIN);
+    expect(e.said()).toEqual(["One", "Two", "One\n\nTwo"]);
+    e.ok("queued.cancel", { messageId: newer });
+    expect(e.again(first).error).toBeNull();
+  });
+
+  it("#6185: leaves out a message that was sent again by itself before the bot's program said it had it", () => {
+    const e = engine();
+    const first = e.send("One");
+    const turnId = e.begin(first);
+    const second = e.into("Two");
+    e.ok("message.requeue", { messageId: second, silent: true });
+    const copy = e.again(second).made[0]!;
+    e.ok("message.answered-late", { messageId: second, turnId, took: true });
+    e.fails(turnId);
+    expect(e.again(first).error).toBeNull();
+    expect(e.said()).toEqual(["One", "Two", "Two", "One"]);
+    // With that one taken back, the message is the run's again.
+    e.ok("queued.cancel", { messageId: e.messages().at(-1)!.id });
+    e.ok("queued.cancel", { messageId: copy });
+    e.again(first);
+    expect(e.said()).toEqual(["One", "Two", "One\n\nTwo"]);
+  });
+
+  it("#6185: after a restart it still went once, and the one that waits goes once", () => {
+    const { e, first } = failed();
+    const copy = e.again(first).made[0]!;
+    const later = e.restarts();
+    expect(later.again(first).error).toBe(AGAIN);
+    expect(later.turns().map((turn) => turn.status)).toEqual(["failed", "queued"]);
+    expect(later.turnOf(copy)).toBe(later.turns()[1]!.id);
+    later.fails(later.begin(copy));
+    expect(later.again(first).error).toBe(AGAIN);
+    expect(later.again(copy).error).toBeNull();
+    expect(later.said().at(-1)).toBe("One\n\nTwo");
+  });
+
+  it("#6185: after a restart as a message was being given, that one and the run go again by themselves, each once", () => {
+    const e = engine();
+    const first = e.send("One");
+    e.begin(first);
+    e.ok("turn.hand", { turnId: e.turnOf(first) });
+    e.into("Two");
+    const third = e.send("Three");
+    e.ok("message.hand", { messageId: third });
+    e.db.exec("UPDATE effects SET status = 'running' WHERE status = 'pending'");
+    const later = e.restarts();
+    expect(later.turns().map((turn) => turn.status)).not.toContain("running");
+    expect(later.turnOf(third)).not.toBe(later.turnOf(first));
+    // The worker finds each word given at the stop with nothing left to do.
+    later.gave();
+    expect(later.again(third).error).toBeNull();
+    expect(later.again(first).error).toBeNull();
+    expect(later.again(third).error).toBe(AGAIN);
+    expect(later.said().slice(3)).toEqual(["Three", "One\n\nTwo"]);
+  });
+
+  it.each<[string, (e: Engine) => void]>([
     ["task", (e) => void e.ok("task.delete", { taskId: e.taskId })],
     [
       "bot",

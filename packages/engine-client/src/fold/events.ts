@@ -898,7 +898,8 @@ export const PROJECT: Record<string, Projector> = {
     // An answer an archive set aside stays, its question answered, as the engine keeps it.
     if (event.payload.answerKept === true) return { ...record, turns };
     const messageId = text(event.payload, "messageId");
-    const answers = record.messages.find((message) => message.id === messageId)?.answers;
+    const removed = record.messages.find((message) => message.id === messageId);
+    const answers = removed?.answers;
     // An answer the agent never had: its question is open again, as the engine's projector keeps it.
     const reopened =
       answers === undefined
@@ -911,7 +912,14 @@ export const PROJECT: Record<string, Projector> = {
     return {
       ...reopened,
       turns,
-      messages: record.messages.filter((message) => message.id !== messageId),
+      messages: record.messages
+        .filter((message) => message.id !== messageId)
+        // One that sent it again now sends what it did, as the engine keeps it.
+        .map((message) =>
+          removed?.again !== undefined && message.again === messageId
+            ? { ...message, again: removed.again }
+            : message,
+        ),
     };
   },
   "message.steered"(record, event) {

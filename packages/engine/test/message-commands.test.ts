@@ -984,6 +984,54 @@ describe("#6218: Stop of a run whose program ended before it was given its messa
     }
   });
 
+  it("#6218: archiving a chat or deleting its bot sets an answer that waits aside, and takes a bot's message that never began", () => {
+    for (const way of ["task.archive", "bot.remove"] as const) {
+      const path = recordPath();
+      const e = turnsRecord(path);
+      const { botId } = e.record.snapshot(e.taskId).task!;
+      const db = new DatabaseSync(path);
+      onTestFinished(() => db.close());
+      db.prepare(
+        `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+         VALUES ('bo', 'Bo', 'null', 'codex', 'full', 0, 'ready', 'codex')`,
+      ).run();
+      // Bo asks the bot from a chat of its own.
+      const bos = taskIdOf(e.commit("task.create", { botId: "bo" }));
+      const asks = e.send("Ask for a look", bos);
+      e.commit("turn.begin", { turnId: asks.turnId });
+      const { turnId } = e.send("Print this");
+      e.commit("turn.begin", { turnId, canSteer: true });
+      e.commit("turn.hand", { turnId, told: [] });
+      const startedBy = { botId: "bo", taskId: bos, turnId: asks.turnId, tool: "message_bot" };
+      const helper = e.commit("task.start", { botId, text: "Look", startedBy }).receipt.made[0]!;
+      const card = { turnId, requestId: "q1", kind: "question", prompt: "Which?", options: [] };
+      e.commit("turn.request", { ...card, status: "open" });
+      e.commit("turn.end", { turnId, status: "finished" });
+      e.commit("request.answer", { turnId, requestId: "q1", answer: { text: "The left one" } });
+      for (const taskId of [e.taskId, helper])
+        expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject({ status: "queued" });
+      if (way === "bot.remove") {
+        const settled = { botId, ok: true };
+        e.commit("bot.remove", { botId, stopWork: true });
+        e.commit("bot.settle", { ...settled, work: "remove", entry: "bot-1-removed" });
+        e.commit("bot.restore", { botId });
+        e.commit("bot.settle", { ...settled, work: "restore", name: "Ada" });
+      } else
+        for (const taskId of [e.taskId, helper]) {
+          e.commit("task.archive", { taskId, stop: true });
+          e.commit("task.restore", { taskId });
+        }
+      const { turns, messages, requests } = e.record.snapshot(e.taskId);
+      expect(turns, way).toMatchObject([{ id: turnId, status: "finished" }]);
+      expect(messages.filter(({ role }) => role === "person")).toMatchObject([
+        { text: "Print this" },
+        { text: 'Answer to "Which?": The left one' },
+      ]);
+      expect(requests).toMatchObject([{ id: "q1", status: "answered" }]);
+      expect(e.record.snapshot(helper), way).toMatchObject({ turns: [], messages: [] });
+    }
+  });
+
   it("#6218: a bot doesn't move to another computer while its message waits to go again", () => {
     const e = begun();
     e.back();

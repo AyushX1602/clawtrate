@@ -335,6 +335,37 @@ describe("#1313: Try again while a newer run goes on, with an agent that takes m
     },
   );
 
+  it("#6185: sent again after an archive stopped it, it is still the first run's, which isn't offered again", async () => {
+    const { me, key, agent, turns, again, release } = await besideNewer();
+    const first = turns()[0]!.messageId;
+    await me.client.command("task.archive", { taskId: key, stop: true });
+    release();
+    await until(me.client, () => turns()[1]?.status === "stopped");
+    await me.client.command("task.restore", { taskId: key });
+    await me.apply({ type: "openSession", key });
+    await until(me.client, () => turns()[2]?.status === "stopped");
+    expect(turns()[2]).toMatchObject({ messageId: again, handed: false });
+    const runId = turns()[2]!.id;
+    await me.apply({ type: "retryNotRun", key, runId, stamp: stamp(me.client) });
+    await answered(me, key);
+    expect(persons(me, key).map(({ text }) => text)).toEqual([
+      "Water the beds",
+      "Now the ferns",
+      "Water the beds",
+    ]);
+    expect(persons(me, key).at(-1)!.again).toBe(first);
+    const { runs } = me.client.state.transcripts[key]!;
+    expect(runs.find((run) => run.anchorItemId === first)).toMatchObject({ sentAgain: true });
+    // Pressed all the same, it is the one that went.
+    const { messageId } = await me.apply({ type: "sendAgain", key, messageId: first });
+    expect(messageId).toBe(persons(me, key).at(-1)!.id);
+    expect(agent.started.map((turn) => turn.text)).toEqual([
+      "Water the beds",
+      "Now the ferns",
+      "Water the beds",
+    ]);
+  });
+
   it("#1313: an engine from before is never sent `queue`; it decides as it always has", async () => {
     const { address } = await engine([FAIL, ANSWER]);
     const me = await peer(address, {
