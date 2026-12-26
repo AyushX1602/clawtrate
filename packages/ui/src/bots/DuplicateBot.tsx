@@ -208,6 +208,11 @@ export function DuplicateBot({
     </button>
   );
 
+  const here = bots.find((each) => each.id === bot.id);
+  const why =
+    !here || here.worksOn !== bot.worksOn
+      ? `${bot.name} changed. Close this dialog and open Duplicate again.`
+      : duplicateReason(bot, connection, machines);
   let body: ReactNode;
   let foot: ReactNode;
   if (phase.at === "half-way") {
@@ -247,12 +252,7 @@ export function DuplicateBot({
     const making = phase.at === "making";
     const named = copyName(name);
     const nameRefused = phase.at === "form" && refused !== null;
-    const here = bots.find((each) => each.id === bot.id);
     const machine = machines?.find((each) => each.id === bot.worksOn);
-    const why =
-      !here || here.worksOn !== bot.worksOn
-        ? `${bot.name} changed. Close this dialog and open Duplicate again.`
-        : duplicateReason(bot, connection, machines);
     const canSend =
       !making &&
       !why &&
@@ -353,6 +353,7 @@ export function DuplicateBot({
             needs={copyUnavailable(sourceName, "needs-admin")!}
             onFound={(copy) => onClose(copy, madeWords(phase.press.name))}
             onRefused={(message) => refusedNow(phase.source, message)}
+            cannotRetry={why}
             onRetry={(earlier) => send(phase.source, { ...phase.press, earlier })}
             onClose={() => close()}
             onSay={setSaid}
