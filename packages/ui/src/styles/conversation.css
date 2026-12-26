@@ -1424,6 +1424,23 @@ button.status-line[data-tool]:hover > .status-meter {
   color: var(--text-muted);
 }
 
+/* What a file says of itself that is no refusal stands where its size does. It takes a second line
+   where the box is narrow. */
+.chip[data-note] {
+  height: auto;
+  min-height: 28px;
+  padding-block: var(--space-1);
+}
+
+.chip[data-note] b {
+  flex-shrink: 0;
+  max-width: 45%;
+}
+
+.chip[data-note] span {
+  white-space: normal;
+}
+
 /* A refused chip, a file's or a thread link's, reads as refused at a glance: a hairline edge and
    its reason in the danger colour, its title as any title. The edge is drawn inside, so the chip
    keeps its size. */
