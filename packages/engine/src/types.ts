@@ -598,6 +598,12 @@ export interface StateView
    * said it took them, which gives them a run of their own when it doesn't.
    */
   waitingMessages(taskId: string): Set<string>;
+  /**
+   * The task's messages from a person or a routine whose own run ended stopped before any program was
+   * given them: they stay in the chat, and go into no bot's context. Not one handed to another bot,
+   * which has no run here, nor a bot's answer.
+   */
+  stoppedUngiven(taskId: string): Set<string>;
   /** Whether the turn's `turn.start` is waiting, or was taken by a process that ended. */
   turnStart(turnId: string): "pending" | "running" | undefined;
   canUseMac(botId: string, taskId: string): boolean;

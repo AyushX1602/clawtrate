@@ -116,6 +116,8 @@ function homes({ route = "open", people = true }: { route?: BotTeamRoute; people
     commit("turn.message", { turnId, messageId, text, whole: true });
     if (progress) commit("turn.progress", { turnId, messageIds: [messageId], progress });
   };
+  /** The run's message was given to its bot's program. */
+  const hand = ({ turnId }: At) => commit("turn.hand", { turnId, told: [], replies: [] });
   const ends = ({ turnId }: At, status = "finished", more: Given = {}) =>
     commit("turn.end", { turnId, status, ...more });
   const answers = (run: At, text: string) => {
@@ -155,7 +157,7 @@ function homes({ route = "open", people = true }: { route?: BotTeamRoute; people
   return {
     record: () => record,
     ...{ db, teamId, tried, commit, members, change, chat, plain, turns, messages, begin, says },
-    ...{ joins, writes, ends, answers, asks, hands, lineIn, given, read },
+    ...{ joins, writes, hand, ends, answers, asks, hands, lineIn, given, read },
     reopen() {
       record.close();
       record = testRecord(path, { newId: randomUUID });
@@ -454,6 +456,60 @@ describe("#4322: whose words a bot asked from an open chat is given", () => {
     expect(rights(e, run)).toMatchObject({ signsIn: true, accounts: [true, false, false] });
   });
 
+  it("#6218: a stopped message that no program was given is neither given nor counted, and one that was given is", () => {
+    const e = homes();
+    const chat = e.chat();
+    e.answers(e.says(chat, "First"), "Yes");
+    // Its run began and waits again: a Stop keeps it in the chat.
+    const kept = e.says(chat, "Kept", SAM);
+    e.commit("turn.requeue", { turnId: kept.turnId });
+    e.commit("turn.stop", { turnId: kept.turnId });
+    expect(e.turns(chat).at(-1)).toMatchObject({ status: "stopped", handed: false });
+    expect(e.messages(chat).map(({ text }) => text)).toContain("Kept");
+    const cut = e.says(chat, "Cut short");
+    e.hand(cut);
+    e.commit("turn.stop", { turnId: cut.turnId });
+    e.ends(cut, "stopped");
+    e.hands(chat, "otto", "To Otto");
+    const said = ["First", "Yes", "Cut short", "To Otto"];
+    const handed = e.hands(chat, "june", "Go");
+    expect(entries(e.given(handed)).map(([, text]) => text)).toEqual(said);
+    expect(e.lineIn(handed.taskId)!.chatGiven).toMatchObject({ messages: 4, left: 0 });
+    expect(rights(e, handed)).toMatchObject({ signsIn: true, accounts: [true, false, false] });
+    // The same for what the lead asks for, once those words were sent again too.
+    const lead = e.says(chat, "Kept");
+    e.hand(lead);
+    const asked = e.asks(lead, "otto");
+    expect(entries(e.given(asked)).map(([, text]) => text)).toEqual([...said, "Go", "Kept"]);
+  });
+
+  it("#6218: a bot's answer stays among what was said, also when the lead's run on it was stopped before it read it", () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat, "Find a flat");
+    const june = e.asks(lead, "june");
+    e.begin("june", june.taskId);
+    e.answers(june, "Two flats.");
+    e.answers(lead, "June is on it.");
+    const back = e.begin("pip", chat);
+    e.commit("turn.requeue", { turnId: back.turnId });
+    e.commit("turn.stop", { turnId: back.turnId });
+    expect(e.turns(chat).at(-1)).toMatchObject({ status: "stopped", handed: false });
+    const run = e.hands(chat, "otto", "Go");
+    expect(entries(e.given(run)).map(([, text]) => text)).toContain("Two flats.");
+  });
+
+  it("#6218: a message whose run is stopped before a program has it goes to no bot asked meanwhile", () => {
+    const e = homes();
+    const chat = e.chat();
+    e.answers(e.says(chat, "First"), "Yes");
+    const begun = e.says(chat, "Begun");
+    const run = e.hands(chat, "june", "Go");
+    e.commit("turn.stop", { turnId: begun.turnId });
+    e.ends(begun, "stopped");
+    expect(entries(e.given(run)).map(([, text]) => text)).toEqual(["First", "Yes"]);
+  });
+
   it("#4322: on an engine with no team, a phone's words still never sign an agent in", () => {
     const phone: From = { allowed: "manage", owner: false };
     for (const from of [OWNER, phone]) {
@@ -547,6 +603,7 @@ describe("#4322: what a bot asked from an open chat is given", () => {
     e.commit("queued.cancel", { messageId: waits.receipt.made[0]! });
     e.ends(lead);
     const stopped = e.says(chat, "Another");
+    e.hand(stopped);
     e.writes(stopped, "Half an ans");
     e.ends(stopped, "stopped");
     const run = e.hands(chat, "june", "Go");
