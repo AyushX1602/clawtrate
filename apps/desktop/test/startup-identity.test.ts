@@ -2345,7 +2345,7 @@ describe("a Mac session in the menu bar", () => {
       const late = vi.fn();
       host.activity!({ ...actor, stop: late });
       expect(late).toHaveBeenCalledOnce();
-      emit("browser-window-created");
+      emit("browser-window-created", {}, { on: () => {} });
       expect(recorded.tray).toBeNull();
     },
   );
@@ -2408,6 +2408,20 @@ describe("quitting with bots on this Mac", () => {
     expect(quit()).toBe(true);
     expect(paused()).toEqual(["engine.pauseRuns true", "engine.pauseRuns false"]);
   });
+
+  it.each(["query-session-end", "session-end"])(
+    "#6093: this computer's engine starts no run once a window hears %s",
+    async (name) => {
+      await startWith("win32", []);
+      const heard = new Map<string, () => void>();
+      const on = (event: string, listener: () => void) => heard.set(event, listener);
+      emit("browser-window-created", {}, { on });
+      const paused = () => recorded.runtimeUse.filter((use) => use.includes("pauseRuns"));
+      expect(paused()).toEqual([]);
+      heard.get(name)!();
+      expect(paused()).toEqual(["engine.pauseRuns true"]);
+    },
+  );
 
   it("F-749: Quit and stop counts bots once and asks only once through shutdown", async () => {
     recorded.tasks = { a: [open, other], b: [{ ...open, botId: "b", key: "third" }] };

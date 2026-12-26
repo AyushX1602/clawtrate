@@ -634,6 +634,12 @@ export interface TurnRunner {
    */
   close(): Promise<void>;
   /**
+   * While `on`, a run here whose agent program ends by itself isn't ended: what ends this engine may
+   * end that program first, and the next start then says that a restart stopped the run. One whose
+   * program can't be started waits. Off, a run left so ends as it would have.
+   */
+  leaveEnded(on: boolean): void;
+  /**
    * Closes the bot's open sessions, whose programs run in its folder; resolves once they have
    * closed. Windows refuses to move a folder a program is running in.
    */
@@ -1824,6 +1830,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /** Turns whose session closed while their files went to its machine, and that went again. */
   const carriedAgain = new Set<string>();
 
+  /** The ends of the runs left as they are (`leaveEnded`), while that is on. */
+  let endsLater: (() => void)[] | undefined;
+
   const finish = (
     turn: Running,
     status: "finished" | "stopped" | "failed",
@@ -1833,6 +1842,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     saysWhatToDo = false,
   ): void => {
     if (turn.ended) return;
+    if (
+      endsLater !== undefined &&
+      failure?.kind === "process_ended" &&
+      turn.session?.machine === undefined &&
+      !turn.stopRequested
+    )
+      return void endsLater.push(() => finish(turn, status, failure, line, saysWhatToDo));
     turn.ended = true;
     turn.halted.abort();
     carriedAgain.delete(turn.id);
@@ -3880,7 +3896,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const notStarted =
         turn.session === undefined && failure.kind === "other" && !(error instanceof LineError);
       const now = clock.now();
-      if (!cut && notStarted && record.view((state) => startsLater(state, turn, now)))
+      const waits =
+        endsLater !== undefined || record.view((state) => startsLater(state, turn, now));
+      if (!cut && notStarted && waits)
         return waitsAgain(turn, failureText(failure.message) ?? "", now + PROGRAM_ENDED_WAIT_MS);
       if (!cut && !(error instanceof EngineClosingError)) return failed(turn, error, bot.agent);
       // The engine closing is not a Stop: a turn whose input never went is left as it is, its
@@ -4171,8 +4189,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const note = situation!.note(task, told, machine, title, changed);
       return { bot, parts: start.parts, note: note.context };
     },
+    leaveEnded(on) {
+      const ends = endsLater;
+      endsLater = on ? (ends ?? []) : undefined;
+      if (!on) for (const end of ends ?? []) end();
+    },
     async close() {
       closing = true;
+      // Those left as they are end as any run going on does now: the record has them as running.
+      this.leaveEnded(false);
       unsubscribe();
       stopLimitCheck();
       stopLinks.abort();
