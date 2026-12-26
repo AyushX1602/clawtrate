@@ -3972,6 +3972,8 @@ export interface HelpAnswer {
     elsewhere?: true;
   };
   turn?: Pick<Turn, "id" | "status" | "failureKind" | "resetsAt"> & {
+    /** Whether the bot's program was given the run's message. Absent from an engine before it. */
+    handed?: boolean;
     /**
      * The run was sent for another computer than the engine's, wherever its bot works now. Absent
      * from an engine before it.

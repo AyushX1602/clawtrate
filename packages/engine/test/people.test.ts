@@ -1009,8 +1009,10 @@ it("#3617: removing someone ends their devices, the runs that are theirs alone a
   expect((await ask(me, "read", "devices.list")).value).toHaveLength(1);
   expect(status(running.turnId)).toBe("stopping");
   expect(status(tapped.turnId)).toBe("stopping");
-  expect(status(waiting.turnId)).toBeUndefined();
-  expect(record.view((state) => state.message(waiting.messageId))).toBeUndefined();
+  // It never begins, and what they sent stays.
+  const { status: ended, startedAt } = record.view((state) => state.turn(waiting.turnId))!;
+  expect([ended, startedAt]).toEqual(["stopped", null]);
+  expect(record.view((state) => state.message(waiting.messageId))?.text).toBe("Hello");
   expect(status(mine.turnId)).toBe("running");
   expect(status(shared.turnId)).toBe("running");
   // Their chat stays, says who stopped the run, and keeps their name.

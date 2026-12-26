@@ -979,12 +979,36 @@ function endTurn(
  * it would have while it ran: its message stays in the chat, and is never given.
  */
 export function stopRun(state: StateView, turn: Turn, at: number, newId: () => string): Decided {
-  if (turn.retryOf !== undefined || !cameBack(state, turn)) return stopTurn(turn);
+  const began = turn.retryOf === undefined && cameBack(state, turn);
+  return began ? endWaiting(state, turn, at, newId) : stopTurn(turn);
+}
+
+/** Ends a turn that waits as stopped, at `at`: its message stays in the chat, and is never given. */
+function endWaiting(state: StateView, turn: Turn, at: number, newId: () => string): Decided {
   const payload = { turnId: turn.id, handed: turn.handed };
   const stopping: NewEvent = { kind: "turn.stopping", taskId: turn.taskId, payload };
   const asked: Turn = { ...turn, stopRequested: true };
   const ended = endTurn(state, asked, "stopped", {}, at, newId);
   return { ...ended, events: [stopping, ...ended.events] };
+}
+
+/**
+ * Stops a turn, at `at`, as its chat is archived, its bot deleted or whoever sent its message removed:
+ * as `stopRun`, but a person's message stays in the chat also when its turn never began, as nobody
+ * took it back. An answer is set aside instead, its question kept answered (`setAside`).
+ */
+export function stopKeeping(
+  state: StateView,
+  turn: Turn,
+  at: number,
+  newId: () => string,
+): Decided {
+  if (turn.status !== "queued" || turn.retryOf !== undefined) return stopTurn(turn);
+  if (state.message(turn.messageId)?.answers !== undefined)
+    return { events: [setAside(turn)], effects: [] };
+  return state.personWrote(turn.messageId)
+    ? endWaiting(state, turn, at, newId)
+    : stopRun(state, turn, at, newId);
 }
 
 /**

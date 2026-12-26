@@ -1436,3 +1436,65 @@ it("#3617: on an engine with one person nothing of whose a chat is shows and not
     e.end(turnId);
   }
 });
+
+describe("#6218: a run that began and waits again, when its person is removed or made a Member", () => {
+  it("#6218: removing a person ends their run that began and waits again as stopped, and keeps its message and one that never began", async () => {
+    const e = await engine();
+    e.team();
+    const { taskId, turnId } = e.running(e.chat(FROM.sam), FROM.sam, false);
+    const notes = { name: "notes.txt", type: "text/plain", size: 3, hash: "a".repeat(64) };
+    const put = e.done("file.put", { taskId, ...notes }, FROM.sam).events[0]!;
+    const { id: file } = put.payload.file as { id: string };
+    e.done("message.send", { taskId, text: "And then?", files: [file] }, FROM.sam);
+    e.done("turn.requeue", { turnId });
+    e.done("person.remove", { personId: "sam" }, FROM.me);
+    const { turns, messages } = e.record.snapshot(taskId);
+    expect(turns).toMatchObject([
+      { id: turnId, status: "stopped", handed: false },
+      { status: "stopped", startedAt: null, handed: false },
+    ]);
+    // Only the run that began says who stopped it.
+    expect(messages).toMatchObject([
+      { role: "person", text: "Hello" },
+      { role: "person", text: "And then?", files: [{ id: file }] },
+      { line: { kind: "run-stopped", turnId, owner: true } },
+    ]);
+    // It never begins again.
+    for (const { id } of turns)
+      expect(e.commit("turn.begin", { turnId: id, subscriptionId: "codex" }).events).toEqual([]);
+  });
+
+  it("#6218: what such a run was asked by a bot, or handed from a chat, is told once that it stopped", async () => {
+    const e = await engine();
+    e.team();
+    const asker = e.running(e.chat(FROM.sam), FROM.sam);
+    const asked = e.starts(asker, "bo");
+    const from = e.chat(FROM.sam);
+    const { events } = e.done("task.handTo", { taskId: from, botId: "bo", text: "Help" }, FROM.sam);
+    const handed = String(events.find(({ kind }) => kind === "task.created")!.taskId);
+    const { id } = e.record.snapshot(handed).turns[0]!;
+    e.done("turn.begin", { turnId: id, subscriptionId: "codex" });
+    for (const turnId of [asked.turnId, id]) e.done("turn.requeue", { turnId });
+    const removed = e.done("person.remove", { personId: "sam" }, FROM.me).events;
+    const told = removed
+      .filter(({ kind }) => kind.startsWith("handoff."))
+      .map(({ kind, taskId, payload }) => [kind, taskId, payload.targetEnd ?? payload.stop]);
+    expect(told).toHaveLength(3);
+    expect(told).toEqual(
+      expect.arrayContaining([
+        ["handoff.target", asker.taskId, "stopped"],
+        ["handoff.stop", asker.taskId, "stopped"],
+        ["handoff.target", from, "stopped"],
+      ]),
+    );
+  });
+
+  it("#6218: a Manager made a Member keeps a run that waits again, which goes by their role then", async () => {
+    const e = await engine();
+    e.team();
+    const { taskId, turnId } = e.running(e.chat(FROM.kit), FROM.kit, false);
+    e.done("turn.requeue", { turnId });
+    e.done("person.role.set", { personId: "kit", role: "member" }, FROM.me);
+    expect(e.record.snapshot(taskId).turns).toMatchObject([{ id: turnId, status: "queued" }]);
+  });
+});

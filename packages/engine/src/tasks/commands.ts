@@ -3,7 +3,13 @@ import { BotError } from "../bots/files.ts";
 import { chatPerson } from "../devices/writes.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
 import { googleChoiceRefused } from "../connections/google-models.ts";
-import { closedUnanswered, goneHandoffs, setAside, stopRun, stopTurn } from "../turns/commands.ts";
+import {
+  closedUnanswered,
+  goneHandoffs,
+  setAside,
+  stopKeeping,
+  stopTurn,
+} from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
 import { senderOf } from "../turns/sender.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
@@ -242,8 +248,10 @@ export const TASK_DECIDERS: Record<string, Decider> = {
         return { refused: "That task has a question open.", refusedKind: "active-run" };
     }
     // Its turns stop and what it asked is closed, so nothing waits on the person in a hidden task.
-    // The message of one that had begun stays in the chat, also while it waits to begin again.
-    const stopped = stopTurns(state, task.id, (turn) => stopRun(state, turn, command.at, newId));
+    // What a person sent stays in the chat, also when its turn hadn't begun.
+    const stopped = stopTurns(state, task.id, (turn) =>
+      stopKeeping(state, turn, command.at, newId),
+    );
     // A retry still waiting for its time has no turn to stop: it is cancelled too, so a restore
     // never runs it. One already queued was cancelled with its turn just now.
     const retries = state

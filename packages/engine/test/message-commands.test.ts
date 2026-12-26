@@ -906,13 +906,49 @@ describe("#6218: Stop of a run whose program ended before it was given its messa
     }
   });
 
-  it("#6218: archiving the chat still takes a message behind it that never began, and only that one", () => {
+  /** A message with a file behind the one that began; `isThere`: both are, once, and nothing runs. */
+  const behind = (e: ReturnType<typeof begun>) => {
+    const more = { name: "more.txt", type: "text/plain", size: 3, hash: HASH };
+    const put = e.commit("file.put", { taskId: e.taskId, ...more }).events[0]!;
+    const { id: file } = put.payload.file as { id: string };
+    const { messageId, turnId } = e.send("And this", e.taskId, {
+      files: [file],
+      links: [e.other],
+    });
+    const isThere = () => {
+      expect(e.commit("turn.begin", { turnId }).events).toEqual([]);
+      const { turns, messages } = e.shown();
+      const ended = { status: "stopped", stopReason: null, handed: false };
+      expect(turns).toMatchObject([
+        { id: e.turnId, ...ended },
+        { id: turnId, startedAt: null, ...ended },
+      ]);
+      expect(messages).toHaveLength(2);
+      expect(messages).toMatchObject([
+        { id: e.messageId, files: [{ id: e.file }] },
+        { id: messageId, text: "And this", files: [{ id: file }], links: [{ taskId: e.other }] },
+      ]);
+    };
+    return { messageId, turnId, isThere };
+  };
+
+  it("#6218: archiving the chat keeps a message behind it that never began, and a restore starts neither", () => {
     const e = begun();
-    const behind = e.send("And this", e.taskId);
+    const { isThere } = behind(e);
     e.back();
     e.commit("task.archive", { taskId: e.taskId, stop: true });
-    expect(e.record.view((state) => state.message(behind.messageId))).toBeUndefined();
-    e.isKept();
+    isThere();
+    e.commit("task.restore", { taskId: e.taskId });
+    isThere();
+  });
+
+  it("#6218: Cancel and Stop still take back a message whose run never began", () => {
+    for (const press of ["queued.cancel", "turn.stop"]) {
+      const e = begun();
+      const { messageId, turnId } = behind(e);
+      expect(refusal(e.commit(press, { messageId, turnId }))).toBe("accepted");
+      expect(e.shown().messages).toMatchObject([{ id: e.messageId }]);
+    }
   });
 
   it("#6218: deleting the chat removes the message with it", () => {
@@ -924,14 +960,14 @@ describe("#6218: Stop of a run whose program ended before it was given its messa
     expect(e.record.view((state) => state.turn(e.turnId))).toBeUndefined();
   });
 
-  it("#6218: deleting the bot keeps the message as sent, so Undo brings it back with the bot", () => {
+  it("#6218: deleting the bot keeps its messages as sent, also one that never began, so Undo brings them back with the bot", () => {
     for (const order of [
       ["back", "remove"],
       ["remove", "back"],
     ] as const) {
       const e = begun();
       const { botId } = e.shown().task!;
-      const behind = e.send("And this", e.taskId);
+      const { isThere } = behind(e);
       const steps = {
         back: e.back,
         remove: () => e.commit("bot.remove", { botId, stopWork: true }),
@@ -941,9 +977,10 @@ describe("#6218: Stop of a run whose program ended before it was given its messa
       e.commit("bot.settle", { botId, work: "remove", ok: true, entry: "bot-1-removed" });
       expect(e.record.view((state) => state.bot(botId))?.status).toBe("removed");
       expect(refusal(e.commit("bot.restore", { botId }))).toBe("accepted");
-      // The one behind it never began, and is taken back as before.
-      expect(e.record.view((state) => state.message(behind.messageId))).toBeUndefined();
-      e.isKept();
+      expect(
+        refusal(e.commit("bot.settle", { botId, work: "restore", ok: true, name: "Ada" })),
+      ).toBe("accepted");
+      isThere();
     }
   });
 

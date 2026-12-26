@@ -121,7 +121,7 @@ import {
   goneHandoffs,
   needsSubscription,
   STILL_ARRIVING,
-  stopRun,
+  stopKeeping,
 } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
 import { isRunsADay } from "../turns/run-limit.ts";
@@ -733,8 +733,8 @@ export function removal(row: BotRow | undefined, at: number, extra: Payload = {}
 }
 
 /**
- * `removal`, with the bot's own queued and running turns stopped first, each as `stopRun` stops
- * one: never a run its `message_bot` calls started, which is another bot's. Their sessions close
+ * `removal`, with the bot's own queued and running turns stopped first, each as `stopKeeping`
+ * stops one: never a run its `message_bot` calls started, which is another bot's. Their sessions close
  * before the folder moves, as for any removal.
  */
 export function stoppingRemoval(
@@ -751,7 +751,7 @@ export function stoppingRemoval(
   for (const turnId of state.botActiveTurns(row!.id)) {
     const turn = state.turn(turnId);
     if (turn === undefined) continue;
-    const stopped = stopRun(state, turn, at, newId);
+    const stopped = stopKeeping(state, turn, at, newId);
     events.push(...stopped.events);
     effects.push(...stopped.effects);
   }
@@ -2525,6 +2525,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     for (const task of db.prepare("SELECT id FROM tasks WHERE bot_id = ?").all(id)) {
       forgetGoogleReadIn(db, String(task.id));
     }
+    // With every word said in them, as a deleted task's (`task.deleted`).
+    db.prepare(`DELETE FROM events WHERE task_id IN (${TASKS})`).run(id);
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM deleted_runs WHERE bot_id = ?").run(id);
     // What its runs used stays, with nothing left of it.
