@@ -915,6 +915,54 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect((await call("start_brief")).text).toContain("Shipment report");
   });
 
+  it("#6247: a models check crossing the first sign-in report can't answer a later copy", async () => {
+    const at = await machineAndHome(scripted());
+    await at.drop();
+    const machine = await connect(at.running.port);
+    machine.send({
+      t: "hello",
+      protocol: ENGINE_PROTOCOL,
+      credential: readWork(at.work).home!.token,
+    });
+    expect(await machine.next()).toMatchObject({ t: "welcome" });
+    const agents = { codex: scripted().capabilities() };
+    const says = (codex?: string) =>
+      machine.send({
+        t: "work",
+        body: { kind: "agents", agents, ...(codex && { signIns: { codex } }) },
+      });
+    const looks = async () => {
+      machine.send({ t: "ping" });
+      const frame = await until(machine, (frame) => frame.t === "work" || frame.t === "pong");
+      if (frame.t === "pong") return false;
+      expect(frame.body).toMatchObject({ kind: "look" });
+      await until(machine, (frame) => frame.t === "pong");
+      return true;
+    };
+    says();
+    await looks();
+    const models = at.me.call("machine.models", { machineId: at.machineId, look: true });
+    await shellNow(at.me);
+    const busy = await looks();
+    says("ready");
+    expect(await models).toMatchObject({ ok: true });
+    at.me.send({
+      t: "command",
+      id: "copy",
+      kind: "bot.duplicate",
+      payload: { botId: at.botId, worksOn: at.machineId, name: "Twin" },
+    });
+    await shellNow(at.me);
+    expect(await looks()).toBe(true);
+    // A busy machine ignores a second request and returns its earlier result.
+    says(busy ? "ready" : "not-signed-in");
+    expect(await until(at.me, (frame) => frame.id === "copy")).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("can't run"),
+    });
+    expect(await botNow(at.me, "Twin")).toBeUndefined();
+  });
+
   it("#6247: a second copy checks the sign-in after an earlier check finishes", async () => {
     const ready = { found: true, signedIn: true } as const;
     const agent = Object.assign(scripted(), {
@@ -974,52 +1022,64 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(await botNow(at.me, "Twin")).toBeUndefined();
   });
 
-  it("#6247: a copy starts on the source computer with a fresh folder even after a purge", async () => {
-    const agent = Object.assign(scripted([], []), {
-      look: async () => ({ found: true, signedIn: true }) as const,
-    });
-    const at = await machineAndHome(agent);
-    await settle(async () => {
-      expect((await shellNow(at.me)).machines).toMatchObject([{ agents: [{ state: "ready" }] }]);
-    });
-    const copy = async () => {
-      const result = await command(at.me, "bot.duplicate", {
-        botId: at.botId,
-        name: "Twin",
-        worksOn: at.machineId,
+  for (const route of ["there", "at home and moved"] as const) {
+    it(`#6247: a copy made ${route} has a fresh folder even after a purge`, async () => {
+      const agent = Object.assign(scripted([], []), {
+        look: async () => ({ found: true, signedIn: true }) as const,
       });
-      expect(result).toMatchObject({ ok: true });
-      const id = (result.made as string[])[0]!;
+      const at = await machineAndHome(agent);
+      await settle(async () => {
+        expect((await shellNow(at.me)).machines).toMatchObject([{ agents: [{ state: "ready" }] }]);
+      });
+      const copy = async (local = false) => {
+        const result = await command(at.me, "bot.duplicate", {
+          botId: at.botId,
+          name: "Twin",
+          worksOn: local ? null : at.machineId,
+        });
+        expect(result).toMatchObject({ ok: true });
+        const id = (result.made as string[])[0]!;
+        await settle(async () =>
+          expect(await botNow(at.me, "Twin")).toMatchObject({
+            id,
+            status: "ready",
+          }),
+        );
+        if (local) {
+          const move = { botId: id, worksOn: at.machineId, subscription: "codex" };
+          expect(await command(at.me, "bot.relocate", move)).toMatchObject({ ok: true });
+        }
+        expect(await botNow(at.me, "Twin")).toMatchObject({ worksOn: at.machineId });
+        const main = (await shellNow(at.me)).tasks.find(
+          (task) => task.botId === id && task.isMain,
+        )!;
+        expect(
+          await command(at.me, "message.send", { taskId: main.id, text: "Hello" }),
+        ).toMatchObject({ ok: true });
+        await settle(async () =>
+          expect((await snapshot(at.me, main.id)).turns).toMatchObject([{ status: "finished" }]),
+        );
+        return id;
+      };
+      const botId = await copy();
+      writeFileSync(join(agent.opened[0]!.cwd, "previous.txt"), "A previous bot's note.");
+      expect(await command(at.me, "bot.remove", { botId })).toMatchObject({ ok: true });
       await settle(async () =>
-        expect(await botNow(at.me, "Twin")).toMatchObject({
-          id,
-          status: "ready",
-          worksOn: at.machineId,
-        }),
+        expect(await botNow(at.me, "Twin")).toMatchObject({ status: "removed" }),
       );
-      const main = (await shellNow(at.me)).tasks.find((task) => task.botId === id && task.isMain)!;
-      expect(
-        await command(at.me, "message.send", { taskId: main.id, text: "Hello" }),
-      ).toMatchObject({ ok: true });
-      await settle(async () =>
-        expect((await snapshot(at.me, main.id)).turns).toMatchObject([{ status: "finished" }]),
-      );
-      return id;
-    };
-    const botId = await copy();
-    writeFileSync(join(agent.opened[0]!.cwd, "previous.txt"), "A previous bot's note.");
-    expect(await command(at.me, "bot.remove", { botId })).toMatchObject({ ok: true });
-    await settle(async () =>
-      expect(await botNow(at.me, "Twin")).toMatchObject({ status: "removed" }),
-    );
-    expect(await command(at.me, "bot.purge", { botId })).toMatchObject({ ok: true });
-    await settle(async () => expect(await botNow(at.me, "Twin")).toBeUndefined());
-    await copy();
-    expect(agent.opened).toHaveLength(2);
-    expect(readdirSync(agent.opened[1]!.cwd)).not.toContain("previous.txt");
-    expect(at.atHome).toEqual([]);
-  });
-
+      expect(await command(at.me, "bot.purge", { botId })).toMatchObject({ ok: true });
+      await settle(async () => expect(await botNow(at.me, "Twin")).toBeUndefined());
+      if (route === "at home and moved") {
+        await ask(at.me, "call", "agents.look");
+        const back = { botId: at.botId, worksOn: null, subscription: "codex" };
+        expect(await command(at.me, "bot.relocate", back)).toMatchObject({ ok: true });
+      }
+      await copy(route === "at home and moved");
+      expect(agent.opened).toHaveLength(2);
+      expect(readdirSync(agent.opened[1]!.cwd)).not.toContain("previous.txt");
+      expect(at.atHome).toEqual([]);
+    });
+  }
   it("#2531: a remote turn has no make_bot, so it can't make a bot that works at home for it", async () => {
     const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Ready?" }]);
     const at = await machineAndHome(agent);
@@ -4205,6 +4265,38 @@ describe("the home's remote adapter", () => {
     })!;
     return { hub, sent, link, adapter };
   };
+  it("#6247: after a timeout a new check is sent and a late ready can't answer it", async () => {
+    const hub = createMachineHub({ names: () => [] });
+    const sent: Payload[] = [];
+    const ping = vi.fn<(value: string) => void>();
+    const link = hub.link("machine-1", (body) => sent.push(body), ping);
+    const says = (codex: string) =>
+      link.receive({ kind: "agents", agents: { codex: CODEX_THERE }, signIns: { codex } });
+    says("ready");
+    vi.useFakeTimers();
+    try {
+      const first = hub.look("machine-1");
+      vi.advanceTimersByTime(LOOK_DEADLINE_MS);
+      expect(await first).toBe(false);
+      const retry = hub.look("machine-1");
+      expect(sent).toEqual([{ kind: "look" }, { kind: "look" }]);
+      // Still busy when it gets the retry. Its earlier result is the only one on its way.
+      link.answered(ping.mock.lastCall![0]);
+      says("ready");
+      expect(sent).toHaveLength(3);
+      await expect(Promise.race([retry, "waiting"])).resolves.toBe("waiting");
+      says("not-signed-in");
+      expect(await retry).toBe(true);
+      expect(hub.signIns("machine-1")).toEqual({ codex: "not-signed-in" });
+      const next = hub.look("machine-1");
+      says("ready");
+      expect(sent).toHaveLength(4);
+      expect(await next).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("#4240: the models a machine says are held to a list's limits, kept while it is away, and only its own agents'", () => {
     const { hub, link } = linked();
     const agents = { codex: CODEX_THERE, claude: CODEX_THERE, other: CODEX_THERE };

@@ -782,7 +782,10 @@ interface Link {
   /** Each of those agents' own sign-in there, once the machine has looked; an older one never says. */
   signIns: Record<string, SignInState> | undefined;
   /** A machine checks one request at a time. Later callers need a check begun after they asked. */
-  checking?: Set<(said: boolean) => void>;
+  checking?: { batch: Set<(said: boolean) => void>; earlier: number };
+  /** Upper bound on replies still in flight, including checks that timed out here. */
+  unanswered: number;
+  lookPing?: string;
   looks: Set<(said: boolean) => void>;
   /** When it last said them. */
   lookedAt: number;
@@ -879,13 +882,26 @@ const untilEnded = (before: Promise<unknown>, ended: AbortSignal): Promise<void>
 
 function checkSignIns(link: Link): void {
   if (link.checking || !link.looks.size) return;
-  link.checking = link.looks;
+  link.checking = { batch: link.looks, earlier: link.unanswered };
   link.looks = new Set();
+  sendLook(link);
+}
+
+function sendLook(link: Link): void {
+  link.unanswered++;
   link.send({ kind: "look" });
+  if (link.unanswered > 1) link.ping?.((link.lookPing = randomUUID()));
 }
 
 function finishLook(link: Link, said: boolean): void {
-  for (const settle of link.checking ?? []) settle(said);
+  // Reports have no request id. A busy machine may have ignored our retry, so ask again
+  // after each report that could have been on its way before this batch started.
+  if (link.unanswered) link.unanswered--;
+  if (said && link.checking && link.checking.earlier > 0) {
+    link.checking.earlier--;
+    return sendLook(link);
+  }
+  for (const settle of link.checking?.batch ?? []) settle(said);
   delete link.checking;
   if (said) checkSignIns(link);
   else for (const settle of link.looks) settle(false);
@@ -894,8 +910,15 @@ function finishLook(link: Link, said: boolean): void {
 /** Asks a linked machine to look at its programs again, and settles as `MachineHub.look` says. */
 const looked = (link: Link): Promise<boolean> =>
   new Promise((resolve) => {
-    const batch = link.looks;
-    const timer = setTimeout(() => settle(false), LOOK_DEADLINE_MS);
+    // Requests for the first report share the automatic look the machine starts on linking.
+    const batch = !link.signIns && link.checking ? link.checking.batch : link.looks;
+    const timer = setTimeout(() => {
+      settle(false);
+      if (link.checking?.batch === batch && !batch.size) {
+        delete link.checking;
+        checkSignIns(link);
+      }
+    }, LOOK_DEADLINE_MS);
     function settle(said: boolean): void {
       clearTimeout(timer);
       batch.delete(settle);
@@ -1473,6 +1496,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         ping,
         agents: {},
         signIns: undefined,
+        checking: { batch: new Set(), earlier: 0 },
+        unanswered: 1,
         looks: new Set(),
         lookedAt: Number.NEGATIVE_INFINITY,
         ready: false,
@@ -1500,6 +1525,14 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       if (previous) for (const remote of previous.sessions.values()) remote.retire();
       return {
         answered(value) {
+          // A pong follows every report already sent. At most one look is still running:
+          // a busy machine ignored the others, so don't keep waiting for them on later checks.
+          if (value === link.lookPing) {
+            delete link.lookPing;
+            link.unanswered = Math.min(link.unanswered, 1);
+            if (link.checking) link.checking.earlier = Math.min(link.checking.earlier, 1);
+            return;
+          }
           if (link.closed || value !== link.asked || twoConnected(machineId)) return;
           options.foundTwo?.(machineId);
           // What runs already may end, and a bot already on its way may arrive: nothing else.
