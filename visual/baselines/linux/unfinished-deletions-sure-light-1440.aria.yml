@@ -44,7 +44,7 @@
     - button "Dismiss"
   - alertdialog "Delete Ada's chats and files?":
     - heading "Delete Ada's chats and files?" [level=2]
-    - paragraph: They can't be brought back.
+    - paragraph: Its chats can't be brought back.
     - button "Cancel"
     - button "Delete"
   - status

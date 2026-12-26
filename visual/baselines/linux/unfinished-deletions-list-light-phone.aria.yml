@@ -1,6 +1,6 @@
 - status
 - status:
-  - text: Clawtrate couldn't finish deleting 3 bots.
+  - text: Clawtrate couldn't finish deleting 4 bots.
   - button "See"
   - button "Dismiss notice"
 - region "General":
@@ -31,5 +31,10 @@
     - button "About Clawtrate couldn't finish deleting Iris"
     - text: Its chats were deleted. Clawtrate couldn't verify this was still the bot's folder, so it left it alone.
     - button "Dismiss"
+    - text: Clawtrate couldn't finish deleting Marlow
+    - button "About Clawtrate couldn't finish deleting Marlow"
+    - text: Its chats were deleted. Clawtrate can't find its folder now, for example because its disk isn't connected.
+    - button "Delete"
+    - button "Dismiss"
   - status
-- status: Clawtrate couldn't finish deleting 3 bots.
+- status: Clawtrate couldn't finish deleting 4 bots.
