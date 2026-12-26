@@ -1493,9 +1493,13 @@ describe("bringing bots over", () => {
       expect(long(e)).toHaveLength(253);
 
       const trimmed = "UPDATE messages SET content = trim(content, char(32, 10))";
-      hermesWrites(made.dir, `${REWRITTEN}; ${trimmed}`);
-      expect((await importAll(e)).bots[0]?.came).toEqual({});
-      expect(tasksOf(e)).toEqual(before);
+      // The other way round too: words that came without one, written again with a line break.
+      const broken = "UPDATE messages SET content = content || char(10)";
+      for (const change of [trimmed, broken]) {
+        hermesWrites(made.dir, `${REWRITTEN}; ${change}`);
+        expect((await importAll(e)).bots[0]?.came).toEqual({});
+        expect(tasksOf(e)).toEqual(before);
+      }
     });
   });
 
