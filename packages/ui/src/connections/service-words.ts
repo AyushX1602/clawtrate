@@ -53,6 +53,8 @@ export const SERVICE_WORDS = {
   onlyPosted: "Only you, until you post one",
   /** The message shortcut, whose one name is the same for everybody. */
   askName: "Ask my bot",
+  askLinked:
+    "On any message in Slack, open “…”, then Connect to apps. It works in the channels you linked, and only you see the answer.",
   askLine: {
     slack:
       "On any message in Slack, open “…”, then Connect to apps. It works in every channel, and you alone see the answer.",
