@@ -48,6 +48,7 @@ export const LINES = {
   /** To "Ask" by someone with no bot in that workspace. */
   askNotLinked: () =>
     "No bot of yours is linked in Slack. Link one in Clawtrate › Settings › Connections › Slack.",
+  askElsewhere: () => "No bot of yours is linked in this channel. Ask in one you linked.",
   chosen: () => "Go back to Clawtrate to finish linking this channel.",
   /** The same where a bot of theirs is already: what they wrote there went to none. */
   chosenLinked: () =>

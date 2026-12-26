@@ -39,6 +39,17 @@ const OPENS = [
 ];
 const texts = (method: string) => world.slack.of(method).map((call) => call.body.text);
 
+async function linkChannel(engine: StandInEngine) {
+  const { request } = await world.signIn(engine);
+  await world.post(world.event(world.mention("here")));
+  await engine.seen("place", (one) => one.request === request);
+  const linkId = "link-channel";
+  const link = { kind: "link", linkId, request, placeId: "C0GENERAL", face: FACE };
+  expect(await engine.call(link)).toMatchObject({ ok: true });
+  await world.host.settled();
+  return linkId;
+}
+
 describe("a message from Slack", () => {
   it("#4187: goes from the private conversation to the engine, and its answer comes back", async () => {
     const engine = await world.engine();
@@ -334,6 +345,47 @@ describe("a message from Slack", () => {
         await ask(`trigger-${++trigger}`, channel, author);
         expect(await said(), `${author} in ${channel}`).toBe(direct);
       }
+  });
+
+  it("#5895: Ask points to a linked channel when only the person's other channel is linked", async () => {
+    const engine = await world.engine();
+    const channel = await linkChannel(engine);
+    const direct = await world.link(engine);
+    const ask = async (id = "C0ELSE", user = ANA) => {
+      await world.post(
+        world.slackAction(
+          {
+            type: "message_action",
+            callback_id: "ask",
+            trigger_id: world.stamp(),
+            response_url: "https://hooks.slack.com/actions/T0/1/abc",
+            channel: { id },
+            message: { user: ANA, text: "this", ts: world.stamp() },
+          },
+          user,
+        ),
+      );
+      await world.host.settled();
+    };
+    await ask();
+    expect(engine.deliveries.map((one) => one.linkId)).toEqual([direct]);
+    await engine.call({ kind: "end", linkId: direct });
+    await world.host.settled();
+    const kept = world.host.inRooms();
+    await ask();
+    expect(world.slack.of("respond").at(-1)!.body).toMatchObject({
+      response_type: "ephemeral",
+      text: "No bot of yours is linked in this channel. Ask in one you linked.",
+    });
+    await ask("C0ELSE", "U0OTHER");
+    expect(texts("respond").at(-1)).toBe(LINES.askNotLinked());
+    expect(world.host.inRooms()).toBe(kept);
+    await ask("C0GENERAL");
+    expect(engine.deliveries.map((one) => one.linkId)).toEqual([direct, channel]);
+    await engine.call({ kind: "end", linkId: channel });
+    await ask();
+    expect(texts("respond").at(-1)).toBe(LINES.askNotLinked());
+    expect(engine.deliveries).toHaveLength(2);
   });
 
   it("#4187: 'Ask' by someone with no bot is answered each time, a few times a minute, and nothing is kept", async () => {

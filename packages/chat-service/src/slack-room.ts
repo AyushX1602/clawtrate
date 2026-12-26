@@ -516,8 +516,19 @@ export class SlackRoom extends InstallationRoom {
       // The link of that place, or else the person's private one: the answer is theirs alone.
       const link = signIn && (this.at(channel, user) ?? this.at(user, user));
       if (!link) {
-        const linking = signIn && this.holding(user);
-        return this.#sayUnkept(spot, linking ? LINES.linking() : LINES.askNotLinked());
+        return this.#sayUnkept(spot, () => {
+          if (!signIn) return LINES.askNotLinked();
+          if (this.holding(user)) return LINES.linking();
+          const elsewhere = this.host.kept
+            .list<Link>("link:")
+            .some(
+              ([, other]) =>
+                other.senderId === user &&
+                other.workspaceId === signIn.workspaceId &&
+                other.audience === "shared",
+            );
+          return elsewhere ? LINES.askElsewhere() : LINES.askNotLinked();
+        });
       }
       const came = this.taken(user, eventId, full);
       if (came === "before") return;
@@ -552,7 +563,7 @@ export class SlackRoom extends InstallationRoom {
     if (!link) {
       // Only its person was ever shown it. The press brings the address, so no sign-in is needed.
       const spot: Spot = { channel, user, audience: "private", response };
-      return this.#sayUnkept(spot, endedLine(press));
+      return this.#sayUnkept(spot, () => endedLine(press));
     }
     // Shown to the linked person alone; anyone else's press counts for nothing.
     if (link.senderId !== user) return;
@@ -785,9 +796,9 @@ export class SlackRoom extends InstallationRoom {
   }
 
   /** The same where nothing is kept, so that many of them don't become many calls. */
-  #sayUnkept(spot: Spot, line: string): void {
+  #sayUnkept(spot: Spot, line: () => string): void {
     if (this.#unkept(spot.user) && this.#unkeptToday(spot.user))
-      this.host.background(this.#say(spot, line));
+      this.host.background(this.#say(spot, line()));
   }
   /** One fixed line for this person, tried once. In a channel nobody else sees it. */
   async #say(spot: Spot, line: string, link?: Link): Promise<void> {
