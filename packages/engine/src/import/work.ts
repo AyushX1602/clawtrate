@@ -802,11 +802,6 @@ export function importEffectHandlers(options: {
             left(notRead("files", read));
             continue;
           }
-          // The bot may have been sent to another computer meanwhile.
-          if (isNoteElsewhere(record, botId, file.name)) {
-            left("filesKept");
-            continue;
-          }
           // An older line a correction here replaced stays out, so the correction stands alone.
           const { bytes: kept, left: corrected } = withoutCorrected(
             place,

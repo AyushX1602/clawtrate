@@ -46,7 +46,7 @@ export const beginNotes = (db: DatabaseSync, botId: string, at: number): void =>
 /** The bot arrived from another computer: its notes there are those that came with it. */
 export const notesArrived = (db: DatabaseSync, botId: string, at: number): void => {
   const rows = noteRows(db);
-  rows.keep(botId, { at, notes: rows.of(botId)?.notes ?? new Map() });
+  rows.keep(botId, { at, notes: new Map() });
 };
 /** The bot is home, or gone: its notes are its own again. */
 export const forgetNotes = (db: DatabaseSync, botId: string): void =>

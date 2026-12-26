@@ -281,7 +281,7 @@ export function noteKeeper(options: {
           if (bytes !== undefined && hashText(bytes) === hash) setAside(folder, name);
           notes.delete(name);
         } catch {
-          // It goes after a later run: it couldn't be read, or not be moved.
+          notes.delete(name);
         }
       }
     }
