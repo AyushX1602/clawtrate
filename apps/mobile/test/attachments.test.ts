@@ -605,6 +605,152 @@ describe("the line about lost files, emptied early or sent and refused", () => {
       }
     }
   });
+
+  /** The next start of the app, on what this one kept. */
+  const restarted = async (storage: ReturnType<typeof memoryStorage>) => {
+    await sleep(0);
+    const drafts = createDrafts(
+      memoryStorage({ [DRAFTS_KEY]: storage.data.get(DRAFTS_KEY) ?? "null" }),
+    );
+    await drafts.ready;
+    return drafts;
+  };
+
+  it("#6259: a send iOS ended the app during brings the line back with its words", async () => {
+    const storage = kept();
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    drafts.hold(A, "Check the shelf");
+    const again = await restarted(storage);
+    expect([again.get(A), again.returned(A), again.lostFiles(A)]).toEqual([
+      "Check the shelf",
+      true,
+      true,
+    ]);
+  });
+
+  it("#6259: a send of files alone that iOS ended the app during brings the line back", async () => {
+    const storage = kept();
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    drafts.hold(A, "", undefined, 1);
+    const again = await restarted(storage);
+    expect([again.get(A), again.returned(A), again.lostFiles(A)]).toEqual(["", false, true]);
+  });
+
+  it("#6259: a box emptied during the send brings no line back at the next start", async () => {
+    const storage = kept();
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    drafts.hold(A, "Check the shelf");
+    drafts.set(A, "Something else");
+    drafts.set(A, "");
+    const again = await restarted(storage);
+    expect([again.get(A), again.lostFiles(A)]).toEqual(["Check the shelf", false]);
+  });
+
+  it("#6259: what the app kept before a send had its own line reads as it did", async () => {
+    const box = (name: string) => `gateway-test|agent:otto:${name}`;
+    const chip = { kind: "skill", name: "tidy", description: null, insert: "/tidy" };
+    const drafts = createDrafts(
+      memoryStorage({
+        [DRAFTS_KEY]: JSON.stringify({
+          drafts: { [box("line")]: "Look again" },
+          held: [
+            [box("words"), "Check the shelf"],
+            [box("files"), "Check the shelf", 2],
+            [box("only-files"), "", 1],
+            [box("skill"), "Check the shelf", 0, chip],
+            [box("tasks"), "Check the shelf", 0, null, ["Hike"]],
+          ],
+          returned: [],
+          lost: [box("line")],
+        }),
+      }),
+    );
+    await drafts.ready;
+    const read = ["line", "words", "files", "only-files", "skill", "tasks"].map((name) => {
+      const key = box(name);
+      return [
+        name,
+        drafts.get(key),
+        drafts.chip(key)?.name,
+        drafts.taskKeys(key),
+        drafts.lostFiles(key),
+      ];
+    });
+    expect(read).toEqual([
+      ["line", "Look again", undefined, [], true],
+      ["words", "Check the shelf", undefined, [], false],
+      ["files", "Check the shelf", undefined, [], true],
+      ["only-files", "", undefined, [], true],
+      ["skill", "Check the shelf", "tidy", [], false],
+      ["tasks", "Check the shelf", undefined, ["Hike"], false],
+    ]);
+  });
+
+  describe("in New task", () => {
+    const otto = "gateway-test|new:otto";
+    const ada = "gateway-test|new:ada";
+    /** Otto's box has words and the line; Ada's has the words given, if any. */
+    const inNewTask = async (adas = "") => {
+      const storage = memoryStorage({
+        [DRAFTS_KEY]: JSON.stringify({
+          drafts: { [otto]: "Check the shelf", ...(adas && { [ada]: adas }) },
+          held: [],
+          returned: [],
+          lost: [otto],
+        }),
+      });
+      const drafts = createDrafts(storage);
+      await drafts.ready;
+      const field = `gateway-test|${drafts.moveNew(otto, ada)}`;
+      return { storage, drafts, field };
+    };
+
+    it("#6259: the line goes with the words to the bot chosen, and stays with them on the way back", async () => {
+      const { drafts, field } = await inNewTask();
+      expect(field).toBe(ada);
+      expect([drafts.lostFiles(otto), drafts.lostFiles(ada)]).toEqual([false, true]);
+      drafts.moveNew(ada, otto);
+      expect([drafts.lostFiles(otto), drafts.lostFiles(ada)]).toEqual([true, false]);
+    });
+
+    it("#6259: New task closed over a bot's own draft leaves the line with the words it keeps", async () => {
+      const { drafts, field } = await inNewTask("Buy seeds");
+      expect([drafts.lostFiles(field), drafts.lostFiles(ada)]).toEqual([true, false]);
+      drafts.closeNew(field);
+      expect([drafts.get(ada), drafts.lostFiles(ada)]).toEqual([
+        "Buy seeds\n\nCheck the shelf",
+        true,
+      ]);
+    });
+
+    it("#6259: New task closed during a send that is then refused brings the words and the line back", async () => {
+      const { drafts, field } = await inNewTask("Buy seeds");
+      const held = drafts.hold(field, "Check the shelf", "ada");
+      drafts.closeNew(field);
+      expect(drafts.lostFiles(ada)).toBe(false);
+      held.back();
+      expect([drafts.get(ada), drafts.lostFiles(ada)]).toEqual([
+        "Buy seeds\n\nCheck the shelf",
+        true,
+      ]);
+    });
+
+    it.each(["Check the shelf", ""])(
+      "#6259: a first message iOS ended the app during leaves the line in the bot's box (words: %j)",
+      async (words) => {
+        const { storage, drafts, field } = await inNewTask("Buy seeds");
+        drafts.hold(field, words, "ada", 1);
+        const again = await restarted(storage);
+        expect([again.get(ada), again.lostFiles(ada)]).toEqual([
+          ["Buy seeds", words].filter(Boolean).join("\n\n"),
+          true,
+        ]);
+      },
+    );
+  });
 });
 
 describe("the system's pickers (host/pickers.ts)", () => {

@@ -14,8 +14,8 @@
 // come back to its box. Files the engine has are no longer kept here: words held with them keep
 // how many went, and come back saying so (`lostFiles`), also for a message that was files alone,
 // until a message is sent from it or its field is emptied (also before the kept drafts were
-// read); a send refused brings the line back. Removing a gateway forgets its drafts, and a send
-// still out then brings nothing back.
+// read); a send refused, or one iOS ended the app during, brings the line back. Removing a
+// gateway forgets its drafts, and a send still out then brings nothing back.
 // A skill or command chosen from "/" is the draft's chip (`chip`), kept with its words under the
 // same key, across launches too, and only for a gateway that has named itself; a choice changes
 // both in one store change. Words and chip are one draft: past `MAX_DRAFTS`, the oldest draft
@@ -247,8 +247,11 @@ type Kept = {
   edited?: Record<string, unknown>;
   last?: { engineId: string; botId: string };
   drafts: Array<[string, string, DraftQuestion]>;
-  /** The draft's key, words, file count, command chip and the task keys sent. */
-  held: Array<[string, string, number, MenuRow | null, string[]]>;
+  /**
+   * The draft's key, words, file count, command chip, the task keys sent, and whether the draft
+   * had its line about lost files. An item written before that was kept ends sooner.
+   */
+  held: Array<[string, string, number, MenuRow | null, string[], boolean]>;
   returned: string[];
   lost: string[];
   chips: Array<[string, MenuRow]>;
@@ -320,9 +323,10 @@ function parse(value: string | null): Kept {
         if (!Array.isArray(each) || !words(each[0])) return [];
         const chip = chipOf(each[3]);
         const taskKeys = keysOf(each[4]);
+        const line = each[5] === true;
         return words(each[1]) ||
-          (each[1] === "" && (fileCount(each[2]) > 0 || chip || taskKeys.length))
-          ? [[each[0], each[1], fileCount(each[2]), chip, taskKeys]]
+          (each[1] === "" && (fileCount(each[2]) > 0 || chip || taskKeys.length || line))
+          ? [[each[0], each[1], fileCount(each[2]), chip, taskKeys, line]]
           : [];
       }),
       returned: (Array.isArray(kept.returned) ? kept.returned : []).filter(words),
@@ -372,7 +376,7 @@ type Holding = {
   recorded: boolean;
   /** Files sent with the words. */
   files: number;
-  /** The draft had its line about lost files, and wasn't emptied since. In memory only. */
+  /** The draft had its line about lost files, and wasn't emptied since. */
   lost: boolean;
   /** Forget or Drop ended the draft they came from: nothing of them comes back. */
   ended: boolean;
@@ -486,13 +490,15 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
               // kept with the draft (`files`).
               held: holding.map((each) => {
                 const count = each.id === null ? 0 : each.files;
-                return each.taskKeys.length > 0
-                  ? [each.key, each.text, count, each.chip, each.taskKeys]
-                  : each.chip
-                    ? [each.key, each.text, count, each.chip]
-                    : count > 0
-                      ? [each.key, each.text, count]
-                      : [each.key, each.text];
+                return each.lost
+                  ? [each.key, each.text, count, each.chip, each.taskKeys, true]
+                  : each.taskKeys.length > 0
+                    ? [each.key, each.text, count, each.chip, each.taskKeys]
+                    : each.chip
+                      ? [each.key, each.text, count, each.chip]
+                      : count > 0
+                        ? [each.key, each.text, count]
+                        : [each.key, each.text];
               }),
               returned: [...returned],
               ...(lost.size > 0 ? { lost: [...lost] } : {}),
@@ -628,8 +634,12 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   // interruption. Only leaving New task combines the two, never sending or switching away.
   const mergeNew = (field: string) => {
     const task = taskOf(field);
-    if (field === activeField || !task.startsWith("field:new:") || !order.has(field)) return false;
+    if (field === activeField || !task.startsWith("field:new:")) return false;
     const saved = field.replace("|field:new:", "|new:");
+    // The line about lost files goes with the words, and may be all there is.
+    const line = lost.delete(field);
+    if (line) loseFiles(saved);
+    if (!order.has(field)) return line;
     const words = [get(saved), get(field)].filter(Boolean).join("\n\n");
     const links = [...new Set([...getTaskKeys(saved), ...getTaskKeys(field)])];
     const at = edited.get(field);
@@ -703,8 +713,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         Array<{ words: string; chip: MenuRow | null; taskKeys: string[] }>
       >();
       // Each one, the same words sent twice included: equal words aren't the same send.
-      for (const [key, text, files, chip, taskKeys] of kept.held) {
-        if (files > 0) loseFiles(key);
+      for (const [key, text, files, chip, taskKeys, line] of kept.held) {
+        if (files > 0 || line) loseFiles(key);
         if (text !== "" || chip || taskKeys.length > 0)
           back.set(key, [...(back.get(key) ?? []), { words: text, chip, taskKeys }]);
       }
@@ -718,7 +728,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         returned.add(key);
       }
       // The app may have ended with the bot strip still open.
-      for (const key of [...order]) if (mergeNew(key)) again = true;
+      for (const key of new Set([...order, ...lost])) if (mergeNew(key)) again = true;
       early.clear();
       read = true;
       if (again || kept.held.length > 0) void write();
@@ -884,6 +894,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       const links = getTaskKeys(from);
       if (words || links.length) {
         if (returned.delete(from)) returned.add(field);
+        if (lost.delete(from)) loseFiles(field);
         assign(from, "");
         assignTasks(from, NO_TASKS);
         assign(field, words);
