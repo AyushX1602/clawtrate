@@ -1518,8 +1518,12 @@ export function Shell({
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
   const through = task?.readThrough ?? 0;
   const { hello } = state.connection;
-  const openedChat = useRef<{ visit: typeof visit; through: number; hello: number } | null>(null);
+  const openedChat = useRef<{ visit: typeof visit; through: number; hello: number | null } | null>(
+    null,
+  );
   useEffect(() => {
+    // The preview host can reconnect to the same engine hello. Keep the mark we opened.
+    if (!connectedNow && openedChat.current) openedChat.current.hello = null;
     if (
       !taskKey ||
       !visit ||
