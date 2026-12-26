@@ -20,7 +20,7 @@ import {
   SIZES,
   transcript,
 } from "./searching.ts";
-import { seedArchive, seedBot, seedTask } from "./seed.ts";
+import { PNG, seedArchive, seedBot, seedTask } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
 import { openViewer } from "./viewer.ts";
 
@@ -355,7 +355,12 @@ test("F-022: the way back leaves a reply read when another window is reading", a
   }
 });
 
-for (const cover of ["closing Search into Settings", "a hidden tab", "the Work drawer"]) {
+for (const cover of [
+  "closing Search into Settings",
+  "a hidden tab",
+  "the Work drawer",
+  "a picture",
+]) {
   test(`F-022: ${cover} leaves a new reply unread`, async ({ page }) => {
     const name = `Rose count (${cover})`;
     const key = await seedTask(own.url, heron, name);
@@ -368,6 +373,14 @@ for (const cover of ["closing Search into Settings", "a hidden tab", "the Work d
         document.dispatchEvent(new Event("visibilitychange"));
       });
       await frames(page);
+    } else if (cover === "a picture") {
+      await page.locator('.composer input[type="file"]').setInputFiles({
+        name: "rose.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(PNG.split(",")[1]!, "base64"),
+      });
+      await page.getByRole("button", { name: "Open rose.png larger" }).click();
+      await expect(page.getByTestId("picture-viewer")).toBeVisible();
     } else if (cover === "the Work drawer") {
       await page.setViewportSize({ width: 390, height: 844 });
       await page.getByRole("button", { name: "Show work panel" }).click();

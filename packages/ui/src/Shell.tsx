@@ -1336,9 +1336,7 @@ export function Shell({
   }, [taskKey, doneWith, bridge, botHomeId]);
   // A covered chat keeps its place. Only a window showing it or hearing the call reads it.
   const previewChat =
-    !!state.connection.engine &&
-    (!windowShown || !chatShown || drawerOpen || wideShown || dialogShown) &&
-    calling !== taskKey;
+    !!state.connection.engine && (!conversationVisible || dialogShown) && calling !== taskKey;
   useEffect(() => {
     if (taskKey) void open(taskKey, previewChat);
   }, [taskKey, previewChat, open]);
