@@ -1699,6 +1699,31 @@ test.describe("steering, queueing and holding", () => {
     await expect(page.locator(".composer .attachments .chip")).toHaveCount(8);
   });
 
+  for (const scene of ["run-queued", "run-queued-files"])
+    test(`#WORDS: in a narrow window a waiting message's words are whole, above its buttons (${scene})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await open(page, scene);
+      const row = page.getByTestId("shelf-row");
+      const text = row.locator(".shelf-text");
+      expect(await text.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      const box = async (at: Locator) => (await at.boundingBox())!;
+      const [all, words] = [await box(row), await box(text)];
+      let under = words.y + words.height;
+      if (scene === "run-queued-files") {
+        const files = await box(row.getByTestId("shelf-files"));
+        expect(files.y).toBeGreaterThanOrEqual(under - 1);
+        under = files.y + files.height;
+      }
+      const buttons = await Promise.all((await row.getByRole("button").all()).map(box));
+      expect(buttons).toHaveLength(3);
+      for (const button of buttons) expect(button.y).toBeGreaterThanOrEqual(under - 1);
+      expect(new Set(buttons.map(({ y }) => Math.round(y))).size).toBe(1);
+      const last = buttons.at(-1)!;
+      expect(all.x + all.width - (last.x + last.width)).toBeLessThan(16);
+    });
+
   test("F-061: Alt+Enter queues one message without changing the mode", async ({ page }) => {
     // The gateway's choice: on the engine a turn that takes steers offers no queue.
     await open(page, "run-working", "&gateway=on");
