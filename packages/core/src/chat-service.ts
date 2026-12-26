@@ -516,12 +516,13 @@ export interface ChatHere {
 
 // A file travels over HTTPS beside the socket, streamed through and never kept. Each request is
 // signed with the engine's key: `x-clawtrate-key`, `x-clawtrate-at` and `x-clawtrate-signature`
-// over `chatFileText`, with the engine's own version in `x-clawtrate-protocol`. A GET of `chatFilePath(linkId, id)` reads one a delivery named. A POST to
-// `chatFilePath(linkId)` hands one over, with its name in `x-clawtrate-name`, percent-encoded, and
-// its size in `x-clawtrate-size`. For Slack it answers `ChatFileHandedOver`, whose id a `files`
-// send then posts. Discord takes a file only with its post, so there the request is the send:
-// `x-clawtrate-send` holds a `ChatFileSend` as JSON, and the answer is a `ChatSendOutcome`. Its
-// `eventId` counts as that of any other send, also for what was given up.
+// over `chatFileText`, with the engine's own version in `x-clawtrate-protocol`. A GET of
+// `chatFilePath(linkId, id)` reads one a delivery named. A POST to `chatFilePath(linkId)` hands one
+// over, with its name in `x-clawtrate-name`, percent-encoded, and its size in `x-clawtrate-size`.
+// For Slack it answers `ChatFileHandedOver`, whose id a `files` send then posts. Discord takes a
+// file only with its post, so there the request is the send: `x-clawtrate-send` holds a
+// `ChatFileSend` as JSON, and the answer is a `ChatSendOutcome`. Its `eventId` counts as that of
+// any other send, also for what was given up.
 
 export const chatFilePath = (linkId: string, fileId?: string): string =>
   fileId === undefined ? `/file/${linkId}` : `/file/${linkId}/${fileId}`;
