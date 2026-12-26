@@ -469,7 +469,7 @@ export type AllowedAction = (
 export type BotClosedTo = "all" | readonly string[];
 
 export type Bot = {
-  /** Where its folder should be on the engine's machine, only while the folder is missing. */
+  /** Where its folder should be on the engine's machine, as shown, only while it is missing. */
   missingFolder?: string;
   id: string;
   name: string;
