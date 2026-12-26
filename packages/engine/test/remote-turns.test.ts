@@ -61,6 +61,7 @@ import {
 import {
   carriedOnLine,
   INPUT_UNCONFIRMED,
+  STOP_BEFORE_START_MS,
   STOP_CONFIRM_MS,
   STOP_UNCONFIRMED,
   tooLongLine,
@@ -1740,9 +1741,10 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await settle(() => expect(ended).toEqual(["closed"]));
   });
 
-  it("#2531 #6335: a Stop asked before the program there says its turn started ends it stopped at once, and closes its session", async () => {
+  it("#2531 #6335: a Stop asked before the program there says its turn started reaches it, and 3 seconds on ends the turn stopped and closes its session", async () => {
     const program = scripted([{ type: "say", pieces: ["Never said."] }]);
     let closed = false;
+    let stops = 0;
     const agent: AgentAdapter = {
       kind: "scripted",
       capabilities: () => program.capabilities(),
@@ -1754,7 +1756,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
           // Taken, and never begun or announced.
           startTurn: async () => {},
           steerTurn: (steer) => session.steerTurn(steer),
-          interruptTurn: () => session.interruptTurn(),
+          interruptTurn: () => ((stops += 1), session.interruptTurn()),
           respond: (answer) => session.respond(answer),
           close: () => ((closed = true), session.close()),
         };
@@ -1765,6 +1767,11 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
     const [turn] = await at.turns();
     expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
+    await settle(() => expect(stops).toBe(1));
+    at.clock.advance(STOP_BEFORE_START_MS - 1);
+    expect(await at.turns()).toMatchObject([{ status: "running" }]);
+    expect(closed).toBe(false);
+    at.clock.advance(1);
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "stopped" }]));
     await settle(() => expect(closed).toBe(true));
   });
@@ -1986,7 +1993,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(await at.turns()).toHaveLength(1);
   });
 
-  it("#2531 #6335: a start the machine never confirms frees the task's lane once its Stop ends the turn stopped", async () => {
+  it("#2531 #6335: a start the machine never confirms frees the task's lane once its Stop ends the turn stopped, 3 seconds on", async () => {
     let starts = 0;
     const program = scripted(
       [{ type: "say", pieces: ["One."] }],
@@ -2015,6 +2022,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await settle(() => expect(starts).toBe(1));
     const [turn] = await at.turns();
     expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
+    at.clock.advance(STOP_BEFORE_START_MS);
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "stopped" }]));
     await at.send("Try again.");
     await settle(async () =>

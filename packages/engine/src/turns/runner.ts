@@ -200,6 +200,11 @@ export const INPUT_UNCONFIRMED =
 const RETURNED_WAIT_MS = 5_000;
 /** A Stop that hasn't ended its turn in this long is taken as not confirmed. */
 export const STOP_CONFIRM_MS = 30_000;
+/**
+ * A Stop asked before the program said its turn began, when it still hasn't this long after: the
+ * run ends stopped, and its session closes.
+ */
+export const STOP_BEFORE_START_MS = 3_000;
 
 export const carriedOnLine = (agent: string): string =>
   `Continued on ${agentNames[agent] ?? agent} with the conversation so far.`;
@@ -2794,6 +2799,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         turn.started = true;
         if (turn.told !== undefined) held.told = turn.told;
         turn.markStarted();
+        // A Stop asked before the program had the turn is given again once it has it.
+        if (turn.stopRequested) interrupt(turn);
         return;
       case "message": {
         markAnswered(turn);
@@ -4036,16 +4043,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       turn.opening.abort();
       // Its program has ended already: nothing is there to answer.
       if (endsLater?.has(turn)) return void finish(turn, "stopped");
-      // Given its message, its program hasn't said the turn began: it may still be starting, and
-      // may never say so. Every program, here or on a machine, takes a close at once, and a closed
-      // one is given nothing more: the run ends stopped now, and the next opens a new session.
-      const held = turn.session;
-      if (held !== undefined && turn.sending && !turn.started) {
-        finish(turn, "stopped");
-        return void closeSession(turn.taskId, held);
-      }
       awaitStop(turn);
-      if (turn.started) interrupt(turn);
+      // Before its input goes, the turn ends where it checks for a Stop. Once it went, the program
+      // is told at once, whether or not it said the turn began: one still starting holds the Stop.
+      if (!turn.sending) return undefined;
+      interrupt(turn);
+      const held = turn.session;
+      // One that doesn't say soon that the turn began may never: the run ends stopped, and its
+      // session closes. Only then, as a close also ends what an earlier run left going, such as a
+      // server the bot started for the person.
+      if (!turn.started && held !== undefined)
+        clock.after(STOP_BEFORE_START_MS, () => {
+          if (turn.ended || turn.started || turn.session !== held) return;
+          finish(turn, "stopped");
+          void closeSession(turn.taskId, held);
+        });
       return undefined;
     },
 

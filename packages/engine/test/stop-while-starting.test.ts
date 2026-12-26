@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { type AgentAdapter, ScriptedAgent } from "@clawtrate/agents";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createTurnRunner, Live } from "../src/index.ts";
-import { STOP_CONFIRM_MS } from "../src/turns/runner.ts";
+import { STOP_BEFORE_START_MS, STOP_CONFIRM_MS } from "../src/turns/runner.ts";
 import { recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
@@ -83,12 +83,20 @@ function engine() {
   return { at, clock, taskId, commit, turns, given };
 }
 
-it("#6335: a Stop while the program starts ends the run stopped at once, and the program is never given the message", async () => {
+it("#6335: a Stop while the program starts reaches it at once, and one that still hasn't said the turn began 3 seconds on ends the run stopped and is given nothing", async () => {
   const { at, clock, taskId, commit, turns, given } = engine();
   commit("message.send", { taskId, text: "First" });
   await until(() => at.starting === 1);
 
   commit("turn.stop", { turnId: turns()[0]!.id });
+  await until(() => at.stops === 1);
+  // A second Stop meanwhile is the same Stop.
+  commit("turn.stop", { turnId: turns()[0]!.id });
+  clock.advance(STOP_BEFORE_START_MS - 1);
+  await settled();
+  expect(turns()[0]!.status).toBe("running");
+  expect(at.closed).toBe(0);
+  clock.advance(1);
   await until(() => turns()[0]!.status === "stopped");
   expect(at.closed).toBe(1);
   // Its start would have gone on now: its session is closed, and it is given nothing.
@@ -100,25 +108,25 @@ it("#6335: a Stop while the program starts ends the run stopped at once, and the
   await settled();
   expect(turns().map(({ status }) => status)).toEqual(["stopped"]);
 
-  // A second Stop finds nothing to stop, and the next message starts the bot as ever.
-  commit("turn.stop", { turnId: turns()[0]!.id });
-  await settled();
+  // The next message starts the bot as ever, in a new session.
   commit("message.send", { taskId, text: "Second" });
   await until(() => turns()[1]?.status === "finished");
   expect(at.opened).toBe(2);
-  expect(at.stops).toBe(0);
+  expect(at.stops).toBe(1);
   expect(given()).toEqual([expect.stringContaining("Second")]);
   expect(turns().map(({ status }) => status)).toEqual(["stopped", "finished"]);
 });
 
 it("#6335: a message that waits behind a run stopped while its program starts goes out once", async () => {
-  const { at, taskId, commit, turns, given } = engine();
+  const { at, clock, taskId, commit, turns, given } = engine();
   commit("message.send", { taskId, text: "First" });
   await until(() => at.starting === 1);
   commit("message.send", { taskId, text: "Second" });
   expect(turns().map(({ status }) => status)).toEqual(["running", "queued"]);
 
   commit("turn.stop", { turnId: turns()[0]!.id });
+  await until(() => at.stops === 1);
+  clock.advance(STOP_BEFORE_START_MS);
   await until(() => turns()[1]?.status === "finished");
   at.go();
   await settled();
