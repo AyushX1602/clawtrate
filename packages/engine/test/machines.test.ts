@@ -1044,6 +1044,7 @@ describe("what the machine keeps for itself", () => {
         cwd,
         instructions: "Helps.",
         env: { PATH: "/usr/bin", HOME: "/machine/own" },
+        startsFolder: join(work, "program-starts"),
         beforeActing: expect.any(Function),
         workSettings: expect.objectContaining({ folder: cwd }),
       },
