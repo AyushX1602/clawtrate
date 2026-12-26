@@ -1,6 +1,6 @@
 import { graphemes } from "@clawtrate/agents";
 import { BotError } from "../bots/files.ts";
-import { chatPerson } from "../devices/writes.ts";
+import { chatPerson, writesIn } from "../devices/writes.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
 import { googleChoiceRefused } from "../connections/google-models.ts";
 import { closedUnanswered, goneHandoffs, setAside, stopTurn } from "../turns/commands.ts";
@@ -123,6 +123,24 @@ function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effe
   return { events, effects };
 }
 
+/**
+ * Why a chat isn't settled while the person's own messages wait in it. In words of its own, not as a
+ * running turn: an app that doesn't ask about them first shows them as they are.
+ */
+export const MESSAGES_WAIT = "Your messages still wait in this chat. Edit or cancel them first.";
+
+/** Only the chat writer's own messages go back in their box. */
+export function waitingToSettle(state: StateView, taskId: string): string[] {
+  const ids = state.queuedForSettle(taskId);
+  if (!ids.length || !state.team()) return ids;
+  const person = chatPerson(state, taskId);
+  const writers = state.writersOf(ids);
+  return ids.filter((id) => {
+    const writer = writers.get(id);
+    return person === null ? writer?.owners : writer?.person === person;
+  });
+}
+
 const archivedNow = (state: StateView, taskId: string): NewEvent[] => [
   { kind: "task.archived", taskId, payload: {} },
   ...notifySender(state, taskId, "archived"),
@@ -237,6 +255,12 @@ export const TASK_DECIDERS: Record<string, Decider> = {
         return { refused: "That task has a turn running.", refusedKind: "active-run" };
       if (open.length > 0)
         return { refused: "That task has a question open.", refusedKind: "active-run" };
+    } else if (
+      (command.from === undefined || writesIn(state, command.from, task.id)) &&
+      waitingToSettle(state, task.id).length > 0
+    ) {
+      // A message may have arrived since the last take-back. Stop nothing until it is safe.
+      return { refused: MESSAGES_WAIT };
     }
     // Its turns stop and what it asked is closed, so nothing waits on the person in a hidden task.
     const stopped = stopTurns(state, task.id);
