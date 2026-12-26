@@ -321,6 +321,8 @@ export class DiscordRoom extends InstallationRoom {
       if (stands?.shows === "line") await this.#toThem(link, reply, "line", LINES.working(bot));
       return;
     }
+    // The engine confirms a new chat in the command's own first answer.
+    if (now === "duplicate" && link.audience === "shared") return;
     if (isOver(now)) {
       if (!stands || stands.shows === "post") return;
       this.#stands(reply, { at: stands.at, shows: "post" });
@@ -424,6 +426,8 @@ export class DiscordRoom extends InstallationRoom {
       case "offer": {
         if (!cardId(what.card) || typeof what.text !== "string" || what.text.length > MESSAGE_MAX)
           return { outcome: "failed", why: "refused" };
+        if (link.audience === "shared" && what.card === send.eventId)
+          return outcome(await this.#toThem(link, token, "line", what.text));
         return outcome(
           await this.#toThem(link, token, "post", what.text, {
             id: what.card,

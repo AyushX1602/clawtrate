@@ -52,3 +52,99 @@ it.each(["by the command alone", "over Discord's page where the service refuses"
     await soon(() => expect(person.sees()).toEqual([`(only you) ${ANSWER}`]));
   },
 );
+
+it.each(["live", "held", "reconnected"])(
+  "#5897: only the person who begins a new chat sees the channel bot's confirmation (%s)",
+  async (how) => {
+    const ends = await bothEnds();
+    const person = COMMAND.at(ends);
+    await ends.link(person, "own");
+    await ends.link(person, "channel", "cedar");
+    const before = person.sees("channel");
+    ends.world.still();
+    if (how === "held") await ends.offline();
+    if (how === "reconnected") ends.sticks("out");
+    await person.types("new chat", "channel", { again: true });
+    if (how !== "live") {
+      await ends.waits(1);
+      if (how === "held") {
+        await ends.passes(11_000);
+        await ends.online();
+      } else await ends.blinks();
+      await ends.waits(0);
+    }
+    const line = "New chat. What should Cedar do?";
+    await soon(() => expect(person.sees("channel")).toEqual([...before, COMMAND.own(line)]));
+    await ends.quiet();
+    expect(ends.given).toEqual([]);
+    expect(person.sees()).toEqual([]);
+    const calls = ends.world.discord.calls.filter(({ call }) => call.includes("/webhooks/"));
+    expect(calls.map(({ call }) => call.split(" ")[0])).toEqual(
+      how === "held" ? ["PATCH", "PATCH"] : ["PATCH"],
+    );
+    expect(calls.at(-1)?.body).toMatchObject({ content: line, components: [] });
+    expect(ends.server.gateway.asked.filter(({ call }) => call.startsWith("POST"))).toEqual([]);
+  },
+);
+
+it.each(["declined", "too long", "failed", "with a file", "approved"])(
+  "#5897: only Post makes a command's answer visible in the channel (%s)",
+  async (how) => {
+    const ends = await bothEnds();
+    const person = COMMAND.at(ends);
+    await ends.link(person, "channel");
+    const before = person.sees("channel");
+    let lines = COMMAND.card(ANSWER);
+    if (how === "too long") {
+      ends.answer = () => "x".repeat(2001);
+      lines = [
+        COMMAND.own(
+          "Maple's answer is too long to show here. Read it in Clawtrate before you post it. [Open Clawtrate]",
+        ),
+      ];
+    } else if (how === "failed") {
+      ends.answer = () => [
+        {
+          type: "end",
+          outcome: "failed",
+          failure: { kind: "not_signed_in", message: "signed out" },
+        },
+      ];
+      lines = COMMAND.failed.channel;
+    } else if (how === "with a file") {
+      ends.answer = () => [
+        { type: "pause", ms: 300 },
+        { type: "say", pieces: [ANSWER] },
+      ];
+      ends.hands = { "plan.txt": "Nine boats." };
+      lines = COMMAND.card(ANSWER, "With plan.txt.");
+    }
+    await person.types("Is the light on?", "channel");
+    await soon(() => expect(person.sees("channel")).toEqual([...before, ...lines]));
+    if (how === "declined") {
+      await person.presses("Don't post", "channel");
+      await soon(() => expect(person.sees("channel")).toEqual(before));
+    }
+    const publicPosts = () =>
+      ends.world.discord.calls.filter(
+        ({ call, body }) => call.startsWith("POST /webhooks/") && (Number(body.flags) & 64) === 0,
+      );
+    expect(publicPosts()).toEqual([]);
+    expect(person.files()).toEqual([]);
+    if (how === "approved" || how === "with a file") {
+      await person.presses("Post", "channel");
+      const file = how === "with a file";
+      await soon(() =>
+        expect(person.sees("channel")).toEqual([
+          ...before,
+          ANSWER,
+          ...(file ? [COMMAND.posted] : []),
+        ]),
+      );
+      expect(publicPosts()).toHaveLength(file ? 2 : 1);
+      expect(publicPosts()[0]?.body.content).toBe(ANSWER);
+      expect(person.files()).toEqual(file ? ["plan.txt"] : []);
+    }
+    expect(ends.server.gateway.asked.filter(({ call }) => call.startsWith("POST"))).toEqual([]);
+  },
+);

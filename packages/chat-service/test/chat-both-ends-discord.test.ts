@@ -124,3 +124,14 @@ describe("a working line at Discord that the service never heard back about", ()
     },
   );
 });
+
+it("#5897: a new chat by mention shows only a fixed confirmation in the thread", async () => {
+  const ends = await bothEnds();
+  const person = WRITTEN.at(ends);
+  await ends.link(person, "channel");
+  const before = person.sees("channel");
+  await person.types("new chat", "channel");
+  await soon(() => expect(person.sees("channel")).toEqual([...before, LINES.serverNewChat()]));
+  await ends.quiet();
+  expect(ends.given).toEqual([]);
+});
