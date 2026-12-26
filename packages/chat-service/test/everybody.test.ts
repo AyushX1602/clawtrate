@@ -20,7 +20,7 @@ function dayRoom(now: () => number, requests = DAY_REQUESTS) {
     full: () => ((asked += 1), room.full()),
   };
   const today = () => values.get("today") as { worker: number; rooms: number };
-  return { room, port, today, asked: () => asked };
+  return { room, port, today, values, asked: () => asked };
 }
 /** The same numbers each time. */
 function numbers() {
@@ -66,6 +66,22 @@ describe("the count of a day", () => {
     now = 4 * DAY;
     expect(await meter.full()).toBe(false);
   });
+
+  it.each([{}, { awake: null }, { awake: Number.NaN }])(
+    "#6381: starts at zero for what an older room kept no number of, and keeps the rest (%o)",
+    async (before) => {
+      let now = 3 * DAY;
+      const { room, today, values } = dayRoom(() => now);
+      const counts = { day: 3, worker: 7, rooms: 8, written: 9, read: 10 };
+      values.set("today", { ...counts, ...before });
+      expect(await room.full()).toBe(false);
+      expect(today()).toEqual({ ...counts, ...before });
+      expect(await room.report({ awake: NEARLY, rooms: 1 })).toBe(true);
+      expect(today()).toEqual({ ...counts, awake: NEARLY, rooms: 9 });
+      now += DAY;
+      expect(await room.full()).toBe(false);
+    },
+  );
 
   it("#5896: a check or report sent before midnight counts only for that day", async () => {
     for (const check of ["full", "report"] as const) {
