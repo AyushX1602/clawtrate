@@ -23,6 +23,7 @@ import {
   type MemoryDocument,
   type MemoryItems,
   type MemoryItemSource,
+  type MemoryCut,
   type MemoryList,
   type TurnContext,
   type MemoryScope,
@@ -862,6 +863,22 @@ export type BridgeCommand =
       botId: string | null;
       id: string;
       revision: string;
+      text: string;
+      stamp: GatewayStamp;
+    }
+  /** On the engine: one item removed, only while its file is as it was listed (#6390). */
+  | {
+      type: "removeMemoryItem";
+      botId: string | null;
+      id: string;
+      revision: string;
+      stamp: GatewayStamp;
+    }
+  /** On the engine: its Undo, with what the removal answered. Refused when the file changed since. */
+  | {
+      type: "putMemoryItemBack";
+      botId: string | null;
+      undo: string;
       text: string;
       stamp: GatewayStamp;
     }
@@ -2270,6 +2287,8 @@ export type BridgeResultByType = {
   changeMemoryItem: void;
   readMemoryItemSource: MemoryItemSource;
   editMemoryItemSource: void;
+  removeMemoryItem: MemoryCut;
+  putMemoryItemBack: void;
   addMemoryItem: void;
   listProfileItems: MemoryItems;
   changeProfileItem: void;
@@ -6014,6 +6033,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ? { type: command.type, ...change }
         : { type: command.type, botId: botId(command.botId), ...change };
     }
+    case "putMemoryItemBack": {
+      const { text } = command;
+      if (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES)
+        throw new Error("The memory exceeds the edit limit.");
+      return {
+        type: command.type,
+        botId: command.botId === null ? null : botId(command.botId),
+        undo: id(command.undo, "removal"),
+        text,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "removeMemoryItem":
     case "readMemoryItemSource":
     case "editMemoryItemSource": {
       const about = {
@@ -6022,7 +6054,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         revision: id(command.revision, "memory revision"),
         stamp: gatewayStampOf(command.stamp),
       };
-      if (command.type === "readMemoryItemSource") return { type: command.type, ...about };
+      if (command.type !== "editMemoryItemSource") return { type: command.type, ...about };
       const { text } = command;
       if (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES)
         throw new Error("The memory exceeds the edit limit.");
