@@ -3054,6 +3054,8 @@ export interface TaskServiceWait {
   service: ChatServiceName;
   /** What the place is called there; null when it has no name to say. */
   place: string | null;
+  /** What distinguishes the linked channel in Settings, without its address. */
+  channel?: { linkedAt: number; sameName?: true; server?: string };
   /** When the message got here. */
   at: number;
 }
@@ -3061,6 +3063,8 @@ export interface TaskServiceWait {
 /** What waits, or what became of it, with its words: read for the open task and kept nowhere. */
 export interface ServiceWaitCard extends Omit<TaskServiceWait, "stands"> {
   stands: ServiceWaitStands;
+  /** The open channel, for the link to it on the card. */
+  link?: ServiceLink;
   /** It came in its person's own direct messages there. */
   direct?: true;
   /** The message it is about, as the task's transcript has it. */

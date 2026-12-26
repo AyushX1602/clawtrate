@@ -3,6 +3,8 @@
 // it ("your Slack messages"), and a person never sees how the link works inside.
 import {
   CHAT_FILE_MAX_BYTES,
+  serviceChannel,
+  type TaskServiceWait,
   type ChatServiceName,
   type ServiceLink,
   type ServiceLinking,
@@ -369,14 +371,22 @@ export function placeTitle(link: ServiceLink, now = Date.now()): string {
 
 /** The channel's server in Discord, only where that tells it from another of the same name beside it. */
 function inServer(link: ServiceLink, beside: readonly ServiceLink[]): string {
-  const { id, place, service, workspace } = link;
-  if (service !== "discord" || place === null || workspace === null) return "";
-  const twins = beside.filter((each) => each.id !== id && each.place === place);
-  return twins.length > 0 &&
-    twins.every((each) => each.workspace !== workspace && each.workspaceId !== link.workspaceId)
-    ? ` in ${workspace}`
-    : "";
+  const { server } = serviceChannel(link, beside);
+  return server ? ` in ${server}` : "";
 }
+
+/** The same distinction on a Post card and in the list of links. */
+export function channelName(
+  place: string | null,
+  channel: NonNullable<TaskServiceWait["channel"]>,
+  now: number,
+): string {
+  const { linkedAt, sameName, server } = channel;
+  if (place === null) return placeName({ place, direct: false, linkedAt }, now);
+  if (server) return `${place} in ${server}`;
+  return sameName ? `${place}, linked ${linkedWhen(linkedAt, now)}` : place;
+}
+
 /** What tells a place from another of the same name beside it, after that name: when it was linked. */
 function linkedApart(link: ServiceLink, beside: readonly ServiceLink[], now: number): string {
   const title = placeTitle(link, now);
@@ -392,7 +402,10 @@ export const placeTitleBeside = (
   link: ServiceLink,
   beside: readonly ServiceLink[],
   now = Date.now(),
-): string => `${placeTitle(link, now)}${inServer(link, beside) || linkedApart(link, beside, now)}`;
+): string =>
+  link.direct || link.place === null
+    ? `${placeTitle(link, now)}${linkedApart(link, beside, now)}`
+    : channelName(link.place, serviceChannel(link, beside), now);
 
 /** `placeWords`, told from the others beside it. A server's name says by itself that it is Discord. */
 export function placeWordsBeside(

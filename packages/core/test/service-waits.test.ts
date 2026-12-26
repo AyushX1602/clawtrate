@@ -138,7 +138,11 @@ describe("#4187: what waits from Slack and Discord", () => {
     const kept = (serviceWaits: TaskServiceWait[]) =>
       enforceState({ ...initialState, tasksByBot: { otto: [task({ serviceWaits })] } }).tasksByBot
         .otto?.[0]?.serviceWaits;
-    expect(kept([post])).toEqual([post]);
+    const named = {
+      ...post,
+      channel: { linkedAt: 12, sameName: true as const, server: "Harbour" },
+    };
+    expect(kept([post, named])).toEqual([post, named]);
     expect(kept(many)).toHaveLength(MAX_SERVICE_WAITS);
   });
 

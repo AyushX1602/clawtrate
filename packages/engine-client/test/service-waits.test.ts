@@ -9,6 +9,8 @@ import {
   chatEngine,
   chatService,
   DIRECT,
+  discord,
+  DISCORD_CHANNEL,
   soon,
 } from "../../engine/test/chat-service-stand-in.ts";
 import { SECRET } from "../../engine/test/socket.ts";
@@ -60,7 +62,14 @@ it("#4187: a reply that waits is on its chat, with its place and no word of it, 
   const { card, key, seq } = await shown(me);
   const task = waiting(me)!;
   expect(task.serviceWaits).toEqual([
-    { seq, stands: "post", service: "slack", place: "#rota", at: expect.any(Number) },
+    {
+      seq,
+      stands: "post",
+      service: "slack",
+      place: "#rota",
+      channel: { linkedAt: expect.any(Number) },
+      at: expect.any(Number),
+    },
   ]);
   // Its own run is over: only the reply waits.
   expect(task.status).toBe("done");
@@ -70,6 +79,8 @@ it("#4187: a reply that waits is on its chat, with its place and no word of it, 
     stands: "post",
     service: "slack",
     place: "#rota",
+    channel: task.serviceWaits![0]!.channel,
+    link: me.client.state.serviceLinks!.links[0],
     at: task.serviceWaits![0]!.at,
     messageId: expect.any(String),
     turnId: expect.any(String),
@@ -85,6 +96,86 @@ it("#4187: a reply that waits is on its chat, with its place and no word of it, 
   });
   expect(await read(me, tasksOf(me).find((each) => each.key !== key)!.key)).toEqual([]);
 });
+
+it.each(["slack", "discord"] as const)(
+  "#5898: two %s channels keep their own descriptions and Post goes to each original thread once",
+  async (name) => {
+    const service = await chatService();
+    const signed = discord();
+    const engine = await chatEngine(service, {
+      config: { origin: service.origin, discordKey: signed.key },
+    });
+    const places =
+      name === "slack"
+        ? [CHANNEL, { ...CHANNEL, placeId: "C2" }]
+        : [
+            DISCORD_CHANNEL,
+            {
+              ...DISCORD_CHANNEL,
+              workspaceId: "200000000000000005",
+              placeId: "300000000000000006",
+            },
+          ];
+    const destinations = [];
+    for (const [index, place] of places.entries()) {
+      const server = index === 0 ? "Garden" : "Harbour";
+      if (name === "discord") {
+        service.placeName = "#general";
+        service.linkedAs = { server };
+      }
+      const { request } = await engine.call<{ request: string }>("start", { service: name });
+      await engine.call("finish", { request, code: "good" });
+      service.mention(request, place);
+      const { placeId, workspaceId } = place;
+      await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm", placeId }));
+      const { linkId } = await engine.call<{ linkId: string }>("confirm", {
+        request,
+        placeId,
+        botId: "maple",
+        replaces: null,
+      });
+      const event =
+        name === "discord"
+          ? signed.interaction({ channel_id: placeId, guild_id: workspaceId })
+          : { threadId: `100.${index + 1}` };
+      service.deliver(linkId, event);
+      await soon(() => expect(engine.links()?.waiting).toHaveLength(index + 1));
+      destinations.push({ linkId, threadId: event.threadId, place, server });
+    }
+    const me = await peer(`ws://127.0.0.1:${engine.engine.port}/ws`, {
+      credential: SECRET,
+      showsServiceWaits: true,
+    });
+    await until(me.client, () => tasksOf(me).filter((task) => task.serviceWaits).length === 2);
+    const waits = await engine.waiting();
+    const cards = [];
+    for (const { linkId, place, server } of destinations) {
+      const { taskId, seq } = waits.find((wait) => wait.linkId === linkId)!;
+      const summary = tasksOf(me).find((task) => task.key === taskId)!.serviceWaits![0]!;
+      const [card] = await read(me, taskId);
+      const link = me.client.state.serviceLinks!.links.find((each) => each.id === linkId)!;
+      expect(link).toMatchObject({ placeId: place.placeId, workspaceId: place.workspaceId });
+      expect(summary.channel).toEqual({
+        linkedAt: link.linkedAt,
+        ...(name === "discord" && { sameName: true, server }),
+      });
+      expect(card).toMatchObject({ ...summary, link });
+      expect(summary).not.toHaveProperty("link");
+      cards.push({ seq, digest: card!.reply!.digest });
+    }
+    for (const [i, card] of cards.entries())
+      await expect(decide(me, card.seq, "post", cards[1 - i]!.digest)).rejects.toThrow(
+        "has changed",
+      );
+    expect(service.texts()).toEqual([]);
+    for (const { seq, digest } of cards.reverse()) await decide(me, seq, "post", digest);
+    expect(
+      service.posted
+        .filter((each) => each.what.as === "post")
+        .map(({ linkId, threadId }) => ({ linkId, threadId })),
+    ).toEqual(destinations.reverse().map(({ linkId, threadId }) => ({ linkId, threadId })));
+  },
+);
 
 it("#4187: why an answer waits is on its card as the engine said it", async () => {
   const { engine } = await asked();

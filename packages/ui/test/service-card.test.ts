@@ -3,6 +3,8 @@
 // something waits. The looks are in visual/service-cards.visual.spec.ts.
 import {
   initialState,
+  serviceChannel,
+  type ServiceLink,
   type BridgeCommand,
   type ChatServiceName,
   type ClawtrateBridge,
@@ -26,6 +28,7 @@ import {
   readFirstLine,
   startOf,
   staysLine,
+  waitTitle,
 } from "../src/cards/service-card-words.ts";
 import {
   openWaits,
@@ -127,17 +130,106 @@ const redraw = (wait: ShownWait, decide: ServiceWaits["decide"] = async () => {}
   act(() => view!.update(drawn(wait, decide)));
 
 describe("a reply others would see", () => {
+  it("#5898: an unnamed channel has its Settings time and opens its own address while Post waits", async () => {
+    const now = at(23, 12, 0);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    onTestFinished(() => {
+      clock.mockRestore();
+    });
+    const link: ServiceLink = {
+      service: "slack",
+      workspace: "Garden",
+      workspaceId: "W1",
+      id: "one",
+      botId: "garden",
+      place: null,
+      placeId: "C1",
+      direct: false,
+      audience: "shared",
+      by: null,
+      linkedAt: at(23, 9, 2),
+      use: null,
+      read: null,
+      trouble: null,
+    };
+    const one = shown(card({ place: null, link, channel: { linkedAt: link.linkedAt } }));
+    const root = await draw(one);
+    const anchors = () => root.findAll((node) => node.type === "a");
+    const check = (where: string, id: string) => {
+      const [heading] = root.findAll((node) => node.type === "h2");
+      expect(textOf(heading!).replace(/\s/gu, " ")).toBe(`Post this in ${where}?`);
+      expect(root.findAll((node) => node.type === "section")[0]!.props["aria-labelledby"]).toBe(
+        heading!.props.id,
+      );
+      expect(
+        anchors().map((node) => ({
+          ...node.props,
+          "aria-label": String(node.props["aria-label"]).replace(/\s/gu, " "),
+        })),
+      ).toMatchObject([
+        {
+          href: `https://slack.com/app_redirect?team=W1&channel=${id}`,
+          "aria-label": `Open in Slack, ${where}`,
+        },
+      ]);
+      expect(textOf(root)).toContain("Everyone there sees it.");
+    };
+    check("the channel you linked at 9:02 AM", "C1");
+    const other = { ...link, id: "two", placeId: "C2", linkedAt: at(22, 9, 2) };
+    await redraw({ ...one, link: other, channel: { linkedAt: other.linkedAt } });
+    check("the channel you linked on Dec 22 at 9:02 AM", "C2");
+    await redraw({ ...one, link: { ...other, linkedAt: link.linkedAt } });
+    check("the channel you linked at 9:02 AM", "C2");
+    await redraw({ ...one, link: { ...link, placeId: "bad address" } });
+    expect(anchors()).toEqual([]);
+    await redraw({ ...one, gone: true });
+    expect(anchors()).toEqual([]);
+    await redraw({ ...one, stands: "start" });
+    expect(anchors()).toEqual([]);
+  });
+
+  it("#5898: matching channel names use a distinct Discord server or the time linked", () => {
+    const link: ServiceLink = {
+      service: "discord",
+      workspace: "Garden",
+      workspaceId: "1",
+      id: "one",
+      botId: "garden",
+      place: "#general",
+      direct: false,
+      audience: "shared",
+      by: null,
+      linkedAt: at(23, 9, 2),
+      use: null,
+      read: null,
+      trouble: null,
+    };
+    const other = { ...link, id: "two", botId: "harbour", workspace: "Harbour", workspaceId: "2" };
+    const title = (one: ServiceLink, two: ServiceLink) =>
+      waitTitle(
+        card({ place: one.place, service: one.service, channel: serviceChannel(one, [one, two]) }),
+        at(23, 12, 0),
+      ).replace(/\s/gu, " ");
+    expect(title(link, other)).toBe("Post this in #general in Garden?");
+    expect(title(other, link)).toBe("Post this in #general in Harbour?");
+    expect(title(link, { ...other, workspace: "Garden" })).toBe(
+      "Post this in #general, linked at 9:02 AM?",
+    );
+    expect(title({ ...link, workspace: null }, other)).toBe(
+      "Post this in #general, linked at 9:02 AM?",
+    );
+    expect(title(link, { ...other, service: "slack" })).toBe("Post this in #general?");
+  });
+
   it("#4187: the card asks with the place, says who sees it, and shows exactly what is posted", async () => {
     const files = [
       { id: "f1", name: "rota.csv", stays: false },
       { id: "f2", name: "plan.txt", stays: true },
     ];
     const decide = vi.fn(async () => {});
-    const wait = shown(card({}, { files, text: "On:\n  • Hall" }));
+    const wait = shown(card({ channel: { linkedAt: 1 } }, { files, text: "On:\n  • Hall" }));
     const root = await draw(wait, decide);
-    expect(root.findAll((node) => node.type === "h2").map(textOf)).toEqual([
-      "Post this in #rota on Slack?",
-    ]);
+    expect(root.findAll((node) => node.type === "h2").map(textOf)).toEqual(["Post this in #rota?"]);
     expect(root.findAll((node) => node.type === "p").map(textOf)).toEqual([
       "Everyone in #rota sees it.",
       "On:\n  • Hall",
@@ -683,6 +775,7 @@ describe("that something waits is seen without opening the chat", () => {
     service: "slack" as ChatServiceName,
     place,
     at: 5,
+    ...(place && { channel: { linkedAt: 1 } }),
   });
   const task = (key: string, ...waits: ReturnType<typeof wait>[]) =>
     ({
@@ -716,7 +809,7 @@ describe("that something waits is seen without opening the chat", () => {
         return [kind, decision, change];
       });
     expect(words(wait("post"))).toEqual([
-      ["Approval", "Post this in #rota on Slack?", "Posting lets everyone in #rota see it."],
+      ["Approval", "Post this in #rota?", "Posting lets everyone in #rota see it."],
     ]);
     expect(words(wait("post", null))).toEqual([
       ["Approval", "Post this in Slack?", "Posting lets everyone there see it."],
