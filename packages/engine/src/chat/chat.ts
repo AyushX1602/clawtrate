@@ -36,7 +36,17 @@ import type { ChatFiles } from "./service-files.ts";
 import { withoutMissing } from "./commands.ts";
 import type { FromChannel, NotRead } from "./reading.ts";
 import { broughtIn, forgetRemovedPeople } from "./tables.ts";
-import { ACCOUNT_CARD, ALLOW_REQUEST, ANSWER_FIRST, canAskFor, workLine } from "./work.ts";
+import {
+  ACCOUNT_CARD,
+  ALLOW_REQUEST,
+  ANSWER_FIRST,
+  FILE_NOT_SENT,
+  fileNoticeId,
+  noteBlockedFile,
+  ownerFileCard,
+  canAskFor,
+  workLine,
+} from "./work.ts";
 
 /** An event leaves the record this long after it came, and a message this old is never taken. */
 export const EVENTS_KEPT_MS = 30 * 24 * 60 * 60_000;
@@ -1656,6 +1666,8 @@ export class Chat {
       .filter((each) => each.role === "bot" && each.turnId === turn.id && each.progress !== true);
     const files = said.flatMap(({ file }) => file ?? []);
     const words = said.map((each) => each.text.trim()).filter((text) => text !== "");
+    if (this.#state.receipt(fileNoticeId(turn.id))?.status === "accepted")
+      words.push(FILE_NOT_SENT);
     const text = words.join("\n\n") || files.map(({ name }) => name).join(", ");
     return text === "" ? undefined : { text, files };
   }
@@ -1669,6 +1681,15 @@ export class Chat {
       .get(turnId);
     if (row === undefined) return;
     const seq = Number(row.seq);
+    // The waiting tool resumes after this turn's reply can already have gone out.
+    if (
+      turn?.status === "finished" &&
+      this.#state.requestsOf(turnId).some((request) =>
+        ownerFileCard(request) &&
+        (request.answer as { optionId?: string } | null)?.optionId !== "allow_once",
+      )
+    )
+      noteBlockedFile(this.#record, turn.taskId, turnId, this.#options.clock.now());
     const answer = this.#answerOf(turnId);
     const live = this.#live(seq);
     if (turn === undefined || answer === undefined || live === undefined) {

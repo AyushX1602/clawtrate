@@ -13,6 +13,7 @@
 // Nothing else changes: not the record, not a real message's id, not a receipt, and not an
 // ordinary queued message.
 import { DECLINES } from "@clawtrate/agents";
+import { ownerFileCard } from "./chat/work.ts";
 import { withQuotes } from "./turns/quotes.ts";
 import { withoutUsed } from "./turns/usage.ts";
 import type { StoredEvent } from "./types.ts";
@@ -223,14 +224,14 @@ export const sentTo = (event: StoredEvent, view: View): boolean =>
   (view.progress || event.kind !== "message.progress" || event.payload.progress !== true) &&
   ((view.mail && view.mailFiles) || !cardFile(event));
 
-/**
- * A request, or its `request.changed` payload, with its `address` as the last line of its words for
- * `owners`, the owner's own devices; any other connection is sent none of it.
- */
-function withAddress<T extends { prompt?: unknown; address?: unknown }>(
-  request: T,
-  owners: boolean,
-): T {
+/** Keep private details off other devices before an older app's view puts files in the prompt. */
+function withOwnerDetails<
+  T extends { prompt?: unknown; address?: unknown; ownerOnly?: unknown; files?: unknown },
+>(request: T, owners: boolean): T {
+  if (!owners && ownerFileCard(request)) {
+    const { files: _files, address: _address, ...rest } = request;
+    return { ...rest, prompt: "Only the computer owner can approve this file." } as T;
+  }
   if (request.address === undefined) return request;
   const { address, ...rest } = request;
   if (!owners) return rest as unknown as T;
@@ -288,7 +289,7 @@ export function viewEvent(given: StoredEvent, view: View, owners = false): Store
   const recovered = view.recovery ? retried : eventWithoutRecovery(retried);
   const asked =
     recovered.kind === "request.changed"
-      ? viewRequest(withAddress(recovered.payload, owners), view)
+      ? viewRequest(withOwnerDetails(recovered.payload, owners), view)
       : recovered.payload;
   const mailed = asked === recovered.payload ? recovered : { ...recovered, payload: asked };
   return view.quotes || mailed.kind !== "message.sent"
@@ -305,7 +306,7 @@ export function viewHeld<
       ? held
       : {
           ...held,
-          requests: held.requests.map((each) => viewRequest(withAddress(each, owners), view)),
+          requests: held.requests.map((each) => viewRequest(withOwnerDetails(each, owners), view)),
         };
   const retried = view.retries ? asked : olderTurns(asked);
   const marked = view.progress

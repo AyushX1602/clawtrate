@@ -11,6 +11,7 @@ import {
   type RequestOption,
   runsWithNoCard,
 } from "@clawtrate/agents";
+import { FILE_NOT_SENT, noteBlockedFile } from "../chat/work.ts";
 import { ENGINE_CARD } from "../chat/tables.ts";
 import { usableTimeZone } from "../situation.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
@@ -21,6 +22,7 @@ import type { ComputerRequests } from "../computer-requests.ts";
 import { COMPUTERS_WORDS } from "./computers.ts";
 import { draftAsked, refusedAccess } from "./google.ts";
 import { botNamed } from "./message-bot.ts";
+import { fileReview } from "./send-file.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
 import type { OutgoingFile } from "./outgoing.ts";
 import { goesOn, refuse, runningTurn, type Tool, ToolRefusal, type ToolContext } from "./tool.ts";
@@ -188,9 +190,20 @@ export async function askPerson(
     }));
   };
 
-  const { prompt, meant } = checked();
+  const checkedCall = checked();
+  const review =
+    tool.name === "send_file" && approved?.[0] !== undefined
+      ? record.view((state) => fileReview(state, turnId, approved[0]!.name, context.offered?.from))
+      : undefined;
+  const withheld = (why: string): never => {
+    if (review) noteBlockedFile(record, context.taskId, turnId, context.now?.() ?? Date.now());
+    return notAllowed(why);
+  };
+  // A private chat takes a yes only from its linker. Another Owner can't approve for the computer owner.
+  if (review && !review.canApprove) return withheld(FILE_NOT_SENT);
+  const prompt = review?.prompt ?? checkedCall.prompt;
   const draft = record.view((state) => draftAsked(state, tool.name, input))?.draft;
-  const details = cardDetails(tool.name, input);
+  const details = review ? undefined : cardDetails(tool.name, input);
   if (details?.textCut) return refuse(TOO_LONG);
   const requestId = `${ENGINE_CARD}${randomUUID()}`;
   const request = {
@@ -205,7 +218,7 @@ export async function askPerson(
     ...details,
     ...(draft !== undefined && { action: { kind: "access", draft } }),
     ...(ruleAsked && { ruleAsked }),
-    ...(tool.name === ADD_SUBSCRIPTION && record.view((state) => state.team())
+    ...(review || (tool.name === ADD_SUBSCRIPTION && record.view((state) => state.team()))
       ? { ownerOnly: true }
       : {}),
     ...(approved !== undefined && { files: approved.map(({ name, size }) => ({ name, size })) }),
@@ -214,18 +227,20 @@ export async function askPerson(
     turnId,
     requestId,
     () => context.commit("turn.request", request).events.length > 0,
+    review ? AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)]) : signal,
   );
   if (answer === undefined) {
     // Nobody waits for it now: the card closes, so no yes is taken with nothing left to run.
     if (record.view((state) => state.request(turnId, requestId))?.status === "open")
       context.commit("turn.request", { ...request, status: "dismissed", unanswered: true });
     // A Stop can come right after the yes: then the run was stopped, not left without an answer.
-    return notAllowed(goesOn(context) ? NOT_ANSWERED : STOPPED);
+    return withheld(goesOn(context) ? NOT_ANSWERED : STOPPED);
   }
-  if (!("optionId" in answer) || answer.optionId !== ALLOW) return notAllowed(DECLINED);
+  if (!("optionId" in answer) || answer.optionId !== ALLOW) return withheld(DECLINED);
   const now = checked();
   // A task a message goes to is the one its id names, whatever its agent calls it meanwhile.
-  const reworded = now.prompt !== prompt && tool.name !== WRITE_TOOL;
-  if (reworded || now.meant !== meant) return notAllowed(CHANGED);
+  const reworded = now.prompt !== checkedCall.prompt && tool.name !== WRITE_TOOL;
+  if (reworded || now.meant !== checkedCall.meant) return notAllowed(CHANGED);
+  if (review) return approved?.map((file) => ({ ...file, recipients: review.recipients }));
   return approved;
 }

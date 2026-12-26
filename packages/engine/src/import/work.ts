@@ -36,6 +36,7 @@ import {
 import type { BotRow } from "../bots/record.ts";
 import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import { SECRET_FILE } from "../safe-file-name.ts";
 import { writtenIn } from "../moved-writer.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import type { DirectRequest } from "../bots/work.ts";
@@ -90,9 +91,6 @@ const WHERE_MAX_CHARS = 300;
 export const PROGRESS_EVERY_MS = 1000;
 /** A name an import writes into a bot's folder: a plain one short enough to be made. */
 const SEGMENT = { test: isNewPlainName };
-/** A file named like a store of secrets: never copied out of a skill. */
-const SECRET_FILE =
-  /^(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|auth\.json|credentials(\..*)?|id_(rsa|dsa|ecdsa|ed25519)(\..*)?|.*\.(pem|key|p12|pfx)|.*token.*\.json)$/i;
 
 interface FoundHome {
   id: string;

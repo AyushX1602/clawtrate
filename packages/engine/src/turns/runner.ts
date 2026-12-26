@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { folderHolds } from "./retry.ts";
 import { mayGoAgain } from "./recovery.ts";
-import { join, sep } from "node:path";
+import { basename, join, sep } from "node:path";
 import {
   asksHeld,
   cleanText,
@@ -47,6 +47,7 @@ import {
 } from "@clawtrate/agents";
 import { entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
+import { SECRET_FILE } from "../safe-file-name.ts";
 import {
   checkHome as homeChecked,
   homeChangedLine,
@@ -141,7 +142,13 @@ import { TaskAnswer } from "./task-result.ts";
 import type { ChatReadOf } from "@clawtrate/core/chat-service";
 import type { LimitedInput, LimitedTurn } from "../chat/limited.ts";
 import { withoutAsks } from "../chat/reading.ts";
-import { CANT_ONLY_ANSWER, CANT_WORK, ONLY_ANSWERS_HERE, WORK_OFF } from "../chat/work.ts";
+import {
+  CANT_ONLY_ANSWER,
+  CANT_WORK,
+  ONLY_ANSWERS_HERE,
+  sharedReply,
+  WORK_OFF,
+} from "../chat/work.ts";
 import type { Live } from "./live.ts";
 import type { LoadingTasks } from "./loading.ts";
 import {
@@ -2057,6 +2064,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Each attempt's replies are its own: one a restart put back never takes an earlier one's.
     const messageId = `${turn.prefix}/${event.id}`;
     if (turn.whole.has(messageId)) return;
+    // A destination can arrive in pieces. Wait for the whole link before showing or saving it.
+    if (
+      event.streaming &&
+      event.text.includes("](") &&
+      replyFiles !== undefined &&
+      turn.session?.machine === undefined &&
+      turn.session?.ownFolder === undefined &&
+      record.view((state) => sharedReply(state, turn.id))
+    )
+      return;
     // Words that so far repeat the turn's last words, with nothing between, wait until they are
     // whole: the same words again are left out, and the words said first stand for them (#4745).
     // Words that turn out to be new are shown and written from then on, all of them so far.
@@ -2101,7 +2118,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   const store = (turn: Running, event: MessageEvent, messageId: string): void => {
     // A whole reply's links to files in the bot's folder point at those files, handed in the task
-    // after it: its place is kept first, with its words as written.
+    // after it. Reserve its place without recording any unreviewed destinations.
     // Not from another machine: its links name files in its folder there, not here. Nor from a
     // session that only answers, which can reach no file.
     const text =
@@ -2116,8 +2133,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             (kind, payload) => report(turn, kind, payload),
             () => {
               if (!turn.written.has(messageId))
-                report(turn, "turn.message", { messageId, text: event.text, whole: false });
+                report(turn, "turn.message", { messageId, text: "", whole: false });
             },
+            turn.id,
+            clock.now(),
           );
     dropUnwritten(turn, messageId);
     turn.written.set(messageId, clock.now());
@@ -2473,6 +2492,18 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           return [{ ...named, path: named.path.split("/").at(-1)!, outside: true as const }];
         });
         const files = kind === "file_change";
+        // The raw call is shared too, and can arrive before the engine verifies its ticket.
+        const input = event.input;
+        const privateSend =
+          kind === "tool_call" &&
+          (event.title === `${ENGINE_TOOLS}send_file` ||
+            event.title === `${TOOL_SERVER_NAME}: send_file` ||
+            turn.engine.get(itemId)?.tool === "send_file") &&
+          typeof input === "object" &&
+          input !== null &&
+          "path" in input &&
+          typeof input.path === "string" &&
+          SECRET_FILE.test(basename(input.path));
         const title = files ? fileChangeTitle(changes ?? []) : event.title;
         const said = files ? withoutPaths(held, event.changes ?? [], event.detail) : event.detail;
         const detail =
@@ -2506,7 +2537,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           kind,
           status,
           title,
-          detail: detail ?? null,
+          detail: privateSend ? null : (detail ?? null),
           ...changed,
           ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),
           ...engineFields(turn.engine.get(itemId)),
@@ -2518,7 +2549,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           if (thought) turn.written.set(itemId, clock.now());
           report(turn, "turn.item", {
             ...shown,
-            ...inputOf(turn, itemId, files ? undefined : event.input),
+            ...inputOf(turn, itemId, files || privateSend ? undefined : input),
           });
         };
         if (later) writeLater(turn, itemId, write);

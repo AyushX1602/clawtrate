@@ -43,7 +43,8 @@ import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { shownName } from "../bots/index.ts";
 import { macAccessWritten, macLevelOf, macPermission } from "../bots/mac-access.ts";
 import { isClosedTo } from "../bots/bot.ts";
-import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
+import { FILE_NOT_SENT } from "../chat/work.ts";
+import { fileReview, MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
 import { copyFiles, newFiles, type NamedFile } from "./put.ts";
 import { chatNoteEvents } from "../turns/chat-note.ts";
@@ -976,6 +977,12 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
         ? state.handedAtPath(task.id, pathHash)
         : undefined);
     const turnId = state.runningTurn(task.id)?.id ?? null;
+    // A link in a reply can hand over a file without a tool call. It has no yes of its own.
+    const review =
+      type === "application/vnd.clawtrate.page"
+        ? undefined
+        : fileReview(state, turnId ?? undefined, String(name));
+    if (review?.recipients !== command.payload.recipients) return { refused: FILE_NOT_SENT };
     const named =
       typeof command.payload.document === "string"
         ? oneLine(command.payload.document).slice(0, MAX_DOCUMENT_NAME_CHARS)

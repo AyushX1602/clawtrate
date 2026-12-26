@@ -4191,7 +4191,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const taskId = event.taskId;
       const viewer = eventViewer(event, connection);
       const { scopes = [], deviceId } = connection;
-      const addressed = event.payload.address !== undefined && isOwners(scopes, deviceId);
+      const addressed =
+        (event.payload.address !== undefined || event.payload.ownerOnly === true) &&
+        isOwners(scopes, deviceId);
       const closed = saysAccounts(event) && accountsClosed(connection);
       const key = `${closed}:${addressed}:${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${connection.drafts}:${JSON.stringify(viewer)}`;
       // A call's start, and a change of an app's own setting, say whether it is each person's own. A

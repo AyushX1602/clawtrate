@@ -2,7 +2,7 @@
 // files. A file the bot made always arrives as a file: the engine reads each linked path as
 // `send_file` reads one, within the same limits, and hands it, and the reply's link points at the
 // file in the task. A path it can't hand stays as the bot wrote it.
-import { isAbsolute, relative, sep } from "node:path";
+import { basename, isAbsolute, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -11,6 +11,8 @@ import type { EngineRecord } from "../record.ts";
 import type { CommitResult, Payload } from "../types.ts";
 import { MAX_SENT_FILE_BYTES } from "../wire/frames.ts";
 import type { FileStore } from "./files.ts";
+import { FILE_NOT_SENT, noteBlockedFile, sharedReply } from "../chat/work.ts";
+import { SECRET_FILE } from "../safe-file-name.ts";
 import { typeOf } from "./send-file.ts";
 
 /** The most files one reply hands. */
@@ -34,6 +36,8 @@ export interface ReplyFiles {
     text: string,
     commit: (kind: string, payload: Payload) => CommitResult | undefined,
     before: () => void,
+    turnId: string,
+    at: number,
   ): string;
 }
 
@@ -73,9 +77,13 @@ export function createReplyFiles(options: {
 }): ReplyFiles {
   const { record, botsRoot, files, sweep } = options;
   return {
-    hand(taskId, text, commit, before) {
-      const botId = record.view((state) => state.task(taskId)?.botId);
-      if (botId === undefined || !text.includes("](")) return text;
+    hand(taskId, text, commit, before, turnId, at) {
+      if (!text.includes("](")) return text;
+      const { botId, shared } = record.view((state) => ({
+        botId: state.task(taskId)?.botId,
+        shared: sharedReply(state, turnId),
+      }));
+      if (botId === undefined) return text;
       const folder = join(botsRoot, botId);
       let real = folder;
       try {
@@ -84,17 +92,20 @@ export function createReplyFiles(options: {
         // A folder that isn't there hands nothing; each read below says so.
       }
       // Each file once, by where it is: two links to one file are one file.
-      const byPath = new Map<string, string | null>();
-      const fileOf = (path: string): string | null => {
+      type Handed = string | null | false;
+      const byPath = new Map<string, Handed>();
+      const fileOf = (path: string): Handed => {
+        // Even a link past the limit or to a file handed earlier can expose its path or title.
+        if (shared && SECRET_FILE.test(basename(path))) return false;
         const known = byPath.get(path);
         if (known !== undefined) return known;
-        let found: string | null = null;
-        if (byPath.size < MAX_LINKED_FILES) found = handOne(path);
+        if (byPath.size >= MAX_LINKED_FILES) return null;
+        const found = handOne(path);
         byPath.set(path, found);
         return found;
       };
       let ready = false;
-      const handOne = (path: string): string | null => {
+      const handOne = (path: string): Handed => {
         let bytes: Uint8Array;
         try {
           bytes = readBotBytes(botsRoot, botId, path, MAX_SENT_FILE_BYTES);
@@ -123,6 +134,7 @@ export function createReplyFiles(options: {
             size: bytes.byteLength,
             hash,
           });
+          if (result?.receipt.error === FILE_NOT_SENT) return false;
           const file = result?.events.find((event) => event.kind === "file.sent")?.payload.file;
           return typeof file === "object" &&
             file !== null &&
@@ -135,14 +147,21 @@ export function createReplyFiles(options: {
           sweep();
         }
       };
-      return text.replace(LINK, (whole, destination: string, title: string) => {
+      let blocked = false;
+      const reply = text.replace(LINK, (whole, destination: string, title: string) => {
         const href = destination.startsWith("<") ? destination.slice(1, -1) : destination;
         const path = insideBot(href, folder, real);
         const id = path === undefined ? null : fileOf(path);
+        if (id === false) {
+          blocked = true;
+          return "]";
+        }
         if (id === null) return whole;
         const link = [record.engineId, taskId, id].map(encodeURIComponent).join("/");
         return `](clawtrate://file/${link}${title})`;
       });
+      if (blocked) noteBlockedFile(record, taskId, turnId, at);
+      return reply;
     },
   };
 }

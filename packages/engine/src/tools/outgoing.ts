@@ -25,6 +25,8 @@ export interface OutgoingFile {
   readonly type: string;
   readonly size: number;
   readonly hash: string;
+  /** The readers of a sensitive file when the owner was asked, checked again after a remote transfer. */
+  readonly recipients?: string;
 }
 
 /** What the files go with, as "a message", and the most they may be together. */

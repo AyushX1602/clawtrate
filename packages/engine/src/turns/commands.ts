@@ -21,7 +21,7 @@ import { macControlRefusal } from "../bots/mac-level.ts";
 import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
 import { ENGINE_CARD, letInByYes } from "../chat/tables.ts";
-import { hasAccountsToClose, ONLY_THEIRS } from "../chat/work.ts";
+import { hasAccountsToClose, ONLY_THEIRS, ownerFileCard } from "../chat/work.ts";
 import { cantPassOnTo, keptFromBot } from "../connections/google-models.ts";
 import { mailChanged } from "../connections/record.ts";
 import { messageQuotes } from "./quotes.ts";
@@ -529,7 +529,9 @@ export function closedUnanswered(request: AgentRequest): NewEvent | undefined {
   const own = t3Code !== undefined || (action === undefined && requestId.startsWith(ENGINE_CARD));
   if (!own || kind !== "approval" || request.status !== "open") return undefined;
   const closed = { turnId, requestId, kind, prompt, options, status: "dismissed" };
-  return { kind: "request.changed", taskId, payload: { ...closed, unanswered: true } };
+  // The closing event repeats the prompt and needs the same visibility as the open card.
+  const file = ownerFileCard(request) ? { ownerOnly: true, files: request.files } : {};
+  return { kind: "request.changed", taskId, payload: { ...closed, ...file, unanswered: true } };
 }
 
 const leftUnanswered = (state: StateView, turn: Turn): NewEvent[] =>

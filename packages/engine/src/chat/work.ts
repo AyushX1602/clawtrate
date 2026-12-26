@@ -11,10 +11,12 @@
 // - Its tools are a list of its own, and any other is refused.
 // - Each request leaves one line in its chat: where it came from and what was allowed.
 import { DECLINES, WEB_TOOLS } from "@clawtrate/agents";
+import type { EngineRecord } from "../record.ts";
 import type { AgentRequest, NewEvent, StateView } from "../types.ts";
 import { ENGINE_RULES } from "../rules.ts";
 import { accountsClosedBy, SERVICE_NAMES, workIn } from "../turns/speaker.ts";
 import type { ChatService, ConnectionCapability } from "../wire/frames.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { Outside } from "./tables.ts";
 
 /** The one card of a request that asks for a connected account: this, then the account's id. */
@@ -61,6 +63,27 @@ export const NOT_AS_IT_IS: ReadonlySet<string | null> = new Set([
   CANT_ONLY_ANSWER,
   ONLY_ANSWERS_HERE,
 ]);
+
+export const sharedReply = (state: StateView, turnId: string): boolean =>
+  state.severalPeople() || workIn(state, turnId) !== undefined;
+
+export const ownerFileCard = (request: { ownerOnly?: unknown; files?: unknown }): boolean =>
+  request.ownerOnly === true && Array.isArray(request.files);
+
+/** The same notice in the task and in its private reply, once per turn. */
+export const fileNoticeId = (turnId: string): string =>
+  `${REPORT_ID_PREFIX}file-not-sent:${turnId}`;
+export const FILE_NOT_SENT =
+  "Clawtrate blocked an attempt to send a file without the computer owner's approval.";
+
+export function noteBlockedFile(record: EngineRecord, taskId: string, turnId: string, at: number) {
+  record.commit({
+    id: fileNoticeId(turnId),
+    kind: "turn.line",
+    payload: { taskId, text: FILE_NOT_SENT },
+    at,
+  });
+}
 
 /** What the chat says where a request wanted an account it is closed to. */
 export const CLOSED: Record<Outside, string> = {

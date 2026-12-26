@@ -325,7 +325,9 @@ export interface StateView
    * Whose real work the message `messageId` started from their private chat (`chat/work.ts`), and
    * whether it still may go on; undefined for every other message.
    */
-  workOf(messageId: string): { service: ChatService; person: string; holds: boolean } | undefined;
+  workOf(
+    messageId: string,
+  ): { service: ChatService; person: string; holds: boolean; place: string | null } | undefined;
   /**
    * What first brought someone else's words into a chat a message came to through Slack or Discord,
    * other than a message there; undefined while nothing did, and for any other chat.

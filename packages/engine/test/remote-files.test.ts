@@ -68,6 +68,7 @@ import {
   startWork,
   type WorkClock,
 } from "../src/work.ts";
+import { addPerson } from "./helpers.ts";
 import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 /** The room a full disk says it has, while one is. */
@@ -1219,6 +1220,33 @@ describe("a file a bot moved to another computer sends", { timeout: 60_000 }, ()
       return requests[0]!;
     });
   };
+  it("#5965: a changed offer from another computer leaves a neutral notice in the team task", async () => {
+    const path = "out/sample.key";
+    const at = await sender(undefined, [sendFile(path), ...SAID]);
+    await at.restartHome((home) => {
+      const db = new DatabaseSync(join(home, RECORD));
+      addPerson(db);
+      db.close();
+    });
+    await at.connected();
+    writeFileSync(join(at.folder, path), "first");
+    const card = await askAbout(at);
+    expect(card.prompt).toContain("sample.key");
+    expect(card.prompt).toContain("Studio");
+    expect(card.prompt).toContain("everyone on the team");
+    writeFileSync(join(at.folder, path), "different");
+    await done(at.me, "command", "request.answer", {
+      turnId: card.turnId, requestId: card.id, answer: { optionId: "allow_once" },
+    });
+    await at.ends({ status: "finished" });
+    await nothingCame(at);
+    const { messages } = await at.task();
+    expect(messages).toContainEqual(expect.objectContaining({
+      role: "system", text: expect.stringContaining("blocked an attempt"),
+    }));
+    expect(messages.map(({ text }) => text).join(" ")).not.toMatch(/sample\.key|Studio/);
+  });
+
   it("#2531: a bot that asks before each use puts up its card at home, with the file and where it is, and a no asks for nothing", async () => {
     const at = await sender();
     const card = await askAbout(at);

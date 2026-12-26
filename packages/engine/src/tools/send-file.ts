@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
+import { quotedName } from "@clawtrate/agents";
 import { z } from "zod";
+import { SECRET_FILE } from "../safe-file-name.ts";
+import { FILE_NOT_SENT, noteBlockedFile } from "../chat/work.ts";
+import { SERVICE_NAMES, workIn } from "../turns/speaker.ts";
+import type { StateView } from "../types.ts";
 import { hashText } from "../bots/files.ts";
 import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { shownName } from "../bots/index.ts";
@@ -63,6 +68,30 @@ export function typeOf(bytes: Uint8Array, name: string): string {
     : "application/octet-stream";
 }
 
+// Every teammate can read a task, including the owner's own chat. A private service reply
+// also carries the files handed over in this turn.
+export function fileReview(
+  state: StateView,
+  turnId: string | undefined,
+  name: string,
+  from?: string,
+) {
+  if (!SECRET_FILE.test(name)) return undefined;
+  const people = state.people();
+  const work = workIn(state, turnId);
+  if (!people.length && !work) return undefined;
+  const to = [];
+  // The card stays in shared history. Keep the roster and the private chat's label off it.
+  if (people.length) to.push("everyone on the team");
+  if (work) to.push(`the private ${SERVICE_NAMES[work.service]} chat this request came from`);
+  const source = from === undefined ? "" : ` from ${quotedName(from)}`;
+  return {
+    prompt: `Send ${quotedName(shownName(name))}${source} to ${to.join(" and ")}? Its name looks like a key or sign-in.`,
+    recipients: JSON.stringify([turnId, people.map(({ id, name }) => [id, name]), work]),
+    canApprove: !work || (work.holds && work.person === state.ownerPerson()),
+  };
+}
+
 export const sendFile = defineTool({
   name: "send_file",
   description:
@@ -89,6 +118,11 @@ export const sendFile = defineTool({
         "Only when this file is one format of a document you also send in another format: the " +
           "document's name, such as Trail report. Give every format of it the same name.",
       ),
+  },
+  mustAsk({ path }, context) {
+    return context.record.view(
+      (state) => fileReview(state, context.turnId, basename(path)) !== undefined,
+    );
   },
   outgoing({ path }, context) {
     // One on another computer is known by what that computer offers: nothing is asked for yet.
@@ -119,7 +153,7 @@ export const sendFile = defineTool({
     const name = basename(path);
     const seen = context.approved?.[0];
     if (seen !== undefined && seen.hash !== hashText(bytes)) {
-      return refuse(
+      return transferFailed(context,
         `${name} changed after the person was asked, so their yes doesn't cover it. Nothing was ` +
           "sent. Ask again if it should still go.",
       );
@@ -139,7 +173,7 @@ function offeredTo(context: ToolContext, path: string) {
     try {
       offered.look();
     } catch (error) {
-      if (error instanceof NotTakenError) return refuse(error.message);
+      if (error instanceof NotTakenError) return transferFailed(context, error.message);
       throw error;
     }
     return { file, take };
@@ -157,6 +191,13 @@ function offeredTo(context: ToolContext, path: string) {
 
 const ENDED = "This run was stopped or ended first. Nothing was sent.";
 
+function transferFailed(context: ToolContext, reason: string): never {
+  if (context.approved?.[0]?.recipients === undefined || context.turnId === undefined)
+    return refuse(reason);
+  noteBlockedFile(context.record, context.taskId, context.turnId, context.now?.() ?? Date.now());
+  return refuse(FILE_NOT_SENT);
+}
+
 /** The bytes `take` gives, only while the call's run goes on: a Stop ends it at once. */
 async function whileItRuns(context: ToolContext, take: OfferedFile["take"]): Promise<Uint8Array> {
   const stop = new AbortController();
@@ -168,7 +209,7 @@ async function whileItRuns(context: ToolContext, take: OfferedFile["take"]): Pro
     const bytes = await take(AbortSignal.any([context.signal, stop.signal]));
     return goesOn(context) ? bytes : refuse(ENDED);
   } catch (error) {
-    if (error instanceof NotTakenError) return refuse(error.message);
+    if (error instanceof NotTakenError) return transferFailed(context, error.message);
     return error instanceof ToolRefusal || goesOn(context) ? Promise.reject(error) : refuse(ENDED);
   } finally {
     unsubscribe();
@@ -229,12 +270,17 @@ export function deliver(
       type,
       size: bytes.byteLength,
       hash,
+      ...(context.approved?.[0]?.recipients && { recipients: context.approved[0].recipients }),
       ...(path === undefined ? {} : { path }),
       ...(caption === undefined ? {} : { caption }),
       ...(document === undefined ? {} : { document }),
       ...(revises === undefined ? {} : { revises }),
     });
-    if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    if (result.receipt.status === "refused") {
+      if (result.receipt.error === FILE_NOT_SENT && context.turnId !== undefined)
+        noteBlockedFile(context.record, context.taskId, context.turnId, result.receipt.acceptedAt);
+      return refuse(result.receipt.error ?? "Refused.");
+    }
     const file = result.events.find((event) => event.kind === "file.sent")?.payload.file;
     // The name the task's file was recorded with; a page by its title, without its extension.
     const recorded =

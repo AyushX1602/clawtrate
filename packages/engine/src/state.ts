@@ -430,8 +430,8 @@ const SQL_HEARD_SERVICE = `SELECT 1 FROM meta WHERE key = '${HEARD_SERVICE}'`;
 const SQL_VIA = "SELECT via FROM messages WHERE task_id = ? AND via IS NOT NULL LIMIT 1";
 // Whose real work a message started, and whether it still may be: its link still has it on under the
 // number the message came under, and is still a private place of a person who may have one.
-const SQL_WORK_OF = `SELECT messages.via, messages.person_id, EXISTS (
-             SELECT 1 FROM chat_events AS e JOIN chat_links AS l ON l.id = e.link_id
+const SQL_WORK_OF = `SELECT messages.via, messages.person_id, (
+             SELECT l.name FROM chat_events AS e JOIN chat_links AS l ON l.id = e.link_id
                JOIN tasks ON tasks.id = messages.task_id
              WHERE e.message_id = messages.id AND l.work = messages.work AND l.work % 2 = 1
                AND l.audience = 'private' AND ifnull(e.audience, 'private') = 'private'
@@ -439,7 +439,7 @@ const SQL_WORK_OF = `SELECT messages.via, messages.person_id, EXISTS (
                AND l.bot_id = tasks.bot_id
                AND (l.person_id = (SELECT value FROM meta WHERE key = '${LOCAL_PERSON}')
                  OR EXISTS (SELECT 1 FROM people WHERE people.id = l.person_id
-                   AND role = 'owner' AND removed_at IS NULL))) AS holds
+                   AND role = 'owner' AND removed_at IS NULL))) AS place
            FROM messages WHERE id = ? AND work IS NOT NULL`;
 const SQL_SPEAKER = `SELECT person_id, ${allowedNow("messages")} AS allowed FROM messages WHERE id = ?`;
 // The turn's own message, every person's message in the turns given, and all its bot was given late:
@@ -755,8 +755,13 @@ export function stateView(
     workOf(messageId) {
       const row = stmt(db, SQL_WORK_OF).get(messageId);
       if (row === undefined) return undefined;
-      const { via, person_id: person, holds } = row;
-      return { service: via as ChatService, person: String(person), holds: holds === 1 };
+      const { via, person_id: person, place } = row;
+      return {
+        service: via as ChatService,
+        person: String(person),
+        holds: place != null,
+        place: place == null ? null : String(place),
+      };
     },
     outside(taskId) {
       const row = stmt(db, "SELECT outside FROM tasks WHERE id = ?").get(taskId);
