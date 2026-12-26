@@ -605,6 +605,134 @@ describe("the line about lost files, emptied early or sent and refused", () => {
       }
     }
   });
+
+  const B = "gateway-test|agent:otto:backups";
+  const heldOf = (storage: ReturnType<typeof memoryStorage>) =>
+    JSON.parse(storage.data.get(DRAFTS_KEY)!).held as unknown[];
+
+  it("#6259: words sent from a draft with the line come back with it after iOS ends the app; files alone too", async () => {
+    const storage = memoryStorage({
+      [DRAFTS_KEY]: JSON.stringify({
+        drafts: { [A]: "Check the shelf" },
+        held: [],
+        returned: [],
+        lost: [A, B],
+      }),
+    });
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    drafts.hold(A, "Check the shelf");
+    // The engine doesn't have the file yet: it stays the draft's, and only the line is held.
+    drafts.hold(B, "", undefined, 1);
+    await sleep(10);
+    expect(heldOf(storage)).toEqual([
+      [A, "Check the shelf", 0, null, [], true],
+      [B, "", 0, null, [], true],
+    ]);
+    const again = createDrafts(storage);
+    await again.ready;
+    expect([again.get(A), again.returned(A), again.lostFiles(A)]).toEqual([
+      "Check the shelf",
+      true,
+      true,
+    ]);
+    expect([again.get(B), again.lostFiles(B)]).toEqual(["", true]);
+  });
+
+  it("#6259: words sent from a draft without the line, or emptied since, come back without it", async () => {
+    const storage = memoryStorage({
+      [DRAFTS_KEY]: JSON.stringify({
+        drafts: { [A]: "Check the shelf", [B]: "Did it finish?" },
+        held: [],
+        returned: [],
+        lost: [B],
+      }),
+    });
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    drafts.hold(A, "Check the shelf");
+    drafts.hold(B, "Did it finish?");
+    drafts.set(B, "Something else");
+    drafts.set(B, "");
+    await sleep(10);
+    expect(heldOf(storage)).toEqual([
+      [A, "Check the shelf"],
+      [B, "Did it finish?"],
+    ]);
+    const again = createDrafts(storage);
+    await again.ready;
+    expect([again.get(A), again.returned(A), again.lostFiles(A)]).toEqual([
+      "Check the shelf",
+      true,
+      false,
+    ]);
+    expect([again.get(B), again.lostFiles(B)]).toEqual(["Did it finish?", false]);
+  });
+
+  it("#6259: a send kept by an earlier version, with no line stored, comes back as it did", async () => {
+    const chip = { kind: "skill", name: "review", description: null, insert: "/review" };
+    const drafts = createDrafts(
+      memoryStorage({
+        [DRAFTS_KEY]: JSON.stringify({
+          drafts: {},
+          held: [
+            [A, "Check the shelf", 0, chip, ["agent:otto:logs"]],
+            [B, "Did it finish?"],
+          ],
+          returned: [],
+        }),
+      }),
+    );
+    await drafts.ready;
+    expect([
+      drafts.get(A),
+      drafts.chip(A),
+      drafts.taskKeys(A),
+      drafts.returned(A),
+      drafts.lostFiles(A),
+    ]).toEqual(["Check the shelf", chip, ["agent:otto:logs"], true, false]);
+    expect([drafts.get(B), drafts.returned(B), drafts.lostFiles(B)]).toEqual([
+      "Did it finish?",
+      true,
+      false,
+    ]);
+  });
+
+  it("#6259: in New task the line moves with the words to another bot, and to that bot's draft when New task closes, also once a send from it is refused", async () => {
+    const pip = "gateway-test|new:Pip";
+    const ada = "gateway-test|new:Ada";
+    const newTasks = () =>
+      memoryStorage({
+        [DRAFTS_KEY]: JSON.stringify({
+          drafts: { [pip]: "Water roses", [ada]: "Buy seeds" },
+          held: [],
+          returned: [],
+          lost: [pip],
+        }),
+      });
+    const drafts = createDrafts(newTasks());
+    await drafts.ready;
+    const field = `gateway-test|${drafts.moveNew(pip, ada)}`;
+    expect([drafts.get(field), drafts.lostFiles(field), drafts.lostFiles(pip)]).toEqual([
+      "Water roses",
+      true,
+      false,
+    ]);
+    drafts.closeNew(field);
+    expect([drafts.get(ada), drafts.lostFiles(ada), drafts.lostFiles(field)]).toEqual([
+      "Buy seeds\n\nWater roses",
+      true,
+      false,
+    ]);
+
+    const sending = createDrafts(newTasks());
+    await sending.ready;
+    const open = `gateway-test|${sending.moveNew(pip, ada)}`;
+    const held = sending.hold(open, "Water roses", "Ada");
+    sending.closeNew(open);
+    held.back();
+    expect([sending.get(ada), sending.lostFiles(ada)]).toEqual(["Buy seeds\n\nWater roses", true]);
+  });
 });
 
 describe("the system's pickers (host/pickers.ts)", () => {
