@@ -821,14 +821,13 @@ describe("a link that is over at its installation, whose word of that never came
     const waits: ((gone: Gone) => void)[] = [];
     const { asked, connects, room } = asking(() => new Promise((resolve) => waits.push(resolve)));
     await room.deliver(question("e1"));
+    // Its signature is checked first, and that takes no time of this clock.
     const first = connects();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(asked).toEqual(["link-1"]));
     await room.deliver(question("e2", { linkId: "link-2" }));
     const second = connects();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(asked).toEqual(["link-1", "link-1", "link-2"]);
+    await vi.waitFor(() => expect(asked).toEqual(["link-1", "link-1", "link-2"]));
     for (const answer of waits) answer(null);
-    await vi.advanceTimersByTimeAsync(0);
     expect((await first).events).toEqual([]);
     expect((await first).frames.map(({ t }) => t)).toEqual(["hello"]);
     expect((await second).events).toEqual(["e1", "e2"]);
@@ -838,21 +837,21 @@ describe("a link that is over at its installation, whose word of that never came
     waits.length = 0;
     await room.deliver(question("e3"));
     const third = connects();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(waits).toHaveLength(1));
     await room.deliver(question("e4", { linkId: "link-2" }));
     waits[0]!(null);
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(waits).toHaveLength(2));
     expect(asked.slice(3)).toEqual(["link-1", "link-2"]);
     waits[1]!({ why: "place-gone" });
-    await vi.advanceTimersByTimeAsync(0);
     expect((await third).events).toEqual(["e3"]);
   });
 
   it("#6381: hands nothing to a connection that closed before the answer came", async () => {
     const { promise, resolve } = Promise.withResolvers<Gone>();
-    const { connects, room } = asking(() => promise);
+    const { asked, connects, room } = asking(() => promise);
     await room.deliver(question("e1"));
     const connecting = connects();
+    await vi.waitFor(() => expect(asked).toEqual(["link-1"]));
     await vi.advanceTimersByTimeAsync(SIGN_IN_MS + 1);
     resolve(null);
     const { events, frames } = await connecting;
