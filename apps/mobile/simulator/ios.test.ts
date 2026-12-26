@@ -14365,7 +14365,12 @@ describe("the iOS app", () => {
         "Read your instructions",
         "Instructions",
       );
-      // F-090: the engine reports no model, so the task's effort is what the run's record names.
+      // #5922: the chat never saw this run in progress. High belongs only to the task now.
+      await until(
+        "Yarrow's first reply",
+        async () => (await engineTaskPlace(url, credential, yarrow!, key)).status === "done",
+        120_000,
+      );
       await engineTaskEffort(url, credential, key, "high");
       // The agent's read of the bot's instructions, as a command, as the card's line starts.
       const read = ".*cat AGENTS\\.md.*";
@@ -14399,8 +14404,10 @@ describe("the iOS app", () => {
         tap({ id: "run-line", text: ".*actions?.*" }),
         scrollTo({ id: "action-line", text: read }, "DOWN", TRANSCRIPT_SCROLL_MS),
         still,
+        see({ id: "action-line", text: read }),
         notSee({ id: "action-readable" }),
-        see({ id: "run-record", text: "requested effort high" }),
+        // F-090: the agent reported no model either, so the open run has no record.
+        notSee({ id: "run-record" }),
       ]);
       await shoot("engine-action-closed");
       const view = (await layout()).get("transcript")![0]!;
