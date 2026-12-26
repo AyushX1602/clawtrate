@@ -2348,8 +2348,8 @@ export interface AgentRequest {
    * from it. With a team also an open card about a connected account, for everyone but its person.
    */
   byOwner?: true;
-  /** An open card about someone else's account. Its wording changes when it closes. */
-  accountHidden?: true;
+  /** The words to show if an answer arrives before a fresh copy of a hidden account card. */
+  settledPrompt?: string;
   /** On the engine's card for a message to T3 Code: whether a yes sends it or starts a thread with it. */
   t3Code?: "send" | "start";
   /**

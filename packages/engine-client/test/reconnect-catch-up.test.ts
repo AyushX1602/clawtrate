@@ -273,7 +273,7 @@ describe("a followed task after the engine connection comes back", () => {
   });
 
   it.each(["hidden account", "owner on desktop", "owner on phone"])(
-    "#5913: reconnecting after an answer refreshes only a redacted card (%s)",
+    "#5913: reconnecting after an answer keeps history and the settled words (%s)",
     async (view) => {
       const redacted = view === "hidden account";
       const it = setUp();
@@ -294,14 +294,17 @@ describe("a followed task after the engine connection comes back", () => {
         status: "open",
         createdAt: 1,
         byOwner: true,
-        ...(redacted && { accountHidden: true }),
+        ...(redacted && { settledPrompt: "The owner was asked about an email." }),
         you: { answer: !redacted, decline: !redacted, team: true },
       };
       it.give({ ...snapshot, requests: [waiting] });
       const payload = { turnId: "run", requestId: "card", answer: { optionId: "decline" } };
       const event = { kind: "request.answered", taskId: "t1", sequence: 4, occurredAt: 4, payload };
       it.give({ t: "task.events", taskId: "t1", events: [event] });
-      expect(it.client.record("t1")?.requests[0]?.status).toBe("answered");
+      expect(it.client.record("t1")?.requests[0]).toMatchObject({
+        status: "answered",
+        prompt: redacted ? "The owner was asked about an email." : waiting.prompt,
+      });
       it.client.suspend();
       await it.connect();
       it.welcome("engine-1");
@@ -309,7 +312,7 @@ describe("a followed task after the engine connection comes back", () => {
         t: "follow",
         stream: "task",
         taskId: "t1",
-        ...(!redacted && { after: 4 }),
+        after: 4,
       });
     },
   );
@@ -331,6 +334,30 @@ describe("a followed task after the engine connection comes back", () => {
     files: [],
     links: [],
   };
+
+  it("#5913: a device that loses its mark asks again for owner-only cards", async () => {
+    const it = setUp();
+    await it.connect();
+    it.welcome("engine-1");
+    it.give({ ...shell, ownersDevice: true });
+    it.client.follow("t1");
+    const card = {
+      id: "computer",
+      turnId: "run",
+      taskId: "t1",
+      kind: "approval",
+      prompt: "Add Studio to your computers\nAddress: studio.example",
+      options: [],
+      status: "answered",
+      createdAt: 1,
+      ownerOnly: true,
+    };
+    it.give({ ...snapshot, requests: [card] });
+    expect(it.client.record("t1")?.requests[0]?.prompt).toBe(card.prompt);
+    it.give({ ...shell, sequence: 5 });
+    expect(it.client.record("t1")).toBeUndefined();
+    expect(it.lastFollow()).toEqual({ t: "follow", stream: "task", taskId: "t1" });
+  });
 
   it("#5913: reopening a chat after the owner marks this device asks for newly visible steps", async () => {
     const it = setUp({ cacheClosedTasks: 1 });

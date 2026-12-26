@@ -999,9 +999,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const followFrame = (taskId: string): ClientFrame => {
     unanswered.set(taskId, (unanswered.get(taskId) ?? 0) + 1);
     const held = records.get(taskId);
-    // A disconnect can cut off the new wording for a hidden account just after the answer.
-    return held === undefined ||
-      held.requests.some((card) => card.accountHidden && card.status !== "open")
+    return held === undefined
       ? { t: "follow", stream: "task", taskId }
       : { t: "follow", stream: "task", taskId, after: held.sequence };
   };
@@ -1172,13 +1170,16 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           for (const taskId of records.keys()) client.reload(taskId);
         } else if (frame.ownersDevice !== before.connection.ownersDevice) {
           cachedRecords.clear();
-          // Without a team, losing the mark withdraws the shortcut even on earlier pages.
-          if (!frame.ownersDevice) {
-            for (const [taskId, held] of records) {
-              if (!held.messages.some((message) => message.directInstruction)) continue;
-              const messages = held.messages.map(({ directInstruction: _, ...message }) => message);
-              setRecord(taskId, { ...held, messages });
+          for (const [taskId, held] of records) {
+            // An owner-only card can include the address of a computer.
+            if (held.requests.some((request) => request.ownerOnly)) {
+              client.reload(taskId);
+              continue;
             }
+            if (frame.ownersDevice || !held.messages.some((message) => message.directInstruction))
+              continue;
+            const messages = held.messages.map(({ directInstruction: _, ...message }) => message);
+            setRecord(taskId, { ...held, messages });
           }
         }
         const { gatewayId, target, connectedAt } = before.connection;

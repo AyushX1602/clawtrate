@@ -437,7 +437,7 @@ it.each([
         options: [no],
         status: "open",
         byOwner: true,
-        accountHidden: true,
+        settledPrompt: `${by} was asked about ${what}.`,
         answer: null,
         createdAt: expect.any(Number),
         itemId: "card",
@@ -463,7 +463,7 @@ it.each([
         answer: { optionId: "allow_once" },
         options: [no],
       });
-      for (const key of ["action", "byOwner", "accountHidden"])
+      for (const key of ["action", "byOwner", "settledPrompt"])
         expect(card).not.toHaveProperty(key);
     }
   },
