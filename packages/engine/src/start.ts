@@ -21,7 +21,7 @@ import {
 } from "./agents/setup.ts";
 import { diskNames, linkBotSkills, removeHalfMade, skillLinksEnded } from "./bots/index.ts";
 import { prepareFolderReads } from "./bots/hold-windows.ts";
-import { keepBefore, keepChanges, keepCutOff, lookAt, lookOutside } from "./bots/changes.ts";
+import { keepBefore, keepCutOff, keepRun, lookBefore, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
@@ -1303,11 +1303,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         changes: {
           outside: (botId) => lookOutside(record, botsRoot, botId, clock.now()),
           look: (botId, turnId, seen) =>
-            keepBefore(record, turnId, seen ?? lookAt(record, botsRoot, botId)),
+            keepBefore(record, turnId, seen ?? lookBefore(record, botsRoot, botId)),
           keep: (before, turnId, beside) => {
-            if (before === undefined) return;
-            keepChanges(record, botsRoot, before, { turnId, beside, found: true });
-            record.keepLook(turnId, null);
+            keepRun(record, botsRoot, before, { turnId, beside });
           },
         },
         ...(machines && { machines, machineName: names.machine }),

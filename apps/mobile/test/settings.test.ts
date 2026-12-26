@@ -8,7 +8,9 @@ import {
   figureOf,
   gatewayStamp,
   initialState,
+  longRestartLine,
   MAX_LIMIT_TEXT_CHARS,
+  notBackLine,
   parseLimits,
   QUIET_HOURS_DEFAULT,
   type BridgeCommand,
@@ -23,7 +25,7 @@ import {
   type ProviderLimits,
   type UsageReport,
 } from "@clawtrate/core";
-import { NotAvailable, RESTART_WAIT_MS } from "@clawtrate/engine-client";
+import { NotAvailable } from "@clawtrate/engine-client";
 import {
   asOf,
   LIMITS_ERROR,
@@ -3842,6 +3844,14 @@ describe("F-791: Update engine in iPhone Settings", () => {
       buttons: [],
     },
     {
+      name: "restarting, a long one",
+      update: { phase: "restarting", long: true },
+      state: { connection: { ...managing, status: "reconnecting" } },
+      title: "Garden Mac is restarting Clawtrate…",
+      line: longRestartLine(),
+      buttons: [],
+    },
+    {
       name: "updated",
       update: { phase: "updated", from: "1.0.0", to: "1.2.0" },
       state: { connection: { ...managing, serverVersion: "1.2.0" } },
@@ -3907,7 +3917,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       update: { phase: "failed", reason: "not-running", asked: true },
       state: { connection: { ...managing, status: "reconnecting" } },
       title: "Couldn't update Clawtrate on Garden Mac.",
-      line: `Clawtrate on Garden Mac hasn't come back after ${RESTART_WAIT_MS / 60_000} minutes.`,
+      line: notBackLine("Clawtrate on Garden Mac"),
       buttons: [again],
     },
   ];

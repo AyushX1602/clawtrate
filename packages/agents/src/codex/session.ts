@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type {
   AgentEvent,
   AgentSession,
+  LateAnswer,
   LimitWindow,
   OpenSessionInput,
   RequestAnswer,
@@ -414,7 +415,12 @@ export class CodexSession implements AgentSession {
     // Codex answers at once that it has the input, and says it took it as an item of its own under
     // this id.
     const id = randomUUID();
-    const taken = turn.untaken.wait(id);
+    // The item can come though the answer never does.
+    const item = { came: false, ...Promise.withResolvers<LateAnswer>() };
+    const taken = turn.untaken.wait(id, () => {
+      item.came = true;
+      item.resolve({ took: true });
+    });
     try {
       const expectedTurnId = await turn.known;
       this.#input.beforeActing?.();
@@ -425,23 +431,26 @@ export class CodexSession implements AgentSession {
         expectedTurnId,
       });
     } catch (error) {
-      // Sent, and not answered: Codex may have it. Its own refusal, or one never sent, is an error
-      // like any other.
-      if (error instanceof NoAnswerError)
-        throw new UnansweredError(
-          error.message,
-          error.later.then(
-            () =>
-              taken.then(
-                () => ({ took: true as const }),
-                () => undefined,
-              ),
-            (late: unknown) =>
-              late instanceof RpcError
-                ? { took: false, why: this.#error(late).message }
-                : undefined,
-          ),
+      // Sent, and not answered: Codex may have it, and has it once its item came. Its own refusal,
+      // or one never sent, is an error like any other.
+      if (error instanceof NoAnswerError) {
+        if (item.came) {
+          input.written?.();
+          return taken;
+        }
+        const answer = error.later.then(
+          () =>
+            taken.then(
+              () => ({ took: true as const }),
+              () => undefined,
+            ),
+          (late: unknown) =>
+            late instanceof RpcError
+              ? { took: false as const, why: this.#error(late).message }
+              : undefined,
         );
+        throw new UnansweredError(error.message, Promise.race([item.promise, answer]));
+      }
       // Its program or its session ended first: the turn's end says whether Codex can have it, but
       // for one that finished before Codex said anything of this.
       const finished =
