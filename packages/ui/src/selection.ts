@@ -299,6 +299,7 @@ export function useSelection(
   gatewayOwnsUnread = false,
   conversationVisible = true,
   heldKey: string | null = null,
+  routinesOpen = false,
 ) {
   const home = state.botHomeId ?? "";
   const [openingHome, setOpeningHome] = useState<string | null>(null);
@@ -484,19 +485,38 @@ export function useSelection(
     setOpened(new Map(opened).set(openedUnder, [task.key, ...before].slice(0, MAX_OPENED)));
   }
 
+  // Both local and engine reads belong to the mark we opened. A temporary cover
+  // pauses the visit, but coming back from Routines opens the chat again.
+  const [visit, setVisit] = useState<{
+    home: string;
+    key: string;
+    marker: number | null;
+  } | null>(null);
+  const key = routinesOpen || openingHome === home ? undefined : task?.key;
+  if (visit && (visit.home !== home || visit.key !== key)) setVisit(null);
+  if (
+    !visit &&
+    key &&
+    conversationVisible &&
+    connection.status === "connected" &&
+    !connection.saved
+  )
+    setVisit({ home, key, marker: task?.unreadMarker ?? null });
+
   // An engine can refuse a chat or still be loading it when the person moves on.
   const readingChat =
     conversationVisible &&
     (!connection.engine ||
       (connection.status === "connected" && task?.key === heldKey && taskInSync(state, heldKey)));
   const markRead = useCallback(() => {
-    if (!readingChat || !task || openingHome === home || keptUnread.has(task.key)) return;
+    if (!readingChat || !task || !visit || keptUnread.has(task.key)) return;
+    if (task.unreadMarker != null && task.unreadMarker !== visit.marker) return;
     setSeen((current) => {
       const next = markSeen(current, task);
       if (next !== current) writePreference(seenKey, JSON.stringify(next));
       return next;
     });
-  }, [task, keptUnread, readingChat, setSeen, seenKey, openingHome, home]);
+  }, [task, keptUnread, readingChat, setSeen, seenKey, visit]);
   // Search can cover the chat before the next selection, when it is too late to record a read.
   useEffect(() => {
     if (connection.status !== "connected" || connection.saved || !task) return;
@@ -600,13 +620,12 @@ export function useSelection(
   );
 
   // Choosing the same chat again starts a visit even though the host still holds it.
-  const [visit, setVisit] = useHomeValue(home, () => 0);
   const beginVisit = useCallback(
     (key: string) => {
       releaseUnread(key);
-      setVisit((n) => n + 1);
+      setVisit(null);
     },
-    [releaseUnread, setVisit],
+    [releaseUnread],
   );
 
   /**

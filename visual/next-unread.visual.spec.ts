@@ -393,6 +393,7 @@ for (const scenario of [
   "behind",
   "marked again",
   "marked again before Settings",
+  "marked again with read-only access",
 ]) {
   test(`#6366: leaving an unread chat (${scenario}) preserves it until a successful reopen`, async ({
     page,
@@ -425,6 +426,9 @@ for (const scenario of [
           else if (scenario !== "refused cached") delete transcripts[key];
           return {
             ...state,
+            ...(scenario === "marked again with read-only access" && {
+              connection: { ...state.connection, onlyReads: true, canOperate: false },
+            }),
             transcripts,
             tasksByBot: {
               ...state.tasksByBot,
@@ -495,7 +499,7 @@ for (const scenario of [
     await expect(page.locator(".title-pill-task")).not.toHaveText("Old tickets cleanup");
     await page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.release());
     expect(await reads()).toEqual([]);
-    if (!scenario.startsWith("marked again"))
+    if (!scenario.startsWith("marked again") || scenario === "marked again with read-only access")
       expect(await page.evaluate(() => localStorage.getItem("clawtrate.seen") ?? "")).not.toContain(
         key,
       );
@@ -518,7 +522,12 @@ for (const scenario of [
         });
       }, key);
     }
-    await expect.poll(reads).toHaveLength(1);
+    if (scenario === "marked again with read-only access") {
+      expect(await reads()).toEqual([]);
+      await expect
+        .poll(() => page.evaluate(() => localStorage.getItem("clawtrate.seen")))
+        .toContain(key);
+    } else await expect.poll(reads).toHaveLength(1);
   });
 }
 

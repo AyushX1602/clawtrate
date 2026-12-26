@@ -545,7 +545,7 @@ export function Shell({
   const conversationVisible = windowShown && chatShown && !conversationFailed && !chatCovered;
   const [heldChat, setHeldChat] = useState<{ home: typeof botHomeId; key: string } | null>(null);
   const heldKey = heldChat && heldChat.home === botHomeId ? heldChat.key : null;
-  const selection = useSelection(state, interactive, conversationVisible, heldKey);
+  const selection = useSelection(state, interactive, conversationVisible, heldKey, routinesOpen);
   const { bot, task } = selection;
   // The card has the pane without moving the person: the chat they were in is back after it.
   if (botHomes && !bot && view === "detail" && !routines && !cover) setView("list");
@@ -1336,7 +1336,14 @@ export function Shell({
   }, [taskKey, doneWith, bridge, botHomeId]);
   // A covered chat keeps its place. Only a window showing it or hearing the call reads it.
   const previewChat =
-    !!state.connection.engine && (!conversationVisible || dialogShown) && calling !== taskKey;
+    !!state.connection.engine &&
+    (!windowShown ||
+      !chatShown ||
+      drawerOpen ||
+      wideShown ||
+      dialogShown ||
+      (heldKey === taskKey && chatCovered)) &&
+    calling !== taskKey;
   useEffect(() => {
     if (taskKey) void open(taskKey, previewChat);
   }, [taskKey, previewChat, open]);
@@ -1508,43 +1515,22 @@ export function Shell({
   );
   // One effect, so opening a task makes one read however its row changes meanwhile: the
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
-  const openedChat = useRef<{
-    key: string;
-    visit: number;
-    marker: number | null;
-    read: boolean;
-  } | null>(null);
+  const openedChat = useRef<typeof visit>(null);
   useEffect(() => {
-    // Returning from Routines opens the chat again. Temporary covers only pause the read.
-    if (routinesOpen) openedChat.current = null;
     if (
       !taskKey ||
+      !visit ||
       !connectedNow ||
       savedView ||
-      !conversationVisible ||
+      !readingChat ||
       conversationFailedRef.current
     )
       return;
-    // A mark another device added while history loaded is newer than this opening.
-    if (openedChat.current?.key !== taskKey || openedChat.current.visit !== visit)
-      openedChat.current = { key: taskKey, visit, marker, read: false };
-    if (!readingChat) return;
-    if (!openedChat.current.read) {
-      openedChat.current.read = true;
-      readTask(taskKey, marker === openedChat.current.marker);
+    if (openedChat.current !== visit) {
+      openedChat.current = visit;
+      readTask(taskKey, marker === visit.marker);
     } else if (taskUnread && marker === null) readTask(taskKey, false);
-  }, [
-    taskKey,
-    visit,
-    routinesOpen,
-    taskUnread,
-    marker,
-    connectedNow,
-    savedView,
-    readTask,
-    conversationVisible,
-    readingChat,
-  ]);
+  }, [taskKey, visit, taskUnread, marker, connectedNow, savedView, readTask, readingChat]);
   // Only the engine knows whether another window is still reading the chat we left.
   const leftChat =
     leftKey === null || state.connection.engine ? undefined : state.transcripts[leftKey];
