@@ -125,6 +125,16 @@ it("#6367: invisible characters and extra spaces cannot align columns or rows an
   expect(shownValue(" A ")).toBe('"\\u0020A\\u0020"');
 });
 
+it("#6367: rejects two spellings of the same displayed heading or key", () => {
+  expect(read("Café,Cafe\u0301\n1,2")).toMatch(/column names/);
+  const a = report("Place,Price\nCafé,1");
+  const b = report("Place,Price\nCafe\u0301,2");
+  const both = report("Place,Price\nCafé,1\nCafe\u0301,2");
+  expect(compareTables(a, b, "Place")).toMatch(/look the same/);
+  expect(compareTables(both, both, "Place")).toMatch(/look the same/);
+  expect(compareTables(a, a, "Place")).toMatchObject({ changes: [] });
+});
+
 it("#6367: refuses missing, repeated or different headings, malformed quoting and padded rows", () => {
   for (const text of [
     "",

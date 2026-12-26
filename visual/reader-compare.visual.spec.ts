@@ -102,7 +102,7 @@ async function openPair(page: Page, before: Sample, after: Sample, extra?: Sampl
     },
     { before, after, extra },
   );
-  await page.getByTestId("sent-in-chat").getByText(after.name, { exact: true }).click();
+  await page.getByTestId("sent-in-chat").getByText(after.name, { exact: true }).first().click();
   await expect(reader(page).locator(".reader-body")).toBeVisible();
 }
 
@@ -198,6 +198,19 @@ for (const size of [WIDE, PHONE]) {
       await expect(table.locator("tbody tr").first()).toContainText("126Edited");
       await comparison.getByRole("button", { name: "Swap" }).click();
       await expect(table.locator("tbody tr").first()).toContainText('Price "2" → "1"');
+    });
+
+    test("#6367: the open file is identifiable after swapping reports with the same name", async ({
+      page,
+    }) => {
+      await openPair(page, csv, { ...csv, text: csv.text.replace("old", "new") });
+      await compareWith(page);
+      await choice(page, 0).click();
+      const comparison = reader(page).getByTestId("compare");
+      const sides = comparison.locator(".compare-sides p");
+      await expect(sides.nth(1)).toContainText("before.csv · open file");
+      await comparison.getByRole("button", { name: "Swap" }).click();
+      await expect(sides.first()).toContainText("before.csv · open file");
     });
 
     test("#6367: two empty tables cannot be compared as identical text", async ({ page }) => {

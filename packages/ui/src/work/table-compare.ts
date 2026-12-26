@@ -28,7 +28,10 @@ export function comparisonTable(
     return `Only part of ${file} is shown. Choose a smaller table to compare all rows and columns.`;
   if (table.irregular) return `Check the quotes and number of fields in each row of ${file}.`;
   const headings = table.rows[0]!;
-  if (headings.some(unreliable) || new Set(headings).size !== headings.length)
+  if (
+    headings.some(unreliable) ||
+    new Set(headings.map((name) => name.normalize())).size !== headings.length
+  )
     return `${file} needs distinct, nonempty column names without extra spaces or invisible characters.`;
   return table;
 }
@@ -71,7 +74,10 @@ export function compareTables(first: Table, second: Table, key: string) {
   let added = 0;
   let removed = 0;
   const columns = head.map((name) => other.get(name)!);
-  for (const value of new Set([...left.keys(), ...right.keys()])) {
+  const keys = [...new Set([...left.keys(), ...right.keys()])];
+  if (new Set(keys.map((value) => value.normalize())).size !== keys.length)
+    return "Some values look the same but use different characters. Choose another column.";
+  for (const value of keys) {
     const a = left.get(value);
     const b = right.get(value);
     const fields: Change["fields"] = [];

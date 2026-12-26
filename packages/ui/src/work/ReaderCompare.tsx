@@ -91,7 +91,6 @@ export function ReaderCompare({
     [],
   );
   const name = request.file.name;
-  const open = { name, sentAt: request.sentAt, text: content.preview?.text ?? "" };
 
   const choose = (choice: Handed, label: string) => {
     generation.current += 1;
@@ -109,6 +108,14 @@ export function ReaderCompare({
       const other = choice.file.name;
       if (phase.status !== "content")
         return setStage({ kind: "cannot", with: choice, words: COMPARE_WORDS.failed(other) });
+      const open = {
+        name:
+          table && visibleText(name).normalize() === visibleText(other).normalize()
+            ? `${name} · open file`
+            : name,
+        sentAt: request.sentAt,
+        text: content.preview?.text ?? "",
+      };
       const chosen = { name: label, sentAt: choice.sentAt, text: phase.preview?.text ?? "" };
       // The file sent first is on the − side; Swap changes it.
       const openFirst =
@@ -201,11 +208,7 @@ export function ReaderCompare({
     const choices = compareChoices(name, others);
     const labels = new Map<Handed, string>();
     if (content.table) {
-      const groups = Map.groupBy(
-        others,
-        ({ file, sentAt }) =>
-          `${visibleText(file.name)}\0${sentAt === null ? "" : stampTime(sentAt)}`,
-      );
+      const groups = Map.groupBy(others, ({ file }) => visibleText(file.name).normalize());
       for (const group of groups.values()) {
         if (group.length > 1)
           group.forEach((entry, i) =>
