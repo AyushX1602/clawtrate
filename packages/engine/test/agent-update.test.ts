@@ -27,6 +27,7 @@ import {
 import { OPENCODE_LINES, OPENCODE_VERSION } from "../src/agents/installers.ts";
 import {
   createAgentWork,
+  INSTALL_HOLD_MS,
   INSTALL_LIMIT_MS,
   NPM_ASK_MS,
   type SetUpChild,
@@ -930,6 +931,35 @@ describe("the update of an old OpenCode", () => {
     for (const gone of ["updateBroke", "programNeeds"]) expect(here.row()).not.toHaveProperty(gone);
     expect(here.row()).toMatchObject({ state: "ready" });
   });
+
+  it.each(["linux", "darwin"] as const)(
+    "#5459: on %s, one cut off with its engine never makes the next engine offer Set up over the program there",
+    async (platform) => {
+      const here = computer(platform);
+      program(join(here.home, ".opencode/bin/opencode"));
+      void here.update();
+      await until(() => expect(here.launches).toHaveLength(1));
+      here.work.close();
+      here.children[0]!.exit(null);
+      expect(here.records()).toHaveLength(1);
+      here.clock.advance(INSTALL_HOLD_MS);
+      here.looks.now = { found: true, couldNotLook: true };
+      const next = here.engine();
+      onTestFinished(() => next.close());
+      const row = () => next.list()[0]!;
+      await next.lookAll();
+      expect(row()).toMatchObject({
+        ...{ state: "unchecked", canInstall: false },
+        ...{ installUnfinished: false, installing: false },
+      });
+      // A look that finds it leaves nothing on record.
+      here.looks.now = usable;
+      await next.lookAll();
+      expect(row()).toMatchObject({ state: "ready" });
+      const starts = join(dirname(here.lockFile), INSTALLERS.opencode!.starts);
+      expect(readdirSync(starts)).toEqual([]);
+    },
+  );
 
   it("#5658: one that leaves no program there says that it isn't there", async () => {
     const here = computer();

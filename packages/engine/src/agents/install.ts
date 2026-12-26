@@ -24,6 +24,7 @@ import {
   accessSync,
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -34,6 +35,7 @@ import {
   rmdirSync,
   rmSync,
   unlinkSync,
+  writeFileSync,
   writeSync,
   type Stats,
 } from "node:fs";
@@ -486,13 +488,16 @@ function readRecordFile(path: string): string | null | "malformed" {
 
 /** A record's own name: unguessable, and never used twice. */
 const RECORD = /^[0-9a-f]{32}\.start$/;
+/** Beside the record of an update, which only runs over a program that was found. */
+const updateMark = (name: string) => name.replace(/start$/, "update");
 
 /**
  * The start record, one for every copy of the app and every engine: in `folder` (beside the
  * shared lock), the folder `starts`, where each attempt's record is a file under its own
  * unguessable name, holding the start time and nothing else. A record is there when that folder
- * holds one. Only "no such folder" reads as absent; anything else that can't be read is
- * `malformed`, which fails closed.
+ * holds one. An update's has an empty file of the same name beside it (`updateMark`), as an app or
+ * engine from before that takes a record that holds more for a broken one. Only "no such folder"
+ * reads as absent; anything else that can't be read is `malformed`, which fails closed.
  *
  * Reserving publishes a record whole or not at all: written fully under a private temporary name,
  * then renamed to its own name, which no other record has. If another record is there then, this
@@ -504,6 +509,10 @@ const RECORD = /^[0-9a-f]{32}\.start$/;
 export const startRecord = (folder: string, starts: string) => {
   const records = join(folder, starts);
   const unlink = (path: string) => rmSync(path, { force: true });
+  const drop = (name: string) => {
+    unlink(join(records, name));
+    unlink(join(records, updateMark(name)));
+  };
   /** The records there, by name; throws when the folder can't be read (absent: none). */
   const names = (): string[] | null => {
     try {
@@ -536,7 +545,7 @@ export const startRecord = (folder: string, starts: string) => {
       return latest === null ? null : { at: latest };
     },
     /** Published whole for this attempt with `at`, or null when another record is there. */
-    reserve(at: number): Reservation | null {
+    reserve(at: number, updates = false): Reservation | null {
       if (names()?.length) return null;
       mkdirSync(records, { recursive: true, mode: 0o700 });
       const id = randomBytes(16).toString("hex");
@@ -549,18 +558,22 @@ export const startRecord = (folder: string, starts: string) => {
         } finally {
           closeSync(fd);
         }
+        // Before the record it is about: that one is never there without it.
+        if (updates)
+          writeFileSync(join(records, updateMark(name)), "", { flag: "wx", mode: 0o600 });
         // Its own name: no record is ever replaced by it.
         renameSync(draft, join(records, name));
       } catch (error) {
         // Never published: nothing of it stays.
         rmSync(draft, { force: true });
+        rmSync(join(records, updateMark(name)), { force: true });
         throw error;
       }
       // Granted only when the records there are exactly this attempt's own. Anything else grants
       // nothing, and this attempt's own name goes, a removal that fails stopping nothing.
       const withdraw = () => {
         try {
-          unlink(join(records, name));
+          drop(name);
         } catch {
           // Left as it is, which fails closed.
         }
@@ -580,7 +593,7 @@ export const startRecord = (folder: string, starts: string) => {
     },
     /** This attempt's own record removed, by its own name. */
     release(mine: Reservation): void {
-      if (RECORD.test(mine.name)) unlink(join(records, mine.name));
+      if (RECORD.test(mine.name)) drop(mine.name);
     },
     /** The records' names there now; none when the folder is absent. Throws when it can't be read. */
     names(): readonly string[] {
@@ -588,7 +601,15 @@ export const startRecord = (folder: string, starts: string) => {
     },
     /** The records of `before` removed, each by its own name; a record published since stays. */
     remove(before: readonly string[]): void {
-      for (const name of before) if (RECORD.test(name)) unlink(join(records, name));
+      for (const name of before) if (RECORD.test(name)) drop(name);
+    },
+    /** Whether a record there is an update's, or that can't be told: a program was found before it. */
+    ofUpdate(): boolean {
+      try {
+        return (names() ?? []).some((name) => existsSync(join(records, updateMark(name))));
+      } catch {
+        return true;
+      }
     },
   };
 };

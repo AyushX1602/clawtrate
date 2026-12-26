@@ -1430,10 +1430,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       /**
        * What a program that is there but can't be looked at answers. With none found before, and an
        * install cut off, it is what that install left, and doesn't run: it counts as not there, so
-       * that it can be installed again. One found before is left to its update.
+       * that it can be installed again. One found before, by this engine or by the one whose update
+       * of it was cut off, is left to its update.
        */
       const halfInstalled = async (checkFailed: CheckFailure): Promise<LookResult> =>
-        !foundBefore(target.agent) && (await cutOffInstall())
+        !foundBefore(target.agent) && records?.ofUpdate() !== true && (await cutOffInstall())
           ? { state: "not-found", finished: true, read: false, cutOff: true }
           : unfinished(checkFailed);
       const ask: { answered?: LimitsAnswered | undefined } = {};
@@ -1659,8 +1660,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     ({ result: "failed", reason }) as const;
   type Failed = ReturnType<typeof failed>;
 
-  /** What an install or an update starts with: its installer, its lock and its start record. */
-  const startOf = (agent: BotAgent) => {
+  /** What an install, or an update, starts with: its installer, its lock and its start record. */
+  const startOf = (agent: BotAgent, updates = false) => {
     const { home, canRun: runnable = canRun } = setUp!;
     const spec = INSTALLERS[agent];
     // A kind the person installs has no installer here: nothing is fetched or started.
@@ -1668,6 +1669,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const lockFile = installLockFile(installLock, home, spec);
     return {
       agent,
+      updates,
       spec,
       lock: installLock,
       lockFile,
@@ -1763,7 +1765,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * leaves the record and the script; any other calls `clean`.
    */
   const runInstaller = async (
-    { agent, lock, record }: Start,
+    { agent, updates, lock, record }: Start,
     clear: { there: readonly string[]; scoped: Scoped },
     launch: (scoped: Scoped) => ProgramLaunch,
     clean: () => void,
@@ -1775,7 +1777,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       // Of an install that did not finish. The lock is held for as long as that start's lock tool
       // runs its installer, and this start then ends `busy`.
       record.remove(clear.there);
-      mine = record.reserve(at);
+      mine = record.reserve(at, updates);
     } catch {
       mine = null;
     }
@@ -1909,7 +1911,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * installer said.
    */
   const update = async (agent: BotAgent): Promise<InstallAnswer> => {
-    const start = startOf(agent);
+    const start = startOf(agent, true);
     if (!start?.usable()) return failed("cannot-start");
     await takenUp;
     for (;;) {
