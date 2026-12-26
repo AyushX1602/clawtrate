@@ -316,6 +316,22 @@ describe("a socket that says how many bytes came in", () => {
     expect(me.client.state.connection.status).toBe("reconnecting");
   });
 
+  it("#6092: is let go as soon as ever when the connection dies right after an answer to a ping", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    freeze(me);
+    await pass(me, PING_AFTER_MS);
+    const pong = await heldFrame(me, (frame) => frame.t === "pong");
+    await pass(me, 15_000);
+    me.arrived.bytes += 1_000;
+    pong.deliver();
+    await pass(me, SILENT_MS - 5_000);
+    expect(me.client.state.connection.status).toBe("connected");
+    await pass(me, 5_000);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+  });
+
   it("#6092: after this process slept, any byte in the next 10 s answers, and one from before it doesn't", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
     const me = await peer(address, { liveness: true });
