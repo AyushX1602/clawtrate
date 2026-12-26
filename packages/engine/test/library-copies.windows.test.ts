@@ -104,6 +104,14 @@ async function aside(place: string, both = false) {
       expect(library.callers["library.edit"]!(edited)).toHaveProperty("value");
       await library.copies.place(botId, words, false);
     },
+    act: (action: keyof typeof ACTIONS) => expect(ACTIONS[action]()).toHaveProperty("value"),
+    /** Why the bot's own that wait aren't back, as an app is told. */
+    said: async () => {
+      const caller = { from: { deviceId: "d1", allowed: "manage" } } as never;
+      const answer = await library.readers["library.own"]({ botId }, undefined, caller);
+      if ("refused" in answer) throw new Error(answer.refused);
+      return (answer.value as { waiting?: { why: string }[] }).waiting?.map(({ why }) => why);
+    },
     after: async (action: keyof typeof ACTIONS) => {
       expect(ACTIONS[action]()).toHaveProperty("value");
       await library.copies.place(botId, action, false);
@@ -171,6 +179,50 @@ describe.runIf(process.platform === "win32")("a junction where the original skil
       expect(why()).toBeUndefined();
       expect(readFileSync(join(original, "SKILL.md"), "utf8")).toBe("Original.");
       expect(readdirSync(archive)).toEqual([]);
+    },
+  );
+
+  it.each([".claude", ".agents"] as const)(
+    "#2112: after Off nothing is said of the bot's own skill in %s before the bot's run, then only the newer skill in its way, and nothing once it is back",
+    async (place) => {
+      const { folder, original, other, act, run, said } = await aside(place);
+      act("Off");
+      expect(await said()).toBeUndefined();
+      rmdirSync(other); // The engine's junction, which leads to where the original stood.
+      mkdirSync(other);
+      writeFileSync(join(other, "SKILL.md"), "Newer.");
+      await run();
+      const inWay = `${place === ".claude" ? ".agents" : ".claude"}/skills/tide`;
+      expect(await said()).toEqual([libraryOwnWaits(inWay)]);
+      expect(readFileSync(join(folder, inWay, "SKILL.md"), "utf8")).toBe("Newer.");
+      rmSync(other, { recursive: true });
+      await run();
+      expect(await said()).toBeUndefined();
+      expect(readFileSync(join(original, "SKILL.md"), "utf8")).toBe("Original.");
+    },
+  );
+
+  it.each([".claude", ".agents"] as const)(
+    "#2112: with the engine's junction left in %s only the bot's newer skill it leads to is said to be in the way",
+    async (place) => {
+      const { original, copy, archive, act, run, said } = await aside(place);
+      const [kept] = readdirSync(archive);
+      const fd = openSync(join(archive, kept!, "SKILL.md"), "r");
+      try {
+        act("Off");
+        await run();
+      } finally {
+        closeSync(fd);
+      }
+      mkdirSync(copy);
+      writeFileSync(join(copy, "SKILL.md"), "Newer.");
+      symlinkSync(copy, original, "junction");
+      expect(await said()).toEqual([libraryOwnWaits("skills/tide")]);
+      rmSync(copy, { recursive: true });
+      rmdirSync(original);
+      await run();
+      expect(await said()).toBeUndefined();
+      expect(readFileSync(join(original, "SKILL.md"), "utf8")).toBe("Original.");
     },
   );
 

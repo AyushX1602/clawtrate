@@ -441,6 +441,7 @@ export function runOf(
               : {}),
             ...((turn.failureKind === "model-refused" ||
               turn.failureKind === "busy" ||
+              turn.failureKind === "process-ended" ||
               turn.failureKind === "other") &&
             typeof turn.failureDetail === "string" &&
             turn.failureDetail !== ""

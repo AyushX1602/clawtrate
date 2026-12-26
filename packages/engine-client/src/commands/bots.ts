@@ -56,7 +56,7 @@ import { DEFAULT_MODEL } from "../fold/accounts.ts";
 import { hiddenIn } from "../fold/record.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
-import { deletedSkills, sharedSkills } from "./shared-skills.ts";
+import { deletedSkills, ownSkills, sharedSkills } from "./shared-skills.ts";
 
 /** A write refused because the file changed since it was read, in the words screens look for. */
 export const CHANGED_SINCE_READ = "This file changed since it was read.";
@@ -609,13 +609,13 @@ export const BOT_COMMANDS = {
       // Beside the list, which is shown without them when they can't be read.
       library ? sharedSkills(client, botId).catch(() => []) : [],
       library ? deletedSkills(client, botId).catch(() => []) : [],
-      library ? client.read("library.own", { botId }).catch(() => null) : null,
+      library ? ownSkills(client, botId).catch(() => null) : null,
     ])) as [
       { files: FileEntry[] },
       BotCommands,
       SharedSkill[],
       DeletedSkill[],
-      { skills: { name: string }[] } | null,
+      Awaited<ReturnType<typeof ownSkills>> | null,
     ];
     const left = [...shared, ...deleted].flatMap(({ name, bots }) => {
       const bot = bots?.find((each) => each.botId === botId);
@@ -633,12 +633,16 @@ export const BOT_COMMANDS = {
             .filter((each) => each.kind === "skill" && each.source !== "bot" && !own.has(each.name))
             .map(({ name, description }) => ({ name, description: description ?? null }));
     // Its copy of a shared skill is in its folder too, and none of its own.
-    const isCopy = (name: string) => its?.skills.every((each) => each.name !== name) === true;
+    const isCopy = (name: string) => its?.own.every((each) => each.name !== name) === true;
     const found = [...own].map(([name, editable]) => ({
       ...{ name, editable },
       ...(isCopy(name) && { shared: true as const }),
     }));
-    return { own: found, agent, ...(left.length > 0 && { left }) };
+    return {
+      ...{ own: found, agent },
+      ...(left.length > 0 && { left }),
+      ...(its?.waiting && { waiting: its.waiting }),
+    };
   },
   async listUnusedSkills(command, { client }) {
     return (await client.read("bot.skills.unused", { botId: command.botId })) as {
