@@ -440,6 +440,43 @@ describe("Settings › Skills", () => {
     expect(page.row("otto")).toBe("Otto");
   });
 
+  it.each([true, false])(
+    "#5506: a shared skill shows the bot's description only when it has no status, can manage %s",
+    async (canManage) => {
+      const bots = [bot("wren", { theme: "weather" }), bot("otto", { theme: "editing" })];
+      const page = await mount(
+        { shared: [shared("tide", stands("wren"), stands("otto", { changed: true }))], own: [] },
+        { state: stateOf(bots, { canManage }) },
+      );
+      await page.open("shared:s-tide");
+      const value = canManage ? "" : W.isOn;
+      expect(page.row("wren")).toBe(`Wrenweather${value}`);
+      expect(page.row("otto")).toBe(`Otto${W.follows}${value}`);
+    },
+  );
+
+  it("#2112: a bot's own skill that waits is said in place of the bot's description, beside a status the shared one has", async () => {
+    const why =
+      "The bot's own skill is still in its archive. The bot's next run tries to put it back.";
+    const bots = ["wren", "otto", "pip"].map((id) => bot(id, { theme: "weather" }));
+    const library: SkillLibrary = {
+      shared: [shared("tide", stands("wren"), stands("otto", { changed: true }))],
+      own: [],
+      waiting: ["wren", "otto"].map((botId) => ({
+        ...{ botId, skillId: "s-tide", name: "tides", why },
+      })),
+    };
+    const page = await mount(library, { state: stateOf(bots) });
+    await page.open("shared:s-tide");
+    expect(page.row("wren")).toBe(`Wrentides: ${why}`);
+    expect(page.row("otto")).toBe(`Otto${W.follows}tides: ${why}`);
+    expect(page.row("pip")).toBe("Pipweather");
+    delete library.waiting;
+    await page.focus();
+    expect(page.row("wren")).toBe("Wrenweather");
+    expect(page.row("otto")).toBe(`Otto${W.follows}`);
+  });
+
   it("#5506: a bot's own skill shows its short description under the bot's name", async () => {
     const page = await mount(
       { shared: [], own: [own("wren", "tide")] },

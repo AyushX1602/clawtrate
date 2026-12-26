@@ -1851,14 +1851,15 @@ function BotRow({
               ? W.hasSame
               : W.hasOwn(theirs.name)
             : undefined;
-  // Beside how it stands with this skill, whether that is on, off or under a new name.
+  // Beside how it stands with this skill, whether that is on, off or under a new name. With nothing
+  // to report, what the bot is for.
   const said = [
     ...(stands ? [stands] : []),
     ...waits.map((each) => waitingBeside(each, row.skill.name)),
   ];
   const line =
     said.length < 2
-      ? said[0]
+      ? (said[0] ?? bot.theme)
       : said.map((each, at) => (
           <Fragment key={at}>
             {at > 0 && <br />}
