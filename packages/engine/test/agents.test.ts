@@ -2003,11 +2003,20 @@ describe("an install", () => {
     expect(said()).toBe(false);
   });
 
+  it("#5588: on a Linux without the tool that ends an install after an hour, none is offered, and the maker's line shows", async () => {
+    const { stand, call, entry } = setUpWork({ platform: "linux", without: ["/usr/bin/timeout"] });
+    expect(await call("agent.install", { agent: "claude" })).toEqual({
+      value: { result: "failed", reason: "not-supported" },
+    });
+    expect(entry("claude").canInstall).toBe(false);
+    expect(entry("claude").installCommand).toContain("https://claude.ai/install.");
+    expect(stand.launches).toEqual([]);
+  });
+
   it("#5429: is not offered on Windows, or on a Linux without flock or bash, which still show the maker's line", async () => {
     for (const options of [
       { platform: "win32" },
       { platform: "linux", without: ["/usr/bin/flock"] },
-      { platform: "linux", without: ["/usr/bin/timeout"] },
       { platform: "linux", without: ["/bin/bash"] },
     ] as const) {
       const { platform } = options;
