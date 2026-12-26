@@ -45,7 +45,7 @@ import {
   SettingsRow,
   SettingsSwitchRow,
 } from "../settings/parts.tsx";
-import { EngineUpdate } from "../Updates.tsx";
+import { EngineUpdate, focusTitleOnRemoval } from "../Updates.tsx";
 import type { useDesktopUpdateSnapshot } from "../update-reading.ts";
 import { ConnectionRow, connectionPage } from "./ConnectionsList.tsx";
 import {
@@ -1056,6 +1056,7 @@ export function useServiceLinks({
                     {links.outdated ? (
                       updateElsewhere(engine, state) && (
                         <button
+                          ref={focusTitleOnRemoval}
                           type="button"
                           className="button"
                           data-size="sm"

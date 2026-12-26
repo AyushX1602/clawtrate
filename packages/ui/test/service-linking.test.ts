@@ -30,7 +30,10 @@ type Renderer = { root: Instance; unmount(): void };
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
-  create(element: unknown): Renderer;
+  create(
+    element: unknown,
+    options?: { createNodeMock(element: React.ReactElement): unknown },
+  ): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
 // A plain stand-in for the modal: what it holds, under its test id.
@@ -117,6 +120,7 @@ async function shows(
     first: null,
   },
   rest: Partial<ClawtrateState> = {},
+  createNodeMock: (element: React.ReactElement) => unknown = () => null,
 ) {
   const listeners = new Set<() => void>();
   const stateOf = (services: Partial<ServiceLinksState> | null): ClawtrateState => ({
@@ -161,7 +165,9 @@ async function shows(
     );
   };
   await act(() => {
-    tree = create(createElement(BridgeProvider, { bridge, children: createElement(List) }));
+    tree = create(createElement(BridgeProvider, { bridge, children: createElement(List) }), {
+      createNodeMock,
+    });
   });
   return {
     invoke,
@@ -340,6 +346,48 @@ it("#5859: where the app can't update that engine from there, the line leads to 
   await act(() => tree!.unmount());
   const current = { phase: "current", current: "0.0.9" } as const;
   expect((await outdated({ update: current })).buttons).toEqual(leads);
+});
+
+it("#5859: the keyboard goes to the page's title when Open Updates goes under it, once the app knows its own version", async () => {
+  const button: { contains(one: unknown): boolean } = { contains: (one) => one === button };
+  const title = { focus: vi.fn() };
+  const without = globalThis.document;
+  vi.stubGlobal("document", {
+    ...without,
+    activeElement: null,
+    getElementById: (id: string) => (id === "b-section-title" ? title : null),
+  });
+  try {
+    const from: NonNullable<Parameters<typeof shows>[1]> = {
+      asked: { service: "slack" },
+      first: null,
+      openUpdates: () => {},
+    };
+    const said = { reachable: false, outdated: true, links: [linkIn(DIRECT)] };
+    const connection = {
+      ...initialState.connection,
+      ...{ status: "connected" as const, engine: true, computer: "Devbox" },
+    };
+    const buttons = () => tree!.root.findAllByType("button").map(words);
+    const goes = async (focused: unknown) => {
+      delete from.engine;
+      const at = await shows(said, from, { connection }, ({ props }) =>
+        (props as { children?: unknown }).children === SERVICE_WORDS.openUpdates ? button : null,
+      );
+      expect(buttons()).toContain("Open Updates");
+      Object.assign(document, { activeElement: focused });
+      from.engine = { computer: "Devbox", version: "0.0.9", app: "0.1.0" };
+      await at.says(said);
+      expect(buttons()).not.toContain("Open Updates");
+      await act(() => tree!.unmount());
+    };
+    await goes(null);
+    expect(title.focus).not.toHaveBeenCalled();
+    await goes(button);
+    expect(title.focus).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.stubGlobal("document", without);
+  }
 });
 
 it("#5859: the line stands alone while that engine is asked, and for a person who may not update it", async () => {

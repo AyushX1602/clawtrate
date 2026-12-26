@@ -253,7 +253,7 @@ describe("an engine of an older version", () => {
       return one;
     };
     const writes = () => written.reduce((all, { mock }) => all + mock.calls.length, 0);
-    return { ...made, comes, writes };
+    return { ...made, comes, id: own.id, writes };
   };
   const asks = (eventId: string, more: object = {}) =>
     ({
@@ -357,6 +357,35 @@ describe("an engine of an older version", () => {
       EngineRoom["ended"]
     >[0]);
     expect(values.has("outdated")).toBe(false);
+  });
+
+  it("#5859: that comes while its first link is made leaves nothing when that link fails", async () => {
+    const place = { placeId: "U0ANA", installationId: "slack:T0" };
+    const until = Date.now() + MINUTE;
+    const request = { service: "slack", until, stage: "finished", private: place };
+    const { promise: linked, resolve: answers } = Promise.withResolvers<boolean>();
+    const { comes, id, room, signed, values } = old([["request:secret", request]], {
+      link: () => linked,
+    });
+    const { made } = signed();
+    const linking = room.message(
+      made,
+      JSON.stringify({
+        t: "call",
+        id: "c1",
+        kind: "link",
+        linkId: "link-1",
+        request: `${id}.secret`,
+        placeId: "U0ANA",
+        face: { name: "Otto", picture: null },
+      }),
+    );
+    await vi.waitFor(() => expect(values.has("link:link-1")).toBe(true));
+    await comes();
+    expect(values.has("outdated")).toBe(true);
+    answers(false);
+    await linking;
+    expect([...values.keys()].filter((key) => /^(link:|outdated)/.test(key))).toEqual([]);
   });
 });
 
