@@ -464,6 +464,25 @@ test("#4249: Remove asks first, then takes the bot's access, and the keyboard go
   await expect(tab(page, "Otto")).toBeFocused();
 });
 
+test("#5881: Activity takes the keyboard before the first Google account and Back returns it to the button", async ({
+  page,
+}) => {
+  await connections(page, "none", "dark", "&google=calendar&services=offered");
+  const activity = page.getByRole("button", { name: "Activity", exact: true });
+  await activity.click();
+  await expect(title(page)).toHaveText("Activity");
+  await expect(title(page)).toBeFocused();
+  const empty = page.getByTestId("activity-empty");
+  await expect(empty).toContainText("No activity today");
+  await expect(empty).toContainText("Allowed and refused actions will appear here.");
+  await page.getByRole("button", { name: "Back to Connections" }).click();
+  await expect(title(page)).toHaveText("Connections");
+  await expect(activity).toBeFocused();
+
+  await connections(page, "none", "dark", "&google=off&services=offered");
+  await expect(activity).toHaveCount(0);
+});
+
 test("#4249: each page's title takes the keyboard, Escape goes back one level, and the keyboard returns to what opened the page", async ({
   page,
 }) => {

@@ -10,17 +10,21 @@ import {
   type GoogleSendActivity,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
-import { createElement } from "react";
+import { createElement, Fragment } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { MAIL_NOT_CONFIRMED } from "../src/cards/mail-words.ts";
 import { ActivityPage } from "../src/connections/ActivityPage.tsx";
+import { useConnectionsSection } from "../src/connections/Connections.tsx";
 import { ACCESS_WORDS as W } from "../src/connections/words.ts";
+import { setUpRailWorld, textOf, type Instance } from "./rail-harness.ts";
+
+setUpRailWorld();
 
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
-  create(element: unknown): { toJSON(): unknown; unmount(): void };
+  create(element: unknown): { root: Instance; toJSON(): unknown; unmount(): void };
   act(work: () => void | Promise<void>): Promise<void>;
 };
 
@@ -36,6 +40,77 @@ afterEach(async () => {
   opened = undefined;
   vi.unstubAllGlobals();
 });
+
+it.each([
+  { service: "slack", google: true, accounts: [] },
+  { service: "discord", google: true, accounts: [] },
+  { service: "slack", google: false, accounts: [] },
+  { service: "discord", google: false, accounts: [DESK] },
+] as const)(
+  "#5881: Activity opens for a Google offer or account alongside $service (offer $google)",
+  async ({ service, google, accounts }) => {
+    const state: ClawtrateState = {
+      ...initialState,
+      bots: [PIP],
+      connection: {
+        ...initialState.connection,
+        status: "connected",
+        engine: true,
+        unknownAccounts: true,
+        ...(google && { google: { groups: ["calendar"], disconnect: true } }),
+      },
+      connections: { reviewed: 1, accounts: [...accounts] },
+      serviceLinks: {
+        reviewed: 1,
+        offered: [service],
+        reachable: true,
+        links: [],
+        cannotLink: [],
+        linking: null,
+      },
+    };
+    const bridge = {
+      info: { kind: "desktop", version: "1.0.0" },
+      getState: () => state,
+      subscribe: () => () => {},
+      invoke: async (command: BridgeCommand) =>
+        command.type === "listDeletedBots" ? { bots: [], wait: false } : [],
+    } as unknown as ClawtrateBridge;
+    function Section() {
+      const { title, back, actions, body } = useConnectionsSection({
+        bots: state.bots,
+        back: null,
+        announce: () => {},
+        shown: true,
+        asked: null,
+        engine: undefined,
+        openUpdates: () => {},
+        notYet: false,
+        t3Code: { row: null, missingOn: null },
+        openBot: null,
+      });
+      return createElement(Fragment, null, createElement("h3", null, title), back, actions, body);
+    }
+    let tree!: ReturnType<typeof create>;
+    await act(async () => {
+      tree = create(createElement(BridgeProvider, { bridge, children: createElement(Section) }));
+    });
+    opened = tree;
+    const activity = () => tree.root.findAllByProps({ "data-page": "activity" });
+    const title = () => textOf(tree.root.findAll((node) => node.type === "h3")[0]!);
+    if (!google && !accounts.length) {
+      expect(activity()).toHaveLength(0);
+      return;
+    }
+    const press = (button: Instance) => act(() => (button.props.onClick as () => void)());
+    await press(activity()[0]!);
+    expect(title()).toBe("Activity");
+    expect(tree.root.findAllByProps({ "data-testid": "activity-empty" })).toHaveLength(1);
+    await press(tree.root.findAllByProps({ "aria-label": "Back to Connections" })[0]!);
+    expect(title()).toBe("Connections");
+    expect(activity()).toHaveLength(1);
+  },
+);
 
 /** The page as in a window, and the accounts it asked about; an older engine refuses to be asked. */
 async function page(
