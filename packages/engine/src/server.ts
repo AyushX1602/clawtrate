@@ -238,6 +238,11 @@ import { REPORT_ID_PREFIX } from "./worker.ts";
  * follows again from its cursor. One frame, however large, never closes it by itself.
  */
 export const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
+/**
+ * A frame longer than this goes in pieces of as many characters to an app that joins them
+ * (`connection.understands` with `parts`): each is a sign that the engine is still there.
+ */
+export const PART_CHARS = 64 * 1024;
 /** A `task.live` piece for a socket with more than this waiting is dropped; the stored text follows. */
 export const MAX_LIVE_BUFFERED_BYTES = 64 * 1024;
 /** Until `hello` is accepted, `ws` closes the socket (1009) on a frame longer than this. */
@@ -549,6 +554,8 @@ interface Connection {
   unseen: Set<string>;
   /** The task whose chat it said somebody is at (`task.present`), and until when that holds. */
   present: { taskId: string; until: number } | undefined;
+  /** It said it joins the pieces of a long frame (`connection.understands` with `parts`). */
+  parts: boolean;
   /** The size of the last frame sent while nothing was waiting: it may still be going out. */
   inFlight: number;
   /** A shell is on its way out, and whether something changed since: then the newest goes next. */
@@ -684,6 +691,21 @@ function raisePayloadLimit(socket: WebSocket): void {
     throw new Error("This version of ws keeps its payload limit elsewhere.");
   }
   receiver._maxPayload = HARD_FRAME_BYTES;
+}
+
+/** The pieces of a long frame, for an app that joins them. */
+function inParts(text: string): string[] {
+  const pieces: string[] = [];
+  for (let at = 0; at < text.length; at += PART_CHARS) {
+    const last = at + PART_CHARS >= text.length;
+    const part: ServerFrame = {
+      t: "part",
+      text: text.slice(at, at + PART_CHARS),
+      ...(last && { last }),
+    };
+    pieces.push(JSON.stringify(part));
+  }
+  return pieces;
 }
 
 /**
@@ -1001,10 +1023,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const sendText = (connection: Connection, text: string, out?: () => void): void => {
     const { socket } = connection;
     if (socket.readyState !== WebSocket.OPEN) return;
+    const pieces = connection.parts && text.length > PART_CHARS ? inParts(text) : [text];
     const waiting = bufferedAmount(socket);
-    if (waiting === 0) connection.inFlight = Buffer.byteLength(text);
+    if (waiting === 0)
+      connection.inFlight = pieces.reduce((sum, piece) => sum + Buffer.byteLength(piece), 0);
     else if (waiting - connection.inFlight > MAX_BUFFERED_BYTES) return void socket.terminate();
-    socket.send(text, out);
+    const last = pieces.pop()!;
+    for (const piece of pieces) socket.send(piece);
+    socket.send(last, out);
   };
   const send = (connection: Connection, frame: ServerFrame): void =>
     sendText(connection, JSON.stringify(frame));
@@ -2773,6 +2799,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.drafts !== undefined && typeof payload.drafts !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.parts !== undefined && typeof payload.parts !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (payload.computers !== undefined && typeof payload.computers !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
@@ -2832,6 +2861,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.drafts !== undefined) {
       connection.drafts = payload.drafts;
     }
+    if (payload.parts !== undefined) connection.parts = payload.parts;
     if (payload.markCode !== undefined && connection.deviceId !== undefined) {
       if (devices.setMarkCode(connection.deviceId, payload.markCode)) queueEnded();
     }
@@ -2868,6 +2898,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.dailyNotRun === undefined ? {} : { dailyNotRun: connection.dailyNotRun }),
         ...(payload.t3Code === undefined ? {} : { t3Code: connection.t3Code }),
         ...(payload.drafts === undefined ? {} : { drafts: connection.drafts }),
+        ...(payload.parts === undefined ? {} : { parts: connection.parts }),
         ...(payload.computers === undefined || computerRequests === undefined
           ? {}
           : { computers: connection.carrier !== undefined && isCarrier(connection) }),
@@ -3793,6 +3824,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       live: new Map(),
       unseen: new Set(),
       present: undefined,
+      parts: false,
       inFlight: 0,
       shellOut: "no",
       gone: new AbortController(),

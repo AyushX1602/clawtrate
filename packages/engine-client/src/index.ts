@@ -1,6 +1,7 @@
 export {
   BACK,
   createEngineClient,
+  MAX_LONG_FRAME_CHARS,
   type DeviceJoined,
   type DeviceMarked,
   type EngineClient,

@@ -210,6 +210,11 @@ export type DeviceJoined = {
 
 /** The most marks, and the most devices joined, kept while nothing listens yet. */
 const MAX_MARKED_UNHEARD = 16;
+/**
+ * A frame that comes in pieces is at most this long, as long as `ws` takes one that comes whole: past
+ * it the socket is closed, so an engine can't make the app keep pieces without end.
+ */
+export const MAX_LONG_FRAME_CHARS = 100 * 1024 * 1024;
 /** Do not cache tasks that loaded extra history pages (`loadEarlier`) past a single follow page. */
 const MAX_CACHED_MESSAGES = 100;
 /** How many runs keep why a Stop of theirs didn't go through; past it, the oldest is let go. */
@@ -698,6 +703,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let unwatch: (() => void) | null = null;
   /** Tells that watch a frame came after the welcome, which starts its count of silence again. */
   let heard: (() => void) | null = null;
+  /** Tells it a piece of a long frame came: the engine is there, the frame isn't whole yet. */
+  let arriving: (() => void) | null = null;
   /**
    * Asks that watch, as a frame arrives, whether the socket is still its own: a look already due
    * is taken first, as if its timer had fired, so a frame never revives a socket that look lets go.
@@ -924,12 +931,26 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       : { t: "follow", stream: "task", taskId, after: held.sequence };
   };
 
-  const receive = (data: unknown) => {
+  /** `long`: what the socket has brought so far of a frame that comes in pieces. */
+  const receive = (data: unknown, on: EngineSocket, long: { text: string }) => {
     const frame = decodeServerFrame(data);
     if (frame === undefined) return;
     // Weighed as the watch's look due by now would weigh it first, whichever ran first: a frame,
     // the welcome too, that comes once the socket's time is up never takes it back.
     if (stillWatched?.() === false) return;
+    if (frame.t === "part") {
+      arriving?.();
+      long.text += frame.text;
+      if (long.text.length > MAX_LONG_FRAME_CHARS) {
+        long.text = "";
+        dropped(on);
+        return on.close();
+      }
+      if (frame.last !== true) return;
+      const whole = long.text;
+      long.text = "";
+      return receive(whole, on, long);
+    }
     // Only once welcomed does a frame count as the engine answering: the welcome starts that.
     if (ready) heard?.();
     switch (frame.t) {
@@ -960,6 +981,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And whether its cards for T3 Code show the whole message: no other app is offered a yes.
         // And whether its card shows a draft a bot asks to save: no other app is sent its words.
         // And whether it shows a code to be marked as the owner's own.
+        // And that it joins the pieces of a long frame: any other app is sent it whole.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
           t: "call",
@@ -977,6 +999,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             t3Code: showsT3Code,
             markCode: showsMarkCode,
             drafts: showsDrafts,
+            parts: true,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);
@@ -1360,12 +1383,18 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       nextPing = at + PING_AFTER_MS;
       extended = false;
     };
+    // A piece keeps the socket and takes no ping back: the engine hears from this app meanwhile too.
+    arriving = () => {
+      deadline = elapsed() + SILENT_MS;
+      extended = false;
+    };
     unwatch = () => cancel();
   }
   function stopWatching() {
     unwatch?.();
     unwatch = null;
     heard = null;
+    arriving = null;
     stillWatched = null;
   }
 
@@ -1412,6 +1441,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       });
     }
     const opened = open(address);
+    const long = { text: "" };
     socket = opened;
     // A dial after the first welcome waits for its own welcome no longer than silence is allowed.
     if (verified) watch(opened);
@@ -1433,7 +1463,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       });
     };
     opened.onmessage = (event: { data: unknown }) => {
-      if (opened === socket) receive(event.data);
+      if (opened === socket) receive(event.data, opened, long);
     };
     opened.onclose = () => dropped(opened);
     opened.onerror = () => {};
