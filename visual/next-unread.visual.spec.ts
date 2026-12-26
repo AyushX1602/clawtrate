@@ -412,7 +412,9 @@ for (const scenario of [
     await page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.release());
     expect(await reads()).toEqual([]);
     if (!scenario.startsWith("marked again"))
-      expect(await page.evaluate(() => localStorage.getItem("clawtrate.seen"))).not.toContain(key);
+      expect(await page.evaluate(() => localStorage.getItem("clawtrate.seen") ?? "")).not.toContain(
+        key,
+      );
     await choose();
     await expect(page.getByTestId("transcript")).toContainText("Closed 19 that were already done.");
     if (scenario === "behind") {
@@ -439,7 +441,7 @@ for (const scenario of [
 test.describe("phone", () => {
   test.use(contextFor(SIZES.find((size) => size.phone)!));
 
-  for (const cover of ["Back to bots", "Settings", "Work drawer"]) {
+  for (const cover of ["Back to bots", "Settings", "Work drawer", "Search", "Hidden tab"]) {
     test(`#6366: ${cover} before history arrives leaves the task unread until it is shown again`, async ({
       page,
     }) => {
@@ -475,9 +477,19 @@ test.describe("phone", () => {
             seen: localStorage.getItem("clawtrate.seen")?.includes(key) ?? false,
           };
         }, key);
+      const showTab = (value: DocumentVisibilityState) =>
+        page.evaluate((value) => {
+          Object.defineProperty(document, "visibilityState", { configurable: true, value });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }, value);
       await choose();
       await expect.poll(history).toMatchObject({ status: "loading" });
-      if (cover === "Settings") {
+      if (cover === "Search") {
+        await page.keyboard.press("ControlOrMeta+k");
+        await expect(page.getByTestId("search-palette")).toBeVisible();
+      } else if (cover === "Hidden tab") {
+        await showTab("hidden");
+      } else if (cover === "Settings") {
         await page.keyboard.press("ControlOrMeta+,");
         await expect(settingsPage(page).first()).toBeVisible();
       } else if (cover === "Work drawer") {
@@ -491,7 +503,8 @@ test.describe("phone", () => {
       await settle(page);
       expect(await history()).toEqual({ status: "ready", reads: [], seen: false });
       if (cover === "Settings") await escapeSettings(page);
-      else if (cover === "Work drawer") await page.keyboard.press("Escape");
+      else if (cover === "Hidden tab") await showTab("visible");
+      else if (cover === "Work drawer" || cover === "Search") await page.keyboard.press("Escape");
       else {
         await expect(page.getByRole("button", { name: "Plan the week, unread" })).toBeVisible();
         await choose();

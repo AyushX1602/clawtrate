@@ -386,7 +386,7 @@ export function Shell({
     conversationFailedRef.current = failed;
     setConversationFailed(failed);
   }, []);
-  const windowShown = useWindowShown() || info.kind === "web";
+  const windowShown = useWindowShown();
   const [panelOpen, setPanelOpen] = useState(() => readPreference("panel") === "open");
   // Whether the pane has the whole window (a handed-over file's view asks for it).
   const [workWide, setWorkWide] = useState(false);
@@ -541,8 +541,8 @@ export function Shell({
 
   const listShown = onePane && view === "list";
   const chatShown = !routinesOpen && !settingsShown && !listShown;
-  const conversationVisible =
-    windowShown && chatShown && !conversationFailed && !drawerOpen && !wideShown;
+  const chatCovered = useChatCovered() || drawerOpen || wideShown;
+  const conversationVisible = windowShown && chatShown && !conversationFailed && !chatCovered;
   const [heldChat, setHeldChat] = useState<{ home: typeof botHomeId; key: string } | null>(null);
   const heldKey = heldChat && heldChat.home === botHomeId ? heldChat.key : null;
   const selection = useSelection(state, interactive, conversationVisible, heldKey);
@@ -2588,11 +2588,10 @@ export function Shell({
   // The host is told which bot is on screen, so a focused window silences that bot alone, and which
   // chat, so it can say whether somebody is at it (#5276). None is behind the Work pane as a drawer,
   // a file in the whole window, or a dialog, also one a message opened.
-  const chatCovered = useChatCovered() || dialogShown || drawerOpen || wideShown;
   const showingBot = botOnScreen({
     botId: bot?.id ?? null,
     conversationVisible,
-    covered: inert || settingsShown || chatCovered,
+    covered: inert || settingsShown || dialogShown || chatCovered,
     listShown,
   });
   useEffect(() => {
