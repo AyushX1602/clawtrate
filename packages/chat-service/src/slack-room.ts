@@ -469,7 +469,15 @@ export class SlackRoom extends InstallationRoom {
     const link = this.host.kept
       .list<Link>("link:")
       .map(([, one]) => one)
-      .find((one) => one.audience === "private" && one.channelId === channel);
+      .find(
+        (one) =>
+          one.audience === "private" &&
+          (one.channelId === channel ||
+            // The first message there brings the channel. Until then its person alone tells.
+            (one.channelId === undefined &&
+              event.channel_type === "im" &&
+              before?.user === one.senderId)),
+      );
     // The app's own lines go there too.
     if (!link || !ts || (before && before.user !== link.senderId)) return;
     const question = { sentAt: Number(ts) * 1000 };
@@ -676,7 +684,11 @@ export class SlackRoom extends InstallationRoom {
     const shown = await sign;
     if (shown === "status") await this.#status(link, spot.channel, thread, "active");
     // A repeat had its sign the first time.
-    if (isOver(result) && works) return this.#clearLine(link, thread, what.eventId, "question");
+    if (isOver(result) && works) {
+      // A deleted one leaves the line of the others that wait there.
+      const only = result === "taken-back" ? "working" : "question";
+      return this.#clearLine(link, thread, what.eventId, only);
+    }
     if (shown === "working") await this.#clearLine(link, thread, what.eventId, "working");
     if (result === "not-linked") {
       this.drop(link);

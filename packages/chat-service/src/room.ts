@@ -133,7 +133,10 @@ export interface EnginePort {
   deliver(delivery: ChatDelivery): Promise<Delivered>;
   /** The link is over at its installation. What still waited for its computer, which won't run. */
   ended(removed: ChatRemoved): Promise<HeldRun[]>;
-  /** Its person deleted a question there. Nothing changes unless it still waits for its computer. */
+  /**
+   * Its person deleted a question there. One that waits for its computer won't run, nor one that
+   * comes only now, within two minutes and two seconds. One the engine has goes on.
+   */
   takeBack(linkId: string, question: Question): Promise<void>;
   /** Slack never confirmed the end of this workspace's sign-in, whose last link was this engine's. */
   unrevoked(service: ChatServiceName, workspaceId: string): Promise<void>;
