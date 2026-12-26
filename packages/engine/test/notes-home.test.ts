@@ -16,10 +16,11 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot, type DiskNames, listBotFiles } from "../src/bots/index.ts";
 import type * as Files from "../src/bots/index.ts";
+import { notesArrived } from "../src/bots/note-rows.ts";
 import {
   listNotes,
-  movedWithNotes,
   type Note,
+  noteCame,
   noteKeeper,
   notesIn,
   notesOf,
@@ -28,7 +29,8 @@ import {
 import { botCallers, botReaders } from "../src/bots/work.ts";
 import { BOT_NOTES_MIGRATION, migrateTo } from "../src/schema.ts";
 
-import { openTestRecord } from "./helpers.ts";
+import { openTestRecord, testRecord } from "./helpers.ts";
+import { moveTo, otherComputer } from "./moved.ts";
 
 const STUDIO = "studio";
 
@@ -106,7 +108,12 @@ function setUp(first: Record<string, string> = {}, disk?: DiskNames) {
       ...given,
     });
   /** The home knows what she has there. */
-  const open = async () => movedWithNotes(record, botsRoot, id, clock);
+  const open = async () => {
+    for (const { name } of notesIn(folders.home)) {
+      noteCame(record, id, name, readFileSync(join(folders.home, name)), clock);
+    }
+    notesArrived(db, id, clock);
+  };
   const home = () =>
     Object.fromEntries(
       notesIn(folders.home).map(({ name }) => [
@@ -430,6 +437,59 @@ describe("#2531: a bot that moves to another computer keeps its notes", () => {
     expect(ada.taken()).toMatchObject({ at: 2000 });
   });
 
+  it("#2531: a note that can't be read at home is set aside after a later run", async () => {
+    const ada = await sentThere({ [PLAN]: "One.", [TRIP]: "Rome." });
+    ada.remove(PLAN);
+    // Larger than a note is read, until it is as it was.
+    ada.put("home", PLAN, "x".repeat(2 ** 20 + 1));
+    await ada.look();
+    expect(ada.taken()!.notes!.has(PLAN)).toBe(true);
+    ada.put("home", PLAN, "One.");
+    await ada.look();
+    expect(ada.home()).toEqual({ [TRIP]: "Rome." });
+    expect(ada.aside()).toEqual({ "plan.md": "One." });
+    expect(ada.taken()!.notes!.has(PLAN)).toBe(false);
+  });
+
+  it("#2531: a bot arrives with its notes known as they came, whatever changed at home meanwhile", async () => {
+    const from = await otherComputer();
+    const there = tempDir("notes-there-");
+    for (const folder of [there, join(from.botsRoot, from.botId)]) {
+      mkdirSync(join(folder, "memory"), { recursive: true });
+      writeFileSync(join(folder, PLAN), "One.");
+      writeFileSync(join(folder, "memory/still.md"), "Still.");
+    }
+    const record = testRecord();
+    const botsRoot = tempDir("notes-arrive-");
+    const at = (name: string) => join(botsRoot, record.shell().bots[0]!.id, name);
+    const { botId } = await moveTo(
+      { record, botsRoot, now: () => 5000 },
+      from,
+      "Studio",
+      (body) => {
+        if (body.part !== "arrived") return;
+        writeFileSync(at(PLAN), "Mine.");
+        writeFileSync(at("memory/own.md"), "Own.");
+      },
+    );
+    const { notes } = record.noteRows().of(botId)!;
+    expect([...notes!].map(([name, taken]) => [name, taken.at]).sort()).toEqual([
+      [PLAN, 5000],
+      ["memory/still.md", 5000],
+    ]);
+
+    await noteKeeper({ record, botsRoot, now: () => 6000 }).take({
+      ...{ botId, machineId: "machine-1", whole: true, linked: () => true },
+      list: async () => listNotes(there),
+      read: async (name) => readNote(there, name)!,
+    });
+    // The one written at home isn't lost.
+    expect(readFileSync(at(PLAN), "utf8")).toBe("One.");
+    expect(readFileSync(at("memory/.earlier/plan.md"), "utf8")).toBe("Mine.");
+    expect(readFileSync(at("memory/own.md"), "utf8")).toBe("Own.");
+    expect(record.noteRows().of(botId)).toMatchObject({ at: 6000 });
+  });
+
   it("#2531: another sign-in on the same computer keeps what was taken, and a computer removed leaves the notes at home", async () => {
     const ada = await sentThere({ [PLAN]: "One." });
     const before = ada.taken();
@@ -520,6 +580,10 @@ describe("#2531: a bot that moves to another computer keeps its notes", () => {
     };
     expect(await files()).toContainEqual([PLAN, 1000]);
     expect(await files()).toContainEqual(["SOUL.md", undefined]);
+    // Changed on the disk since, it isn't the copy.
+    ada.put("home", PLAN, "Mine.");
+    expect(await files()).toContainEqual([PLAN, undefined]);
+    ada.put("home", PLAN, "One.");
     ada.send(null);
     expect(await files()).toContainEqual([PLAN, undefined]);
     expect(await write("memory/new.md")).toMatchObject({ value: {} });

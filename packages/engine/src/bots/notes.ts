@@ -160,19 +160,19 @@ export const noteElsewhere = (bot: string, computer = "another computer", asked 
   `${bot} works on ${computer}, so its notes change only there.` +
   (asked ? ` You can ask ${bot} to change this one.` : "");
 
-/** A bot that has just moved to another computer: its notes there are those the home has. */
-export function movedWithNotes(record: EngineRecord, botsRoot: string, botId: string, at: number) {
-  let notes: Note[] = [];
-  try {
-    notes = notesIn(join(botsRoot, botId));
-  } catch {
-    // Its first list from there is compared with none.
-  }
-  record.noteRows().keep(botId, { at, notes: takenAt(notes, at) });
+/** The file `name` came home with its bot: a note among them is there as it came. */
+export function noteCame(
+  record: EngineRecord,
+  botId: string,
+  name: string,
+  bytes: Uint8Array,
+  at: number,
+): void {
+  if (!isNote(name)) return;
+  const rows = record.noteRows();
+  const notes = rows.of(botId)?.notes ?? new Map<string, Taken>();
+  rows.keep(botId, { at: null, notes: notes.set(name, { hash: hashText(bytes), at }) });
 }
-
-const takenAt = (notes: readonly Note[], at: number): Map<string, Taken> =>
-  new Map(notes.flatMap(({ name, hash }) => (hash === null ? [] : [[name, { hash, at }]])));
 
 /** What the home needs to take a bot's notes from the computer it works on. */
 export interface NotesThere {
@@ -275,13 +275,13 @@ export function noteKeeper(options: {
     if (all && whole && !record.view((state) => state.botTurnRunning(botId))) {
       for (const [name, { hash }] of [...notes]) {
         if (listed.has(keyOf(name))) continue;
-        const bytes = bytesOf(folder, name);
         try {
+          const bytes = readNote(folder, name);
           // One changed here by hand stays, as the home's own.
           if (bytes !== undefined && hashText(bytes) === hash) setAside(folder, name);
           notes.delete(name);
         } catch {
-          // It goes after a later run.
+          // It goes after a later run: it couldn't be read, or not be moved.
         }
       }
     }
@@ -309,14 +309,5 @@ function isThere(path: string): boolean {
     return entryAt(path) !== undefined;
   } catch {
     return true;
-  }
-}
-
-/** The note's bytes, or undefined when it isn't there or can't be read. */
-function bytesOf(folder: string, name: string): Uint8Array | undefined {
-  try {
-    return readNote(folder, name);
-  } catch {
-    return undefined;
   }
 }

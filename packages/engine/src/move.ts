@@ -33,8 +33,8 @@ import {
   type DiskNames,
   keyOn,
 } from "./bots/index.ts";
-import { beginNotes } from "./bots/note-rows.ts";
-import { movedWithNotes } from "./bots/notes.ts";
+import { notesArrived } from "./bots/note-rows.ts";
+import { noteCame } from "./bots/notes.ts";
 import { line, MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
 import { RECEIVED_FOLDER } from "./bots/received.ts";
 import {
@@ -1344,6 +1344,7 @@ export function moveLander(options: {
         try {
           const here = readBotFileBytes(botsRoot, botId, name);
           writeBotFile(botsRoot, botId, name, read, here.hash);
+          noteCame(record, botId, name, read, now());
           record.keepLastLook(botId, null);
         } catch (error) {
           if (error instanceof BotError) break;
@@ -1448,7 +1449,6 @@ export function moveLander(options: {
         // moved on here by its owner since: nothing changes.
         if (back(row) || (body.dropped === true && row.arrived)) return said;
         taken("move.arrived", { botId: landing(row), machineId });
-        movedWithNotes(record, botsRoot, row.id, now());
         // No more of its chats comes, nor of one deleted before its bot arrived.
         record.view((state) => {
           for (const taskId of carries.keys()) {
@@ -1630,7 +1630,7 @@ export const MOVE_PROJECTORS: Record<string, Projector> = {
   // A sign-in chosen on the machine is never chosen here, as with `bot.relocated`: once that
   // machine goes, the bot needs one chosen here.
   "bot.arrived"(db, event) {
-    beginNotes(db, String(event.payload.botId), event.occurredAt);
+    notesArrived(db, String(event.payload.botId), event.occurredAt);
     db.prepare(
       `UPDATE bots SET works_on = ?, subscription = agent, subscription_chosen = 0, arrived = 1
        WHERE id = ?`,
