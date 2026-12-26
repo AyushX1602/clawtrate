@@ -50,6 +50,19 @@ export function whyBack(key: string): readonly Why[] {
   const now = at(key);
   return now !== null && now.words === readDraft(key) ? now.lines : NONE;
 }
+/** The keys of the drafts the browser keeps such a sentence with. */
+export function whyKeys(): string[] {
+  const start = keptAt("");
+  try {
+    const store = storage();
+    return Array.from({ length: store.length }, (_, each) => store.key(each) ?? "")
+      .filter((name) => name.startsWith(start))
+      .map((name) => name.slice(start.length));
+  } catch {
+    // Storage may be unavailable: then none is kept there.
+    return [];
+  }
+}
 /** Says it of the draft as it is now, beside what is said of what else came back to it. */
 export function sayWhy(key: string, { title, reason }: Omit<Why, "id">): void {
   const others = (at(key)?.lines ?? NONE).filter(
