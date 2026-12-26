@@ -1,6 +1,7 @@
 // Notifications to a device with no socket open: the engine asks a sender to notify the push
 // address the device gave. What is sent names the moment's kind and ids, and the sender has its
 // own fixed words for each kind. A bot's words leave only as a brief sealed to the device's key.
+import { createHash } from "node:crypto";
 import { ALLOW_ONCE } from "@clawtrate/agents";
 import type { StateView, StoredEvent } from "../types.ts";
 import { ENGINE_PUSH, httpsAddressProblem } from "../address.ts";
@@ -77,10 +78,32 @@ export interface PushTarget {
   id: string;
   address: string;
   key: PushKey | null;
+  /** What it chose: here, whether a code stands for the bot. */
+  choices?: Pick<PushChoices, "botCode"> | null;
 }
 
-export function pushBody(address: string, moment: PushMoment, key: PushKey | null): string {
-  const { kind, engineId, botId, taskId, brief, approval } = moment;
+/** Sets this use of a device's `auth` apart from the sealing of its briefs. */
+const BOT_CODE = "clawtrate-bot-code-1";
+/**
+ * What stands for the bot in a notification: a bot's id is made from its name, and only a device
+ * that holds `auth` can tell which bot the code is. The app makes the same one, so its form stays.
+ */
+export const botCodeOf = (auth: string, engineId: string, botId: string): string =>
+  createHash("sha256")
+    .update([BOT_CODE, auth, engineId, botId].join(":"), "utf8")
+    .digest("base64url")
+    .slice(0, 22);
+
+/** `botCode`: the device takes a code for the bot, and with no key its task's id. */
+export function pushBody(
+  address: string,
+  moment: PushMoment,
+  key: PushKey | null,
+  botCode = false,
+): string {
+  const { kind, engineId, taskId, brief, approval } = moment;
+  const coded = key === null ? taskId : botCodeOf(key.auth, engineId, moment.botId);
+  const botId = botCode ? coded : moment.botId;
   // Older senders require a string and use the app title when it is empty.
   const body = { address, kind, engineId, botId, taskId, botName: "" };
   if (key !== null && brief !== undefined) {
@@ -178,8 +201,8 @@ export interface PushClockTime {
 
 /**
  * What a device chose about its notifications, as `device.push.set` gives them with its address:
- * quiet hours in its own time zone, the kinds and the bots it switched off, and tasks with their
- * own On or Off, which is over their bot's switch.
+ * quiet hours in its own time zone, the kinds and the bots it switched off, tasks with their own
+ * On or Off, which is over their bot's switch, and whether a code stands for the bot.
  */
 export interface PushChoices {
   /** As the desktop's `QuietHours`: `on: false` is none at all. */
@@ -188,6 +211,8 @@ export interface PushChoices {
   offKinds?: PushKind[];
   off?: string[];
   tasks?: { taskId: string; on: boolean }[];
+  /** Its notifications carry a code for the bot (`botCodeOf`) in place of the bot's id. */
+  botCode?: true;
 }
 
 /** `off` and `tasks` each hold this many at most. */
@@ -230,8 +255,9 @@ const timeZoneOf = (value: unknown): string | undefined => {
  * payload with an address alone. Undefined when any part given can't be used.
  */
 export function pushChoicesFrom(payload: Record<string, unknown>): PushChoices | undefined {
-  if (!only(payload, ["address", "key", "quiet", "offKinds", "off", "tasks"])) return undefined;
-  const { quiet, offKinds, off, tasks } = payload;
+  if (!only(payload, ["address", "key", "quiet", "offKinds", "off", "tasks", "botCode"]))
+    return undefined;
+  const { quiet, offKinds, off, tasks, botCode } = payload;
   const choices: PushChoices = {};
   if (quiet !== undefined) {
     if (!only(quiet, ["on", "from", "to", "timeZone"])) return undefined;
@@ -266,6 +292,10 @@ export function pushChoicesFrom(payload: Record<string, unknown>): PushChoices |
       own.push({ taskId, on });
     }
     choices.tasks = own;
+  }
+  if (botCode !== undefined) {
+    if (botCode !== true) return undefined;
+    choices.botCode = true;
   }
   return choices;
 }
@@ -387,7 +417,8 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
           continue;
         }
         inFlight += 1;
-        void deliver(target, pushBody(target.address, moment, target.key))
+        const botCode = target.choices?.botCode === true;
+        void deliver(target, pushBody(target.address, moment, target.key, botCode))
           .catch(() => {})
           .finally(() => (inFlight -= 1));
       }

@@ -1473,16 +1473,16 @@ export function Shell({
   const readingRef = useRef(readingChat);
   const taskUnread = task?.unread === true;
   const marker = task?.unreadMarker ?? null;
-  // Each listed task's explicit marker, as it was, for the read made on leaving it.
-  const markersRef = useRef<Record<string, number | null>>({});
+  // A read made on leaving must use the row this window saw, even if the host is ahead.
+  const listedRef = useRef<Record<string, Task>>({});
   useEffect(() => {
     keptRef.current = selection.keptUnread;
     savedRef.current = savedView;
     readingRef.current = readingChat;
-    markersRef.current = Object.fromEntries(
+    listedRef.current = Object.fromEntries(
       Object.values(state.tasksByBot)
         .flat()
-        .map((each) => [each.key, each.unreadMarker ?? null]),
+        .map((each) => [each.key, each]),
     );
   });
   // A read the gateway refused, or that failed, leaves the task unread here too, as the gateway has it.
@@ -1495,19 +1495,21 @@ export function Shell({
         bridge.getState().connection.onlyReads
       )
         return;
+      const readThrough = listedRef.current[key]?.readThrough;
       void send({
         type: "markTask",
         key,
         unread: false,
         opened: true,
         ...(unreadMarker !== null && { unreadMarker }),
+        ...(readThrough !== undefined && { readThrough }),
       }).catch(() => forgetRead(key));
     },
     [send, forgetRead, bridge, botHomeId],
   );
   const readTask = useCallback(
     (key: string, explicitToo: boolean) => {
-      const mark = markersRef.current[key] ?? null;
+      const mark = listedRef.current[key]?.unreadMarker ?? null;
       if (keptRef.current.has(key) || (!explicitToo && mark !== null)) return;
       readNow(key, mark);
     },

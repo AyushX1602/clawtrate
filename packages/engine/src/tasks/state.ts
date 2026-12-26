@@ -31,7 +31,7 @@ import { readMadeOn } from "../turns/made-on.ts";
 import { titlePerson } from "../turns/speaker.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
-import { cutAtWord, graphemes } from "./commands.ts";
+import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
 import { ANYONES, LAST_SAID, LAST_SHOWN } from "./shown.ts";
 import { drawnWords } from "./words.ts";
@@ -456,7 +456,8 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
   const runs = routineRuns(db);
   return stmt(
     db,
-    `SELECT tasks.*, last.created_at AS last_message_at, ${shown("said")} AS last_said,
+    `SELECT tasks.*, last.created_at AS last_message_at, last.status AS last_status,
+         ${shown("said")} AS last_said,
          CASE WHEN said.role = 'system' THEN said.check_in_id END AS missed_id,
          CASE WHEN json_extract(said.missed_run_json, '$.kind') = 'routine-missed'
            THEN said.missed_run_json END AS missed_run_json,
@@ -486,6 +487,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
     .map((row) => ({
       ...toTask(row),
       lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
+      ...(row.last_status === "streaming" && { replyInProgress: true as const }),
       ...(row.missed_id != null &&
         row.missed_run_json != null && {
           missedRun: {
@@ -831,6 +833,17 @@ export const TASK_READERS: Record<string, Reader> = {
     // through the whole of it by itself.
     const next = end === undefined ? null : cursor(end);
     return { value: { hits, next, stoppedEarly, quick: true } };
+  },
+
+  // The count for the question, and at most one message to put ahead of the draft.
+  "task.waiting"(_db, { taskId, messageId }, state) {
+    if (typeof taskId !== "string") return { refused: "Bad read." };
+    const waiting = waitingToSettle(state, taskId);
+    const last = waiting[0] ?? null;
+    const summary = { count: waiting.length, last };
+    if (last === null || last !== messageId) return { value: summary };
+    const { id, text, files, links, quotes } = state.message(last)!;
+    return { value: { ...summary, message: { id, text, files, links, quotes } } };
   },
 
   "task.history"(db, payload) {

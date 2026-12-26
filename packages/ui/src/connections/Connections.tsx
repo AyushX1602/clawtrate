@@ -226,6 +226,8 @@ export function useConnectionsSection({
   const offersServices = services.apps.length > 0;
   /** Add app has something to add: a Google account, or a service to link. */
   const adds = connects || offersServices;
+  // Activity can include attempts before the first account is connected.
+  const canShowActivity = connects || accounts.length > 0;
   /** Where the bot answers in Slack or Discord. */
   const placesOf = (id: string) =>
     services.places
@@ -794,8 +796,7 @@ export function useConnectionsSection({
     />
   );
 
-  // With no account Activity has nothing to read: where only services are offered, the list shows.
-  if (page.page === "activity" && !(offersServices && state.connections?.accounts.length === 0)) {
+  if (page.page === "activity" && canShowActivity) {
     // A bot removed since it was chosen is no choice any more: every bot's attempts show.
     const of = bots.some((each) => each.id === filter) ? filter : null;
     return {
@@ -988,8 +989,7 @@ export function useConnectionsSection({
     back,
     actions: (
       <>
-        {/* Activity is Google's: with services alone it has nothing to read. */}
-        {notHere === undefined && !t3Alone && (
+        {canShowActivity && (
           <button
             type="button"
             className="button cx-activity-button"

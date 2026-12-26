@@ -62,6 +62,7 @@ export function unreadReplies(
 
 /** Record that the viewer has read a task as of its current activity. */
 export function markSeen(seen: SeenMap, task: Task): SeenMap {
+  if (task.replyInProgress) return seen;
   const at = task.updatedAt ?? 0;
   const marker = task.unreadMarker;
   const read = seen[task.key];

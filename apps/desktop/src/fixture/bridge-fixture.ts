@@ -755,6 +755,8 @@ export function createFixtureBridge(
   releaseRail(): void;
   /** The next plain archive meets a run that had just started, and stops it. */
   raceArchive(): void;
+  /** From now on this computer's disk takes no file added to a message: it is full, or it can't. */
+  takeNoFile(why: "full" | "other"): void;
   /**
    * Hold the fixture's timed scene steps and delayed answers (a decision applied, refused, or read
    * back; a reconnect answered; a machine setting read or saved) until `release`: a test that must
@@ -1074,6 +1076,8 @@ export function createFixtureBridge(
   let nextFileId = 0;
   // The rail's task actions, answered as the engine would.
   const railRefused = new Set<string>();
+  /** Why the disk takes no file (`takeNoFile`); null while the host has no place for any. */
+  let disk: "full" | "other" | null = null;
   // Rail commands whose answers wait for the test to let them go (`holdRail`, `releaseRail`).
   const railHeld = new Set<string>();
   const railWaiting: Array<() => void> = [];
@@ -1815,6 +1819,13 @@ export function createFixtureBridge(
     switch (command.type) {
       case "keepAttachments":
         return command.attachmentIds.filter((id) => !files.has(id)) as BridgeResultFor<C>;
+      // Nothing here outlives a reload, which only a check of the disk says (`disk`).
+      case "storeAttachments": {
+        const full = disk === "full" ? command.attachmentIds : [];
+        return (disk === null ? null : { there: [], full }) as BridgeResultFor<C>;
+      }
+      case "sweepAttachments":
+        return undefined as BridgeResultFor<C>;
       case "readApprovalText": {
         const whole = wholeApproval(name, now, command.approvalId);
         if (!whole) throw new Error("That approval is no longer open.");
@@ -2010,6 +2021,7 @@ export function createFixtureBridge(
       for (const resolve of railWaiting.splice(0)) resolve();
     },
     raceArchive: () => void (railRace.archive = true),
+    takeNoFile: (why: "full" | "other") => void (disk = why),
     hold: timers.hold,
     release: timers.release,
     holdSnapshots: () => {

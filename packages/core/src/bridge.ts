@@ -40,8 +40,10 @@ import type { CallSpeechSource, VoiceSource } from "./call-speech.ts";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_PENDING_ATTACHMENTS,
+  MAX_SWEPT_ATTACHMENTS,
   type AttachmentInfo,
   type AttachmentStore,
+  type StoredAttachments,
   validateAttachmentMeta,
 } from "./attachments.ts";
 import { MAX_MESSAGE_CHARS } from "./send-size.ts";
@@ -645,13 +647,28 @@ export type BridgeCommand =
   | { type: "deleteMessage"; key: string; messageId: string }
   | { type: "cancelQueued"; key: string; messageId: string }
   | { type: "sendQueuedNow"; key: string; messageId: string }
-  /** Take a held or queued message back to edit it: its words and files, files held again under new ids. */
-  | { type: "takeBackMessage"; key: string; messageId: string; replyQuotes?: true }
+  /**
+   * Take a held or queued message back to edit it: its words and files, files held again under new
+   * ids. On the engine, `look` only says what it would give back, and `editId` is the id it is
+   * taken out under, for `findSent` when the answer is lost (`unsureSend`).
+   */
+  | {
+      type: "takeBackMessage";
+      key: string;
+      messageId: string;
+      replyQuotes?: true;
+      look?: true;
+      editId?: string;
+      /** From the rail, for the last waiting message even if the task isn't open. */
+      settling?: GatewayStamp;
+    }
   /**
    * On the engine: what became of the message sent to this task as `sendId`, also by an app that has
-   * ended since. Once it is "not-sent" it can't arrive any more.
+   * ended since. Once it is "not-sent" it can't arrive any more. With `edit`, `sendId` is the
+   * `editId` that message was to be taken back under: it is by now ("taken-back"), or it stays in
+   * its chat and can't be taken out under that id any more ("sent").
    */
-  | { type: "findSent"; key: string; sendId: string }
+  | { type: "findSent"; key: string; sendId: string; edit?: string }
   /**
    * On the engine: end a sent message's link to a thread (`taskId`), held to where the chip was
    * drawn (`stamp`). The message stays; its chip says the thread is no longer linked.
@@ -760,6 +777,14 @@ export type BridgeCommand =
   | { type: "releaseAttachments"; attachmentIds: string[] }
   /** Files the viewer attached and still shows: the host keeps them, and answers those it lost. */
   | { type: "keepAttachments"; attachmentIds: string[] }
+  /**
+   * The host writes these files to its disk too, so they are there after a restart, and answers
+   * which are on it by then (`StoredAttachments`). Only the desktop app's own window has a place for
+   * them.
+   */
+  | { type: "storeAttachments"; attachmentIds: string[] }
+  /** As a page starts: all the files a draft or a kept message names. Others go from the disk. */
+  | { type: "sweepAttachments"; attachmentIds: string[] }
   /** Ask again, with its own key, for a task creation the gateway refused, or whose outcome is unknown (it may create a second task). */
   | { type: "retryCreation"; creationId: string }
   /** Forget a task creation that failed, settled or cannot be established. */
@@ -1724,13 +1749,21 @@ export type BridgeCommand =
    * writes. It carries the unread marker the viewer saw, omitted for an unmarked reply.
    * The person's mark has `stamp` as for archiving.
    */
-  | { type: "markTask"; key: string; unread: boolean; opened: true; unreadMarker?: number }
+  | {
+      type: "markTask";
+      key: string;
+      unread: boolean;
+      opened: true;
+      unreadMarker?: number;
+      readThrough?: number;
+    }
   | { type: "markTask"; key: string; unread: boolean; opened: false; stamp: GatewayStamp }
   /**
    * Archive; `stop` stops an active run first ("Stop and archive"). `stamp` is where the rail
    * listed the task: a restored copy has the same keys, so nothing goes anywhere else.
    */
   | { type: "archiveTask"; key: string; stop: boolean; stamp: GatewayStamp }
+  | { type: "waitingToSettle"; key: string; stamp: GatewayStamp }
   /** Restore an archived task; with `stamp` (where the list was read), as for archiving. */
   | { type: "restoreTask"; key: string; stamp?: GatewayStamp }
   /**
@@ -2060,6 +2093,8 @@ export type BridgeCommand =
       runsOn?: ImportRunsOn;
       /** What the new bot is for, as the review's field has it. */
       job: string;
+      /** Full access, where the person chose it; without it the bot asks before changes. */
+      permissions?: "full";
       /** The review showed the files the file holds for the bot; without it, such a file is refused. */
       references?: true;
     };
@@ -2167,7 +2202,12 @@ export type BridgeResultByType = {
   cancelQueued: void;
   sendQueuedNow: void;
   /** `links`: on the engine, the threads the message linked, by key, to put back as chips. */
-  takeBackMessage: { text: string; attachments: AttachmentInfo[]; links?: string[] };
+  takeBackMessage: {
+    text: string;
+    attachments: AttachmentInfo[];
+    links?: string[];
+    quotes?: ReplyQuote[];
+  };
   /**
    * "unsure" when the engine can't say, or can't keep it from arriving still. `reason`: why it came
    * back, when the host that sent it is still there: its page alone was loaded again.
@@ -2200,6 +2240,8 @@ export type BridgeResultByType = {
   readRunRaw: RunRawRead | null;
   releaseAttachments: void;
   keepAttachments: string[];
+  storeAttachments: StoredAttachments;
+  sweepAttachments: void;
   retryCreation: { key: string };
   dismissCreation: void;
   listTaskFiles: TaskFileList;
@@ -2411,6 +2453,7 @@ export type BridgeResultByType = {
   pinTask: void;
   markTask: void;
   archiveTask: ArchiveResult;
+  waitingToSettle: { count: number; last: string | null; older?: true };
   restoreTask: void;
   archiveTasks: ArchivedMany;
   restoreTasks: string[];
@@ -5633,6 +5676,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         messageId: id(command.messageId, "message id"),
         ...(command.type === "takeBackMessage" &&
           command.replyQuotes === true && { replyQuotes: true as const }),
+        ...(command.type === "takeBackMessage" && command.look === true && { look: true as const }),
+        ...(command.type === "takeBackMessage" &&
+          command.editId !== undefined && { editId: id(command.editId, "edit id") }),
+        ...(command.type === "takeBackMessage" &&
+          command.settling !== undefined && { settling: gatewayStampOf(command.settling) }),
         ...(command.type === "sendAgain" && pastWeekLimitOf(command.pastWeekLimit)),
       };
     case "findSent":
@@ -5640,6 +5688,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "findSent",
         key: sessionKey(command.key),
         sendId: id(command.sendId, "send id"),
+        ...(command.edit !== undefined && { edit: id(command.edit, "message id") }),
       };
     case "sendAtReset":
       return {
@@ -5810,10 +5859,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.runId === undefined ? {} : { runId: id(command.runId, "run id") }),
       };
     case "releaseAttachments":
-    case "keepAttachments": {
+    case "keepAttachments":
+    case "storeAttachments":
+    case "sweepAttachments": {
       const ids = command.attachmentIds;
-      if (!Array.isArray(ids) || ids.length > MAX_PENDING_ATTACHMENTS)
-        throw new Error("invalid attachments");
+      const most =
+        command.type === "sweepAttachments" ? MAX_SWEPT_ATTACHMENTS : MAX_PENDING_ATTACHMENTS;
+      if (!Array.isArray(ids) || ids.length > most) throw new Error("invalid attachments");
       return {
         type: command.type,
         attachmentIds: ids.map((each) => id(each, "attachment id")),
@@ -6123,7 +6175,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const key = sessionKey(command.key);
       const unread = flag(command.unread);
       if (command.opened !== undefined && flag(command.opened)) {
-        const { unreadMarker } = command;
+        const { unreadMarker, readThrough } = command;
         return {
           type: "markTask",
           key,
@@ -6131,6 +6183,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           opened: true,
           ...(unreadMarker !== undefined && {
             unreadMarker: count(unreadMarker, Number.MAX_SAFE_INTEGER, "unread marker"),
+          }),
+          ...(readThrough !== undefined && {
+            readThrough: count(readThrough, Number.MAX_SAFE_INTEGER, "read sequence"),
           }),
         };
       }
@@ -6143,9 +6198,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stop: flag(command.stop),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "waitingToSettle":
     case "deleteTask":
       return {
-        type: "deleteTask",
+        type: command.type,
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -6502,6 +6558,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : { commandId: id(command.commandId, "create command") }),
         ...(command.again === true ? { again: true as const } : {}),
         ...(command.runsOn === undefined ? {} : { runsOn: runsOnOf(command.runsOn) }),
+        ...(command.permissions === undefined
+          ? {}
+          : { permissions: oneOf(command.permissions, ["full"] as const, "permissions") }),
         job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job"),
         ...(command.references === true ? { references: true as const } : {}),
       };

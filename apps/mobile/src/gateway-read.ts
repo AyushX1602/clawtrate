@@ -121,6 +121,7 @@ export function useGatewayRead(
         unread: false,
         opened: true,
         ...(asked.unreadMarker != null && { unreadMarker: asked.unreadMarker }),
+        ...(asked.readThrough !== undefined && { readThrough: asked.readThrough }),
       }).then(
         () => {
           reading.current = false;
