@@ -35,6 +35,17 @@ export function startsLater(state: StateView, turn: Pick<Turn, "id">, at: number
   return at - before.endedAt < PROGRAM_STARTS_WITHIN_MS;
 }
 
+/**
+ * Whether `turn` had begun and waits again, as its program or its machine went before it was given
+ * anything: an app may still show it as running, and a Stop ends it as one that runs. A Stop of any
+ * other that waits takes it back. The attempt a restart makes for a turn that never began doesn't
+ * count, nor does a retry's turn: a Stop only takes that retry off.
+ */
+export const cameBack = (
+  state: StateView,
+  turn: Pick<Turn, "id" | "status" | "retryOf">,
+): boolean => turn.status === "queued" && turn.retryOf === undefined && state.everBegan(turn.id);
+
 /** Restarts that put the same turn back with nothing to show between them, at most, in... */
 export const MAX_RECOVERIES = 3;
 /** ...this long; a turn put back once more stops and waits for the person. */

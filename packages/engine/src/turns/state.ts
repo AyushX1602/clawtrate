@@ -424,12 +424,14 @@ type TurnView = Pick<
   | "unfinishedTurns"
   | "givingAtStop"
   | "attempt"
+  | "everBegan"
   | "firstAttempt"
   | "recoveriesSince"
   | "turnStart"
   | "turnOutput"
   | "didAnything"
   | "waitingMessages"
+  | "stoppedUngiven"
   | "waitingTurns"
 >;
 
@@ -748,6 +750,11 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(turnId);
       return row === undefined ? undefined : toAttempt(row);
     },
+    everBegan: (turnId) =>
+      // `queued`: put back by a restart and not begun. Begun, an attempt never goes back to it.
+      db
+        .prepare("SELECT 1 FROM turn_attempts WHERE turn_id = ? AND phase <> 'queued' LIMIT 1")
+        .get(turnId) !== undefined,
     firstAttempt(turnId) {
       const row = db
         .prepare(
@@ -810,6 +817,17 @@ export function turnView(db: DatabaseSync): TurnView {
                  AND json_extract(payload_json, '$.taskId') = ?`,
           )
           .all(taskId, taskId)
+          .map((row) => String(row.id)),
+      ),
+    stoppedUngiven: (taskId) =>
+      new Set(
+        db
+          .prepare(
+            `SELECT messages.id FROM turns JOIN messages ON messages.id = turns.message_id
+             WHERE turns.task_id = ? AND messages.from_task IS NULL
+             GROUP BY messages.id HAVING max(turns.status <> 'stopped' OR ${HANDED}) = 0`,
+          )
+          .all(taskId)
           .map((row) => String(row.id)),
       ),
     givingAtStop: () =>
