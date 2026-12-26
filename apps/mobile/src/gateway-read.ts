@@ -105,8 +105,8 @@ export function useGatewayRead(
     // History can still be loading when another device marks the task unread.
     const opened = visit?.key === task.key ? visit.open(marker) : local.current;
     if (!readingHere || (marker !== null && marker !== opened.marker)) return;
-    if (!may) return onRead?.(task);
-    if (reading.current) return;
+    onRead?.(task);
+    if (!may || reading.current) return;
     if (opened.read && !(unread && marker === null)) return;
     const read = (asked: Task) => {
       if (visit?.key === asked.key && visit.keptUnread.current) return;
