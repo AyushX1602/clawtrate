@@ -103,9 +103,10 @@ export type Went = { id: string | null; sends: number };
 
 /**
  * A command the engine took: the sequence it reached, the ids it made, in order, and when it took
- * it (`at`, none from an engine before it).
+ * it (`at`, none from an engine before it). `committed` false: it had taken one under this id
+ * before, and this is that one's answer.
  */
-export type Committed = { sequence: number; made: string[]; at?: number };
+export type Committed = { sequence: number; made: string[]; at?: number; committed?: false };
 
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
@@ -386,8 +387,11 @@ export function createRequests(prefix: string, support: () => Support = () => ({
         );
       }
       if (frame.t === "answer") return entry.resolve(frame.value);
-      const { sequence, made, at } = frame;
-      entry.resolve(at === undefined ? { sequence, made } : { sequence, made, at });
+      const { sequence, made, at, committed } = frame;
+      entry.resolve({
+        ...(at === undefined ? { sequence, made } : { sequence, made, at }),
+        ...(committed === false && { committed }),
+      });
     },
   };
 }
