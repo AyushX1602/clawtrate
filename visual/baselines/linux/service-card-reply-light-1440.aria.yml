@@ -1,5 +1,5 @@
-- 'region "Post this in #desk on Slack?"':
-  - 'heading "Post this in #desk on Slack?" [level=2]'
+- 'region "Post this in #desk?"':
+  - 'heading "Post this in #desk?" [level=2]'
   - paragraph: "Everyone in #desk sees it."
   - article "The reply":
     - paragraph: The disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday.
