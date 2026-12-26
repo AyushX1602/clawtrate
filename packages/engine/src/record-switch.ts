@@ -226,8 +226,8 @@ export interface PendingSwitch {
  */
 export const BACK_FILE = "update-back.json";
 
-const readPending = (path: string): PendingSwitch | undefined => {
-  const said = readJson(path);
+const readPending = (path: string, atStart = false): PendingSwitch | undefined => {
+  const said = readJson(path, atStart);
   if (said === undefined) return undefined;
   const { from, to, kept, home: switched, schema, migrates } = said;
   if (!isVersion(from) || !isVersion(to) || (kept !== undefined && !isVersion(kept))) {
@@ -564,10 +564,18 @@ export function openForStart(home: string, options: StartOpen): Opened {
 }
 
 /** Whether the copy `attempt` names is still the very file it made. */
-const ownCopy = (home: string, attempt: Attempt): boolean =>
-  isOwnCopy(home, attempt.copy) &&
-  attempt.copyLink !== undefined &&
-  isCopyOf(home, attempt.copy, attempt.copyLink);
+function ownCopy(home: string, attempt: Attempt): boolean {
+  try {
+    return (
+      isOwnCopy(home, attempt.copy) &&
+      attempt.copyLink !== undefined &&
+      isCopyOf(home, attempt.copy, attempt.copyLink)
+    );
+  } catch (error) {
+    if (isFull(error)) throw new NoSpaceError(error);
+    throw blocked("restore", error);
+  }
+}
 
 function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const { version, now } = options;
@@ -616,25 +624,25 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
     }
     return openLocked(home, options, lock);
   }
-  // Another version's migration that was never committed, the record still as it left it: carried
-  // on as this start's own, from the copy that version made before it migrated, so a failure puts
-  // back the record last opened to apps. Its starts count from none: this version may be the fix.
-  if (
-    mine === undefined &&
-    found !== undefined &&
-    peek !== undefined &&
-    peek.schema === found.to &&
-    peek.opened < peek.schema &&
-    found.from < found.to &&
-    found.to <= reads &&
-    ownCopy(home, found)
-  ) {
-    const { from, copy, copyLink } = found;
-    mine = { version, from, to: reads, failures: 0, copy, ...(copyLink && { copyLink }) };
-  }
   let attempt: Attempt | undefined;
   let db: DatabaseSync;
   try {
+    // Another version's migration that was never committed, the record still as it left it: carried
+    // on as this start's own, from the copy that version made before it migrated, so a failure puts
+    // back the record last opened to apps. Its starts count from none: this version may be the fix.
+    if (
+      mine === undefined &&
+      found !== undefined &&
+      peek !== undefined &&
+      peek.schema === found.to &&
+      peek.opened < peek.schema &&
+      found.from < found.to &&
+      found.to <= reads &&
+      ownCopy(home, found)
+    ) {
+      const { from, copy, copyLink } = found;
+      mine = { version, from, to: reads, failures: 0, copy, ...(copyLink && { copyLink }) };
+    }
     db = openHomeRecord(home, recordPath, (record, schema) => {
       if (mine !== undefined && mine.failures >= MAX_FAILED_STARTS) {
         throw new HeldStart("failing", mine.reason ?? "");
@@ -782,7 +790,7 @@ export function backFromNewer(home: string, options: StartOpen, _lock: HomeLock)
   } finally {
     db.close();
   }
-  const pending = readSwitch(home);
+  const pending = readPending(join(home, SWITCH_FILE), true);
   const made = readAttempt(home, true);
   const switched =
     pending === undefined || (pending.from === version && pending.to === made?.version);

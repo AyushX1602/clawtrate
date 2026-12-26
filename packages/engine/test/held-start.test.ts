@@ -734,15 +734,26 @@ const copyFiles = (home: string): Record<string, string> =>
   );
 
 describe("a start blocked during recovery", () => {
-  function block(home: string, step: "read" | "write" | "remove" | "restore", code: string) {
-    const { readFileSync, renameSync, rmSync, copyFileSync } = fs;
+  function block(
+    home: string,
+    step: "read" | "write" | "remove" | "restore",
+    code: string,
+    name = ATTEMPT_FILE,
+  ) {
+    const { readFileSync, lstatSync, renameSync, rmSync, copyFileSync } = fs;
     const fail = () => {
       throw Object.assign(new Error("blocked"), { code });
     };
     fs.readFileSync = ((...args: Parameters<typeof readFileSync>) => {
-      if (step === "read" && args[0] === join(home, ATTEMPT_FILE)) fail();
+      if (step === "read" && args[0] === join(home, name)) fail();
       return readFileSync(...args);
     }) as typeof readFileSync;
+    fs.lstatSync = new Proxy(lstatSync, {
+      apply(target, receiver, args) {
+        if (step === "read" && args[0] === join(home, name)) fail();
+        return Reflect.apply(target, receiver, args);
+      },
+    });
     fs.renameSync = (from, to) => {
       if (step === "write" && to === join(home, ATTEMPT_FILE)) fail();
       renameSync(from, to);
@@ -757,7 +768,7 @@ describe("a start blocked during recovery", () => {
     };
     syncBuiltinESMExports();
     const release = () => {
-      Object.assign(fs, { readFileSync, renameSync, rmSync, copyFileSync });
+      Object.assign(fs, { readFileSync, lstatSync, renameSync, rmSync, copyFileSync });
       syncBuiltinESMExports();
     };
     onTestFinished(release);
@@ -874,12 +885,18 @@ describe("a start blocked during recovery", () => {
     });
   }
 
-  it("#5672: a restore must clear the failed starts before the next update", () => {
+  function failedHome() {
+    const old = oldHome();
+    return { ...old, made: endedStarts(old.home) };
+  }
+
+  function newerHome() {
     const { home, record } = oldHome();
     // This build is the previous version. Another changed the schema but never opened it.
     const db = openDatabase(record);
     markOpened(db, SCHEMA_VERSION);
     db.close();
+    const before = rowsAt(record);
     const { name, link } = copyRecord(home, 1);
     const to = SCHEMA_VERSION + 1;
     const newer = new DatabaseSync(record);
@@ -894,6 +911,95 @@ describe("a start blocked during recovery", () => {
       copyLink: link,
     };
     writeAttempt(home, made);
+    return { home, record, before, made };
+  }
+
+  for (const [file, code] of [
+    ["list", "EBUSY"],
+    ["copy", "EACCES"],
+    ["private name", "EIO"],
+    ["write-ahead file", "EACCES"],
+    ["switch", "EBUSY"],
+  ] as const) {
+    for (const older of [false, true]) {
+      if (!older && file === "switch") continue;
+      const version = older ? "previous" : "updating";
+      it(`#5672: the ${version} version retries the restore after a temporary read error on the ${file}`, () => {
+        const { home, record, before, made } = older ? newerHome() : failedHome();
+        const files = copyFiles(home);
+        const name = {
+          list: WRITTEN_FILE,
+          copy: made.copy,
+          "private name": made.copyLink!,
+          "write-ahead file": "record.sqlite-wal",
+          switch: SWITCH_FILE,
+        }[file];
+        const start = { version: older ? "1.0.0" : "2.0.0", now: 4 };
+        if (file === "switch") {
+          writeSwitch({
+            from: start.version,
+            to: made.version,
+            kept: undefined,
+            home,
+            schema: made.from,
+          });
+        }
+        let release: (() => void) | undefined;
+        if (file === "write-ahead file") {
+          // Let the initial permission check in openHomeRecord pass. Block the restore itself.
+          restoreSeam.beforeReplace = () => {
+            release = block(home, "read", code, name);
+          };
+          onTestFinished(() => (restoreSeam.beforeReplace = undefined));
+        } else {
+          release = block(home, "read", code, name);
+        }
+        const { db, lock, ...held } = openForStart(home, start);
+        db.close();
+        lock.release();
+        restoreSeam.beforeReplace = undefined;
+        release?.();
+        const step = file === "switch" ? "note" : "restore";
+        expect(held).toMatchObject({ mode: "held", why: "no-copy", detail: `${step}:${code}` });
+        expect(held).not.toHaveProperty("copyGone");
+        expect(readAttempt(home)).toEqual(made);
+        expect(copyFiles(home)).toEqual(files);
+        expect(schemaAt(record)).toBe(made.to);
+        expect(markAt(record)).toBe(made.from);
+        const next = openForStart(home, { ...start, now: 5 });
+        next.db.close();
+        next.lock.release();
+        expect(next.mode).toBe(older ? "open" : "held");
+        expect(rowsAt(record)).toEqual(before);
+      });
+    }
+  }
+
+  it("#5672: another compatible version waits to verify the original copy before taking over", () => {
+    const { home, made } = failedHome();
+    const release = block(home, "read", "EBUSY", WRITTEN_FILE);
+    const version = "2.0.1";
+    const { db, lock, ...held } = openForStart(home, { version, now: 4 });
+    db.close();
+    lock.release();
+    release();
+    expect(held).toMatchObject({ mode: "held", detail: "restore:EBUSY" });
+    expect(readAttempt(home)).toEqual(made);
+    const next = openForStart(home, { version, now: 5 });
+    next.db.close();
+    next.lock.release();
+    expect(next.mode).toBe("closed");
+    expect(readAttempt(home)).toMatchObject({
+      version,
+      failures: 1,
+      copy: made.copy,
+      copyLink: made.copyLink,
+    });
+  });
+
+  it("#5672: a restore must clear the failed starts before the next update", () => {
+    const { home, record, made } = newerHome();
+    const { to } = made;
     const previous = { version: "1.0.0", now: 9 };
     const unblock = block(home, "restore", "EBUSY");
     const held = openForStart(home, previous);
