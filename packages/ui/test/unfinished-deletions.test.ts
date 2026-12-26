@@ -201,10 +201,12 @@ it("#6133: one that another window deletes now says so, can't be pressed, and is
   expect(text()).not.toContain("Couldn't do that");
   expect(said).toEqual(["It's being deleted."]);
   const before = asked().length;
-  await press("Delete…");
-  await press("Dismiss");
+  for (const label of ["Delete…", "Dismiss"]) {
+    await press(label);
+    // No question opens either.
+    expect(text()).not.toContain("Cancel");
+  }
   expect(asked()).toHaveLength(before);
-  expect(text()).not.toContain("Delete Ada's chats and files?");
   left = [BUSY];
   await act(async () => void (await vi.advanceTimersByTimeAsync(2000)));
   expect(text()).toContain("Clawtrate couldn't finish deleting Otto");
