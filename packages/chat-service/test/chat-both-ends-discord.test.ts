@@ -1,11 +1,37 @@
 // A message at Discord, from what a person types to what they see: `chat-both-ends.ts`.
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { soon } from "../../engine/test/chat-service-stand-in.ts";
+import { EngineRoom } from "../src/engine-room.ts";
 import { LINES } from "../src/words.ts";
 import { ANSWER, MINUTE, talks, WRITTEN } from "./chat-both-ends.ts";
 import { bothEnds, type Ends } from "./chat-ends.ts";
 
 talks(WRITTEN);
+
+it("#5896: a Discord mention deleted while its thread opens starts no run", async () => {
+  const ends = await bothEnds();
+  const person = WRITTEN.at(ends);
+  const { gateway } = ends.server;
+  await ends.link(person, "channel");
+  const before = person.sees("channel");
+  const thread = Promise.withResolvers<void>();
+  const deleted = vi.spyOn(EngineRoom.prototype, "takeBack");
+  try {
+    gateway.next.push(thread.promise);
+    await person.types("Is the light on?", "channel");
+    await soon(() => expect(gateway.next).toEqual([]));
+    await person.deletes!();
+    await soon(() => expect(deleted).toHaveBeenCalledOnce());
+    await deleted.mock.results[0]!.value;
+  } finally {
+    deleted.mockRestore();
+    thread.resolve();
+  }
+  await ends.quiet();
+  expect(ends.given).toEqual([]);
+  expect(ends.world.waiting()).toEqual([]);
+  expect(person.sees("channel")).toEqual(before);
+});
 
 describe("a working line at Discord that the service never heard back about", () => {
   const { at, own, ready, working } = WRITTEN;

@@ -435,6 +435,54 @@ describe("a question whose computer can't be reached", () => {
     expect(frames).toContainEqual({ t: "late", linkId: "link-1", eventId: "e1" });
   });
 
+  it.each(["slack", "discord"] as const)(
+    "#5896: a deletion can arrive first on %s and lasts two minutes and two seconds in this room",
+    async (service) => {
+      const { connects, kept, passes, room, told, written } = createRoom();
+      const sentAt = Date.now() + 0.25;
+      const one = question("e1", { service, sentAt });
+      const deletion = service === "slack" ? { sentAt } : { eventId: "e1" };
+      const before = written();
+      await room.takeBack(one.linkId, deletion);
+      expect(await room.deliver(one)).toBe("taken-back");
+      await passes(SAY_MS);
+      await passes(HOLD_MS + CHAT_GOT_MS - SAY_MS - 1);
+      expect(await room.deliver(one)).toBe("taken-back");
+      expect(kept.has("held")).toBe(false);
+      expect(written()).toBe(before);
+      expect(told).toEqual([]);
+      const { events } = await connects();
+      expect(events).toEqual([]);
+      expect(await room.deliver({ ...one, linkId: "link-2" })).toBe("running");
+      expect(
+        await room.deliver(question("e2", { service, threadId: "2", sentAt: sentAt + 0.25 })),
+      ).toBe("running");
+      await passes(1);
+      expect(await room.deliver(one)).toBe("running");
+      expect(events).toEqual(["e1", "e2", "e1"]);
+    },
+  );
+
+  it("#5896: a deleted new chat leaves the earlier question waiting", async () => {
+    const { connects, room } = createRoom();
+    await room.deliver(question("e1"));
+    const sentAt = Date.now() + 1;
+    await room.takeBack("link-1", { sentAt });
+    expect(await room.deliver(question("e2", { sentAt, text: "new chat", files: [] }))).toBe(
+      "taken-back",
+    );
+    expect((await connects()).events).toEqual(["e1"]);
+  });
+
+  it("#5896: a deletion during handoff keeps the question out of the waiting list", async () => {
+    const { room, kept } = createRoom();
+    const one = question("e1");
+    const result = room.deliver(one);
+    await room.takeBack(one.linkId, { sentAt: one.sentAt });
+    expect(await result).toBe("taken-back");
+    expect(kept.has("held")).toBe(false);
+  });
+
   it("#5721: is over once it is deleted, and only that one", async () => {
     const { connects, room, told } = createRoom();
     const [first, second] = [question("e1"), question("e2", { sentAt: Date.now() + 1 })];
