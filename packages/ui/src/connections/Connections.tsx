@@ -506,7 +506,7 @@ export function useConnectionsSection({
           reviewed,
           stamp,
         }),
-      `${ABILITY_WORDS[ability].name} ${on ? "off" : "allowed"} for ${name} on ${address}.`,
+      `${ABILITY_WORDS[ability].name} ${on ? "off" : "allowed"} for ${name}`,
       { accountId: connectionId, botId: to },
     ).then(() =>
       // A switch that can't come back on is disabled as it goes off, and lets the keyboard go. One
@@ -847,7 +847,7 @@ export function useConnectionsSection({
     const disconnects = !!account && canDisconnect(account, offer);
     // "…" only when it holds something: an account to choose or add, or something to do with this.
     const more =
-      !!account && (accounts.length > 1 || canRemove || connects || signsIn || disconnects);
+      (accounts.length > 1 || canRemove || connects || signsIn || disconnects);
     // While a disconnect asked for here tells Google, the page stays as it was: only Google's answer
     // says what is left there.
     const before =
@@ -956,7 +956,6 @@ export function useConnectionsSection({
             onRemove={(of) => setOver({ remove: { accountId: of.id, botId: pageBot.id } })}
             onSignInAgain={(of) => {
               // Back from there leads to the account's row, which the list by app has.
-              setBy("app");
               showOn(of, pageBot);
             }}
             onRemoveAll={(of) =>
@@ -1059,7 +1058,7 @@ export function useConnectionsSection({
             {!t3Alone && <ByChoice by={by} onChoose={setBy} />}
             {by === "bot" && !t3Alone ? (
               <ByBot
-                accounts={state.connections?.accounts}
+                accounts={listedAccounts}
                 loading={loadingAccounts}
                 bots={bots}
                 offer={offer}

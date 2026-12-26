@@ -222,7 +222,7 @@ export function ActivityPage({
         <div className="sp-group">
           <p className="cx-intro">{ACCESS_WORDS.ownerOnly}</p>
           {(failed.length > 0 || retrying) && (
-            <div className="cx-bar">
+            <div className="cx-bar" key={String(retrying)}>
               <span className="cx-line" data-testid="activity-failed">
                 {retrying ? ACCESS_WORDS.loading : failedLine}
               </span>

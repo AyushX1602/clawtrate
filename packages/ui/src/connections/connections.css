@@ -50,11 +50,6 @@
 }
 
 /* A long bot's name shows whole where the keyboard is. */
-.b-select.cx-bot-pick:focus-visible span {
-  overflow: visible;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
 
 /* Activity's bot, as wide as its name, never as the longest one. */
 .sp-title-action > .cx-pick {
