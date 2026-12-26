@@ -653,6 +653,9 @@ const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 /** What `bash --posix` turns on of the options `BASHOPTS` lists. */
 const POSIX_TURNS_ON = ["expand_aliases", "inherit_errexit", "shift_verbose"];
 
+/** An exported function in the place of a word this file uses, by either name bash gives one. */
+const OWN_WORD = /BASH_FUNC[_<](?:unset|export|exec)\W/u;
+
 /**
  * The shell a bot's commands run in: `commandShell`, without what only OpenCode's start is given.
  * It keeps that shell's name, by which OpenCode tells the bot how to write a command. A bot with
@@ -663,19 +666,22 @@ const openCodeShell: NonNullable<AcpAgent["ownFile"]> = ({ env, permissionMode }
   const shell = commandShell(env, host);
   const audit = setsForNpm(env, NPM_AUDIT) ? "" : ` ${NPM_AUDIT}`;
   const bash = host.exists("/bin/bash");
+  // Plain `bash` first reads the file `BASH_ENV` names, and a function of the person's can stand in
+  // for a word below. With `--posix` it does neither, or runs nothing at all. It leaves traces, so it
+  // is asked for only then.
+  const inPosix = bash && (!!env.BASH_ENV || Object.keys(env).some((each) => OWN_WORD.test(each)));
   // An exported `SHELLOPTS` hands this file's own `--posix` on to the person's shell. Taking it back
   // takes a `POSIXLY_CORRECT` of theirs too, so it isn't where they chose that themselves.
   const posixly = env.POSIXLY_CORRECT !== undefined || env.SHELLOPTS?.split(":").includes("posix");
-  const back = bash && env.SHELLOPTS !== undefined && posixly !== true;
+  const back = inPosix && env.SHELLOPTS !== undefined && posixly !== true;
   // An exported `BASHOPTS` hands on what `--posix` turned on there. An older bash knows neither it
   // nor each of these, and says so.
   const theirs = env.BASHOPTS?.split(":");
-  const added = theirs && bash ? POSIX_TURNS_ON.filter((each) => !theirs.includes(each)) : [];
+  const added = theirs && inPosix ? POSIX_TURNS_ON.filter((each) => !theirs.includes(each)) : [];
   const own = env.SHELL === undefined ? "unset SHELL" : `export SHELL=${quoted(env.SHELL)}`;
   const words = [
-    // `bash` hands on variables and functions of any name, which another `sh` can leave out. As
-    // `sh` would, it reads no file of the person's first.
-    bash ? "#!/bin/bash --posix" : "#!/bin/sh",
+    // `bash` hands on variables and functions of any name, which another `sh` can leave out.
+    bash ? `#!/bin/bash${inPosix ? " --posix" : ""}` : "#!/bin/sh",
     ...(back ? ["set +o posix"] : []),
     ...(added.length > 0 ? [`shopt -u ${added.join(" ")} 2>/dev/null`] : []),
     `unset OPENCODE_SERVER_USERNAME OPENCODE_SERVER_PASSWORD${audit}`,

@@ -314,52 +314,136 @@ describe("#5467: each OpenCode run", () => {
     },
   );
 
-  it.runIf(onUnix && existsSync("/bin/bash")).each([
-    ["exports SHELLOPTS", { SHELLOPTS: "braceexpand:hashall" }, true, "posix off"],
-    ["exports it with posix", { SHELLOPTS: "braceexpand:posix" }, false, "posix on"],
-    ["sets POSIXLY_CORRECT", { POSIXLY_CORRECT: "1" }, false, "posix on"],
-    ["does both", { POSIXLY_CORRECT: "1", SHELLOPTS: "braceexpand" }, false, "posix on"],
-    ["does neither", {}, false, "posix off"],
-  ] as const)(
-    "#5591: a person who %s has their own shell as it is without Clawtrate",
-    async (_, more, takenBack, says) => {
+  const onBash = onUnix && existsSync("/bin/bash");
+  /** The bash 3.2 of macOS says more, and imports less, in POSIX mode than a later one. */
+  const oldBash =
+    onBash &&
+    /^3/u.test(execFileSync("/bin/bash", ["-c", "echo $BASH_VERSION"], { encoding: "utf8" }));
+  /** A file that says so each time a shell reads it first, as `BASH_ENV` has bash do. */
+  const readFirst = () => {
+    const file = join(tempDir("own-start-"), "first");
+    writeFileSync(file, "echo READ FIRST\n");
+    return { BASH_ENV: file };
+  };
+  const BOTS = [
+    ["ask", shellOf],
+    ["full-access", fullShellOf],
+  ] as const;
+  /** What `script` says in the person's own bash and in the shell of either kind of bot. */
+  const inEach = async (more: Record<string, string>, script: string) => {
+    const env = { PATH: "/usr/bin:/bin", SHELL: "/bin/bash", ...more };
+    const said = (file: string) => {
+      const { stdout, stderr } = spawnSync(file, ["-c", script], {
+        ...{ env, encoding: "utf8" },
+        // With a pipe there, bash takes itself for one of ssh's and reads another file first.
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      return { stdout, stderr };
+    };
+    const bots = [];
+    for (const [permissionMode, of] of BOTS) {
       const { adapter, launches } = starts();
-      const env = { PATH: "/usr/bin:/bin", SHELL: "/bin/bash", ...more };
-      await adapter.openSession({ ...ASKS_NOTHING, env });
-      const shell = fullShellOf(launches[0])!;
-      expect(readFileSync(shell, "utf8").includes("\nset +o posix\n")).toBe(takenBack);
-      const said = (file: string) =>
-        execFileSync(file, ["-c", 'shopt -o posix; echo "$POSIXLY_CORRECT"'], {
-          env,
-          encoding: "utf8",
-          // It ends with 1 for an option that is off, but for the echo after it.
-        }).replace(/\s+/gu, " ");
-      expect(said("/bin/bash")).toContain(says);
-      expect(said(shell)).toBe(said("/bin/bash"));
+      await adapter.openSession({ ...INPUT, permissionMode, env });
+      const shell = of(launches[0])!;
+      bots.push({ ...said(shell), first: readFileSync(shell, "utf8").split("\n")[0] });
+    }
+    return { theirs: said("/bin/bash"), bots };
+  };
+
+  it.runIf(onBash).each([
+    ["exports SHELLOPTS", { SHELLOPTS: "braceexpand:hashall" }, "posix off"],
+    ["exports it with posix", { SHELLOPTS: "braceexpand:posix" }, "posix on"],
+    ["sets POSIXLY_CORRECT", { POSIXLY_CORRECT: "1" }, "posix on"],
+    ["does both", { POSIXLY_CORRECT: "1", SHELLOPTS: "braceexpand" }, "posix on"],
+    ["exports BASHOPTS", { BASHOPTS: "cmdhist:extglob" }, "posix off"],
+    ["has some of them on", { BASHOPTS: "extglob:inherit_errexit" }, "posix off"],
+    [
+      "has all of POSIX mode's on",
+      { BASHOPTS: "expand_aliases:inherit_errexit:shift_verbose" },
+      "posix off",
+    ],
+    ["exports both lists", { BASHOPTS: "extglob", SHELLOPTS: "braceexpand" }, "posix off"],
+    ["exports one in posix mode", { BASHOPTS: "extglob", POSIXLY_CORRECT: "1" }, "posix on"],
+    ["does none of it", {}, "posix off"],
+  ] as const)(
+    "#5591: a person who %s has their own bash with its options as it is without Clawtrate, with a file it reads first or not",
+    async (_, more, posix) => {
+      const script = 'shopt -o; shopt; echo "$SHELLOPTS $BASHOPTS $POSIXLY_CORRECT"';
+      for (const first of [{}, readFirst()]) {
+        const reads = "BASH_ENV" in first;
+        const { theirs, bots } = await inEach({ ...more, ...first }, script);
+        expect(theirs.stdout.replace(/[ \t]+/gu, " ")).toContain(`\n${posix}\n`);
+        // Read once, by the person's own shell, and never in POSIX mode.
+        const times = reads && posix === "posix off" ? 1 : 0;
+        expect(theirs.stdout.split("READ FIRST")).toHaveLength(times + 1);
+        expect(theirs.stderr).toBe("");
+        for (const bot of bots) {
+          expect(bot.first).toBe(reads ? "#!/bin/bash --posix" : "#!/bin/bash");
+          expect(bot.stdout).toBe(theirs.stdout);
+          if (oldBash && reads && "SHELLOPTS" in more)
+            expect(bot.stderr).toContain("SHELLOPTS: readonly variable");
+          else expect(bot.stderr).toBe("");
+        }
+      }
     },
   );
 
-  it.runIf(onUnix && existsSync("/bin/bash")).each([
-    ["exports BASHOPTS", { BASHOPTS: "cmdhist:extglob" }],
-    ["has one of them on there", { BASHOPTS: "extglob:inherit_errexit" }],
-    ["has all of them on there", { BASHOPTS: "expand_aliases:inherit_errexit:shift_verbose" }],
-    ["exports SHELLOPTS too", { BASHOPTS: "extglob", SHELLOPTS: "braceexpand" }],
-    ["is in posix mode too", { BASHOPTS: "extglob", POSIXLY_CORRECT: "1" }],
-    ["exports none", {}],
+  /** What bash exports for a function `name` that says `word`. */
+  const exportedFunction = (name: string, word: string): Record<string, string> => {
+    const script = `function ${name} { command echo ${word}; }; builtin export -f ${name}; command env`;
+    const said = execFileSync("/bin/bash", ["-c", script], {
+      env: { PATH: "/usr/bin:/bin" },
+      encoding: "utf8",
+    });
+    const key = said.split("\n").find((each) => each.includes("FUNC") && each.includes(name))!;
+    return { [key.slice(0, key.indexOf("="))]: `() {  command echo ${word}\n}` };
+  };
+
+  it.runIf(onBash)(
+    "#5591: a person's function with a hyphen in its name works in a bot's commands, with nothing said",
+    async () => {
+      const mine = exportedFunction("my-fn", "hello");
+      const { theirs, bots } = await inEach(mine, "my-fn");
+      expect(theirs).toEqual({ stdout: "hello\n", stderr: "" });
+      for (const bot of bots) expect(bot).toMatchObject(theirs);
+      // With a file bash reads first, bash says that it can't import it: an old one also loses it.
+      const read = await inEach({ ...mine, ...readFirst() }, "my-fn");
+      expect(read.theirs).toEqual({ stdout: "READ FIRST\nhello\n", stderr: "" });
+      for (const bot of read.bots) {
+        expect(bot.stdout).toBe(oldBash ? "READ FIRST\n" : read.theirs.stdout);
+        expect(bot.stderr).toContain("importing function definition for `my-fn'");
+      }
+    },
+  );
+
+  it.runIf(onUnix).each([
+    ["#!/bin/bash", true, () => ({})],
+    ["#!/bin/bash --posix", true, readFirst],
+    ["#!/bin/sh", false, () => ({})],
+    ["#!/bin/sh", false, readFirst],
   ] as const)(
-    "#5591: the options of bash in a bot's commands are the person's own, with nothing said: a person who %s",
-    async (_, more) => {
-      const { adapter, launches } = starts();
-      const env = { PATH: "/usr/bin:/bin", SHELL: "/bin/bash", ...more };
-      await adapter.openSession({ ...ASKS_NOTHING, env });
-      const said = (file: string) => {
-        const script = 'shopt; shopt -o; echo "$BASHOPTS"';
-        const { stdout, stderr } = spawnSync(file, ["-c", script], { env, encoding: "utf8" });
-        return { stdout, stderr };
+    "#5591: with %s first (bash there: %s, %#), a command of either kind of bot gets only what the person has",
+    (line, bash, more) => {
+      if (bash && !onBash) return;
+      const host = {
+        platform: "linux" as const,
+        exists: (path: string) => (bash || path !== "/bin/bash") && existsSync(path),
       };
-      const theirs = said("/bin/bash");
-      expect(theirs).toMatchObject({ stdout: expect.stringContaining("extglob"), stderr: "" });
-      expect(said(fullShellOf(launches[0])!)).toEqual(theirs);
+      const env = { PATH: "/usr/bin:/bin", SHELL: "/bin/sh", KEPT: "kept", ...more() };
+      for (const [permissionMode] of BOTS) {
+        const { words } = OPENCODE.ownFile!({ env, permissionMode }, host)!;
+        expect(words.split("\n")[0]).toBe(line);
+        const file = join(tempDir("own-start-"), "shell");
+        writeFileSync(file, words, { mode: 0o700 });
+        const given = {
+          ...{ ...env, SHELL: file, npm_config_audit: "false" },
+          ...{ OPENCODE_SERVER_USERNAME: "opencode", OPENCODE_SERVER_PASSWORD: "made up" },
+        };
+        const said = execFileSync(file, ["-c", "/usr/bin/env"], { env: given, encoding: "utf8" });
+        expect(said).toContain("KEPT=kept\n");
+        expect(said).not.toMatch(/OPENCODE_SERVER_|made up|npm_config_audit/u);
+        expect(said).toContain(`SHELL=${permissionMode === "full-access" ? "/bin/sh" : file}\n`);
+      }
     },
   );
 
@@ -403,16 +487,28 @@ describe("#5467: each OpenCode run", () => {
     },
   );
 
-  it.each([
-    ["with bash", "#!/bin/bash --posix", (path: string) => path === "/bin/bash"],
-    ["without it", "#!/bin/sh", () => false],
-  ])("#5591: on a computer %s, the file starts with %s", (_, line, exists) => {
-    const host = { platform: "linux" as const, exists };
-    for (const permissionMode of ["ask", "full-access"] as const) {
-      const { words } = OPENCODE.ownFile!({ env: {}, permissionMode }, host)!;
-      expect(words.split("\n")[0]).toBe(line);
-    }
-  });
+  it.runIf(onBash).each(["unset", "export", "exec"])(
+    "#5591: a person's own function named %s doesn't get in the file's way",
+    (name) => {
+      const mine = exportedFunction(name, "mine");
+      const env = { PATH: "/usr/bin:/bin", SHELL: "/bin/bash", ...mine };
+      for (const [permissionMode] of BOTS) {
+        const host = { platform: "linux" as const, exists: existsSync };
+        const { words } = OPENCODE.ownFile!({ env, permissionMode }, host)!;
+        const file = join(tempDir("own-start-"), "shell");
+        writeFileSync(file, words, { mode: 0o700 });
+        const { stdout } = spawnSync(file, ["-c", "/usr/bin/env"], {
+          env: {
+            ...env,
+            OPENCODE_SERVER_USERNAME: "opencode",
+            OPENCODE_SERVER_PASSWORD: "made up",
+          },
+          encoding: "utf8",
+        });
+        expect(stdout).not.toMatch(/OPENCODE_SERVER_|made up/u);
+      }
+    },
+  );
 
   it.each(["ask", undefined] as const)(
     "#5591: only a bot with full access has the person's SHELL set in its file, not one on %s",
