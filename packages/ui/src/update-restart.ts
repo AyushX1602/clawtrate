@@ -1,9 +1,10 @@
-import type {
-  ClawtrateState,
-  DesktopUpdateSnapshot,
-  DesktopUpdateState,
-  OutgoingMessage,
-  UpdateInspectionFailure,
+import {
+  endsWithEngine,
+  type ClawtrateState,
+  type DesktopUpdateSnapshot,
+  type DesktopUpdateState,
+  type OutgoingMessage,
+  type UpdateInspectionFailure,
 } from "@clawtrate/core";
 import { atStart, hereOf, machineName } from "./format.ts";
 import { versionLabel } from "./version-label.ts";
@@ -299,7 +300,7 @@ export function restartStopsLine(state: BotsShown): string | null {
   if (!here) return null;
   const runs = here.bots
     .flatMap((bot) => here.tasksByBot[bot.id] ?? [])
-    .filter((task) => task.status === "running").length;
+    .filter(endsWithEngine).length;
   if (!runs) return null;
   return runs === 1
     ? `1 run on ${here.name} stops when Clawtrate restarts.`
@@ -308,4 +309,4 @@ export function restartStopsLine(state: BotsShown): string | null {
 
 /** After that warning, where the update also installs with no press (`installsByItself`). */
 export const OR_LEAVE_IT =
-  "Or leave it. It installs by itself while you're away and no bot is working.";
+  "Or leave it. It installs by itself while you're away and no bot is working or waiting for you.";
