@@ -216,8 +216,14 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const person =
       command.from === undefined ? chatPerson(state, task.id) : marksOf(team, senderOf(command));
     if (person === undefined) return NOTHING;
-    const was = person === null ? task.unread : state.unreadOf(person).has(task.id);
+    const marks = person === null ? null : state.unreadOf(person);
+    const was = marks === null ? task.unread : marks.has(task.id);
     if (unread === was) return NOTHING;
+    // A second device may have marked it unread while an automatic read was in flight.
+    if (!unread && command.payload.ifMarkedAt !== undefined) {
+      const at = marks === null ? (task.markedUnreadAt ?? null) : marks.get(task.id);
+      if (at !== command.payload.ifMarkedAt) return NOTHING;
+    }
     if (unread && task.archivedAt !== null) return { refused: "That task is archived." };
     // The engine's own mark, for a reply nobody saw, is a report; any other is a person's.
     const byPerson = unread && !command.id.startsWith(REPORT_ID_PREFIX);

@@ -111,6 +111,7 @@ describe("the task list on the engine", () => {
     expect(row(me, botId, key)?.unreadMarker).toBe(latest);
     await me.apply(parseBridgeCommand({ ...read, unreadMarker: latest }));
     expect(writes()).toHaveLength(before + 1);
+    expect(writes().at(-1)).toMatchObject({ payload: { ifMarkedAt: latest } });
     expect(row(me, botId, key)?.unread).toBe(false);
   });
 

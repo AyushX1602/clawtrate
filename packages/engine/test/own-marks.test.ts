@@ -159,6 +159,28 @@ async function engine() {
 }
 
 describe("#3617: each person has their own read marks", () => {
+  it.each(["me", "sam"] as const)(
+    "#6366: an older read in flight preserves a newer unread mark for %s",
+    async (who) => {
+      const e = await engine();
+      e.team();
+      const from = FROM[who];
+      const taskId = e.chat(from);
+      const mark = (unread: boolean) => e.done("task.mark", { taskId, unread }, from);
+      const read = (ifMarkedAt: number | null) =>
+        e.done("task.mark", { taskId, unread: false, ifMarkedAt }, from);
+      const first = mark(true).events[0]!.occurredAt;
+      mark(false);
+      const latest = mark(true).events[0]!.occurredAt;
+
+      expect(read(null).events).toEqual([]);
+      expect(read(first).events).toEqual([]);
+      expect(await e.unreadFor(taskId)).toEqual(who === "me" ? ["me", "marked"] : [who]);
+      expect(read(latest).events).toHaveLength(1);
+      expect(await e.unreadFor(taskId)).toEqual([]);
+    },
+  );
+
   it("#3617: an answer, a question and an approval make a chat unread only for the person whose chat it is", async () => {
     const e = await engine();
     e.team();

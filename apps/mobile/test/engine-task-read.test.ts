@@ -15,7 +15,10 @@ import {
   until,
   type Peer,
 } from "../../../packages/engine-client/test/engine.ts";
-import { useGatewayRead } from "../src/gateway-read.ts";
+import { TaskVisit, useGatewayRead, useTaskVisit } from "../src/gateway-read.ts";
+import { connected } from "./fixtures/plain-chat.ts";
+import { mount } from "./fixtures/render.ts";
+import { task } from "./fixtures/run-model.ts";
 
 // The app in the foreground or not, as iOS reports it.
 const app = vi.hoisted(() => ({ state: "active", heard: new Set<() => void>() }));
@@ -104,6 +107,53 @@ async function openChat(me: Peer, key: string, refuseFirst = false) {
 }
 
 describe("F-022 on the engine: opening a task reads it", () => {
+  it.each([10, null])(
+    "#6366: a mark made while history loads survives the visit (opening marker %s)",
+    async (unreadMarker) => {
+      app.state = "active";
+      const { connection } = connected();
+      const send = vi.fn(async () => {});
+      const route = { name: "task", botId: "otto", key: "disk" } as const;
+      const initial = task({
+        key: route.key,
+        botId: route.botId,
+        unread: unreadMarker !== null,
+        unreadMarker,
+      });
+      const marked = { ...initial, unread: true, unreadMarker: 20 };
+      function Chat({ row, ready }: { row: Task; ready: boolean }) {
+        useGatewayRead(connection, row, ready, send);
+        return null;
+      }
+      function Screen({ row, ready, chat }: { row: Task; ready: boolean; chat: number }) {
+        const visit = useTaskVisit(route);
+        return createElement(
+          TaskVisit.Provider,
+          { value: visit },
+          createElement(Chat, { key: chat, row, ready }),
+        );
+      }
+      const loading = { row: initial, ready: false, chat: 1 };
+      const ready = { row: marked, ready: true, chat: 1 };
+      const renderer = await mount(createElement(Screen, loading));
+      await act(async () => renderer.update(createElement(Screen, { ...loading, row: marked })));
+      await act(async () => renderer.update(createElement(Screen, ready)));
+      expect(send).not.toHaveBeenCalled();
+      await appGoes("background");
+      await act(async () => renderer.update(createElement(Screen, { ...ready, chat: 2 })));
+      await appGoes("active");
+      expect(send).not.toHaveBeenCalled();
+      await act(async () => renderer.update(createElement(Screen, { ...ready, key: 2 })));
+      expect(send).toHaveBeenCalledExactlyOnceWith({
+        type: "markTask",
+        key: route.key,
+        opened: true,
+        unread: false,
+        unreadMarker: 20,
+      });
+    },
+  );
+
   it("#3801: the open chat asks once even when the list shows the read before its answer", async () => {
     const { me, key, row } = await answered(true);
     const unreadMarker = row()?.unreadMarker;
@@ -127,7 +177,7 @@ describe("F-022 on the engine: opening a task reads it", () => {
       for (const held of me.hold.frames.splice(0)) held.deliver();
     });
     expect(asked).toEqual([{ type: "markTask", key, unread: false, opened: true, unreadMarker }]);
-    expect(reads(me)).toEqual([{ taskId: key, unread: false }]);
+    expect(reads(me)).toEqual([{ taskId: key, unread: false, ifMarkedAt: unreadMarker }]);
     // Away and back with nothing new: no second read.
     await appGoes("background");
     await appGoes("active");
@@ -170,6 +220,7 @@ describe("F-022 on the engine: opening a task reads it", () => {
 
   it("reads again when the app comes back after a read that failed, and not before", async () => {
     const { me, key, row } = await answered(true);
+    const unreadMarker = row()?.unreadMarker;
     const asked = await openChat(me, key, true);
     // The read failed: the engine heard nothing, the task is still unread, and nothing retries it
     // while the app stays in the foreground.
@@ -183,7 +234,7 @@ describe("F-022 on the engine: opening a task reads it", () => {
       await until(me.client, () => row()?.unread === false);
     });
     expect(asked).toHaveLength(2);
-    expect(reads(me)).toEqual([{ taskId: key, unread: false }]);
+    expect(reads(me)).toEqual([{ taskId: key, unread: false, ifMarkedAt: unreadMarker }]);
   });
 
   it("asks once on opening a task that isn't unread, and the engine's client sends the engine nothing for it", async () => {

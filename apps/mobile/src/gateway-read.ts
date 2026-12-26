@@ -57,15 +57,19 @@ export function useOpenedOn(
   return opened;
 }
 
+type Opening = { marker: number | null; read: boolean };
+
 // A reconnect can remount the chat. Only navigating to the task again starts a new visit.
 export function useTaskVisit(route: Route) {
-  return useMemo(
-    () =>
-      route.name === "task" || route.name === "new"
-        ? { key: route.key, keptUnread: createRef<boolean>() }
-        : null,
-    [route],
-  );
+  return useMemo(() => {
+    if (route.name !== "task" && route.name !== "new") return null;
+    let opening: Opening | undefined;
+    return {
+      key: route.key,
+      keptUnread: createRef<boolean>(),
+      open: (marker: number | null) => (opening ??= { marker, read: false }),
+    };
+  }, [route]);
 }
 
 export const TaskVisit = createContext<ReturnType<typeof useTaskVisit>>(null);
@@ -84,7 +88,8 @@ export function useGatewayRead(
     foreground &&
     gatewayOwnsUnread(connection) &&
     sameStamp(openedOn, gatewayStamp(connection));
-  const opened = useRef(false);
+  const marker = task.unreadMarker ?? null;
+  const local = useRef({ marker, read: false });
   // The task list can show the read before the engine answers the request.
   const reading = useRef(false);
   // The task as it is now, and whether it may be read, for a read that lands later.
@@ -94,9 +99,11 @@ export function useGatewayRead(
     return () => void (now.current = { task, may: false });
   });
   const unread = task.unread === true;
-  const marker = task.unreadMarker ?? null;
   useEffect(() => {
-    if (!may || reading.current || (opened.current && !(unread && marker === null))) return;
+    // History can still be loading when another device marks the task unread.
+    const opened = visit?.key === task.key ? visit.open(marker) : local.current;
+    if (!may || reading.current || (marker !== null && marker !== opened.marker)) return;
+    if (opened.read && !(unread && marker === null)) return;
     const read = (asked: Task) => {
       if (visit?.key === asked.key && visit.keptUnread.current) return;
       reading.current = true;
@@ -109,7 +116,7 @@ export function useGatewayRead(
       }).then(
         () => {
           reading.current = false;
-          opened.current = true;
+          opened.read = true;
           const { task: latest, may: still } = now.current;
           if (
             still &&

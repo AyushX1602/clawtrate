@@ -160,7 +160,11 @@ export const TASK_LIST_COMMANDS = {
       const task = listed(client, command.key);
       if (!task?.unread || (task.unreadMarker ?? undefined) !== command.unreadMarker) return;
     } else heldTo(client, command.stamp);
-    await client.command("task.mark", { taskId: command.key, unread: command.unread });
+    await client.command("task.mark", {
+      taskId: command.key,
+      unread: command.unread,
+      ...(command.opened && { ifMarkedAt: command.unreadMarker ?? null }),
+    });
   },
   async archiveTask(command, { client }) {
     heldTo(client, command.stamp);
