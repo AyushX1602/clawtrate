@@ -52,7 +52,7 @@ describe("who can be duplicated", () => {
     ...{ status: "connected" as const, canManage: true, engine: true as const },
     computer: "this Mac",
   };
-  const away = { name: "Ben", worksOn: "machine-1" };
+  const away = { name: "Ben", worksOn: "machine-1", createdAt: 0 };
 
   it("a bot on another computer isn't duplicated, with the reason, and one that works here is", () => {
     expect(duplicateReason(away, connection)).toBe(
@@ -70,6 +70,9 @@ describe("who can be duplicated", () => {
       canDuplicate: true as const,
     };
     expect(duplicateReason(away, connection, [machine])).toBeNull();
+    expect(duplicateReason({ name: "Ben", worksOn: machine.id }, connection, [machine])).toBe(
+      "Clawtrate can't verify when Ben was created. Reconnect and try again.",
+    );
     expect(duplicateReason(away, { ...connection, cantRunComputer: true }, [machine])).toContain(
       "owner",
     );

@@ -426,11 +426,15 @@ export const BOT_COPY_COMMANDS = {
   },
   async duplicateBot(command, { client }) {
     const { botId, stamp, worksOn, sourceCreatedAt } = command;
+    if (!client.sendsNow()) return { kind: "not-sent", message: NOT_CONNECTED, why: "offline" };
+    const bot = client.bot(botId);
     // On a retry the engine may have changed. Older engines ignore the source checks.
     if (
       !sameRead(client, stamp) ||
-      (worksOn !== undefined && !client.canDuplicateOn(worksOn)) ||
-      (sourceCreatedAt !== undefined && client.bot(botId)?.createdAt !== sourceCreatedAt)
+      !client.canDuplicateOn(worksOn) ||
+      (worksOn === undefined && bot?.worksOn !== undefined) ||
+      (worksOn !== undefined && sourceCreatedAt === undefined) ||
+      (sourceCreatedAt !== undefined && bot?.createdAt !== sourceCreatedAt)
     )
       return { kind: "not-sent", message: CHANGED_WHILE_CHOOSING, why: "unsent" };
     const name = copyName(command.name);
@@ -440,7 +444,7 @@ export const BOT_COPY_COMMANDS = {
         message: "The bot needs a name. Nothing was made.",
         why: "unsent",
       };
-    const source = nameOf(client, botId);
+    const source = bot?.name ?? botId;
     // Why a copy failed comes as it goes, before the shell that drops it.
     const failed = new Map<string, BotPurged["copy"]>();
     const unpurged = client.onBotPurged((purged) => failed.set(purged.botId, purged.copy));

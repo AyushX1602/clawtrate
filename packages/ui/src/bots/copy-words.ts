@@ -36,7 +36,7 @@ export function copyUnavailable(name: string, offer: CopyOffer, on?: string): st
 
 /** Why Duplicate… isn't offered for this bot on this connection, or null when it is. */
 export function duplicateReason(
-  bot: Pick<Bot, "name" | "worksOn">,
+  bot: Pick<Bot, "name" | "worksOn" | "createdAt">,
   connection: ConnectionState,
   machines?: readonly WorkMachine[],
 ): string | null {
@@ -46,6 +46,8 @@ export function duplicateReason(
   const machine = machines?.find((each) => each.id === bot.worksOn);
   if (!machine?.canDuplicate)
     return `${bot.name} works on another computer, so Clawtrate can't duplicate it yet.`;
+  if (connection.engine && bot.createdAt === undefined)
+    return `Clawtrate can't verify when ${bot.name} was created. Reconnect and try again.`;
   return !machine.connected || machine.twoConnected ? awayLine(machine) : null;
 }
 

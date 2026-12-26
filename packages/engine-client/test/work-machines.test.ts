@@ -172,6 +172,10 @@ describe("#4240: the models of a computer that runs bots", () => {
       expect.anything(),
     );
     once.mockClear();
+    const { sourceCreatedAt: _created, ...unguarded } = press;
+    expect(await me.apply(unguarded)).toMatchObject({ kind: "not-sent", why: "unsent" });
+    const { worksOn: _machine, ...local } = press;
+    expect(await me.apply(local)).toMatchObject({ kind: "not-sent", why: "unsent" });
     expect(
       await me.apply({
         ...press,
@@ -198,7 +202,7 @@ describe("#4240: the models of a computer that runs bots", () => {
     const machine = await until(me.client, (state) =>
       state.workMachines?.find((each) => each.canDuplicate),
     );
-    const { stamp } = await me.apply({ type: "readBotCopy", botId });
+    const { stamp, createdAt } = await me.apply({ type: "readBotCopy", botId });
     const copy = {
       type: "duplicateBot" as const,
       botId,
@@ -207,6 +211,7 @@ describe("#4240: the models of a computer that runs bots", () => {
       copy: [],
       job: "",
       worksOn: machine.id,
+      sourceCreatedAt: createdAt!,
     };
     // The second engine has welcomed this app but has yet to say what it supports.
     me.hold.when = (frame) => frame.t === "shell";
@@ -228,7 +233,7 @@ describe("#4240: the models of a computer that runs bots", () => {
     const { address } = await engine([]);
     const me = await peer(address);
     const botId = await bot(me);
-    const { stamp } = await me.apply({ type: "readBotCopy", botId });
+    const { stamp, createdAt } = await me.apply({ type: "readBotCopy", botId });
     const sent = vi.spyOn(me.client, "commandOnce");
     const result = await me.apply({
       type: "duplicateBot",
@@ -238,6 +243,7 @@ describe("#4240: the models of a computer that runs bots", () => {
       copy: [],
       job: "",
       worksOn: "old-computer",
+      sourceCreatedAt: createdAt!,
       commandId: "retry-copy",
     });
     expect(sent).not.toHaveBeenCalled();

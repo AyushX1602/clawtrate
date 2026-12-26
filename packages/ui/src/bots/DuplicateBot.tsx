@@ -20,6 +20,7 @@ import {
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
+import { botListStamp } from "../stamp.ts";
 import { botNotYet } from "./asks-not-yet.ts";
 import {
   elsewhereLine,
@@ -122,11 +123,13 @@ export function DuplicateBot({
   const busy = phase.at === "making";
   const machine = machines?.find((each) => each.id === bot.worksOn);
   const here = bots.find((each) => each.id === bot.id);
-  const notYet = useClawtrateSelector((state) =>
-    here && (here.permissions === "ask" || machine?.asksNotYet?.limited)
+  const notYet = useClawtrateSelector((state) => {
+    if (state.connection.engine && !botListStamp(state.connection, state.discovery))
+      return "Waiting for the latest bot list…";
+    return here && (here.permissions === "ask" || machine?.asksNotYet?.limited)
       ? botNotYet(state, here)
-      : null,
-  );
+      : null;
+  });
 
   const halfWay = (source: BotCopySource, press: Press, why: HalfWayAt) => {
     if (live.current) setPhase({ at: "half-way", source, press, why });

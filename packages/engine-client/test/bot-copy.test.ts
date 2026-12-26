@@ -717,6 +717,43 @@ describe("#1458 a bot whose making stopped half way", () => {
     await until(me.client, (state) => state.connection.status === "connected");
   }
 
+  it("F-048: a local retry waits for this connection's bots and never copies a replacement", async () => {
+    let replaced = false;
+    const { me } = await setUp({
+      reshape(frame) {
+        if (replaced && frame.t === "shell") {
+          const [source] = frame.bots as { createdAt: number }[];
+          source!.createdAt++;
+        }
+      },
+    });
+    const botId = await bot(me);
+    const { createdAt } = await me.apply({ type: "readBotCopy", botId });
+    const retry = () =>
+      me.apply({
+        type: "duplicateBot",
+        botId,
+        stamp: read(me),
+        name: "Ada copy",
+        copy: [],
+        job: "",
+        sourceCreatedAt: createdAt!,
+        commandId: "retry-copy",
+      });
+    replaced = true;
+    const held = new Promise<void>((resolve) => (me.hold.onHeld = resolve));
+    me.hold.when = (frame) => frame.t === "shell";
+    me.sockets[0]!.socket.terminate();
+    await back(me);
+    const send = vi.spyOn(me.client, "commandOnce").mockRejectedValue(new OutcomeUnknownError());
+    expect(await retry()).toMatchObject({ kind: "not-sent", why: "unsent" });
+    await held;
+    me.hold.frames[0]!.deliver();
+    expect(me.client.bot(botId)?.createdAt).toBe(createdAt! + 1);
+    expect(await retry()).toMatchObject({ kind: "not-sent", why: "unsent" });
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("#1458: a connection that ends after the engine made the bot and before its answer leaves it unknown, and a look finds that one bot", async () => {
     const at = await setUp();
     const { me } = at;

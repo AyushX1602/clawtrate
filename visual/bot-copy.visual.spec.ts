@@ -30,6 +30,27 @@ const replacePip = (page: Page, createdAt: number) =>
     }));
   }, createdAt);
 
+const move = (page: Page, id: string) =>
+  page.evaluate((id) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      botsElsewhere: true,
+      workMachines: [
+        {
+          id,
+          name: id === "air" ? "Air" : "Studio",
+          connected: true,
+          lastSeenAt: 0,
+          canDuplicate: true,
+        },
+      ],
+      bots: state.bots.map((bot) => (bot.id === "pip" ? { ...bot, worksOn: id } : bot)),
+    }));
+  }, id);
+
 async function openCopy(page: Page, query: string) {
   await openFixture(page, `${PIP}&access=admin&${query}`, "dark");
   await onEngine(page);
@@ -49,29 +70,10 @@ for (const size of SHOWN) {
     }) => {
       await openFixture(page, `${PIP}&access=admin`, "dark");
       await onEngine(page);
-      const move = (id: string) =>
-        page.evaluate((id) => {
-          const { clawtrateFixture } = window as unknown as {
-            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
-          };
-          clawtrateFixture.setState((state) => ({
-            ...state,
-            botsElsewhere: true,
-            workMachines: [
-              {
-                id,
-                name: id === "air" ? "Air" : "Studio",
-                connected: true,
-                lastSeenAt: 0,
-                canDuplicate: true,
-              },
-            ],
-            bots: state.bots.map((bot) => (bot.id === "pip" ? { ...bot, worksOn: id } : bot)),
-          }));
-        }, id);
-      await move("air");
-      await replacePip(page, 1);
+      await move(page, "air");
       const duplicate = page.getByRole("button", { name: "Duplicate…" });
+      await expect(duplicate).toBeDisabled();
+      await replacePip(page, 1);
       await expect(duplicate).toBeEnabled();
       await duplicate.click();
       const dialog = page.getByTestId("duplicate-bot");
@@ -81,7 +83,7 @@ for (const size of SHOWN) {
       await dialog.getByRole("button", { name: "Cancel" }).click();
       await duplicate.click();
       await expect(dialog.getByTestId("copy-send")).toBeEnabled();
-      await move("studio");
+      await move(page, "studio");
       await expect(dialog.getByTestId("copy-send")).toBeDisabled();
       await dialog.getByTestId("copy-name").press("Enter");
       expect(await sentCopies(page)).toHaveLength(0);
@@ -169,6 +171,44 @@ test.describe("behaviour", () => {
     await expect(page.getByTestId("copy-send")).toBeDisabled();
     await page.getByTestId("copy-name").press("Enter");
     expect(await sentCopies(page)).toHaveLength(0);
+  });
+
+  test("F-048: a remote retry waits for the bot list and keeps the original request", async ({
+    page,
+  }) => {
+    await openFixture(page, `${PIP}&access=admin&copyresult=unconfirmed&became=none`, "dark");
+    await onEngine(page);
+    await move(page, "air");
+    await replacePip(page, 1);
+    await page.getByRole("button", { name: "Duplicate…" }).click();
+    await page.getByTestId("copy-send").click();
+    const note = page.getByTestId("half-way");
+    await expect(note).toContainText("No answer");
+    const reconnect = (listed: boolean) =>
+      page.evaluate((listed) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => {
+          const connection = { ...state.connection, connectedAt: 1 };
+          if (!listed) return { ...state, connection };
+          const { gatewayId, target, connectedAt } = connection;
+          const discovery = { ...state.discovery, botsRead: { gatewayId, target, connectedAt } };
+          return { ...state, connection, discovery };
+        });
+      }, listed);
+    await reconnect(false);
+    const retry = page.getByRole("button", { name: "Try again" });
+    await expect(note).toContainText("Waiting for the latest bot list");
+    await expect(retry).toHaveCount(0);
+    await reconnect(true);
+    await retry.click();
+    await expect(note).toContainText("No answer");
+    const sent = await sentCopies(page);
+    expect(sent).toMatchObject([
+      { worksOn: "air", sourceCreatedAt: 1, commandId: expect.any(String) },
+      { ...sent[0], stamp: expect.objectContaining({ connectedAt: 1 }) },
+    ]);
   });
 
   test("F-048: Try again keeps the source and stops when its id is reused", async ({ page }) => {

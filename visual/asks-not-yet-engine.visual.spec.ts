@@ -147,7 +147,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
               ...state,
               botsElsewhere: true,
               bots: state.bots.map((each) =>
-                each.id === "otto" ? { ...each, worksOn: "air" } : each,
+                each.id === "otto" ? { ...each, worksOn: "air", createdAt: 1 } : each,
               ),
               workMachines: [
                 {
