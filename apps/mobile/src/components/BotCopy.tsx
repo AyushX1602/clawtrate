@@ -38,8 +38,8 @@ import {
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Image, Modal, Pressable, ScrollView, TextInput, View } from "react-native";
 import {
+  addNotYetLine,
   asksNotYetFact,
-  asksNotYetLine,
   cantGoHere,
   notYetOn,
 } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
@@ -786,7 +786,7 @@ export function ImportSheet({
             why={
               free
                 ? asksNotYetFact(notYet)
-                : asksNotYetLine(notYet, redact(name.trim()) || undefined)
+                : addNotYetLine(notYet, redact(name.trim()) || undefined)
             }
             disabled={adding}
             onChoose={(value) => setFree(value === "full")}

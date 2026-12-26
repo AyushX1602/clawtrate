@@ -709,12 +709,12 @@ describe("a Clawtrate bot file added on iPhone", () => {
     );
     await settle(() => all(renderer, "import-asks-not-yet").length > 0);
     const says = () => textOf(one(renderer, "import-asks-not-yet"));
-    expect(says()).toContain("on Windows yet. Choose another agent, or give Wren full access.");
+    expect(says()).toContain("on Windows yet. To add Wren here, give it full access.");
     const off = { accessibilityState: { disabled: true } };
     expect(one(renderer, "import-send").props).toMatchObject(off);
     expect(one(renderer, "import-ask-first-ask").props).toMatchObject(off);
     await press(one(renderer, "import-ask-first-full"));
-    expect(says()).not.toContain("Choose another agent");
+    expect(says()).not.toContain("To add Wren here");
     await press(one(renderer, "import-send"));
     await settle(() => closed.length > 0);
     expect(named(chat, "Wren")).toMatchObject({ id: closed[0], permissions: "full" });

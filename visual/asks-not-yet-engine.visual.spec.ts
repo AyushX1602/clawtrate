@@ -224,7 +224,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           ...{ name: "wren.clawtrate-bot.json", mimeType: "application/json" },
           buffer: Buffer.from(JSON.stringify(file)),
         });
-        const why = dialog.getByText(line("Wren"));
+        const why = dialog.getByText(`${FACT} To add Wren here, give it full access.`);
         await expect(why).toBeVisible();
         await expect(dialog.getByRole("radio", { name: "Ask me first" })).toBeDisabled();
         await expect(dialog.getByTestId("import-add")).toBeDisabled();

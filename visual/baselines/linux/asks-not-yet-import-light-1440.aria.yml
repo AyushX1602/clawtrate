@@ -141,7 +141,7 @@
   - radiogroup "Ask before changes":
     - radio "Ask me first" [disabled]
     - radio "Let it work without asking"
-  - status: Asking before changes doesn't work with OpenCode on Windows yet. Choose another agent, or give Wren full access.
+  - status: Asking before changes doesn't work with OpenCode on Windows yet. To add Wren here, give it full access.
   - paragraph: wren.clawtrate-bot.json. The file says it was written by Clawtrate 0.4.0.
   - paragraph: "What it's for and How it works will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot."
   - paragraph:

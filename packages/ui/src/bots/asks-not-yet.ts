@@ -13,6 +13,13 @@ import { agentWord } from "./works-on-words.ts";
 
 export { asksNotYetFact, asksNotYetLine };
 
+/**
+ * What adding a bot from a file says there, where nothing chooses its agent. It is always added to
+ * this engine's own computer, which has no limit below full access.
+ */
+export const addNotYetLine = (program: string, name = "this bot"): string =>
+  `${asksNotYetFact(program)} To add ${name} here, give it full access.`;
+
 type Read = {
   connection: Pick<ClawtrateState["connection"], "canManage">;
   accounts: Pick<ClawtrateState["accounts"], "accounts" | "bindings">;

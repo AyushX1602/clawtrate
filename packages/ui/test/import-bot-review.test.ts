@@ -144,11 +144,11 @@ it("a bot from a file whose agent can't ask before changes yet says so, and Add 
 
   const at = await drawnOn(true);
   const fact = "Asking before changes doesn't work with OpenCode on Windows yet.";
-  expect(at.says()).toContain(`${fact} Choose another agent, or give Wren full access.`);
+  expect(at.says()).toContain(`${fact} To add Wren here, give it full access.`);
   expect(at.add().props.disabled).toBe(true);
   expect(at.choice("Ask me first")!.props.disabled).toBe(true);
   await at.press(at.choice("Let it work without asking")!);
-  expect(at.says()).not.toContain("or give Wren full access");
+  expect(at.says()).not.toContain("To add Wren here");
   expect(at.says()).toContain(fact);
   expect(at.add().props.disabled).toBe(false);
   await at.press(at.add());

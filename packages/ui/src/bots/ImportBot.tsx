@@ -80,7 +80,7 @@ import {
 } from "./file-words.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AskFirstChoice } from "./AskFirstChoice.tsx";
-import { asksNotYetFact, asksNotYetLine, notYetOn } from "./asks-not-yet.ts";
+import { addNotYetLine, asksNotYetFact, notYetOn } from "./asks-not-yet.ts";
 import { JobField, Note, Wait } from "./parts.tsx";
 import { JOB_PROMPT, jobGiven } from "./setup-ask.ts";
 import { engineMachine } from "../format.ts";
@@ -589,7 +589,7 @@ export function ImportBot({
           <AskFirstChoice
             value={free ? "full" : undefined}
             notYet
-            why={free ? asksNotYetFact(notYet) : asksNotYetLine(notYet, named ?? undefined)}
+            why={free ? asksNotYetFact(notYet) : addNotYetLine(notYet, named ?? undefined)}
             disabled={adding}
             onChoose={(value) => setFree(value === "full")}
           />
