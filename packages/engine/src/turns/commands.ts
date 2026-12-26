@@ -2203,7 +2203,9 @@ const RUNNER: Record<string, Decider> = {
       ],
       effects: [...back.effects, ...over],
     };
-    restoreSteers(state, turn, newId, endedTurn);
+    // The record ends the turn only once this is written: its own wait isn't in `state` yet.
+    const wait = status === "failed" ? waitsUntil({ ...ended, endedAt: command.at }) : undefined;
+    restoreSteers(state, turn, newId, endedTurn, wait);
     return endedTurn;
   },
 
@@ -2819,8 +2821,17 @@ function woken(state: StateView, waits: (turn: Turn) => boolean): Decided {
   return { events, effects };
 }
 
-/** A machine can come back before a steer worker has a slot. Restore its message in the same write. */
-function restoreSteers(state: StateView, turn: Turn, newId: () => string, result: Decided): void {
+/**
+ * A machine can come back before a steer worker has a slot. Restore its message in the same write.
+ * `availableAt`: what waits after this end doesn't go before then (`PROGRAM_ENDED_WAIT_MS`).
+ */
+function restoreSteers(
+  state: StateView,
+  turn: Turn,
+  newId: () => string,
+  result: Decided,
+  availableAt?: number,
+): void {
   if (turn.worksOn === undefined) return;
   const waiting = state.waitingBehind(turn);
   const first = waiting.findIndex((each) => each.turnId === null);
@@ -2851,7 +2862,9 @@ function restoreSteers(state: StateView, turn: Turn, newId: () => string, result
       (effect) => effect.kind !== "turn.start" || !replaced.has(String(effect.payload.turnId)),
     );
   }
-  result.effects.push(...starts);
+  result.effects.push(
+    ...starts.map((each) => (availableAt === undefined ? each : { ...each, availableAt })),
+  );
 }
 
 /** The engine's line under a reply whose end the record doesn't have. */

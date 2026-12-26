@@ -59,6 +59,7 @@ import {
   MODELS_MAX,
 } from "../src/wire/frames.ts";
 import { Live } from "../src/turns/live.ts";
+import { PROGRAM_ENDED_WAIT_MS } from "../src/turns/recovery.ts";
 import {
   carriedOnLine,
   createTurnRunner,
@@ -3907,6 +3908,50 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
       expect(steer).not.toHaveBeenCalled();
     },
   );
+
+  it("#2532: an unhanded steer restored after the remote program ended by itself waits as the queue behind it does", async () => {
+    const program = scripted([], []);
+    const sent = Promise.withResolvers<string>();
+    let emit: (event: AgentEvent) => void;
+    vi.spyOn(program, "openSession").mockImplementationOnce(async (input) => {
+      const session = await program.openSession(input);
+      const subscribe = session.subscribe.bind(session);
+      vi.spyOn(session, "subscribe").mockImplementation((listener) => {
+        emit = listener;
+        return subscribe(listener);
+      });
+      vi.spyOn(session, "startTurn").mockImplementationOnce(async (turn) => {
+        sent.resolve(turn.turnId);
+      });
+      return session;
+    });
+    const at = await machineAndHome(program);
+    await at.send("First.");
+    const remoteId = await sent.promise;
+    // Never announced as started, so the steer is still waiting to be handed when the program ends.
+    await at.send("Steer.");
+    await command(at.me, "message.send", { taskId: at.taskId, text: "Last.", queue: true });
+    emit!({
+      type: "turn_ended",
+      turnId: remoteId,
+      outcome: "failed",
+      failure: { kind: "process_ended" },
+    });
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureKind: "process-ended" },
+        { status: "queued" },
+        { status: "queued" },
+      ]),
+    );
+    at.clock.advance(PROGRAM_ENDED_WAIT_MS - 1);
+    await new Promise((done) => setTimeout(done, 200));
+    expect(program.started).toEqual([]);
+    at.clock.advance(1);
+    await settle(() =>
+      expect(program.started.map((turn) => turn.text)).toEqual(["Steer.", "Last."]),
+    );
+  });
 
   it.each<[string, string[]]>([
     ["reconnect", ["First.", "Steer.", "Last."]],
