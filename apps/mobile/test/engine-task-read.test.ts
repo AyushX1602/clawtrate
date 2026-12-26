@@ -16,6 +16,7 @@ import {
   type Peer,
 } from "../../../packages/engine-client/test/engine.ts";
 import { TaskVisit, useGatewayRead, useTaskVisit } from "../src/gateway-read.ts";
+import type { Route } from "../src/navigation.ts";
 import { connected } from "./fixtures/plain-chat.ts";
 import { mount } from "./fixtures/render.ts";
 import { task } from "./fixtures/run-model.ts";
@@ -125,8 +126,19 @@ describe("F-022 on the engine: opening a task reads it", () => {
         useGatewayRead(connection, row, ready, send);
         return null;
       }
-      function Screen({ row, ready, chat }: { row: Task; ready: boolean; chat: number }) {
-        const visit = useTaskVisit(route);
+      function Screen({
+        row,
+        ready,
+        chat,
+        shown = route,
+      }: {
+        row: Task;
+        ready: boolean;
+        chat: number;
+        shown?: Route;
+      }) {
+        const visit = useTaskVisit(shown);
+        if (shown.name !== "task") return null;
         return createElement(
           TaskVisit.Provider,
           { value: visit },
@@ -142,6 +154,25 @@ describe("F-022 on the engine: opening a task reads it", () => {
       await appGoes("background");
       await act(async () => renderer.update(createElement(Screen, { ...ready, chat: 2 })));
       await appGoes("active");
+      expect(send).not.toHaveBeenCalled();
+      const profile = {
+        name: "profile",
+        page: "overview",
+        botId: route.botId,
+        target: connection.target,
+        gatewayId: connection.gatewayId,
+        fromChat: route,
+      } as const;
+      const routines = {
+        name: "routines",
+        botId: route.botId,
+        id: null,
+        gatewayId: connection.gatewayId,
+        target: connection.target,
+        profile,
+      } as const;
+      for (const shown of [profile, routines, profile, route])
+        await act(async () => renderer.update(createElement(Screen, { ...ready, shown })));
       expect(send).not.toHaveBeenCalled();
       await act(async () => renderer.update(createElement(Screen, { ...ready, key: 2 })));
       expect(send).toHaveBeenCalledExactlyOnceWith({
