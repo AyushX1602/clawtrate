@@ -44,6 +44,11 @@ const ALLOWED: Record<string, string> = {
     "static, the one setting of the app's updates a bot changes",
   "apps/desktop/src/main/speech-key-asks.ts:speechKeyAsks>lines":
     "one line for a chat and a speech service, gone with a key for it or as the person closes it",
+  // The files added to a message, kept on the disk over a restart (#6134).
+  "apps/desktop/src/host/waiting-files.ts:filesIn>stored":
+    "capped, the ids of at most MAX_PENDING_ATTACHMENTS files on the disk, each gone with its file",
+  "apps/desktop/src/host/waiting-files.ts:store>full":
+    "local to one call: those of its ids, at most MAX_PENDING_ATTACHMENTS, that found the disk full",
   // Static: built once from constants, never grown.
   "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
     "static, the fields a request must have",
@@ -295,6 +300,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bounds.ts:bounded": "weak, keyed by retained objects",
   "packages/core/src/bounds.ts:draws": "weak, keyed by bounds, which are static",
   "packages/core/src/runs.ts:saidRows": "weak, keyed by retained transcripts",
+  "apps/desktop/src/main/index.ts:pageCommits": "weak, one number for each window's contents",
   "apps/desktop/src/main/index.ts:lastSentState":
     "weak, keyed by each window's contents, cleared when it commits a new document",
   "packages/core/src/bounds.ts:drawsOn>out":
@@ -392,6 +398,12 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/google.ts:OUTCOMES.forget": "static, the two outcomes of a forget",
   "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>held":
     "up to 100 pairings or unsaved removals across all computers, released on connection, a pairing that makes no device, removal or a sealed write",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>confirmed":
+    "one hashed name per confirmed removal until its sealed file and temporary copies are deleted",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>reading":
+    "one per active startup or retry read, dropped on abort, completion, confirmation or a matching save",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>notices":
+    "one per sealed or held removal, dropped on confirmation or a matching saved sign-in",
   "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>writes":
     "one per file being sealed or deleted, dropped as soon as that operation settles",
   "apps/desktop/src/host/machines.ts:withMachines>endings":
@@ -465,6 +477,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/this-mac.ts:NOT_LATER":
     "static, the two reasons that end once some time has passed",
   "apps/desktop/src/host/this-mac.ts:CONNECTS": "static, the seven offers Connect is pressed on",
+  "apps/desktop/src/host/this-mac.ts:AWAY": "static, the three states of an engine that is away",
   "apps/desktop/src/host/this-mac.ts:openThisMac>replaced":
     "one per session of this Mac's engine that a new one replaced in the list this launch",
   // The engine update illustration has a fixed set of parts and keeps no frame history.

@@ -531,6 +531,45 @@ describe("a restart after the engine was killed", () => {
     ).toEqual([[1, "ended", null]]);
   }, 30_000);
 
+  it.each([
+    ["question", "open", "waiting"],
+    ["approval", "closed", "stopped"],
+  ] as const)(
+    "#6302: a run's %s is %s at the next start, once its engine closed the normal way",
+    async (kind, status, task) => {
+      const { home, taskId } = await seeded();
+      const first = await start(
+        home,
+        scripted([[{ type: "ask", id: "q1", kind, prompt: "This one?" }]], undefined, "talk-1")
+          .agents,
+      );
+      const peer = await owner(first.port);
+      peer.send({ t: "follow", stream: "shell" });
+      await command(peer, "message.send", { taskId, text: "Plan the week" });
+      await until(
+        peer,
+        (frame) =>
+          frame.t === "shell" &&
+          (frame.tasks as Frame[]).some((each) => each.id === taskId && each.status === "waiting"),
+      );
+      await first.close();
+
+      const { agents, counts } = scripted([say("Thanks")], undefined, "talk-1");
+      const again = await start(home, agents);
+      await owner(again.port);
+      await again.close();
+      const record = openRecord(join(home, "record.sqlite"));
+      try {
+        const shown = record.snapshot(taskId);
+        expect(shown.requests).toMatchObject([{ id: "q1", kind, status }]);
+        expect(shown.task).toMatchObject({ status: task });
+        expect(counts.started).toBe(0);
+      } finally {
+        record.close();
+      }
+    },
+  );
+
   it("after its turn ended: gives it nothing again", async () => {
     const { home, taskId } = await seeded();
     queued(home, taskId, ["First"]);

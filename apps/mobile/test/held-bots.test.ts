@@ -236,6 +236,8 @@ type Drawn = {
   /** The bots whose new task's chat a held bot's New task opened. */
   newTasks: string[];
   profiles: string[];
+  /** The bots whose Duplicate sheet the menu opened. */
+  copying: string[];
   /** The chats opened from under a bot on Home. */
   chats: Array<{ botId: string; key: string }>;
   /** Home's Settings and Search, each time it was pressed. */
@@ -260,6 +262,8 @@ async function draw(
     /** Home's work-first rows: All tasks with `allTasks`; New task and the toggle call these. */
     work?: { allTasks: boolean; start: (botId: string) => void; toggle: () => void };
     connection?: Partial<ConnectionState>;
+    /** The bots that work on another computer. */
+    away?: string[];
     /** The sample bots' Home, which shows no connection. */
     sample?: boolean;
   } = {},
@@ -274,6 +278,7 @@ async function draw(
   } as never);
   const newTasks: string[] = [];
   const profiles: string[] = [];
+  const copying: string[] = [];
   const chats: Drawn["chats"] = [];
   const pressed: string[] = [];
   const renderer = await drawOver(
@@ -283,7 +288,14 @@ async function draw(
         ? { ...live, connection: { ...live.connection, gatewayId: null } }
         : options.connection
           ? { ...live, connection: { ...live.connection, ...options.connection } }
-          : live;
+          : options.away
+            ? {
+                ...live,
+                bots: live.bots.map((bot) =>
+                  options.away!.includes(bot.id) ? { ...bot, worksOn: "machine-1" } : bot,
+                ),
+              }
+            : live;
       const screen = options.list
         ? createElement(ConversationList, {
             state,
@@ -303,7 +315,7 @@ async function draw(
             kept: null,
             selectedKey: options.selectedKey ?? null,
             onOpenBot: () => {},
-            onDuplicate: () => {},
+            onDuplicate: (bot) => void copying.push(bot.id),
             onOpenChat: (target: { botId: string; key: string }) => void chats.push(target),
             onNewBot: () => {},
             onProfile: (botId: string) => void profiles.push(botId),
@@ -338,7 +350,7 @@ async function draw(
           : null,
     },
   );
-  return { renderer, commands: made.chat.commands, newTasks, profiles, chats, pressed };
+  return { renderer, commands: made.chat.commands, newTasks, profiles, copying, chats, pressed };
 }
 
 function textOf(node: ReactTestInstance | string): string {
@@ -455,6 +467,28 @@ describe("holding a bot on Home", () => {
     expect(native.copied).toEqual([taskLinkMarkdown(main, made.gatewayId)]);
     expect(native.announced).toContain("Copied link");
     expect(drawn.commands).toEqual([]);
+  });
+
+  it("a bot on another computer has Duplicate… turned off, with the reason, and one that works here is duplicated", async () => {
+    const drawn = await draw(await phone(), { away: ["otto"] });
+    const why = "Otto works on another computer, so Clawtrate can't duplicate it yet.";
+    const row = (held: HeldMenuShown) => held.menu.rows.find((each) => each.title === "Duplicate…");
+    const otto = (await hold(drawn, "bot-otto"))!;
+    expect(row(otto)).toMatchObject({ disabled: true, subtitle: why });
+    // VoiceOver's action can't be off, so it says why and opens nothing.
+    await act(async () =>
+      one(drawn, "bot-otto").props.onAccessibilityAction({
+        nativeEvent: { actionName: "duplicate" },
+      }),
+    );
+    expect(native.announced).toContain(why);
+    expect(drawn.copying).toEqual([]);
+
+    const pip = (await hold(drawn, "bot-pip"))!;
+    expect(row(pip)).not.toHaveProperty("disabled");
+    expect(row(pip)).not.toHaveProperty("subtitle");
+    await choose(pip, "Duplicate…");
+    expect(drawn.copying).toEqual(["pip"]);
   });
 
   it("F-034 F-622: on iPhone Duo's vertical bar, New bot is a bar item on the engine, whose phone writes", async () => {

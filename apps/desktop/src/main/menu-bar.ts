@@ -5,6 +5,7 @@
 // Windows and Linux quit when their last window closes.
 
 import {
+  endsWithEngine,
   noticeName,
   openServiceWaits,
   waitsForPerson,
@@ -56,6 +57,20 @@ export function quitQuestion(engine: NonNullable<Engine>): string | null {
   return `${noticeName(bot?.name ?? "") ?? "A bot"} is still working. Quit and stop it?`;
 }
 
+/** The bots with a run the engine's stop ends: at work, or waiting for approval. */
+export const stoppedBotIds = ({ tasksByBot }: NonNullable<Engine>): string[] =>
+  Object.keys(tasksByBot).filter((id) => tasksByBot[id]!.some(endsWithEngine));
+
+/** `quitQuestion`, and its words where a bot it stops isn't at work but waits for approval. */
+function stopQuestion(engine: NonNullable<Engine>, stops: string[]): string | null {
+  const working = workingBotIds(engine).length;
+  if (stops.length === working) return quitQuestion(engine);
+  if (stops.length > 1)
+    return `${stops.length} bots are ${working ? "still working or " : ""}waiting for approval. Quit and stop them?`;
+  const bot = engine.bots.find((bot) => bot.id === stops[0]);
+  return `${noticeName(bot?.name ?? "") ?? "A bot"} is waiting for approval. Quit and stop it?`;
+}
+
 /**
  * This Mac's bots that run in the background, as the app follows them (`this-mac.ts`); null without
  * them, as while `JOINS_THIS_MAC` is off. `joined`: the app holds a session there.
@@ -92,13 +107,13 @@ export type QuitDialog = { message: string; detail?: string; buttons: string[] }
 type QuitAsk = { dialog: QuitDialog; stops: string[]; keeps: string };
 
 /**
- * What a quit asks: only about a working bot of the app's own, every time. With background bots it
+ * What a quit asks: only about the app's own bots it stops, every time. With background bots it
  * adds what becomes of them. A restart for an update (`update`) comes back by itself, so it doesn't.
  */
 export function quitAsk(own: Engine, background: Background, update = false): QuitAsk | null {
-  const message = own && quitQuestion(own);
+  const stops = own ? stoppedBotIds(own) : [];
+  const message = own && stopQuestion(own, stops);
   if (!message) return null;
-  const stops = workingBotIds(own);
   const buttons = ["Keep working", "Quit and stop", "Cancel"];
   if (update || !background || !hasBots(background))
     return { dialog: { message, buttons }, stops, keeps: "" };
@@ -136,7 +151,7 @@ export async function caughtUp(
 }
 
 /**
- * Asks before a quit that stops a bot at work. With background bots, Quit is held until what was
+ * Asks before a quit that stops a bot's run. With background bots, Quit is held until what was
  * asked is known to be so still (`caughtUp`: the dialog holds the process, so nothing changes here
  * while it is up). It asks again when the quit would stop a bot it didn't name, or when the ones it
  * said keep working may not. A quit asked for meanwhile is the same one.
@@ -195,7 +210,7 @@ export function quitAsker(app: {
 
 /** The menu's last line: what a quit does. */
 const quitLine = (own: Engine, background: Background): string =>
-  !background || (own && quitQuestion(own))
+  !background || (own && stoppedBotIds(own).length > 0)
     ? "Quit and stop bots on this Mac"
     : hasBots(background)
       ? "Quit and stop notifications on this Mac"

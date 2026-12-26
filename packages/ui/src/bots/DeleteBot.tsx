@@ -672,7 +672,7 @@ export function DeleteBot({
 
 /**
  * The bot settings' Manage group: Duplicate… (shown, and not offered with the reason behind its
- * "i", on a connection that can't make the copy) and Delete bot…, or why the Main Bot has none.
+ * "i", where the copy can't be made) and Delete bot…, or why the Main Bot has none.
  */
 export function ManageGroup({
   bot,
