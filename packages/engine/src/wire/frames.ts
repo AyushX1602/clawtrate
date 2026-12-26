@@ -2723,6 +2723,7 @@ export const INSTRUCTIONS_CONTROL_REFUSED =
 export const SOUL_CONTROL_REFUSED =
   "A bot's soul cannot hold a control character other than a tab or a line break.";
 
+/** `path` as it is shown (`fromHome`). */
 export function missingFolderWords(name: string, path: string) {
   const title = `${name}'s folder is missing.`;
   const reason = `Put it back at ${path}, or remove ${name}.`;
@@ -2889,7 +2890,10 @@ export interface CanAsk {
 export interface ShellBot {
   /** Creation sequence, zero for bots predating account history. */
   botSequence?: number;
-  /** The expected path on the engine's machine, only while the bot's folder is missing. */
+  /**
+   * Where the bot's folder should be on the engine's machine, only while it is missing, as a person
+   * is shown it: in short from their own folder (`~`, `%USERPROFILE%`). Never a path to open.
+   */
   missingFolder?: string;
   canUseMac?: boolean;
   /** Beside `canUseMac`, from an engine that keeps it: what the bot may do on that Mac. */
@@ -2916,8 +2920,8 @@ export interface ShellBot {
   /**
    * Of the rule that only bots on some models can use a Google account, for a viewer that manages
    * bots, in the engine's words. `choice`: why it can't be given a model or a subscription marked
-   * `noGoogle`, which it can't as it has read an account or its access to one is on; `agents`, the
-   * same of each agent none of whose models it can have. `access`, for the owner alone: why
+   * `noGoogle`, which it can't as it may have seen an account or its access to one is on; `agents`,
+   * the same of each agent none of whose models it can have. `access`, for the owner alone: why
    * its access can't be turned on, on the model it has now. With a team, only the person whose
    * accounts these are is told why; anyone else, that it can't. Absent where neither holds, and
    * from an older engine.
@@ -4758,8 +4762,12 @@ export type ServerFrame =
        */
       google?: GoogleOffer;
       replyQuotes?: true;
+      /** `agent.sign-in.away` accepts an app's `attempt`, which alone names it for its starter's stop. */
+      signInAttempts?: true;
       /** `device.push.set` takes `offKinds`: an engine without it refuses the whole set. */
       pushKinds?: true;
+      /** And `botCode`: an engine without it refuses the whole set too. */
+      pushBotCode?: true;
       /**
        * A deleted routine is kept for an hour and `checkin.restore` puts it back: an app deletes at
        * once with Undo. An engine without it deletes for good, and an app confirms first.

@@ -12,6 +12,7 @@ import { ICONS, Sheet } from "./AccountPage.tsx";
 import { SignInDialog, type SignInFor } from "./ConnectGoogle.tsx";
 import { AddPermissionRow } from "./connect-parts.tsx";
 import { CalendarMark, GmailMark } from "./parts.tsx";
+import { firstTaskBot } from "./task-access.ts";
 import {
   choicesFor,
   failedWords,
@@ -130,7 +131,8 @@ export function SetUpTaskDialog({
   onClose: () => void;
 }) {
   const [step, setStep] = useState<Step>({ step: "jobs" });
-  const [botId, setBotId] = useState(first);
+  /** The first one that can once a job is opened, then whichever the person chooses. */
+  const [botId, setBotId] = useState<string | null>(null);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [adding, setAdding] = useState<Extract<SignInFor, { kind: "add" }> | null>(null);
   /** The list a press sent, drawn until it is answered. */
@@ -217,7 +219,10 @@ export function SetUpTaskDialog({
               title={JOBS[job].name}
               line={JOBS[job].line}
               page={`task-${job}`}
-              onOpen={() => to({ step: "pick", job })}
+              onOpen={() => {
+                setBotId((id) => id ?? firstTaskBot(bots, first)?.id ?? null);
+                to({ step: "pick", job });
+              }}
             />
           ))}
         </SettingsCard>
@@ -229,7 +234,9 @@ export function SetUpTaskDialog({
     const choices = choicesFor(accounts, job, offer);
     const usable = choices.filter(({ needs }) => needs === null);
     const account = (usable.find((each) => each.account.id === accountId) ?? usable[0])?.account;
-    const bot = bots.find(({ id }) => id === botId) ?? bots[0];
+    const bot = bots.find(({ id }) => id === botId) ?? firstTaskBot(bots, first);
+    const blocked = bot?.google?.access !== undefined;
+    const cannotReview = blocked && account && missingFor(account, bot, job, offer).length > 0;
     // That the access changed is what the note says, unless some of it is on.
     const said = step.failed ? wordsOf(step.failed) : null;
     const failed = said === TASK_WORDS.changed ? null : said;
@@ -237,6 +244,7 @@ export function SetUpTaskDialog({
       <>
         {failed && <Failed text={failed} />}
         {step.changed && <Note text={TASK_WORDS.chooseAgain} tone="warn" />}
+        {blocked && <Note text={ACCESS_WORDS.taskBlocked(bot.name, job)} tone="warn" />}
         <SettingsCard>
           <SettingsRow icon={<BotIcon />} title={ACCESS_WORDS.bot}>
             <Select
@@ -271,8 +279,9 @@ export function SetUpTaskDialog({
             className="button"
             data-variant="primary"
             data-next=""
+            aria-disabled={cannotReview || undefined}
             onClick={() => {
-              if (!bot || !account) return;
+              if (!bot || !account || cannotReview) return;
               to({
                 step: "review",
                 job,
@@ -291,11 +300,12 @@ export function SetUpTaskDialog({
     );
   } else if (ready) {
     const { on: account, who: bot } = ready;
+    const blocked = bot.google?.access !== undefined;
     const missing = sent ?? now;
     const adds = missing.some(({ add }) => add !== null);
     title = TASK_WORDS.review;
     const allow = async () => {
-      if (busy || sent || !step.drawn) return;
+      if (busy || blocked || sent || !step.drawn) return;
       const asked = missing.map(({ ability }) => ability);
       setSent(missing);
       setStep({ ...step, note: null, failed: null });
@@ -322,6 +332,7 @@ export function SetUpTaskDialog({
         <p className="cx-card-line cx-task-for">
           {bot.name} · {account.address}
         </p>
+        {blocked && <Note text={ACCESS_WORDS.taskBlocked(bot.name, step.job)} tone="warn" />}
         {step.note && <Note {...step.note} />}
         {step.failed && <Failed text={wordsOf(step.failed)} />}
         {missing.length > 0 ? (
@@ -336,7 +347,7 @@ export function SetUpTaskDialog({
                     info={null}
                     line={line}
                     testId={`task-${ability}`}
-                    busy={busy}
+                    busy={busy || blocked}
                     onAdd={() => setAdding({ kind: "add", accountId: account.id, group: add })}
                   />
                 ) : (
@@ -383,7 +394,7 @@ export function SetUpTaskDialog({
                 type="button"
                 className="button"
                 data-variant="primary"
-                aria-disabled={busy || undefined}
+                aria-disabled={busy || blocked || undefined}
                 aria-busy={sent !== null || undefined}
                 onClick={() => void allow()}
               >

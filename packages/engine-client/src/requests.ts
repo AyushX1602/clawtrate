@@ -103,13 +103,15 @@ export type Went = { id: string | null; sends: number };
 
 /**
  * A command the engine took: the sequence it reached, the ids it made, in order, and when it took
- * it (`at`, none from an engine before it). `runOutcome`: what a `checkin.run` did, when the engine
+ * it (`at`, none from an engine before it). `committed` false: it had taken one under this id
+ * before, and this is that one's answer. `runOutcome`: what a `checkin.run` did, when the engine
  * said one this client knows.
  */
 export type Committed = {
   sequence: number;
   made: string[];
   at?: number;
+  committed?: false;
   runOutcome?: "sent" | "skipped-busy";
 };
 
@@ -392,11 +394,10 @@ export function createRequests(prefix: string, support: () => Support = () => ({
         );
       }
       if (frame.t === "answer") return entry.resolve(frame.value);
-      const { sequence, made, at, runOutcome } = frame;
+      const { sequence, made, at, committed, runOutcome } = frame;
       entry.resolve({
-        sequence,
-        made,
-        ...(at !== undefined && { at }),
+        ...(at === undefined ? { sequence, made } : { sequence, made, at }),
+        ...(committed === false && { committed }),
         ...((runOutcome === "sent" || runOutcome === "skipped-busy") && { runOutcome }),
       });
     },

@@ -33,25 +33,25 @@ import { manualClock, serve } from "./socket.ts";
 const SECRET = "Harbour lunch at noon";
 
 const NOT_SENT =
-  "This chat has read a Google account, and Otto runs on a model that can't use one. Nothing was sent.";
+  "This chat may have seen a Google account, and Otto runs on a model that can't use one. Nothing was sent.";
 const NO_ANSWER =
-  "Maple can't pass on its answer: it has read a Google account, and you run on a model that can't use one.";
+  "Maple can't pass on its answer: it may have seen a Google account, and you run on a model that can't use one.";
 const NO_ANSWER_LATER =
-  "Maple can't pass on its answer to Otto: it has read a Google account, and Otto runs on a model that can't use one.";
+  "Maple can't pass on its answer to Otto: it may have seen a Google account, and Otto runs on a model that can't use one.";
 const NOT_GIVEN =
-  "Maple wrote something you can't be given: it has read a Google account, and you run on a model that can't use one.";
+  "Maple wrote something you can't be given: it may have seen a Google account, and you run on a model that can't use one.";
 const NOT_MADE =
-  "This chat has read a Google account, so a bot made from it needs a model that can use one.";
+  "This chat may have seen a Google account, so a bot made from it needs a model that can use one.";
 const NOT_PROFILE =
-  "This chat has read a Google account, so nothing from it goes into what every bot is told about the person.";
+  "This chat may have seen a Google account, so nothing from it goes into what every bot is told about the person.";
 const NOT_JOB =
-  "This chat has read a Google account, so nothing from it goes into what other bots are told about you.";
+  "This chat may have seen a Google account, so nothing from it goes into what other bots are told about you.";
 const SUGGESTED =
   "The person sees a card with this name and job. They make the bot there, or change it first. Nothing is made yet. Don't say it's ready. The iPhone app shows only the name, so say in a few words what the bot is for.";
 const NOT_IN_TEAM =
-  "This chat has read a Google account, so nothing from it goes into a bot team. Propose the team in a new chat.";
+  "This chat may have seen a Google account, so nothing from it goes into a bot team. Propose the team in a new chat.";
 const NOT_T3 =
-  "This chat has read a Google account, so nothing from it can be written in T3 Code, whose threads can run on any model.";
+  "This chat may have seen a Google account, so nothing from it can be written in T3 Code, whose threads can run on any model.";
 
 const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
 const use = (tool: string, input: Record<string, unknown> = {}): ScriptStep => ({
@@ -369,7 +369,7 @@ describe("a message to another bot", () => {
     expect([s.chatRead(there!), s.botRead("zoe")]).toEqual([["calendar"], ["calendar"]]);
     expect(s.chatRead(s.main("zoe"))).toEqual([]);
     // Held from then on as a bot that read one itself, and so is what Zoe sends on from there.
-    expect(s.refused("bot.update", { botId: "zoe", model: FREE })).toContain("Zoe has read");
+    expect(s.refused("bot.update", { botId: "zoe", model: FREE })).toContain("Zoe may have seen");
     s.plays("zoe", [use("message_bot", { bot: "Otto", message: SECRET })]);
     await s.says(there!, "Tell Otto");
     expect(s.told(there!)).toBe(NOT_SENT);
@@ -385,7 +385,7 @@ describe("a message to another bot", () => {
     s.ok("task.start", { botId: "zoe", text: SECRET, replyBack: true, startedBy });
     expect(s.given("zoe")).toBe("");
     expect(s.botRead("zoe")).toEqual(["calendar"]);
-    expect(s.refused("bot.update", { botId: "zoe", model: FREE })).toContain("Zoe has read");
+    expect(s.refused("bot.update", { botId: "zoe", model: FREE })).toContain("Zoe may have seen");
   });
 
   it("#5570: not to one that may but is at work on a model that may not", async () => {

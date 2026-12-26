@@ -197,6 +197,9 @@ function setKept(key: string, files: readonly Attached[]): void {
   if (without(infosOf(files.filter(isHere)), infosOf(were)).length > 0) askSoon();
 }
 
+/** Writes what the browser keeps of the draft `key`'s files once more, as it has room again. */
+export const storeFilesAgain = (key: string): void => setKept(key, kept.get(key) ?? []);
+
 type Change = (files: Attached[]) => Attached[];
 const readers = new Set<(key: string, change: Change) => void>();
 /** Tells a composer what happened to its draft's files while they waited, by the draft's key. */
