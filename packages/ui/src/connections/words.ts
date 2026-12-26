@@ -9,6 +9,7 @@ import type {
   GoogleSendActivity,
 } from "@clawtrate/core";
 import { MAIL_NOT_CONFIRMED } from "../cards/mail-words.ts";
+import type { Job } from "./task-words.ts";
 
 export const ACCESS_WORDS = {
   section: "Connections",
@@ -26,6 +27,8 @@ export const ACCESS_WORDS = {
     `Emails and Google accounts aren't available yet for bots on ${computer}.`,
   listNote: "Access to an account is separate for every bot. A new bot starts with none.",
   bot: "Bot",
+  taskBlocked: (bot: string, job: Job) =>
+    `${bot} can't read ${job === "calendar" ? "Calendar" : "Gmail"} on this model. Choose another bot.`,
   allBots: "All bots",
   today: "Today",
   send: "Send email",

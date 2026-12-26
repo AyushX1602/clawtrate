@@ -1,6 +1,7 @@
 // Settings › Connections' "Set up a task": which jobs and accounts it offers, what counts as
 // missing for a bot, and how what is missing is turned on.
 import type {
+  Bot,
   BridgeCommand,
   ClawtrateState,
   GoogleAbility,
@@ -8,8 +9,10 @@ import type {
   GoogleOffer,
 } from "@clawtrate/core";
 import { initialState } from "@clawtrate/core";
+import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { turnOn } from "../src/connections/task-access.ts";
+import { SetUpTaskDialog } from "../src/connections/SetUpTask.tsx";
+import { firstTaskBot, turnOn } from "../src/connections/task-access.ts";
 import {
   choicesFor,
   failedWords,
@@ -21,8 +24,26 @@ import {
   type Job,
 } from "../src/connections/task-words.ts";
 import { ACCESS_WORDS } from "../src/connections/words.ts";
+import { act, create, setUpRailWorld, textOf, type Instance } from "./rail-harness.ts";
 
-const PIP = { id: "pip", name: "Pip" };
+setUpRailWorld();
+
+const PIP: Bot = {
+  id: "pip",
+  name: "Pip",
+  model: null,
+  emoji: null,
+  avatarUrl: null,
+  theme: null,
+  isDefault: false,
+};
+const OTTO: Bot = { ...PIP, id: "otto", name: "Otto" };
+const blocked = (bot: Bot): Bot => ({
+  ...bot,
+  google: {
+    access: `${bot.name} can't use your Google account on this model. Its maker may use chats to improve its AI.`,
+  },
+});
 const OFFER: GoogleOffer = { groups: ["mail", "calendar"], disconnect: true };
 const account = (id: string, more: Partial<GoogleAccount> = {}): GoogleAccount => ({
   id,
@@ -42,6 +63,85 @@ const holding = (
 });
 const names = (of: GoogleAccount, job: Job, offer?: GoogleOffer) =>
   missingFor(of, PIP, job, offer).map(({ ability }) => ability);
+
+it("#5881: Set up a task prefers the chosen bot or the first whose model can use Google", () => {
+  const held = { ...OTTO, google: { choice: "Turn off Otto's Google access first." } };
+  expect(firstTaskBot([PIP, held], "otto")).toBe(held);
+  expect(firstTaskBot([blocked(OTTO), PIP, { ...PIP, id: "maple" }], "otto")).toBe(PIP);
+  expect(firstTaskBot([blocked(OTTO), PIP], "gone")).toBe(PIP);
+  expect(firstTaskBot([blocked(OTTO), blocked(PIP)], "pip")?.id).toBe("pip");
+  expect(firstTaskBot([blocked(OTTO), blocked(PIP)], null)?.id).toBe("otto");
+  expect(firstTaskBot([], null)).toBeUndefined();
+});
+
+it.each([
+  ["calendar", "Calendar"],
+  ["draft", "Gmail"],
+] as const)(
+  "#5881: Set up a task names the bot and keeps blocked %s changes off through review",
+  async (job, service) => {
+    const onAllow = vi.fn(async () => null);
+    const onView = vi.fn();
+    const draw = (bot: Bot, desk = account("desk")) =>
+      createElement(SetUpTaskDialog, {
+        accounts: [desk],
+        bots: [bot, PIP],
+        first: "otto",
+        offer: OFFER,
+        reviewed: 7,
+        stamp: { gatewayId: "engine", target: 1, hello: 1 },
+        busy: false,
+        onAllow,
+        onView,
+        onGone: vi.fn(),
+        onClose: vi.fn(),
+      });
+    let tree!: ReturnType<typeof create>;
+    await act(() => {
+      tree = create(draw(blocked(OTTO)));
+    });
+    const botField = () =>
+      tree.root.findAll((node) => node.props.label === "Bot" && !!node.props.onChoose)[0]!;
+    const button = (name: string) =>
+      tree.root.findAll((node) => node.type === "button" && textOf(node) === name)[0]!;
+    const press = (node: Instance) => act(() => (node.props.onClick as () => void)());
+    const warnings = () => tree.root.findAllByProps({ role: "alert" }).map(textOf);
+    const warning = `Otto can't read ${service} on this model. Choose another bot.`;
+
+    await press(tree.root.findAllByProps({ "data-page": `task-${job}` })[0]!);
+    expect(botField().props.value).toBe("pip");
+    await act(() => (botField().props.onChoose as (id: string) => void)("otto"));
+    expect(warnings()).toEqual([warning]);
+    expect(button("Review access").props["aria-disabled"]).toBe(true);
+    await press(button("Review access"));
+    expect(botField().props.value).toBe("otto");
+
+    await act(() => tree.update(draw(OTTO)));
+    expect(warnings()).toEqual([]);
+    await press(button("Review access"));
+    expect(button("Allow access").props["aria-disabled"]).toBeUndefined();
+    await act(() => tree.update(draw(blocked(OTTO))));
+    expect(warnings()).toEqual([warning]);
+    expect(button("Allow access").props["aria-disabled"]).toBe(true);
+    await press(button("Allow access"));
+    expect(onAllow).not.toHaveBeenCalled();
+
+    if (job === "draft") {
+      const lost = account("desk", { offered: ["read", "calendar-read"] });
+      await act(() => tree.update(draw(blocked(OTTO), lost)));
+      expect(button("Add permission").props["aria-disabled"]).toBe(true);
+      await press(button("Add permission"));
+      expect(tree.root.findAll((node) => node.type === "dialog")).toHaveLength(1);
+    }
+    const desk = account("desk", holding(["calendar-read", "read", "draft"], { botId: "otto" }));
+    await act(() => tree.update(draw(blocked(OTTO), desk)));
+    await press(button("Back"));
+    await press(button("Review access"));
+    await press(button("View settings"));
+    expect(onView).toHaveBeenCalledWith(desk, blocked(OTTO));
+    await act(() => tree.unmount());
+  },
+);
 
 describe("Set up a task: what is missing", () => {
   it("#4249: only what the job needs and the bot doesn't have on that account is missing", () => {
@@ -203,9 +303,11 @@ function bridgeOn(
     command: Extract<BridgeCommand, { type: "setGoogleAccess" }>,
     at: number,
   ) => GoogleAccount | null,
+  after: Bot = PIP,
 ) {
   let state: ClawtrateState = {
     ...initialState,
+    bots: [PIP],
     connection: { ...initialState.connection, google: OFFER },
     connections: { reviewed: 7, accounts: [start] },
   };
@@ -225,7 +327,11 @@ function bridgeOn(
       setTimeout(() => {
         const { connections: _before, ...rest } = state;
         state = next
-          ? { ...rest, connections: { reviewed: 7 + sent.length * 10, accounts: [next] } }
+          ? {
+              ...rest,
+              bots: [after],
+              connections: { reviewed: 7 + sent.length * 10, accounts: [next] },
+            }
           : rest;
         for (const listener of listeners) listener(state);
       });
@@ -245,6 +351,17 @@ function bridgeOn(
 
 describe("Set up a task: turning it on", () => {
   afterEach(() => vi.useRealTimers());
+
+  it("#5881: a model change after Read Gmail stops the Save drafts grant", async () => {
+    const { sent, press, listeners } = bridgeOn(
+      account("desk"),
+      () => account("desk", holding(["read"])),
+      blocked(PIP),
+    );
+    expect(await press()).toBe(TASK_WORDS.changed);
+    expect(sent.map(({ abilities }) => abilities)).toEqual([["read"]]);
+    expect(listeners.size).toBe(0);
+  });
 
   it("#4249: each access is its own command, the next held to the list without the one before", async () => {
     const { sent, press, listeners } = bridgeOn(account("desk"), (_command, at) =>

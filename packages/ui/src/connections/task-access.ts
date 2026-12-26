@@ -4,6 +4,13 @@ import type { Bot, ClawtrateBridge, ClawtrateState, HelloStamp } from "@clawtrat
 import { fits, missingFor, shortOf, TASK_WORDS, type Job, type Missing } from "./task-words.ts";
 import { ACCESS_WORDS, changeFailed } from "./words.ts";
 
+/** Prefer the bot the person came from, keeping every bot available if none can use Google. */
+export function firstTaskBot(bots: readonly Bot[], first: string | null): Bot | undefined {
+  const preferred = bots.find(({ id }) => id === first);
+  if (preferred && preferred.google?.access === undefined) return preferred;
+  return bots.find((bot) => bot.google?.access === undefined) ?? preferred ?? bots[0];
+}
+
 /** How long an answered change may take to show in the list before the next isn't tried. */
 const SHOWN_MS = 5000;
 
@@ -14,6 +21,7 @@ function listNow(
   accountId: string,
   bot: Pick<Bot, "id" | "name">,
 ) {
+  if (state.bots.find(({ id }) => id === bot.id)?.google?.access !== undefined) return null;
   const offer = state.connection.google;
   const account = state.connections?.accounts.find(({ id }) => id === accountId);
   return account && fits(account, job, offer)
