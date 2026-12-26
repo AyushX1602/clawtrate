@@ -7,6 +7,7 @@ import {
   type MenuRow,
   type TranscriptItem,
 } from "@clawtrate/core";
+import { readDraftBot, writeDraftBot } from "./kept-drafts.ts";
 import type { MenuAt } from "./menu-rows.ts";
 
 /** The bot a message goes to instead of the task's own, and the mention it was chosen as. */
@@ -31,14 +32,9 @@ export function sentHere(handTo: HandTo, text: string): { text: string; caret: n
 // Beside a draft's words, the bot it goes to instead of the task's own: kept the same way and as long
 // as the words, so they never come back for another bot than the one chosen, also when that bot is
 // gone meanwhile (the engine then refuses the send). With none kept, a draft goes to the task's own.
-const draftHandTo = new Map<string, HandTo | null>();
-const keptAt = (key: string) => `clawtrate.draft-hand-to.${key}`;
-
 export function readDraftHandTo(key: string): HandTo | null {
-  const here = draftHandTo.get(key);
-  if (here !== undefined) return here;
   try {
-    const kept = JSON.parse(localStorage.getItem(keptAt(key)) ?? "null") as HandTo | null;
+    const kept = JSON.parse(readDraftBot(key) ?? "null") as HandTo | null;
     const whole = [kept?.botId, kept?.name, kept?.insert].every((each) => typeof each === "string");
     return whole ? kept : null;
   } catch {
@@ -46,15 +42,8 @@ export function readDraftHandTo(key: string): HandTo | null {
   }
 }
 
-export function writeDraftHandTo(key: string, handTo: HandTo | null): void {
-  draftHandTo.set(key, handTo);
-  try {
-    if (handTo) localStorage.setItem(keptAt(key), JSON.stringify(handTo));
-    else localStorage.removeItem(keptAt(key));
-  } catch {
-    // Storage may be unavailable; the draft still lives for this page.
-  }
-}
+export const writeDraftHandTo = (key: string, handTo: HandTo | null): void =>
+  writeDraftBot(key, handTo && JSON.stringify(handTo));
 
 type Meant = { text: string; handTo: HandTo | null };
 

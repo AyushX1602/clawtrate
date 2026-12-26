@@ -4,7 +4,7 @@
 // it holds after the chat was left and after a restart. With nothing kept, the words are a message.
 // The answer to a question that asks for a secret isn't kept here but in `secret-draft.ts`.
 import { useCallback, useSyncExternalStore } from "react";
-import { onDropped, storage } from "./kept-drafts.ts";
+import { besideDraft, onDropped, onJoined, onReread, storage } from "./kept-drafts.ts";
 
 /** Over words that are a message while a question could take them as its answer. */
 export const MEANT_WORDS = {
@@ -30,12 +30,7 @@ onDropped((which) => {
 /** The question the draft of `key` answers, by id; null for a message. */
 export function draftAnswers(key: string): string | null {
   const known = empty.has(key) ? empty.get(key) : here.get(key);
-  if (known !== undefined) return known;
-  try {
-    return storage().getItem(keptAt(key));
-  } catch {
-    return null;
-  }
+  return known === undefined ? stored(key) : known;
 }
 /** The same, followed as it changes. */
 export function useDraftAnswers(key: string): string | null {
@@ -47,9 +42,22 @@ export function useDraftAnswers(key: string): string | null {
   return useSyncExternalStore(follow, read, read);
 }
 
-function store(key: string, question: string | null): void {
+/** The question the words the browser keeps for `key` answer; null for a message. */
+function stored(key: string): string | null {
   try {
-    if (question === null) storage().removeItem(keptAt(key));
+    return storage().getItem(keptAt(key));
+  } catch {
+    return null;
+  }
+}
+function store(key: string, question: string | null): void {
+  const beside = besideDraft(key);
+  // Another window's words are all there is (#5866): what they answer is kept with them.
+  if (beside === "alone") return;
+  // Under this window's they are a message with them, unless both answer the same question.
+  const both = beside === null || stored(key) === question;
+  try {
+    if (question === null || !both) storage().removeItem(keptAt(key));
     else storage().setItem(keptAt(key), question);
   } catch {
     // Storage may be full or unavailable: it holds in this window, and after a restart the words
@@ -63,6 +71,12 @@ export function setDraftAnswers(key: string, question: string | null): void {
   store(key, question);
   tell();
 }
+/** Another window's words for `key` go in with this one's: a message, unless they answer the same. */
+export function answersJoined(key: string): void {
+  if (stored(key) !== draftAnswers(key)) setDraftAnswers(key, null);
+}
+onJoined((key) => store(key, draftAnswers(key)));
+onReread((key) => void here.delete(key));
 /** Keeps it once more, as the storage has room again. */
 export function storeDraftAnswers(key: string): void {
   const known = here.get(key);
@@ -81,6 +95,8 @@ export function boxEmptied(key: string, question: string | null): void {
 export function boxBegun(key: string): void {
   const question = empty.get(key);
   if (question !== undefined) setDraftAnswers(key, question);
+  // Words that stood there as it was drawn: another window doesn't change what they are for.
+  else if (!here.has(key)) here.set(key, stored(key));
 }
 /** The box of `key` is no longer drawn. */
 export const boxLeft = (key: string): void => void empty.delete(key);
