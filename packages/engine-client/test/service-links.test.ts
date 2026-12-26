@@ -426,6 +426,23 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     },
   );
 
+  it("#5898: the first Discord link ends with an update reason and opens no browser until a compatible attempt", async () => {
+    const { at, e, links, me, opened, service, start } = await linking({ both: true });
+    service.protocol++;
+    const attempt = start("discord");
+    await until(me.client, () => links().outdated === true);
+    e.clock.advance(11_000);
+    await expect(attempt).rejects.toThrow("Nothing was linked.");
+    await at("ended");
+    expect(links().linking).toEqual({ step: "ended", service: "discord", why: "outdated" });
+    expect(links()).not.toHaveProperty("outdated");
+    expect(opened).toEqual([]);
+    service.protocol--;
+    await start("discord");
+    await at("browser");
+    expect(opened).toHaveLength(1);
+  });
+
   it("#5859: says that the engine is too old for the channel service, until that takes it again", async () => {
     const { ada, confirm, e, links, me, service, start } = await linking();
     const { finish } = await start();
