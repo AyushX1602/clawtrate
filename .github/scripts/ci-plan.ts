@@ -256,10 +256,14 @@ export const WINDOWS_PATHS = [
   "packages/agents/test/windows-installs.ts",
   // The stand-in Kiro that kiro-install.windows.test.ts starts by its path.
   "packages/agents/test/acp/fake-kiro.mjs",
+  // The stand-in OpenCode that opencode.windows.test.ts starts by its path, and what it hears.
+  "packages/agents/test/acp/fake-opencode.mjs",
+  "packages/agents/test/acp/scripted.ts",
   "packages/engine/test/windows-attachments.test.ts",
   "packages/engine/test/tunnel-windows.test.ts",
   "packages/engine/test/tailscale-stand-in.ts",
   "packages/engine/test/tailscale-windows.ts",
+  "packages/engine/test/import-skill-names.ts",
   "packages/engine-client/test/engine.ts",
   "packages/import/test/make-home.ts",
   "packages/import/test/openclaw-tables.ts",
@@ -270,6 +274,7 @@ export const WINDOWS_PATHS = [
   "packages/engine/test/held-start-kill.ts",
   "packages/engine/test/google-module.ts",
   "packages/engine/test/helpers.ts",
+  "packages/engine/test/memory-home.ts",
   "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
   // The older records' check reads it by path.

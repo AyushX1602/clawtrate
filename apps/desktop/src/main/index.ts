@@ -891,7 +891,7 @@ function lockDownSession(): void {
   ses.setPermissionCheckHandler((_contents, permission) => allowedPermission(permission));
 }
 
-/** A Mac close ends a dialog or a pending rename. Only a real quit stops an accepted stream. */
+/** Putting the Mac window away cancels unanswered dialogs. A chosen save keeps going. */
 let saveWindow = new AbortController();
 const quitSaves = new AbortController();
 /** Only writes count towards a quit, never an unanswered save dialog. */
@@ -922,7 +922,8 @@ async function saveHeld(
   name: string,
 ): Promise<SaveResult> {
   const gone = new AbortController();
-  const signal = AbortSignal.any([gone.signal, saveWindow.signal, quitSaves.signal]);
+  const signal = AbortSignal.any([gone.signal, quitSaves.signal]);
+  const dialog = saveWindow.signal;
   const drop = () => {
     gone.abort();
     saves.release(ticket);
@@ -936,7 +937,7 @@ async function saveHeld(
   try {
     const chosen = await askWhere(contents, name);
     const data = saves.get(ticket);
-    if (chosen.canceled || !chosen.filePath || !data || signal.aborted)
+    if (chosen.canceled || !chosen.filePath || !data || signal.aborted || dialog.aborted)
       return { status: "cancelled" };
     const write = writeExactly(
       { readFile, writeFile, rename, rm, stat },
@@ -995,11 +996,7 @@ async function saveHanded(
       chosen.filePath,
       file.size,
       untilStopped(file.pieces(), signal),
-      async (path) => {
-        await markDownloaded(path);
-        // A close while the bytes arrived left the save running. A close from here stops retries.
-        saveWindow.signal.addEventListener("abort", drop, { once: true, signal });
-      },
+      markDownloaded,
       signal,
     );
     return await finishSave(signal, write);
@@ -1139,7 +1136,12 @@ async function startOnEngine(): Promise<boolean> {
     : null;
   secureBox = box;
   if (box !== null && KEYCHAIN_CHECK) console.log(KEYCHAIN_CHECK_SIGNALS.box);
-  const computers = sealedComputerStore(join(app.getPath("userData"), "other-computer"), box);
+  const machines = sealedMachineStore(join(app.getPath("userData"), "machine"), box);
+  const computers = sealedComputerStore(
+    join(app.getPath("userData"), "other-computer"),
+    box,
+    machines.cancelled,
+  );
   // An automated launch's own data folder, never a person's (`engineHome`).
   const home = engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData"));
   // This computer's background engine, which `open` asks before it dials this computer's own address.
@@ -1231,7 +1233,7 @@ async function startOnEngine(): Promise<boolean> {
       home: userInfo().homedir,
       localUser: userInfo().username,
     }),
-    store: sealedMachineStore(join(app.getPath("userData"), "machine"), box),
+    store: machines,
     views: savedViews(join(app.getPath("userData"), "machine-views"), box),
     // The engine package this build's release ships; a build given none answers `no-package`.
     pkg: ENGINE_PACKAGE,
@@ -1600,6 +1602,7 @@ async function startInterface(): Promise<void> {
     store: createUpdatePreferenceStore(join(userDir, "update-preferences.json")),
     // The Windows installer waits for the app to quit before it updates it.
     ...(process.platform === "win32" && { quitAfterLaunch: () => app.quit() }),
+    pauseRuns: async (on) => engineProcess?.pauseRuns(on),
     ...(process.platform === "darwin" && { asksPassword }),
     ...(place && { misplaced }),
     changed(snapshot) {
@@ -2345,6 +2348,8 @@ function confirmQuit(update = false): "keep" | "stop" | "cancel" | undefined {
 
 /** A quit that was asked about, and isn't one. */
 function stayOpen(choice: "keep" | "cancel"): void {
+  // It may have been an update's, which paused them.
+  void engineProcess?.pauseRuns(false);
   // Stop can request a quit after the last window has already closed. No close
   // event remains to show local work, and the temporary item has gone.
   if (window && !putAway) return;
