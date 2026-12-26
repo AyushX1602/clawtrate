@@ -86,7 +86,7 @@ import { useChatCovered } from "./open-over-window.ts";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
-import { canFocus, focusChat } from "./chat-focus.ts";
+import { canFocus, focusChat, focusUnmoved } from "./chat-focus.ts";
 import {
   CATCHING_UP,
   liveFlags,
@@ -162,7 +162,7 @@ import { DeleteBot } from "./bots/DeleteBot.tsx";
 import { UNDO } from "./bots/line-words.ts";
 import { useDeletedNotice } from "./bots/DeletedBots.tsx";
 import { useJoinedDevice } from "./settings/JoinedDevice.tsx";
-import { copyOffer, copyUnavailable } from "./bots/copy-words.ts";
+import { copyOffer, duplicateReason } from "./bots/copy-words.ts";
 import { importUnavailable } from "./bots/file-words.ts";
 import { DuplicateBot } from "./bots/DuplicateBot.tsx";
 import { ExportBot } from "./bots/ExportBot.tsx";
@@ -221,6 +221,7 @@ import { DialogsWait } from "./bots/Dialog.tsx";
 import { onQuotes } from "./quotes.ts";
 import { botRestored, holdWords, listEngines } from "./unsent-here.ts";
 import { followGoneChats } from "./gone-chats.ts";
+import { followHeldFiles } from "./kept-files.ts";
 import { endGone } from "./bots/forget-typed.ts";
 import { wordKeys } from "./kept-drafts.ts";
 import { availableScreen, engineMachine, hereOf } from "./format.ts";
@@ -321,6 +322,10 @@ export function Shell({
     () => listEngines(read.botHomes?.map((home) => home.gatewayId) ?? [gatewayId]),
     [read.botHomes, gatewayId],
   );
+  // The files added to messages stay while they wait, and one that's lost says so: asked for again
+  // at once on each connection, as the host may be another by then.
+  const { connectedAt } = read.connection;
+  useEffect(() => followHeldFiles(bridge), [bridge, connectedAt]);
   // Nor does what waits for a chat deleted on another device.
   const { discovery, bots: readBots, tasksByBot: readTasks, botHomes: readHomes } = read;
   useEffect(
@@ -1834,7 +1839,9 @@ export function Shell({
     if (onePane) setView("list");
     const opener = routinesOpener.current;
     routinesOpener.current = null;
+    const unmoved = focusUnmoved();
     requestAnimationFrame(() => {
+      if (!unmoved()) return;
       if (canFocus(opener)) return opener.focus();
       // What opened it is gone (Settings' link to a bot's routines closed with Settings): a
       // live control of the shell, the rail's Routines button first.
@@ -2297,9 +2304,12 @@ export function Shell({
     [drawerBack, setPanel, stillOnMachine, sayInChat],
   );
   const showComputer = useCallback(() => {
+    const unmoved = focusUnmoved();
     setPanel(true);
     setWorkTab("computer");
-    requestAnimationFrame(() => document.getElementById("work-tab-computer")?.focus());
+    requestAnimationFrame(() => {
+      if (unmoved()) document.getElementById("work-tab-computer")?.focus();
+    });
   }, [setPanel, setWorkTab]);
   useEffect(() => {
     if (!watchLinkRef) return;
@@ -2731,9 +2741,7 @@ export function Shell({
           onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
           onImportBot={makesHere ? () => setImporting(true) : null}
           importReason={importUnavailable(copyOffer(state.connection), state.connection)}
-          duplicateReason={(name) =>
-            copyUnavailable(name, copyOffer(state.connection), engineMachine(state.connection))
-          }
+          duplicateReason={(each) => duplicateReason(each, state.connection)}
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
           routinesOpen={routinesOpen}
@@ -2766,6 +2774,7 @@ export function Shell({
           <RailEdge
             width={railWidth}
             windowWidth={shellWidth}
+            undocks={(next) => panelOpen && !routines && !settingsShown && drawerBeside(next)}
             shellRef={shellRef}
             controls="bots-rail"
             fold={fold}

@@ -186,6 +186,23 @@ describe("the model of a bot whose agent runs only on one chosen for its subscri
     expect(choice({})).toEqual(["default", "needed"]);
   });
 
+  it("#5505: the bot keeps its model and marks it until chosen on the new subscription", () => {
+    const moved = {
+      ...SHELL.bots.find((each) => each.agent === "opencode")!,
+      model: "bravo/large",
+      modelSubscription: "opencode",
+      subscription: "work",
+    };
+    const automatic = { ...moved, id: "ada", agent: "codex" as const, model: "gpt-a" };
+    const before = foldShell(initialState, { ...SHELL, bots: [moved, automatic] }, READ);
+    expect(before.bots[0]).toMatchObject({ model: "bravo/large", needsModel: true });
+    expect(before.bots[1]).not.toHaveProperty("needsModel");
+    const chosen = { ...moved, modelSubscription: "work" };
+    const after = foldShell(before, { ...SHELL, bots: [chosen, automatic] }, READ);
+    expect(after.bots[0]?.model).toBe("bravo/large");
+    expect(after.bots[0]).not.toHaveProperty("needsModel");
+  });
+
   it("#5230: goes to a chat that picks it as the chat's own, and as the bot's where the bot has it", async () => {
     const chosen = { model: "bravo/large", modelSubscription: "opencode" };
     const sent = async (more: Record<string, unknown>) => {
@@ -193,7 +210,7 @@ describe("the model of a bot whose agent runs only on one chosen for its subscri
       const client = {
         bot: () => ({ ...bot("cora", "opencode"), ...chosen, ...more }),
         state: { ...initialState, connection: { ...initialState.connection, ...READ } },
-        command: async (_kind: string, payload: unknown) => void payloads.push(payload),
+        command: async (_kind: string, payload: unknown) => ({ at: payloads.push(payload) }),
       };
       await MODEL_COMMANDS.setTaskModel(
         {

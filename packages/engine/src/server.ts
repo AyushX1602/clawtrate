@@ -130,6 +130,7 @@ import { NOT_IN_TASK } from "./tools/files.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
 import type { LoadingTasks } from "./turns/loading.ts";
+import { mayBeSettled, MESSAGE_NOT_SETTLEABLE } from "./turns/settle.ts";
 import type { KeptWork } from "./keep-work.ts";
 import {
   allowedBy,
@@ -152,11 +153,14 @@ import {
 import type { FollowResult, Payload, Snapshot, StateView, StoredEvent } from "./types.ts";
 import {
   AGENTS,
+  ANSWER_TOO_LARGE,
   CALL_DROP_MS,
   callSettleIdOf,
   isCallSettleId,
   isCallStartId,
   isKnown,
+  isMessageSendId,
+  isMessageSettleId,
   isOffered,
   isSettleId,
   isStartId,
@@ -240,6 +244,11 @@ import { REPORT_ID_PREFIX } from "./worker.ts";
  * follows again from its cursor. One frame, however large, never closes it by itself.
  */
 export const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
+/**
+ * A frame longer than this goes in pieces of as many characters to an app that joins them
+ * (`connection.understands` with `parts`): each is a sign that the engine is still there.
+ */
+export const PART_CHARS = 64 * 1024;
 /** A `task.live` piece for a socket with more than this waiting is dropped; the stored text follows. */
 export const MAX_LIVE_BUFFERED_BYTES = 64 * 1024;
 /** Until `hello` is accepted, `ws` closes the socket (1009) on a frame longer than this. */
@@ -279,6 +288,7 @@ interface FileSave {
   keys?: Set<string>;
   archive?: string;
   sameBot?: () => boolean;
+  notesFor?: { id: string; createdAt: number };
   retries: number;
   cancel?: () => void;
 }
@@ -290,6 +300,16 @@ function checkSave(save: FileSave, saves: Set<FileSave>): SaveCheck {
       if (save.retries > 0) return save.sameBot?.() === true;
       save.sameBot = sameSaveBot(place, botId);
       return true;
+    },
+    notes(task) {
+      // A retry must not turn a deleted chat's edit into a new personal file.
+      if (!save.retries) {
+        if (task) save.notesFor = { id: task.id, createdAt: task.createdAt };
+      } else if (save.notesFor?.id !== task?.id || save.notesFor?.createdAt !== task?.createdAt) {
+        if (save.notesFor)
+          throw new BotError("not-found", "this chat was deleted. Your changes weren't saved");
+        throw new BotError("changed", "this file now belongs to a chat");
+      }
     },
     candidates(keys, archive) {
       if (!save.keys) {
@@ -607,6 +627,8 @@ interface Connection {
   unseen: Set<string>;
   /** The task whose chat it said somebody is at (`task.present`), and until when that holds. */
   present: { taskId: string; until: number } | undefined;
+  /** It said it joins the pieces of a long frame (`connection.understands` with `parts`). */
+  parts: boolean;
   /** The size of the last frame sent while nothing was waiting: it may still be going out. */
   inFlight: number;
   /** A shell is on its way out, and whether something changed since: then the newest goes next. */
@@ -742,6 +764,21 @@ function raisePayloadLimit(socket: WebSocket): void {
     throw new Error("This version of ws keeps its payload limit elsewhere.");
   }
   receiver._maxPayload = HARD_FRAME_BYTES;
+}
+
+/** The pieces of a long frame, for an app that joins them. */
+function inParts(text: string): string[] {
+  const pieces: string[] = [];
+  for (let at = 0; at < text.length; at += PART_CHARS) {
+    const last = at + PART_CHARS >= text.length;
+    const part: ServerFrame = {
+      t: "part",
+      text: text.slice(at, at + PART_CHARS),
+      ...(last && { last }),
+    };
+    pieces.push(JSON.stringify(part));
+  }
+  return pieces;
 }
 
 /**
@@ -887,18 +924,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           send(connection, { t: "device.marked", deviceId: id, name, app: marks.ownerApp() });
         }
       }
-      // Its open emails, and the cards for the owner alone, say anew whether it may allow them; with a
-      // team, every chat it has open says anew whose each message is, what it may do with it and which
-      // reactions are its person's.
-      const [every, open] = record.view((state) => [
-        state.team(),
-        [...state.unansweredMail().map(({ taskId }) => taskId), ...state.ownersCards()],
-      ]);
+      // A mark changes which instructions an open chat can offer, even without a team.
       for (const connection of connections) {
         if (connection.deviceId !== id || connection.refused) continue;
         for (const taskId of [...connection.tasks.keys()])
-          if (every || open.includes(taskId))
-            sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE), true);
+          sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE), true);
       }
       queueEnded();
       // One that joined once there was a team may do more or less now, which its welcome says.
@@ -1068,10 +1098,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const sendText = (connection: Connection, text: string, out?: () => void): void => {
     const { socket } = connection;
     if (socket.readyState !== WebSocket.OPEN) return;
+    const pieces = connection.parts && text.length > PART_CHARS ? inParts(text) : [text];
     const waiting = bufferedAmount(socket);
-    if (waiting === 0) connection.inFlight = Buffer.byteLength(text);
+    if (waiting === 0)
+      connection.inFlight = pieces.reduce((sum, piece) => sum + Buffer.byteLength(piece), 0);
     else if (waiting - connection.inFlight > MAX_BUFFERED_BYTES) return void socket.terminate();
-    socket.send(text, out);
+    const last = pieces.pop()!;
+    for (const piece of pieces) socket.send(piece);
+    socket.send(last, out);
   };
   const send = (connection: Connection, frame: ServerFrame): void =>
     sendText(connection, JSON.stringify(frame));
@@ -1445,7 +1479,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /** The bot a message is for: in a chat it has, or the one a new chat is with or it is handed to. */
   const messagedBot = (state: StateView, kind: string, payload: Payload): unknown =>
-    kind === "message.send" || kind === "message.at-reset"
+    kind === "message.send" || kind === "message.settle" || kind === "message.at-reset"
       ? state.task(String(payload.taskId))?.botId
       : payload.botId;
   /** Whether a command says something to a bot: a message, or a new chat that begins with one. */
@@ -1753,18 +1787,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ? all.messages
       : all.messages.filter(({ line }) => !isOwnersLine(line));
     const sees = seesMachines(to);
-    // With a team, each person's message says whose it is below.
-    const labels = sees
-      ? undefined
-      : record.view((state) => {
-          const said = lines.filter(({ role }) => role === "person").map(({ id }) => id);
-          return whoseMessages(state, said, viewer);
-        });
+    const said = lines.filter(({ role }) => role === "person").map(({ id }) => id);
+    const labels = record.view((state) => whoseMessages(state, said, viewer));
     const held = {
       ...all,
       messages: lines.map((message) => ({
         ...movedLineFor(message, sees),
-        ...labels?.get(message.id),
+        ...labels.get(message.id),
       })),
     };
     if (!record.view((state) => state.team())) {
@@ -1777,13 +1806,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       );
       return { ...held, requests };
     }
-    const said = held.messages.filter(({ role }) => role === "person").map(({ id }) => id);
-    const whose = record.view((state) => whoseMessages(state, said, viewer));
     const messages = record.view((state) => {
       const kept = state.reactionsOn(held.messages.map(({ id }) => id));
       return held.messages.map((message) => ({
         ...message,
-        ...whose.get(message.id),
         ...lineFor(state, message.id, message.line, viewer, devices),
         ...(kept.has(message.id) && reactionsFor(state, kept.get(message.id)!, viewer)),
       }));
@@ -1798,6 +1824,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       })),
     );
     return { ...held, messages, requests: named };
+  };
+  /**
+   * A page of a task's history as `heldFor` leaves it. One it leaves no message of names its oldest,
+   * as a page too large to send does, so the page before it can still be read.
+   */
+  const historyFor = (page: { turns: Turn[]; messages: Message[] }, to: Connection) => {
+    const held = heldFor(page, to);
+    const oldest = held.messages.length === 0 ? page.messages[0]?.id : undefined;
+    return oldest === undefined ? held : { ...held, oldest };
   };
   /** What a search of the messages found, with who sent each. */
   const foundFor = <T extends { hits: Parameters<typeof hitsFor>[1] }>(
@@ -1852,8 +1887,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /**
    * With a team, the viewer an event of a request, of a person's message, file or reaction, or of a
-   * line about the owner's accounts or what one person did is told apart for, and without one that
-   * of a card only some may allow, as it opens; undefined for any other.
+   * line about the owner's accounts or what one person did is told apart for. Even without a team,
+   * a client's message and a card only some may allow depend on the viewer.
    */
   const eventViewer = ({ kind, payload }: StoredEvent, to: Connection): Viewer | undefined =>
     (kind === "request.changed" ||
@@ -1861,7 +1896,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       kind === "file.put" ||
       kind === "message.reacted" ||
       (kind === "message.sent" && (payload.role === "person" || isToldApart(payload.line)))) &&
-    ((kind === "request.changed" && opensTheirs(payload)) || record.view((state) => state.team()))
+    ((kind === "message.sent" && payload.byClient === true) ||
+      (kind === "request.changed" && opensTheirs(payload)) ||
+      record.view((state) => state.team()))
       ? viewerOf(to)
       : undefined;
   /**
@@ -1880,6 +1917,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     to: Connection,
     viewer = eventViewer(given, to),
     closed = saysAccounts(given) && accountsClosed(to),
+    labels?: ReturnType<typeof whoseMessages>,
   ) => {
     // What a program says of a command is the engine's alone (`checkins/unread.ts`).
     const { onlyReads: _, ...payload } = given.payload;
@@ -1925,7 +1963,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         );
         return { ...event, payload: { ...event.payload, ...line } };
       }
-      const whose = record.view((state) => whoseMessages(state, [id], viewer)).get(id);
+      const whose = (labels ?? record.view((state) => whoseMessages(state, [id], viewer))).get(id);
       return { ...event, payload: { ...event.payload, ...whose } };
     }
     const { turnId, requestId, status = "answered" } = event.payload;
@@ -2218,12 +2256,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { id, kind, payload } = frame;
     if (id.startsWith(REPORT_ID_PREFIX))
       return { t: "result", id, ok: false, reason: "reserved id" };
-    // Each start and settle id is reserved for its own kind.
+    // Each start, send and settle id is reserved for its own kind.
     if (
       (isStartId(id) && kind !== "import.start") ||
       (isSettleId(id) && kind !== "import.settle") ||
       (isCallStartId(id) && kind !== "call.start") ||
-      (isCallSettleId(id) && kind !== "call.settle")
+      (isCallSettleId(id) && kind !== "call.settle") ||
+      (isMessageSendId(id) && kind !== "message.send") ||
+      (isMessageSettleId(id) && kind !== "message.settle")
     )
       return { t: "result", id, ok: false, reason: "reserved id" };
     const needs = commandScope(kind);
@@ -2273,10 +2313,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     );
     if (reason !== undefined) return { t: "result", id, ok: false, reason };
     // Refused before it is kept, so the words stay where they were written.
-    if (role === "member" && saysWords(kind, payload)) {
+    if (role === "member" && (kind === "message.settle" || saysWords(kind, payload))) {
       const never = record.view((state) => cantAsk(state, messagedBot(state, kind, payload)));
       if (never) return { t: "result", id, ok: false, reason: CANT_ASK_REFUSED };
     }
+    // Asked of every settle before its receipt is looked for, so a repeat is held to it too.
+    if (kind === "message.settle" && !record.view((state) => mayBeSettled(state, id, payload)))
+      return { t: "result", id, ok: false, reason: MESSAGE_NOT_SETTLEABLE };
     // A task a message links is one its bot may read from then on: only a caller that may read
     // it links it. The refusal is about every link at once, so it names none.
     const links =
@@ -2483,6 +2526,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ) {
         return { t: "result", id, ok: false, reason: CALL_NOT_SETTLEABLE };
       }
+      if (
+        (kind === "message.settle" && receipt.kind !== "message.settle") ||
+        (kind === "message.send" &&
+          isMessageSendId(id) &&
+          receipt.kind !== "message.send" &&
+          receipt.kind !== "message.settled")
+      ) {
+        return { t: "result", id, ok: false, reason: MESSAGE_NOT_SETTLEABLE };
+      }
       if (receipt.status === "refused") {
         const { refusedFor, refusedKind, refusedDetail } = receipt;
         const error = receipt.error ?? "refused";
@@ -2499,6 +2551,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         };
       }
       const { resultSequence: sequence, made, acceptedAt: at } = receipt;
+      if (kind === "message.send" && isMessageSendId(id) && !committed) {
+        // Sent before under this id: said of the chat it stands in alone, as a settle says it.
+        const there = record.view((state) => state.message(made[0]!)?.taskId);
+        if (there !== undefined && there !== payload.taskId)
+          return { t: "result", id, ok: false, reason: MESSAGE_NOT_SETTLEABLE };
+      }
       return { t: "result", id, ok: true, committed, sequence, made, at };
     } catch (error) {
       lastError = error;
@@ -2841,6 +2899,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.drafts !== undefined && typeof payload.drafts !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.parts !== undefined && typeof payload.parts !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (payload.computers !== undefined && typeof payload.computers !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
@@ -2900,6 +2961,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.drafts !== undefined) {
       connection.drafts = payload.drafts;
     }
+    if (payload.parts !== undefined) connection.parts = payload.parts;
     if (payload.markCode !== undefined && connection.deviceId !== undefined) {
       if (devices.setMarkCode(connection.deviceId, payload.markCode)) queueEnded();
     }
@@ -2936,6 +2998,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.dailyNotRun === undefined ? {} : { dailyNotRun: connection.dailyNotRun }),
         ...(payload.t3Code === undefined ? {} : { t3Code: connection.t3Code }),
         ...(payload.drafts === undefined ? {} : { drafts: connection.drafts }),
+        ...(payload.parts === undefined ? {} : { parts: connection.parts }),
         ...(payload.computers === undefined || computerRequests === undefined
           ? {}
           : { computers: connection.carrier !== undefined && isCarrier(connection) }),
@@ -3071,9 +3134,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (result.mode === "events") {
       const { events } = result;
       connection.tasks.set(taskId, events.at(-1)?.sequence ?? frame.after ?? 0);
-      const sent = events
-        .filter((event) => sentTo(event, connection) && isSent(event, connection))
-        .map((event) => eventFor(event, connection));
+      const visible = events.filter(
+        (event) => sentTo(event, connection) && isSent(event, connection),
+      );
+      const said = (event: StoredEvent) =>
+        event.kind === "message.sent" && event.payload.role === "person";
+      const ids = visible.filter(said).map((event) => String(event.payload.messageId));
+      const reader = viewerOf(connection);
+      const labels = record.view((state) => whoseMessages(state, ids, reader));
+      const sent = visible.map((event) =>
+        said(event)
+          ? eventFor(event, connection, reader, undefined, labels)
+          : eventFor(event, connection),
+      );
       send(connection, { t: "task.events", taskId, events: sent });
       // A device marked, or no longer, while it was away: no event says so, so its open email
       // or card for the owner alone does, with a team any about a connected account, and to anyone a
@@ -3752,7 +3825,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const viewed = (answer: ServerFrame): ServerFrame => {
           if (answer.t !== "answer" || !answer.ok) return answer;
           const value = history
-            ? heldFor(answer.value as { turns: Turn[]; messages: Message[] }, connection)
+            ? historyFor(answer.value as Parameters<typeof historyFor>[0], connection)
             : teamChat
               ? teamChatFor(answer.value as TeamChat, connection)
               : frame.kind === "task.item" && accountsClosed(connection)
@@ -3805,7 +3878,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ),
           );
           if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return sendText(connection, text);
-          send(connection, { t: "answer", id: frame.id, ok: false, reason: "too large" });
+          const oldest =
+            history && answer.t === "answer" && answer.ok
+              ? (answer.value as { messages: Message[] }).messages[0]?.id
+              : undefined;
+          send(connection, {
+            t: "answer",
+            id: frame.id,
+            ok: false,
+            reason: ANSWER_TOO_LARGE,
+            ...(oldest !== undefined && { oldest }),
+          });
         };
         const deviceName =
           deviceId && frame.kind === "computer.view" ? devices.name(deviceId) : undefined;
@@ -3894,6 +3977,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       live: new Map(),
       unseen: new Set(),
       present: undefined,
+      parts: false,
       inFlight: 0,
       shellOut: "no",
       gone: new AbortController(),

@@ -4,6 +4,7 @@
 import {
   CHAT_FRAME_MAX_BYTES,
   CHAT_GOT_MS,
+  CHAT_OUTDATED,
   CHAT_PRESS_MS,
   CHAT_PROTOCOL,
   CHAT_SEND_MAX_AGE_MS,
@@ -86,7 +87,14 @@ const IDLE_STEP = 50;
 /** What one engine may ask for in a day that costs written rows, and the links it may begin. */
 export const CALLS_A_DAY = 2_000;
 export const STARTS_A_DAY = 40;
-const A_DAY = { calls: CALLS_A_DAY, starts: STARTS_A_DAY, idle: IDLE_FRAMES_A_DAY };
+/** Questions that waited, each with the room awake for up to two minutes: a fifth of everybody's day. */
+export const HELD_A_DAY = 150;
+const A_DAY = {
+  calls: CALLS_A_DAY,
+  starts: STARTS_A_DAY,
+  idle: IDLE_FRAMES_A_DAY,
+  held: HELD_A_DAY,
+};
 /** The last calls of a day are for what already runs: from here on no question is taken. */
 export const CALLS_KEPT = 50;
 /** What only ends something goes on so far past the day's calls. */
@@ -131,7 +139,15 @@ export const CLOSED = {
   replaced: 4409,
   busy: 4429,
   frame: 4400,
+  outdated: CHAT_OUTDATED,
 } as const;
+
+/**
+ * What becomes of an engine of this version, which it has signed for. A service that goes on
+ * speaking an older one takes it here.
+ */
+const takes = (protocol: number, own: number): "in" | "outdated" | "refused" =>
+  protocol === own ? "in" : protocol < own ? "outdated" : "refused";
 
 interface Link {
   installationId: string;
@@ -175,6 +191,8 @@ interface Today {
   starts: number;
   /** Frames while nothing was linked. */
   idle: number;
+  /** Questions that waited for their computer. */
+  held: number;
 }
 /** The files of one delivery, in one row however many they are. */
 interface Named {
@@ -319,7 +337,7 @@ export class EngineRoom implements EnginePort {
   /** Their ids as they are in the store, once read: every question looks at them. */
   #ids: Run[] | undefined;
   /** Keeps the room awake while any does: one for all of them. */
-  #awake: ReturnType<typeof setTimeout> | undefined;
+  #rest: (() => void) | undefined;
   /** What each thread is being told of its questions. The engine's own sends there come after it. */
   readonly #tells = new Map<string, Promise<void>>();
   readonly #calls: () => boolean;
@@ -329,7 +347,7 @@ export class EngineRoom implements EnginePort {
   /** Called with every frame, while an engine is asked whether it is there. */
   #heard = (): void => {};
   /** What closes each socket that doesn't sign in. */
-  readonly #late = new Map<string, ReturnType<typeof setTimeout>>();
+  readonly #late = new Map<string, () => void>();
 
   constructor(id: string, parts: Parts, host: RoomHost & { sockets(): RoomSocket[] }) {
     this.#id = id;
@@ -355,16 +373,16 @@ export class EngineRoom implements EnginePort {
     socket.state = { id: randomToken(12), nonce, signed: false, at: now };
     this.#frame(socket, {
       t: "hello",
-      protocol: CHAT_PROTOCOL,
+      protocol: this.#protocol,
       origin: this.#parts.settings.origin,
       nonce,
     });
     // In memory: nothing is written for a socket that may be anyone's.
     const { id } = socket.state;
-    const late = setTimeout(() => {
+    const late = this.#host.after(SIGN_IN_MS, () => {
       this.#late.delete(id);
       if (!socket.state?.signed) socket.close(CLOSED.refused, "no sign-in");
-    }, SIGN_IN_MS);
+    });
     this.#late.set(id, late);
   }
 
@@ -420,21 +438,30 @@ export class EngineRoom implements EnginePort {
     // One try for each nonce, whatever comes of it.
     if (!state?.nonce) return socket.close(CLOSED.refused, "sign-in");
     socket.state = { ...state, nonce: "" };
-    const { key, signature } = frame;
+    const { key, protocol, signature } = frame;
     const known =
       frame.t === "engine" &&
-      frame.protocol === CHAT_PROTOCOL &&
+      typeof protocol === "number" &&
       typeof key === "string" &&
       typeof signature === "string" &&
       chatEngineId(key) === this.#id &&
       (await engineSigned(
         key,
         signature,
-        chatSignInText({ origin: this.#parts.settings.origin, nonce: state.nonce }),
+        chatSignInText({ origin: this.#parts.settings.origin, nonce: state.nonce }, protocol),
       ));
-    if (!known) return socket.close(CLOSED.refused, "sign-in");
+    const now = known ? takes(protocol, this.#protocol) : "refused";
+    if (now === "refused") return socket.close(CLOSED.refused, "sign-in");
+    // Left alone it would keep the room awake for the rest of its time, after each connection.
+    this.#late.get(state.id)?.();
+    this.#late.delete(state.id);
+    if (now === "outdated") {
+      this.#tooOld();
+      return socket.close(CLOSED.outdated, "outdated");
+    }
     if (this.#idled()) return socket.close(CLOSED.busy, "busy");
     const { kept } = this.#host;
+    if (this.#isOutdated()) kept.delete("outdated");
     const away = kept.get<Away>("away");
     if (away) kept.delete("away");
     const runs = away?.runs ?? [];
@@ -449,9 +476,6 @@ export class EngineRoom implements EnginePort {
     const stops = stopped.length > 0 && { stops: true as const };
     socket.state = { id: state.id, nonce: "", signed: true, at: this.#parts.now(), ...stops };
     if (runs.length > 0) this.#change(() => runs);
-    // Left alone it would keep the room awake for the rest of its time, after each connection.
-    clearTimeout(this.#late.get(state.id));
-    this.#late.delete(state.id);
     this.#tidy();
     const ended = kept.list<{ why: ChatEnded }>("ended:");
     // It may have begun them, with its word lost on the connection before.
@@ -493,6 +517,31 @@ export class EngineRoom implements EnginePort {
       else if (open?.press) open.press.again();
       else this.#pass(name);
     }
+  }
+
+  get #protocol(): number {
+    return this.#parts.protocol ?? CHAT_PROTOCOL;
+  }
+  /** The engine is there, and can't be let in before it is updated. So nothing waits for it. */
+  #tooOld(): void {
+    const { kept } = this.#host;
+    // Anyone can make an engine's key, so nothing is written for one that nobody has linked. Nor is
+    // it again each time it comes back.
+    if (!this.#isOutdated() && kept.list("link:").length > 0) kept.put("outdated", true);
+    // The one that was there before it was updated downward.
+    for (const one of this.#host.sockets())
+      if (one.state?.signed) this.#shut(one, CLOSED.replaced, "replaced");
+    this.#giveUp(this.#waiting(), "outdated");
+    for (const open of [...this.#open.values()]) open.settle(open.over ?? "silent");
+  }
+  #isOutdated(): boolean {
+    return this.#host.kept.get("outdated") !== undefined;
+  }
+  /** With the last link goes what is kept of an engine that is too old. */
+  #unlink(linkId: string): void {
+    const { kept } = this.#host;
+    kept.delete(`link:${linkId}`);
+    if (this.#isOutdated() && kept.list("link:").length === 0) kept.delete("outdated");
   }
 
   // --- What runs -------------------------------------------------------------------------------
@@ -628,8 +677,8 @@ export class EngineRoom implements EnginePort {
     else kept.delete("held");
     this.#ids = runs;
     if (runs.length > 0) return;
-    clearTimeout(this.#awake);
-    this.#awake = undefined;
+    this.#rest?.();
+    this.#rest = undefined;
   }
   /** When its person is told that it waits, and then that it won't run. */
   #dueHeld(run: Run): number {
@@ -645,6 +694,7 @@ export class EngineRoom implements EnginePort {
     const theirs = all.filter((one) => one.senderId === senderId).length;
     const running = this.#runs().filter((run) => run.linkId === linkId).length;
     if (all.length >= MAX_HELD.room || theirs + running >= MAX_HELD.person) return false;
+    if (!this.#count("held")) return false;
     const name = named(delivery);
     this.#held.set(name, { delivery, handed });
     const alone = delivery.reply !== undefined && { alone: true as const };
@@ -661,13 +711,10 @@ export class EngineRoom implements EnginePort {
    */
   #stay(): void {
     const last = Math.max(...this.#waiting().map(({ at }) => at)) + HOLD_MS + CHAT_GOT_MS;
-    this.#awake ??= setTimeout(
-      () => {
-        this.#awake = undefined;
-        if (this.#held.size > 0) this.#stay();
-      },
-      Math.max(last - this.#parts.now(), 1_000),
-    );
+    this.#rest ??= this.#host.after(Math.max(last - this.#parts.now(), 1_000), () => {
+      this.#rest = undefined;
+      if (this.#held.size > 0) this.#stay();
+    });
   }
   /** Hands it to the engine that is there now, as any other delivery. */
   #pass(name: string): void {
@@ -730,12 +777,12 @@ export class EngineRoom implements EnginePort {
     );
   }
   /** Each person reads that it won't run. */
-  #giveUp(runs: Run[]): void {
+  #giveUp(runs: Run[], why: "away" | "outdated" = "away"): void {
     if (runs.length === 0) return;
     this.#keepWaiting(
       this.#waiting().filter((one) => !runs.some((run) => named(run) === named(one))),
     );
-    for (const run of runs) void this.#tell(this.#forget(run), "away");
+    for (const run of runs) void this.#tell(this.#forget(run), why);
   }
   /** Says what is due of them. False when nothing is. */
   #lookHeld(): boolean {
@@ -810,7 +857,7 @@ export class EngineRoom implements EnginePort {
    * Counts one call that writes. In the store, since a room that rests forgets. Ending something is
    * never counted, so it is never refused.
    */
-  #count(what: "calls" | "starts" | "idle", most = A_DAY[what], n = 1): boolean {
+  #count(what: "calls" | "starts" | "idle" | "held", most = A_DAY[what], n = 1): boolean {
     const today = this.#today();
     if (today[what] >= most) return false;
     this.#host.kept.put("today", { ...today, [what]: today[what] + n } satisfies Today);
@@ -822,7 +869,7 @@ export class EngineRoom implements EnginePort {
     const before = this.#host.kept.get<Today>("today");
     return before && now - before.since < DAY
       ? before
-      : { since: now, calls: 0, starts: 0, idle: 0 };
+      : { since: now, calls: 0, starts: 0, idle: 0, held: 0 };
   }
   /**
    * Whether an engine that nobody has linked has said all it may today, with `more` that it said
@@ -856,8 +903,9 @@ export class EngineRoom implements EnginePort {
     const { kind, linkId, threadId } = delivery;
     if (kind === "stop" || asksNew(delivery)) this.#endHeld(delivery);
     const result = await this.#hand(delivery);
-    if ((result === "away" || result === "silent") && this.#hold(delivery, at, result === "silent"))
-      return "held";
+    const gone = result === "away" || result === "silent";
+    const outdated = gone && this.#isOutdated();
+    if (gone && !outdated && this.#hold(delivery, at, result === "silent")) return "held";
     // It may run there all the same, so its answer has to be known from any other.
     if (UNHEARD.has(result) && result !== "away" && (begins(delivery) || settles(delivery)))
       this.#tooLate(delivery);
@@ -873,7 +921,7 @@ export class EngineRoom implements EnginePort {
     }
     // The engine alone knows all that runs there, so it hears of the Stop first once it is back. One
     // that is there and said nothing has to come back too: until then nothing of it is taken.
-    if (kind === "stop" && (result === "away" || result === "silent")) {
+    if (kind === "stop" && gone) {
       const at = this.#parts.now();
       const stopped: Stopped = { at, linkId, threadId };
       this.#host.kept.put(`stop:${linkId}:${threadId}`, stopped);
@@ -883,8 +931,9 @@ export class EngineRoom implements EnginePort {
       );
       const socket = this.#socket();
       if (socket) this.#shut(socket, CLOSED.silent, "silent");
+      return result;
     }
-    return result;
+    return outdated ? "outdated" : result;
   }
   /** Stop, or a new chat: what waits in that chat won't run. */
   #endHeld(delivery: ChatDelivery): void {
@@ -921,7 +970,7 @@ export class EngineRoom implements EnginePort {
       if (no && open.press.posts) open.press.giveUp();
       else if (same) return "running";
     }
-    if (!this.#socket() && card === undefined) return "away";
+    if (!this.#socket() && (card === undefined || this.#isOutdated())) return "away";
     if (!before && this.#open.size >= MAX_OPEN_DELIVERIES) return "full";
     // Its answer might not be posted any more. A stop and a press still go through.
     if (!before && "text" in delivery && this.#today().calls >= CALLS_A_DAY - CALLS_KEPT)
@@ -1061,7 +1110,7 @@ export class EngineRoom implements EnginePort {
     const { kept } = this.#host;
     const { linkId, why } = removed;
     if (!kept.get(`link:${linkId}`)) return [];
-    kept.delete(`link:${linkId}`);
+    this.#unlink(linkId);
     const held = this.#letGo((one) => one.linkId === linkId, "ended");
     this.#change((runs) => runs.filter((run) => run.linkId !== linkId));
     // Until the engine says it has it: `ready` tells one that is away now.
@@ -1093,7 +1142,7 @@ export class EngineRoom implements EnginePort {
         kept.put(`link:${linkId}`, link);
         const server = await this.#serverName(place);
         const stood = kept.get(`link:${linkId}`) !== undefined;
-        kept.delete(`link:${linkId}`);
+        this.#unlink(linkId);
         if (!stood) throw new Refused("expired");
         // What it is made of may have been given up meanwhile too.
         this.#toLink(frame);
@@ -1109,7 +1158,7 @@ export class EngineRoom implements EnginePort {
           })
           .catch(() => null);
         if (!linked) {
-          kept.delete(`link:${linkId}`);
+          this.#unlink(linkId);
           // It may have it and only the answer was lost: then it ends there too.
           if (linked === null) {
             kept.put(`ending:${linkId}`, link);
@@ -1139,7 +1188,7 @@ export class EngineRoom implements EnginePort {
         if (link) {
           // Nothing is delivered from now on, also when the installation can't be told yet.
           kept.put(`ending:${linkId}`, link);
-          kept.delete(`link:${linkId}`);
+          this.#unlink(linkId);
           this.#wake(this.#parts.now() + MINUTE);
         }
         await this.#end(linkId);
