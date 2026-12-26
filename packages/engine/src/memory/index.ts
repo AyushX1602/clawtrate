@@ -10,6 +10,7 @@ import { join } from "node:path";
 import {
   addMemoryItem,
   changeMemoryItem,
+  cutMemoryItem,
   editMemoryItem,
   memoryItems,
   memoryItemSource,
@@ -49,6 +50,7 @@ import { botGetsProfile, turnGetsProfile } from "../turns/speaker.ts";
 import {
   BOT_FILE_MAX_BYTES,
   type MemoryChange,
+  type MemoryCut,
   type MemoryEntry,
   type MemoryScope,
   type MemorySource,
@@ -1815,9 +1817,13 @@ export function changeItem(
       botId,
       file,
       (content) => {
-        const [item] = withId(key, content, id);
+        const [item, other] = withId(key, content, id);
         found = item !== undefined;
         if (item === undefined) return undefined;
+        // Such an app can't say which of two that read the same was pressed.
+        if (other !== undefined) {
+          throw new BotError("invalid", asMessage("Update Clawtrate to make this change."));
+        }
         save?.reserve(key);
         return changeMemoryItem(content, item, null);
       },
@@ -1828,6 +1834,152 @@ export function changeItem(
     remaining?.delete(key);
   }
   throw changedSinceListed(place, botId, id);
+}
+
+/**
+ * What is needed to put a removed item back exactly (#6390): where it stood, the file's hash with it
+ * and without it, and who saved it and when. Its words are the app's to hold, for as long as it
+ * offers Undo: here is only their hash.
+ */
+interface Removed {
+  botId: string;
+  /** When the bot was made: a later one can have its id. Null for the profile's page. */
+  made: number | null;
+  file: MemoryFile;
+  start: number;
+  words: string;
+  before: string;
+  after: string;
+  saved: KeptItem;
+}
+const removals = new WeakMap<EngineRecord, Map<string, Removed>>();
+/** An engine holds this many at most, the oldest let go first. */
+const REMOVALS_MAX = 100;
+/** An item larger than this, as JSON, couldn't come back in one command of the app. */
+const CUT_MAX_BYTES = 48 * 1024;
+
+const madeAt = ({ record }: MemoryPlace, botId: string): number | null =>
+  record.view((state) => state.bot(botId)?.createdAt) ?? null;
+
+/**
+ * Removes the item `id` at `revision` as the person's, and gives what puts it back: `text`, the item
+ * as its file held it with its list mark and line ending, and `undo`, which names the removal.
+ * Refused, with nothing written, when the file changed since it was listed.
+ */
+export function removeItem(
+  place: MemoryPlace,
+  botId: string,
+  id: string,
+  revision: string,
+  at: number,
+  files = filesOf(place, botId),
+): MemoryCut {
+  // As `editItem`: a file ruled out once is never returned to on a retry.
+  const save = appSave(place, botId);
+  const remaining = save?.candidates(files.map((file) => keyOf(botId, file)));
+  for (const file of files) {
+    const key = keyOf(botId, file);
+    if (remaining && !remaining.has(key)) continue;
+    let cut: { text: string; removed: Removed } | undefined;
+    change(
+      place,
+      botId,
+      file,
+      (content) => {
+        const found = withId(key, content, id);
+        if (found.length === 0) return undefined;
+        heldNotes(place, file);
+        const before = hashText(content);
+        const item = found.find(
+          (each) => revisionOf(place, botId, file, before, each) === revision,
+        );
+        if (item === undefined) throw changedSinceListed(place, botId, id);
+        const next = cutMemoryItem(content, item);
+        if (next === undefined || !holdsExactly(place, botId, file, content)) {
+          throw cantEdit(place, botId);
+        }
+        const { start } = item;
+        const text = content.slice(start, start + content.length - next.length);
+        if (Buffer.byteLength(JSON.stringify(text)) > CUT_MAX_BYTES) {
+          throw new BotError("too-large", asMessage("The memory exceeds the edit limit."));
+        }
+        save?.reserve(key);
+        const saved = place.record.memoryRows().kept(key).get(item.text) ?? {
+          source: { by: "earlier" as const },
+          updatedAt: at,
+        };
+        const [words, after] = [hashText(text), hashText(next)];
+        const made = madeAt(place, botId);
+        cut = { text, removed: { botId, made, file, start, words, before, after, saved } };
+        return next;
+      },
+      PERSON,
+      at,
+      true,
+    );
+    if (cut !== undefined) {
+      const kept = removals.get(place.record) ?? new Map<string, Removed>();
+      removals.set(place.record, kept);
+      const undo = randomBytes(18).toString("base64url");
+      kept.set(undo, cut.removed);
+      for (const oldest of kept.keys()) {
+        if (kept.size <= REMOVALS_MAX) break;
+        kept.delete(oldest);
+      }
+      return { undo, text: cut.text };
+    }
+    remaining?.delete(key);
+  }
+  throw changedSinceListed(place, botId, id);
+}
+
+/**
+ * Undo of `removeItem`: puts `text`, the very words it gave, back where they stood, as whoever saved
+ * them then, and says whether anything was written: a second Undo finds them there. Refused when
+ * the file is in any other state than the removal left it in, so nothing newer is written over.
+ */
+export function putItemBack(
+  place: MemoryPlace,
+  botId: string,
+  undo: string,
+  text: string,
+): boolean {
+  const removed = removals.get(place.record)?.get(undo);
+  const changed = () => new BotError("changed", "the file changed since it was read");
+  if (
+    removed?.botId !== botId ||
+    removed.made !== madeAt(place, botId) ||
+    removed.words !== hashText(text)
+  ) {
+    throw changed();
+  }
+  const { file, start, saved } = removed;
+  if (file.scope === "personal" && place.profile === undefined) throw profileShut();
+  const { taskId } = file;
+  if (taskId !== undefined && place.record.view((state) => state.task(taskId)?.botId) !== botId) {
+    throw new BotError("not-found", "that memory's task was deleted, and its notes with it");
+  }
+  heldNotes(place, file);
+  const key = keyOf(botId, file);
+  const save = appSave(place, botId);
+  save?.candidates([key]);
+  save?.reserve(key);
+  if (read(place, botId, file).hash === removed.before) return false;
+  change(
+    place,
+    botId,
+    file,
+    (content) => {
+      if (hashText(content) !== removed.after || !holdsExactly(place, botId, file, content)) {
+        throw changed();
+      }
+      return content.slice(0, start) + text + content.slice(start);
+    },
+    saved.source,
+    saved.updatedAt,
+    true,
+  );
+  return true;
 }
 
 /** The profile is no bot's: what names a bot's files names none for it. */
@@ -1854,6 +2006,18 @@ export function changeProfileItem(
 /** One item of the profile as its file holds it, as `itemSource` gives a bot's. */
 export const profileItemSource = (place: MemoryPlace, id: string, revision: string) =>
   itemSource(place, NO_BOT, id, revision, [PROFILE]);
+
+/** Removes one item of the profile, as `removeItem` does. */
+export const removeProfileItem = (
+  place: MemoryPlace,
+  id: string,
+  revision: string,
+  at: number,
+): MemoryCut => removeItem(place, NO_BOT, id, revision, at, [PROFILE]);
+
+/** Undo of `removeProfileItem`, as `putItemBack`. */
+export const putProfileItemBack = (place: MemoryPlace, undo: string, text: string): boolean =>
+  putItemBack(place, NO_BOT, undo, text);
 
 /** Changes one item of the profile while it is as it was listed, as `editItem` does. */
 export const editProfileItem = (

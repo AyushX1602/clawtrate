@@ -2754,6 +2754,15 @@ export type MemorySource =
   | { by: "bot"; botId: string; taskId: string; turnId: string | null }
   | { by: "earlier" };
 
+/**
+ * What `bot.memory.remove` answers (#6390): the item as its file held it, and `undo`, with which
+ * `bot.memory.put-back` puts exactly that back.
+ */
+export interface MemoryCut {
+  undo: string;
+  text: string;
+}
+
 /** One memory item, as `bot.memory` lists it. */
 export interface MemoryEntry {
   /** The same while its file and text stay the same: what `bot.memory.item` names. */
@@ -2818,6 +2827,8 @@ export interface BotReferences {
   files: { name: string; size: number; addedAt: number; missing?: true; imported?: true }[];
   memory: {
     id: string;
+    /** As listed with it (`MemoryEntry.revision`): Remove takes this very item, and no other. */
+    revision?: string;
     scope: MemoryScope;
     taskId?: string;
     cantChange?: true;
