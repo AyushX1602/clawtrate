@@ -2116,8 +2116,20 @@ const RUNNER: Record<string, Decider> = {
   "message.hand"(state, command) {
     const message = state.message(text(command, "messageId") ?? "");
     if (message?.status !== "steered" || state.given(message.id)) return NOTHING;
-    const payload = { messageId: message.id };
+    const payload = {
+      messageId: message.id,
+      ...(command.payload.taken === false && { taken: false }),
+    };
     return { events: [{ kind: "message.handed", taskId: message.taskId, payload }], effects: [] };
+  },
+
+  /** The agent's program took a steered message it was given (`taken` false until then). */
+  "message.take"(state, command) {
+    const message = state.message(text(command, "messageId") ?? "");
+    // Its turn's end said so already.
+    if (message?.taken !== false) return NOTHING;
+    const payload = { messageId: message.id };
+    return { events: [{ kind: "message.taken", taskId: message.taskId, payload }], effects: [] };
   },
 
   /** The turn has run for the engine's limit: stopped as a person's Stop stops it, saying why. */

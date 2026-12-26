@@ -29,6 +29,8 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
         }));
       });
       await expect(page.getByTestId("job-line")).toHaveCount(1);
+      // Said only once the message has waited a while.
+      await expect(page.getByTestId("steer-waiting")).toBeAttached();
       await settle(page);
       await expect(page).toHaveScreenshot(`short-window-dark-${size.name}.png`);
       const toggle = page.getByRole("button", { name: "1 more notice" });

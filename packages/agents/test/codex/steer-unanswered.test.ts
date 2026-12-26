@@ -198,6 +198,15 @@ describe("#6228: a steer Codex answered and hasn't taken", () => {
     expect(e.at.fate).toBeInstanceOf(UnansweredError);
   });
 
+  it("#6228: whether Codex says when it takes one is known once it named the run's own message", async () => {
+    const names = await sent(...ANSWERED);
+    expect(names.session.saysWhenTaken?.()).toBe(true);
+    await names.session.close();
+    const unnamed = await sent(...ANSWERED.filter((entry) => !isMessage(entry)));
+    expect(unnamed.session.saysWhenTaken?.()).toBe(false);
+    await unnamed.session.close();
+  });
+
   it("#6228: is taken in one more round of the same run when it comes as the run ends", async () => {
     // Recorded so: the run's own answer is whole before Codex takes the steer.
     const { at, play } = await sent(...AFTER);

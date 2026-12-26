@@ -147,6 +147,12 @@ export interface Message {
    */
   handed?: boolean;
   /**
+   * On a steered message its agent's program was given and hasn't taken yet, while their turn runs:
+   * the program takes it as it next asks its model (`message.taken`). Absent on every other message,
+   * and for a program that doesn't say when it takes one.
+   */
+  taken?: false;
+  /**
    * The bot whose agent sent it with `message_bot`, or the task's own bot for one it sent with
    * `message_task`; null for anyone else's.
    */
