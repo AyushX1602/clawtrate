@@ -106,15 +106,18 @@ async function secondStarts() {
   onTestFinished(() => engine.close());
   const peer = await owner(engine.port);
   let ids = 0;
-  const command = async (kind: string, payload: Frame): Promise<string[]> => {
+  const answered = async (kind: string, payload: Frame): Promise<Frame> => {
     const id = `command-${++ids}`;
     peer.send({ t: "command", id, kind, payload });
     for (;;) {
       const answer = await peer.next();
-      if (answer.t !== "result" || answer.id !== id) continue;
-      expect(answer.ok, `${kind}: ${String(answer.reason)}`).toBe(true);
-      return answer.made as string[];
+      if (answer.t === "result" && answer.id === id) return answer;
     }
+  };
+  const command = async (kind: string, payload: Frame): Promise<string[]> => {
+    const answer = await answered(kind, payload);
+    expect(answer.ok, `${kind}: ${String(answer.reason)}`).toBe(true);
+    return answer.made as string[];
   };
   peer.send({ t: "follow", stream: "shell" });
   const [botId] = (await command("bot.create", { name: "Ada", job: "", agent: "codex" })) as [
@@ -180,7 +183,7 @@ async function secondStarts() {
     await settled();
     expect(at.programs).toHaveLength(length);
   };
-  return { at, botId, taskId, command, send, stand, opens, startsNone, runOn, given };
+  return { at, botId, taskId, answered, command, send, stand, opens, startsNone, runOn, given };
 }
 
 it.each([
@@ -218,16 +221,33 @@ const GONE = {
   },
 } as const;
 
-describe.each(Object.entries(GONE))("#6218: a message that comes back once %s", (_, how) => {
+describe.each(Object.entries(GONE))("#6218: messages that come back once %s", (_, how) => {
   const both = async () => {
     const e = await secondStarts();
     await e.send("Extra");
-    await e.stand("First: process-ended", "Second: running", "Extra: in another run");
+    await e.send("More");
+    await e.send("Behind", true);
+    await e.stand(
+      "First: process-ended",
+      "Second: running",
+      "Extra: in another run",
+      "More: in another run",
+      "Behind: queued",
+    );
     const { botId, taskId } = e;
     const which = how.back === "task.restore" ? { taskId } : { botId };
     return {
       ...e,
-      leaves: () => e.command(how.ends[0], { ...which, [how.ends[1]]: true }),
+      /** Only what also stops the run takes a chat or a bot away from it. */
+      async leaves() {
+        expect(await e.answered(how.ends[0], which)).toMatchObject({ ok: false });
+        await e.command(how.ends[0], { ...which, [how.ends[1]]: true });
+      },
+      allStopped: () =>
+        e.stand(
+          "First: process-ended",
+          ...["Second", "Extra", "More", "Behind"].map((text) => `${text}: stopped`),
+        ),
       isBack: () => vi.waitFor(() => e.command(how.back, which)),
     };
   };
@@ -240,14 +260,17 @@ describe.each(Object.entries(GONE))("#6218: a message that comes back once %s", 
     if (first) await e.leaves();
     e.at.programs[1]!.ends();
     if (!first) {
-      await e.stand("First: process-ended", "Second: queued", "Extra: queued");
+      await e.stand(
+        "First: process-ended",
+        ...["Second", "Extra", "More", "Behind"].map((text) => `${text}: queued`),
+      );
       await e.leaves();
     }
     e.at.works = true;
     await e.startsNone();
     await e.isBack();
     await e.startsNone();
-    await e.stand("First: process-ended", "Second: stopped", "Extra: stopped");
+    await e.allStopped();
     expect(e.given()).toEqual(["First"]);
   });
 
@@ -257,7 +280,7 @@ describe.each(Object.entries(GONE))("#6218: a message that comes back once %s", 
   ])("#6218: starts no run, with the program's answer to the stop %s", async (__, first) => {
     const e = await both();
     e.at.programs[1]!.starts();
-    await vi.waitFor(() => expect(e.at.programs[1]!.sent).toEqual(["Extra"]));
+    await vi.waitFor(() => expect(e.at.programs[1]!.sent).toContain("Extra"));
     await e.leaves();
     await settled();
     if (first) e.at.programs[1]!.stops();
@@ -265,7 +288,7 @@ describe.each(Object.entries(GONE))("#6218: a message that comes back once %s", 
     e.at.programs[1]!.stops();
     e.at.works = true;
     await e.startsNone();
-    await e.stand("First: process-ended", "Second: stopped", "Extra: stopped");
+    await e.allStopped();
     expect(e.given()).toEqual(["First", "Second"]);
   });
 });
