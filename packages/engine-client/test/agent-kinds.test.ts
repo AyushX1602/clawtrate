@@ -301,6 +301,17 @@ describe("a turn the agent refused for one model choice", () => {
     );
   });
 
+  it("#6186: keeps that a program which ended may have the message, as the engine's line to go by", () => {
+    const line =
+      "Claude Code stopped before Clawtrate could tell whether Ada got this. Check what Ada did before you send it again.";
+    const failed = { failureKind: "process-ended", failureMessage: line };
+    expect(ended({ ...failed, failureDetail: line })).toMatchObject({
+      message: line,
+      detail: line,
+    });
+    expect(ended(failed)).not.toHaveProperty("detail");
+  });
+
   it("#4332: keeps the program's own words beside the engine's line for a conversation too long", () => {
     const line = "This conversation is too long for Codex to go on.";
     const said = "Codex ran out of room in the model's context window.";

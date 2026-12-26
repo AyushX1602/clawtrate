@@ -1651,12 +1651,13 @@ export function shortReason(details: string | null): string | null {
 }
 
 /**
- * On the engine, a failure of no kind of its own whose message is the engine's line, saying what to
- * do instead: a conversation too long to go on, or a rule the bot's agent can't be held to. The
- * program's own words, or that line again, are beside it.
+ * On the engine, a failure whose message is the engine's line, saying what to do instead: a
+ * conversation too long to go on, a rule the bot's agent can't be held to, or a program that ended
+ * and may have the message. The program's own words, or that line again, are beside it.
  */
 const saysWhatToDo = (run: Run): boolean =>
-  run.error?.kind === "other" && run.error.detail !== undefined;
+  (run.error?.kind === "other" || run.error?.kind === "process-ended") &&
+  run.error.detail !== undefined;
 
 /** Why a usage-limited run stopped, where no used-up card says it: its free models, for now. */
 export const usageLimitReason = ({ free, resetsAt, message }: NonNullable<Run["error"]>): string =>
@@ -1667,6 +1668,7 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
   const engine = connection?.engine === true;
   // On the engine its record's kind says first; the program's words only where it says no more.
   if (engine) {
+    if (saysWhatToDo(run)) return run.error!.message;
     switch (run.error?.kind) {
       case "busy":
         return "Try again in a moment.";
@@ -1681,7 +1683,6 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
       case "auth-required":
         return "This model needs a sign-in with its provider.";
     }
-    if (saysWhatToDo(run)) return run.error!.message;
   }
   const known = run.error?.reason ?? reasonFromWords(reason);
   if (known) return ATTEMPT_FAILURE_WORDS[known];

@@ -543,6 +543,12 @@ export type RequestAnswer = { readonly optionId: string } | { readonly text: str
 export interface AgentSession {
   /** A new listener first receives the session's current state. Returns the unsubscribe. */
   subscribe(listener: (event: AgentEvent) => void): () => void;
+  /**
+   * Resolves once the program has shown that it started, or has ended, and never rejects. Only for a
+   * session handed over before that is known. A program that ends before this resolves was given
+   * nothing: the session is closed by then, or its next turn says why.
+   */
+  started?(): Promise<void>;
   startTurn(input: TurnInput): Promise<void>;
   /**
    * Rejects when the adapter's capabilities say it cannot steer. An `UnansweredError` says that the
@@ -576,6 +582,8 @@ export interface SessionEvent {
    * `ready`, it was; with `closed`, it could not be.
    */
   readonly retired?: true;
+  /** With `closed`, when no turn went on that could say it: why the program ended, when known. */
+  readonly failure?: TurnFailure;
   /**
    * With the agent's session id: the model, effort and speed tier the program said it started the
    * session on, as it said them; each left out when it said none.
@@ -816,8 +824,14 @@ export type TurnFailure =
   /**
    * `tooOld`: the program ended before it said anything, and its version is older than any its bots
    * run on. A mark, so an engine from before it takes a machine's failure as it always did.
+   * `unsure`: it never showed that it started, so whether it has the turn's message isn't known.
    */
-  | { readonly kind: "process_ended"; readonly message?: string; readonly tooOld?: true }
+  | {
+      readonly kind: "process_ended";
+      readonly message?: string;
+      readonly tooOld?: true;
+      readonly unsure?: true;
+    }
   /**
    * `tooLong`: the program said its conversation no longer fits its model. A mark on `other`, not a
    * kind of its own, so an engine from before it takes a machine's failure as it always did.

@@ -2136,7 +2136,10 @@ const RUNNER: Record<string, Decider> = {
       if (events) return { events, effects: [] };
     }
     const detail =
-      (failureKind === "model-refused" || failureKind === "busy" || failureKind === "other") &&
+      (failureKind === "model-refused" ||
+        failureKind === "busy" ||
+        failureKind === "process-ended" ||
+        failureKind === "other") &&
       typeof failureDetail === "string"
         ? { failureDetail }
         : {};
