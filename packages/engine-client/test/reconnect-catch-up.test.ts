@@ -272,9 +272,10 @@ describe("a followed task after the engine connection comes back", () => {
     expect(it.client.state.bots).toEqual([]);
   });
 
-  it.each([true, false])(
-    "#5913: reconnecting after an answer refreshes only a redacted card (redacted: %s)",
-    async (redacted) => {
+  it.each(["hidden account", "owner on desktop", "owner on phone"])(
+    "#5913: reconnecting after an answer refreshes only a redacted card (%s)",
+    async (view) => {
+      const redacted = view === "hidden account";
       const it = setUp();
       await it.connect();
       it.welcome("engine-1");
@@ -285,14 +286,15 @@ describe("a followed task after the engine connection comes back", () => {
         turnId: "run",
         taskId: "t1",
         kind: "approval",
-        prompt: "The owner is asked about an email.",
+        prompt: redacted ? "The owner is asked about an email." : "Rename the phone?",
         options: [
-          ...(!redacted ? [{ id: "allow_once", label: "Allow" }] : []),
+          ...(view === "owner on desktop" ? [{ id: "allow_once", label: "Allow" }] : []),
           { id: "decline", label: "Don't send" },
         ],
         status: "open",
         createdAt: 1,
         byOwner: true,
+        ...(redacted && { accountHidden: true }),
         you: { answer: !redacted, decline: !redacted, team: true },
       };
       it.give({ ...snapshot, requests: [waiting] });

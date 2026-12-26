@@ -1141,6 +1141,7 @@ export const PROJECT: Record<string, Projector> = {
         ...(payload.secret === true ? { secret: true as const } : {}),
         ...(payload.stopAsking === "asked" ? { stopAsking: "asked" as const } : {}),
         ...(payload.byOwner === true ? { byOwner: true as const } : {}),
+        ...(payload.accountHidden === true ? { accountHidden: true as const } : {}),
         ...(payload.t3Code === "send" || payload.t3Code === "start"
           ? { t3Code: payload.t3Code }
           : {}),

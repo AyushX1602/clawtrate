@@ -81,7 +81,6 @@ import {
   type TaskRecord,
 } from "./fold/record.ts";
 import { accountsOn, foldAccounts } from "./fold/accounts.ts";
-import { optionFor } from "./fold/cards.ts";
 import { foldShell } from "./fold/shell.ts";
 import { listAfter, type Listed } from "./fold/shell-changes.ts";
 import { foldUsage, toldLimits } from "./fold/usage.ts";
@@ -1000,15 +999,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const followFrame = (taskId: string): ClientFrame => {
     unanswered.set(taskId, (unanswered.get(taskId) ?? 0) + 1);
     const held = records.get(taskId);
-    // An answer can arrive before the engine replaces the owner-only card's waiting wording.
+    // A disconnect can cut off the new wording for a hidden account just after the answer.
     return held === undefined ||
-      held.requests.some(
-        (card) =>
-          card.byOwner &&
-          card.you?.team &&
-          card.status !== "open" &&
-          !optionFor(card, "allow-once"),
-      )
+      held.requests.some((card) => card.accountHidden && card.status !== "open")
       ? { t: "follow", stream: "task", taskId }
       : { t: "follow", stream: "task", taskId, after: held.sequence };
   };
@@ -1173,13 +1166,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           wait.done();
         }
         const before = store.get();
-        // Access changes can hide or reveal past steps without moving the chat's cursor.
-        if (
-          frame.ownersAlone !== before.connection.ownersAlone ||
-          frame.ownersDevice !== before.connection.ownersDevice
-        ) {
+        // A team can hide or reveal past steps without moving the chat's cursor.
+        if (frame.ownersAlone !== before.connection.ownersAlone) {
           cachedRecords.clear();
           for (const taskId of records.keys()) client.reload(taskId);
+        } else if (frame.ownersDevice !== before.connection.ownersDevice) {
+          cachedRecords.clear();
+          // Without a team, losing the mark withdraws the shortcut even on earlier pages.
+          if (!frame.ownersDevice) {
+            for (const [taskId, held] of records) {
+              if (!held.messages.some((message) => message.directInstruction)) continue;
+              const messages = held.messages.map(({ directInstruction: _, ...message }) => message);
+              setRecord(taskId, { ...held, messages });
+            }
+          }
         }
         const { gatewayId, target, connectedAt } = before.connection;
         const read = { gatewayId, target, connectedAt };
