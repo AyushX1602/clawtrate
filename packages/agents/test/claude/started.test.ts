@@ -28,7 +28,14 @@ async function opened(
   more: Partial<OpenSessionInput> = {},
   { version = ASKS_EVERY_TIME_FROM, answers = true } = {},
 ) {
-  const programs: { answer(): void; ends(stderr?: string): void; resume: unknown }[] = [];
+  const programs: {
+    answer(): void;
+    says(frame: object): void;
+    /** Its output ends; its answer to the start request may still come. */
+    goesQuiet(stderr: string): void;
+    ends(stderr?: string): void;
+    resume: unknown;
+  }[] = [];
   const waits: { ms: number; over: () => void }[] = [];
   const run: RunQuery = ({ options }) => {
     const { stderr, resume } = options as Options;
@@ -40,7 +47,16 @@ async function opened(
       start.reject(new Error("Claude Code process exited with code 1"));
       out.end();
     };
-    programs.push({ resume, ends, answer: () => start.resolve({ commands: [] }) });
+    programs.push({
+      resume,
+      ends,
+      answer: () => start.resolve({ commands: [] }),
+      says: (frame) => out.push({ session_id: "s1", uuid: "u1", ...frame } as SDKMessage),
+      goesQuiet: (words) => {
+        stderr?.(words);
+        out.end();
+      },
+    });
     return {
       [Symbol.asyncIterator]: () => out[Symbol.asyncIterator](),
       interrupt: async () => undefined,
@@ -127,6 +143,48 @@ describe("a session says that its Claude Code started", () => {
     await settled();
     expect(e.at.started).toBe(true);
     expect(e.last()).not.toMatchObject(CLOSED);
+  });
+
+  it("#6186: and asked again after its next start, not before that one answered", async () => {
+    const e = await opened({ resumeSessionId: "s1" });
+    e.programs[0]!.answer();
+    await settled();
+    expect(e.at.started).toBe(true);
+    e.programs[0]!.ends(NOT_FOUND);
+    await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+    const next = { started: false };
+    void e.session.started!().then(() => (next.started = true));
+    await settled();
+    expect(next.started).toBe(false);
+    e.programs[1]!.answer();
+    await settled();
+    expect(next.started).toBe(true);
+  });
+
+  it("#6186: and a late answer from the one before doesn't count for its next start", async () => {
+    const e = await opened({ resumeSessionId: "s1" });
+    e.programs[0]!.goesQuiet(NOT_FOUND);
+    await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+    e.programs[0]!.answer();
+    await settled();
+    const next = { started: false };
+    void e.session.started!().then(() => (next.started = true));
+    await settled();
+    expect([e.at.started, next.started]).toEqual([false, false]);
+    e.programs[1]!.answer();
+    await settled();
+    expect([e.at.started, next.started]).toEqual([true, true]);
+  });
+
+  it("#6186: and one that told only of a hook says that the turn given to it may have been taken", async () => {
+    const e = await opened();
+    void e.session.startTurn({ turnId: "t1", text: "Hello", files: [] });
+    e.programs[0]!.says({ type: "system", subtype: "hook_started" });
+    await settled();
+    e.programs[0]!.ends();
+    expect(await e.watched.ended("t1")).toMatchObject({
+      failure: { kind: "process_ended", unsure: true },
+    });
   });
 
   it("#6186: and its end says that it refused the model when no turn has come yet", async () => {

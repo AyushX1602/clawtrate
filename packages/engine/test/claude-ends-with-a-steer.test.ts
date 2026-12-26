@@ -256,24 +256,30 @@ it("#6186: a message goes to Claude Code the moment it says that it started, and
   await e.given({ Second: 1, Third: 1 });
 });
 
-it("#6186: a message given after a while to a Claude Code that didn't say it started, and then ended, asks to check before it is sent again", async () => {
-  const e = await threeWait();
-  e.at.next = () => {};
-  await e.opens(2);
-  await e.passes(START_ANSWER_MS - 1);
-  expect(e.times("Second")).toBe(0);
-  await e.passes(1);
-  await e.given({ Second: 1 });
-  e.programs[1]!.ends();
-  await vi.waitFor(() => expect(e.statuses()[1]).toBe("process-ended"));
-  const line = stoppedUnsaidLine("Claude Code", "Bot");
-  expect(e.turns()[1]).toMatchObject({ handed: true, failureMessage: line, failureDetail: line });
-  // What waits behind it still waits, and it isn't given again.
-  expect(e.programs).toHaveLength(2);
-  e.at.next = (program) => program.starts();
-  await e.opens(3);
-  await e.given({ Second: 1, Third: 1 });
-});
+it.each<[string, (program: Program) => void]>([
+  ["said nothing", () => {}],
+  ["told only of a hook", (program) => program.says({ type: "system", subtype: "hook_started" })],
+])(
+  "#6186: a message given after a while to a Claude Code that %s, and then ended, asks to check before it is sent again",
+  async (_, next) => {
+    const e = await threeWait();
+    e.at.next = next;
+    await e.opens(2);
+    await e.passes(START_ANSWER_MS - 1);
+    expect(e.times("Second")).toBe(0);
+    await e.passes(1);
+    await e.given({ Second: 1 });
+    e.programs[1]!.ends();
+    await vi.waitFor(() => expect(e.statuses()[1]).toBe("process-ended"));
+    const line = stoppedUnsaidLine("Claude Code", "Bot");
+    expect(e.turns()[1]).toMatchObject({ handed: true, failureMessage: line, failureDetail: line });
+    // What waits behind it still waits, and it isn't given again.
+    expect(e.programs).toHaveLength(2);
+    e.at.next = (program) => program.starts();
+    await e.opens(3);
+    await e.given({ Second: 1, Third: 1 });
+  },
+);
 
 it("#6186: Stop while Claude Code starts ends the run at once, and its message is kept and never given", async () => {
   const e = await threeWait();
@@ -287,6 +293,40 @@ it("#6186: Stop while Claude Code starts ends the run at once, and its message i
   e.at.next = (program) => program.starts();
   for (const program of e.programs.slice(1)) program.starts();
   await e.given({ Second: 0, Third: 1 });
+});
+
+/** `threeWait` with "Second" stopped while its Claude Code, the second program, still starts. */
+async function stoppedAsItStarts() {
+  const e = await threeWait();
+  e.at.next = () => {};
+  await e.opens(2);
+  e.stop(e.turns()[1]!.id);
+  await vi.waitFor(() => expect(e.statuses()[1]).toBe("stopped"));
+  await settled();
+  return e;
+}
+
+it("#6186: after that Stop the next message waits for Claude Code to start as well, and then goes once", async () => {
+  const e = await stoppedAsItStarts();
+  expect(e.programs).toHaveLength(2);
+  expect(e.times("Third")).toBe(0);
+  expect(e.turns()[2]).toMatchObject({ handed: false });
+  e.programs[1]!.starts();
+  await e.given({ Second: 0, Third: 1 });
+  expect(e.programs).toHaveLength(2);
+});
+
+it("#6186: after that Stop the next message keeps its place when Claude Code ends before it starts, and then goes once", async () => {
+  const e = await stoppedAsItStarts();
+  e.programs[1]!.ends();
+  await vi.waitFor(() =>
+    expect(e.statuses()).toEqual(["process-ended", "stopped", "queued", "queued"]),
+  );
+  expect(e.turns()[2]).toMatchObject({ handed: false });
+  await settled();
+  e.at.next = (program) => program.starts();
+  await e.opens(3);
+  await e.given({ Second: 0, Third: 1, Fourth: 0 });
 });
 
 it("#6186: a message whose engine closes while Claude Code starts is left for the next start", async () => {

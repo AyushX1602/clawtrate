@@ -83,7 +83,10 @@ import type { Clock } from "../clock.ts";
 const NOT_FOUND = "No conversation found with session ID:";
 /** How long Claude Code has to take a change of model, effort or speed before a turn. */
 export const CHANGE_DEADLINE_MS = 30_000;
-/** How long Claude Code has to answer the start request before a turn goes to it all the same. */
+/**
+ * How long Claude Code has to answer the start request before a turn is given to its session all the
+ * same. The SDK may still hold the message there until that answer.
+ */
 export const START_ANSWER_MS = 30_000;
 /**
  * How long a refused change waits to see whether the program is ending: a change that fails
@@ -371,8 +374,9 @@ export class ClaudeSession implements AgentSession {
     return () => this.#listeners.delete(listener);
   }
 
-  started(): Promise<void> {
-    return Promise.race([this.#up(), this.#deps.clock.sleep(START_ANSWER_MS)]);
+  async started(): Promise<void> {
+    if (this.#query !== null && this.#answered) return;
+    await Promise.race([this.#up(), this.#deps.clock.sleep(START_ANSWER_MS)]);
   }
 
   /** Resolves once a start of the program has answered the start request, or none is to come. */
@@ -1418,11 +1422,12 @@ export class ClaudeSession implements AgentSession {
     this.#prompts.end();
     this.#tasks.clear();
     if (refusedOption(this.#stderr)) return this.#over({ kind: "model_refused" });
+    // It may have said something of its own, as a hook does, and still not have started.
+    const unsure = this.#turn !== null && !this.#turn.begun && !this.#answered;
     if (this.#heard || this.#turn?.stopping || refusalNow(this.#input) !== undefined)
-      return this.#over({ kind: "process_ended" });
+      return this.#over({ kind: "process_ended", ...(unsure && { unsure }) });
     // Nothing reached the model. An old one ends so, and only then is a version asked that the start
     // didn't go by.
-    const unsure = this.#turn !== null && !this.#answered;
     const ended = (version: string | undefined): TurnFailure => ({
       kind: "process_ended",
       ...(goodFor(version) === "nothing" ? { tooOld: true } : unsure && { unsure }),

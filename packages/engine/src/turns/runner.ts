@@ -3026,6 +3026,18 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     return { saved, subscription, moved, resume, text, given };
   };
 
+  /**
+   * `held` once its program has shown that it started, or `off`. One that ends before that was given
+   * nothing, so a turn is written as given only from then on.
+   */
+  const onceStarted = async (held: Held, off: AbortSignal): Promise<Held> => {
+    if (held.session.started !== undefined) {
+      await until(held.session.started(), off);
+      if (closing) throw new EngineClosingError();
+    }
+    return held;
+  };
+
   /** The models the bot's subscription's program last listed, or null. */
   const modelsOf = (bot: BotSetup): KeptModel[] | null =>
     record.view((state) => {
@@ -3070,7 +3082,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     ) {
       kept.closeIdle?.();
       kept.closeIdle = undefined;
-      return kept;
+      // A Stop may have ended the run it was opened for before its program started.
+      return onceStarted(kept, off);
     }
     if (kept !== undefined) await closeSession(task.id, kept);
     // A settings edit during linking can miss the helper's list. Keep the skills it
@@ -3339,13 +3352,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     // Its task was deleted: the delete ended the turn.
     if (held === undefined || gone()) throw new Error("This task was deleted.");
-    if (session.started !== undefined) {
-      // A program that ends before it shows that it started was given nothing, so the turn is written
-      // as given only from here on.
-      await until(session.started(), off);
-      if (closing) throw new EngineClosingError();
-    }
-    return held;
+    return onceStarted(held, off);
   };
 
   const run = async (turn: Running): Promise<void> => {

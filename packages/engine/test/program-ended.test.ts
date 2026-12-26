@@ -3,7 +3,7 @@
 // starts then. The programs are stand-ins; the clock is the test's.
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import type { AgentAdapter, AgentEvent } from "@clawtrate/agents";
+import type { AgentAdapter, AgentEvent, TurnFailure } from "@clawtrate/agents";
 import {
   FolderSettingsError,
   ProgramNotFoundError,
@@ -35,6 +35,8 @@ function agent() {
     ...{ program: "works" as Program, given: [] as string[], opened: 0 },
     /** Why it can't be started. */
     why: new Error("It could not be started."),
+    /** What the end of one that `shuts` says. */
+    shutsWith: undefined as TurnFailure | undefined,
     /** Run as one opens. */
     opens: undefined as (() => void) | undefined,
     /** Its session closed as its computer linked again. */
@@ -52,7 +54,9 @@ function agent() {
         subscribe(listener) {
           listeners.add(listener);
           at.opens?.();
-          if (at.program === "shuts") emit({ type: "session", status: "closed" });
+          const failure = at.shutsWith;
+          if (at.program === "shuts")
+            emit({ type: "session", status: "closed", ...(failure && { failure }) });
           return () => listeners.delete(listener);
         },
         async startTurn({ turnId, text }) {
@@ -340,6 +344,18 @@ describe("#6093: a message waiting behind a run whose agent program ended", () =
     e.clock.advance(PROGRAM_ENDED_WAIT_MS);
     await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", kind, kind]));
     expect(e.at.opened).toBe(3);
+    expect(e.at.given).toEqual(["First"]);
+  });
+
+  it("#6186: fails at once when its program says, as it ends, that it is too old", async () => {
+    const e = await sent("dies");
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
+    e.at.program = "shuts";
+    e.at.shutsWith = { kind: "process_ended", tooOld: true };
+    await settled();
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() => expect(e.statuses()[1]).toBe("other"));
+    expect(e.record().snapshot(e.taskId).turns[1]).toMatchObject({ handed: false });
     expect(e.at.given).toEqual(["First"]);
   });
 
