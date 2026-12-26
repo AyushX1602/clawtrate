@@ -884,6 +884,17 @@ export class EngineRecord {
   retryPurge(root: string, ref: string, now: () => number, trash?: TrashPlace) {
     return retryPurge(this.#db, root, ref, now, trash);
   }
+  /** Whether work the command `id` asked for hasn't ended yet. Where it can't be read now, it may not have. */
+  workWaits(id: string): boolean {
+    if (!this.#db.isOpen) return false;
+    try {
+      const waits =
+        "SELECT 1 FROM effects WHERE command_id = ? AND status IN ('pending', 'running')";
+      return this.#db.prepare(waits).get(id) !== undefined;
+    } catch {
+      return true;
+    }
+  }
   dismissUnfinished(id: string): void {
     dismissUnfinished(this.#db, id);
   }

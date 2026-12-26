@@ -20,6 +20,8 @@ import {
 } from "./unfinished-words.ts";
 
 const DELETING_MS = 2000;
+/** Each reader of the list in this window: a press in one place changes what the others say. */
+const readers = new Set<() => Promise<unknown>>();
 
 /** Read as the engine is reached and whenever its bots change; null before, "failed" for no answer. */
 function useUnfinished() {
@@ -43,9 +45,13 @@ function useUnfinished() {
   useEffect(() => {
     if (!on) return;
     void ask();
+    readers.add(ask);
     const turn = asked;
-    // An answer still on its way is of the engine as it was.
-    return () => void turn.current++;
+    return () => {
+      readers.delete(ask);
+      // An answer still on its way is of the engine as it was.
+      turn.current++;
+    };
   }, [ask, on, hello, bots.length]);
   const left = on && read?.of === gatewayId ? read.left : null;
   // Nothing tells of the end of one that another window's press deletes now.
@@ -106,6 +112,7 @@ function Unfinished({ announce }: { announce: (text: string) => void }) {
       gone = { title: each.name ?? "The bot", line: why === W.deleting ? W.already : text };
     }
     const after = await ask();
+    for (const other of readers) if (other !== ask) void other();
     setBusy(null);
     if (text === null) {
       setDone(gone);
@@ -228,33 +235,44 @@ function Unfinished({ announce }: { announce: (text: string) => void }) {
 /**
  * Says what the engine had left as the app reached it, once each time the app opens, while `free`
  * for a notice and the window is in front. One that a deletion leaves later is said by its dialog.
+ * The notice counts those still left, and goes with the last.
  */
 function useUnfinishedNotice(
   free: boolean,
   tell: (notice: RailNotice) => void,
   see: () => void,
+  swap: (old: RailNotice, next: RailNotice | null) => void,
 ): void {
   const { left } = useUnfinished();
   const { gatewayId } = useClawtrateState().connection;
   const front = useWindowInFront();
   const met = useRef(new Map<string | null, UnfinishedDeletion[]>());
-  const told = useRef(new Set<string | null>());
+  const told = useRef(new Map<string | null, RailNotice | null>());
   useEffect(() => {
     if (left === null || left === "failed") return;
     if (!met.current.has(gatewayId)) met.current.set(gatewayId, left);
     const there = met.current
       .get(gatewayId)!
       .filter(({ id }) => left.some((each) => each.id === id));
-    if (!free || !front || told.current.has(gatewayId) || there.length === 0) return;
-    told.current.add(gatewayId);
-    tell({
-      text: unfinishedNotice(there),
-      tone: "info",
-      stays: true,
-      action: { label: W.see, onSelect: see },
-      ...(gatewayId !== null && { on: gatewayId }),
-    });
-  }, [free, front, gatewayId, left, see, tell]);
+    const notice: RailNotice | null =
+      there.length === 0
+        ? null
+        : {
+            text: unfinishedNotice(there),
+            tone: "info",
+            stays: true,
+            action: { label: W.see, onSelect: see },
+            ...(gatewayId !== null && { on: gatewayId }),
+          };
+    const old = told.current.get(gatewayId);
+    if (old && old.text !== notice?.text) {
+      told.current.set(gatewayId, notice);
+      return swap(old, notice);
+    }
+    if (!free || !front || told.current.has(gatewayId) || notice === null) return;
+    told.current.set(gatewayId, notice);
+    tell(notice);
+  }, [free, front, gatewayId, left, see, swap, tell]);
 }
 
 /** What the app says of deletions as it opens, one notice after the other: they share one place. */
@@ -262,7 +280,8 @@ export function useDeletionNotices(
   free: boolean,
   tell: (notice: RailNotice) => void,
   see: () => void,
+  swap: (old: RailNotice, next: RailNotice | null) => void,
 ): void {
   const deletedWaits = useDeletedNotice(free, tell);
-  useUnfinishedNotice(free && !deletedWaits, tell, see);
+  useUnfinishedNotice(free && !deletedWaits, tell, see, swap);
 }

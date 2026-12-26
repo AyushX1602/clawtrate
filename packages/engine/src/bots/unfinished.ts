@@ -18,6 +18,8 @@ import { hasTrash, type TrashPlace } from "./trash.ts";
 const DISMISSED = "purge-dismissed:";
 const DELETING = "It's being deleted.";
 const UNLISTED = "It isn't on this list any more, and nothing was deleted.";
+/** How often a press looks whether the work it asked for ended without a word. */
+const LOOK_MS = 500;
 
 /**
  * The removed bots whose permanent deletion failed. Only their Undo, that deletion or work that
@@ -53,7 +55,28 @@ export function failedPurges(db: DatabaseSync): { id: string; name: string; entr
     .map(({ id, name, entry }) => ({ id: String(id), name: String(name), entry: String(entry) }));
 }
 
-/** What became of a bot that isn't listed by `entry` any more; undefined once nothing is left. */
+/**
+ * Whether the removed bot `id` was asked to be deleted for good since, and wasn't: some of its files
+ * can be gone. The events say whose each job was, so an Undo of another bot hides none of these.
+ */
+export function deletionFailed(db: DatabaseSync, id: string): boolean {
+  if (failedPurges(db).some((each) => each.id === id)) return true;
+  const asked = db
+    .prepare(
+      `SELECT 1 FROM bots
+       JOIN effects AS removal ON removal.kind = 'bot.remove'
+         AND bots.removed_entry = bots.id || '-' || removal.created_at
+       JOIN effects AS purge ON purge.kind = 'bot.purge' AND purge.rowid > removal.rowid
+       JOIN events ON events.command_id = purge.command_id AND events.kind = 'bot.requested'
+         AND json_extract(events.payload_json, '$.botId') = bots.id
+       WHERE bots.id = ? AND bots.status = 'removed'
+         AND (purge.status = 'failed' OR (purge.status = 'succeeded' AND bots.failure IS NOT NULL))`,
+    )
+    .get(id);
+  return asked !== undefined;
+}
+
+/** What became of a bot that isn't listed by `entry` any more; undefined where nothing is left. */
 export function unlisted(
   db: DatabaseSync,
   entry: string,
@@ -83,9 +106,11 @@ export async function deleteUnfinished(
   const botId = record.unfinishedDeletions(botsRoot).find((each) => each.id === id)?.botId;
   if (botId === undefined) {
     const became = record.unlistedDeletion(id);
-    return became ?? { value: await record.retryPurge(botsRoot, id, now, trash) };
+    if (became) return became;
+    const value = await record.retryPurge(botsRoot, id, now, trash);
+    return value ? { value } : { refused: UNLISTED };
   }
-  const { promise, resolve } = Promise.withResolvers<Result | "failed">();
+  const { promise, resolve } = Promise.withResolvers<Result | "failed" | "unsaid">();
   const stop = record.subscribe(({ kind, payload }) => {
     if (payload.botId !== botId) return;
     if (kind === "bot.purged") {
@@ -94,19 +119,37 @@ export async function deleteUnfinished(
     }
     if (kind === "bot.settled") resolve("failed");
   });
+  const command = `unfinished:${randomUUID()}`;
+  let look: ReturnType<typeof setInterval> | undefined;
   try {
     const { receipt } = record.commit({
-      id: `unfinished:${randomUUID()}`,
+      id: command,
       kind: "bot.purge",
       payload: { botId },
       at: now(),
       ...(from && { from }),
     });
     if (receipt.error !== null) return { refused: receipt.error };
+    // The record may not take the report of that work: it ends then, and no event says so.
+    look = setInterval(() => {
+      if (!record.workWaits(command)) resolve("unsaid");
+    }, LOOK_MS);
     const result = await promise;
-    if (result === "failed") return { refused: "The bot couldn't be deleted. Try again." };
-    return { value: result };
+    if (typeof result !== "string") return { value: result };
+    if (result === "unsaid") {
+      // Reported here instead, so the bot is listed again and can be tried again.
+      const payload = { botId, work: "purge", ok: false, failure: "unavailable" };
+      const report = () =>
+        void record.commit({ id: `${command}:end`, kind: "bot.settle", payload, at: now() });
+      try {
+        report();
+      } catch {
+        record.retryLater(report);
+      }
+    }
+    return { refused: "The bot couldn't be deleted. Try again." };
   } finally {
+    clearInterval(look);
     stop();
   }
 }
@@ -150,6 +193,8 @@ export function unfinishedRequests(options: {
   botsRoot: string;
   trash?: TrashPlace;
   now: () => number;
+  /** Ends once a start has tried again what was left, or has waited long enough to: then it lists. */
+  settled?: Promise<void>;
 }) {
   const { record, botsRoot, trash } = options;
   /** Those a press here deletes now. One still in the record is in no list meanwhile. */
@@ -168,9 +213,10 @@ export function unfinishedRequests(options: {
   const idOf = ({ id }: Payload) => (typeof id === "string" ? id : "");
   return {
     readers: {
-      "bots.unfinished": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
-        value: caller?.role === "unassigned" ? [] : list(),
-      }),
+      "bots.unfinished": async (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => {
+        await options.settled;
+        return { value: caller?.role === "unassigned" ? [] : list() };
+      },
     },
     callers: {
       "bots.unfinished.delete": async (
@@ -188,7 +234,7 @@ export function unfinishedRequests(options: {
           deleting.delete(id);
         }
       },
-      "bots.unfinished.dismiss": (payload: Payload) => {
+      "bots.unfinished.dismiss": async (payload: Payload) => {
         if (deleting.has(idOf(payload))) return { refused: DELETING };
         record.dismissUnfinished(idOf(payload));
         return { value: null };

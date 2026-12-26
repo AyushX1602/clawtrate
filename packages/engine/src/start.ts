@@ -76,6 +76,7 @@ import { EXPIRED_LOOK_MS, freeBytes, isFull, noSpaceOr, removeExpired } from "./
 import { lowOnSpace } from "./help.ts";
 import {
   ACTIVATION_LOOK_MS,
+  DECIDES_MS,
   endAbandoned,
   mayRunWork,
   SWITCH_NOT_ENDED_LINE,
@@ -598,7 +599,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   /** Resolves once this start runs work: turns, effects, check-ins and agent calls wait for it. */
   let markWorking!: () => void;
   const working = new Promise<void>((resolve) => (markWorking = resolve));
-  /** A caller that starts agent programs, held until this start runs work. */
+  /** An update that hasn't decided by then holds the list of unfinished deletions no longer. */
+  const { promise: waited, resolve: endWait } = Promise.withResolvers<void>();
+  /** A caller that starts agent programs or deletes a bot's files, held until this start runs work. */
   const heldUntilWorking = <C extends Record<string, (...args: never[]) => Promise<unknown>>>(
     callers: C,
   ): C =>
@@ -950,6 +953,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     });
     const unfinished = unfinishedRequests({
       ...{ record, botsRoot, now: clock.now },
+      settled: Promise.race([working, waited]),
       ...(options.trash && { trash: options.trash }),
     });
     const ownSkills = createOwnSkills({
@@ -1107,7 +1111,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           reopen: (botId) => runner?.reopen(botId),
           skillMoved: (botId, name) => runner?.skillMoved(botId, name),
         }),
-        ...unfinished.callers,
+        ...heldUntilWorking(unfinished.callers),
         ...library.callers,
         // A host may come without a view, so one that has it, or a virtual screen, takes this over.
         ...VIEW_UNAVAILABLE_CALLERS,
@@ -1428,6 +1432,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
       };
       stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
+      clock.after(DECIDES_MS, endWait);
     }
     running = true;
     started = true;

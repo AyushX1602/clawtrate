@@ -116,7 +116,7 @@ import { botProposalReceipt, botProposalSettled, botProposalUnfit } from "./bot-
 import { madeLine, nameInLine } from "./make.ts";
 import type { GivenReference } from "./references.ts";
 import { forgetRemoval } from "./purge.ts";
-import { failedPurges } from "./unfinished.ts";
+import { deletionFailed } from "./unfinished.ts";
 import {
   asksWithoutText,
   goneHandoffs,
@@ -536,7 +536,7 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
       if (row?.arriving !== 1) return undefined;
       return String(row.source).slice(MACHINE_SOURCE.length).split(":")[0];
     },
-    deletionFailed: (id) => failedPurges(db).some((each) => each.id === id),
+    deletionFailed: (id) => deletionFailed(db, id),
     botWorkWaiting: (id, kind) =>
       db.prepare(`SELECT ${botWorkWaitingSql("?", kind)} AS waiting`).get(id)?.waiting === 1,
     botNamesComing: () =>

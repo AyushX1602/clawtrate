@@ -1,7 +1,7 @@
 // The permanent deletions that didn't finish: what the engine lists, to whom, and what Delete and
 // Dismiss do with one. A stand-in holds the files, and the jobs of an earlier version are played on
 // the closed record, as its worker settled them.
-import { reviewOf } from "@clawtrate/core";
+import { reviewOf, type UnfinishedDeletion } from "@clawtrate/core";
 import { botEffectHandlers, openRecord, type EffectHandler } from "@clawtrate/engine";
 import type * as Fs from "node:fs";
 import {
@@ -11,6 +11,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
@@ -18,7 +19,11 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { addDevice, addPerson } from "../../engine/test/helpers.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { ACTIVATION_LOOK_MS, DECIDES_MS } from "../../engine/src/activation.ts";
 import type { TrashPlace } from "../../engine/src/bots/trash.ts";
+import { retireSwitch, writeSwitch } from "../../engine/src/record-switch.ts";
+import { SCHEMA_VERSION } from "../../engine/src/schema.ts";
+import { processStartedAt, UPDATE_LOCK } from "../../engine/src/update.ts";
 import { bot, connected, engine, peer, type Peer } from "./engine.ts";
 
 const disk = vi.hoisted(() => ({ held: "", code: "EBUSY" }));
@@ -370,7 +375,6 @@ it("#6133: a failed Undo isn't taken for a deletion, nor one that any bot's Undo
   await first.close();
   await before(home, [
     { kind: "bot.restore", botId },
-    { kind: "bot.purge", botId: other },
     { kind: "bot.purge", botId },
     { kind: "bot.restore", botId: other },
   ]);
@@ -575,7 +579,7 @@ it("#6133: a bot whose deletion failed can't be put back, dismissed or not", asy
   await first.close();
   await before(home, [{ kind: "bot.purge", botId }]);
   // Some of its files went before that failed.
-  rmSync(join(folder, "bot.json"));
+  rmSync(join(folder, "sheet.csv"));
   const { me: them } = await again();
   const undo = () => them.client.command("bot.restore", { botId });
   const refused = "Deleting that bot didn't finish, so it can't be put back.";
@@ -583,7 +587,7 @@ it("#6133: a bot whose deletion failed can't be put back, dismissed or not", asy
   expect(await list(them)).toHaveLength(1);
   await them.apply({ type: "dismissDeletion", id: basename(folder) });
   await expect(undo()).rejects.toThrow(refused);
-  expect(existsSync(join(folder, "sheet.csv"))).toBe(true);
+  expect(existsSync(join(folder, "bot.json"))).toBe(true);
 });
 
 it("#6133: where there's a Trash the list says so, and Delete that the folder is in it", async () => {
@@ -643,4 +647,153 @@ it("#6133: only the people who may delete a bot see what is left of one, or may 
   expect(await list(manager)).toMatchObject([{ name: "Notes", path: folder }]);
   expect(await finish(manager, id)).toEqual({ folder: "deleted" });
   expect(existsSync(folder)).toBe(false);
+});
+
+/** An engine on `home` that an update still watches, and what the update writes as it decides. */
+async function undecided(home: string) {
+  const root = join(tempDir("program-"), "program");
+  for (const version of ["1.0.0", "2.0.0"]) mkdirSync(join(root, version), { recursive: true });
+  symlinkSync("2.0.0", join(root, "current"), "junction");
+  const since = processStartedAt(process.pid);
+  writeFileSync(join(root, UPDATE_LOCK), `${process.pid}${since ? ` ${since}` : ""}\n`);
+  const update = { from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: SCHEMA_VERSION };
+  const pending = { ...update, migrates: false as const };
+  writeSwitch(pending);
+  const next = await engine([], { home, program: { version: "2.0.0", programRoot: root } });
+  const them = await peer(next.address);
+  await connected(them.client);
+  const decide = () => {
+    retireSwitch(home, pending);
+    next.clock.advance(ACTIVATION_LOOK_MS);
+  };
+  return { clock: next.clock, me: them, decide };
+}
+
+it("#6133: a list asked for while an update is still watched has what that start's own try came to", async () => {
+  const { first, home, me, botId, folder } = await setup();
+  disk.held = folder;
+  await remove(me, botId, "Notes", true);
+  await first.close();
+  disk.held = "";
+  const { me: them, decide } = await undecided(home);
+  const asked = list(them);
+  // Answered after it was taken.
+  await them.apply({ type: "listDeletedBots" });
+  expect(existsSync(folder)).toBe(true);
+  decide();
+  expect(await asked).toEqual([]);
+  expect(existsSync(folder)).toBe(false);
+});
+
+it("#6133: while an update of the engine isn't decided, Delete and Dismiss wait, and the list still answers", async () => {
+  const { first, home, me, botId, folder } = await setup();
+  first.clock.advance(1000);
+  const other = await bot(me, "Pens");
+  const pens = join(home, "bots", ".removed", `${other}-${first.clock.now()}`);
+  for (const [id, name, held] of [
+    [botId, "Notes", join(home, "bots", ".removed", `${botId}-${first.clock.now()}`)],
+    [other, "Pens", pens],
+  ] as const) {
+    disk.held = held;
+    expect(await remove(me, id, name, true)).toMatchObject({ filesLeft: "busy" });
+  }
+  await first.close();
+  disk.held = "";
+  expect(existsSync(folder)).toBe(false);
+  const { clock, me: them, decide } = await undecided(home);
+
+  let left: UnfinishedDeletion[] = [];
+  void list(them).then((read) => void (left = read));
+  await them.apply({ type: "listDeletedBots" });
+  expect(left).toEqual([]);
+  clock.advance(DECIDES_MS);
+  await vi.waitFor(() => expect(left.map(({ name }) => name)).toEqual(["Notes", "Pens"]));
+  const answers: unknown[] = [];
+  const pressed = finish(them, left[0]!.id).then((said) => answers.push(said));
+  const dismissed = them
+    .apply({ type: "dismissDeletion", id: left[1]!.id })
+    .then(() => answers.push("dismissed"));
+  // Answered after both were taken.
+  expect(await list(them)).toEqual(left);
+  expect(answers).toEqual([]);
+  for (const { path } of left) expect(readFileSync(join(path!, "bot.json"), "utf8")).toBeTruthy();
+
+  decide();
+  await Promise.all([pressed, dismissed]);
+  // The start's own try finished it, which the press is told.
+  expect(answers).toHaveLength(2);
+  expect(answers).toContainEqual({});
+  for (const { path } of left) expect(existsSync(path!)).toBe(false);
+  expect(await list(them)).toEqual([]);
+});
+
+it("#6133: Delete in a window that still shows a deletion another window dismissed isn't said to be done", async () => {
+  const { first, me, botId, folder } = await setup();
+  disk.held = folder;
+  await remove(me, botId, "Notes", true);
+  disk.held = "";
+  const other = await peer(first.address);
+  await connected(other.client);
+  const [left] = await list(other);
+  renameSync(folder, `${folder}-old`);
+  mkdirSync(folder);
+  writeFileSync(join(folder, "keep"), "New");
+  expect(await finish(me, left!.id)).toEqual({ filesLeft: "changed" });
+  await me.apply({ type: "dismissDeletion", id: left!.id });
+  await expect(finish(other, left!.id)).rejects.toThrow(UNLISTED);
+  // Nor by the folder's own name, or one that never was.
+  await expect(finish(other, basename(folder))).rejects.toThrow(UNLISTED);
+  await expect(finish(other, "never-1")).rejects.toThrow(UNLISTED);
+  expect(readFileSync(join(`${folder}-old`, "sheet.csv"), "utf8")).toBe("Mine");
+  expect(readFileSync(join(folder, "keep"), "utf8")).toBe("New");
+});
+
+it("#6133: a Delete whose end the record can't take is refused, and can be pressed again", async () => {
+  const { first, home, me, botId, folder, again } = await setup();
+  await remove(me, botId, "Notes", false);
+  await first.close();
+  await before(home, [{ kind: "bot.purge", botId }]);
+  // It takes no word of a deletion until that press has ended.
+  const db = new DatabaseSync(join(home, "record.sqlite"));
+  db.exec(`CREATE TRIGGER no_word BEFORE INSERT ON events WHEN NEW.kind = 'bot.purged'
+    AND NOT EXISTS (SELECT 1 FROM events WHERE command_id LIKE 'unfinished:%:end')
+    BEGIN SELECT RAISE(ABORT, 'no room'); END`);
+  db.close();
+  const { next, me: them } = await again();
+  const id = basename(folder);
+  const said = finish(them, id).catch(String);
+  const ends = new Promise((resolve) => setTimeout(resolve, 5000, "It doesn't end."));
+  expect(await Promise.race([said, ends])).toContain("The bot couldn't be deleted. Try again.");
+  const [left, ...rest] = await list(them);
+  expect(rest).toEqual([]);
+  expect(left).toEqual({ id, name: "Notes", botId, missing: "folder" });
+  expect(await finish(them, id)).toEqual({});
+  expect(await list(them)).toEqual([]);
+  await next.close();
+  expect([counted(home, "bots"), counted(home, "tasks")]).toEqual([0, 0]);
+});
+
+it("#6133: a bot whose deletion failed can't be put back after another bot's Undo either", async () => {
+  const { first, home, me, botId, bots, again } = await setup();
+  first.clock.advance(1000);
+  const other = await bot(me, "Pens");
+  const folder = join(bots, ".removed", `${botId}-${first.clock.now()}`);
+  await remove(me, botId, "Notes", false);
+  first.clock.advance(1000);
+  await remove(me, other, "Pens", false);
+  await first.close();
+  await before(home, [
+    { kind: "bot.purge", botId },
+    { kind: "bot.restore", botId: other },
+  ]);
+  // Some of its files went before that failed.
+  rmSync(join(folder, "sheet.csv"));
+  const { me: them } = await again();
+  await expect(them.client.command("bot.restore", { botId })).rejects.toThrow(
+    "Deleting that bot didn't finish, so it can't be put back.",
+  );
+  expect(existsSync(join(folder, "bot.json"))).toBe(true);
+  // One whose Undo alone failed can be, though another's deletion failed.
+  await them.client.command("bot.restore", { botId: other });
+  await vi.waitFor(() => expect(existsSync(join(bots, other, "bot.json"))).toBe(true));
 });

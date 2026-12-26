@@ -21,6 +21,15 @@ const LEFT = "purge-left:";
 
 const RETRY_MS = [50, 100, 150];
 
+/** What this process saw deleted to the end, by its folder in `.removed` and its notice. */
+const finished = new WeakMap<DatabaseSync, Set<string>>();
+
+function nowFinished(db: DatabaseSync, ...ids: (string | undefined)[]): void {
+  const known = finished.get(db) ?? new Set();
+  finished.set(db, known);
+  for (const id of ids) if (id !== undefined) known.add(id);
+}
+
 export function folderId(path: string): string | undefined {
   const found = idAt(path);
   return found?.isDirectory() ? madeIdentityOf(found) : undefined;
@@ -200,7 +209,9 @@ export async function purgeFolder(
     result = run();
   }
   // Without a verified identity there is nothing safe to retry at startup.
-  return target.identity ? result : { filesLeft: "changed" };
+  if (!target.identity) return { filesLeft: "changed" };
+  if (!result.filesLeft) nowFinished(db, entry);
+  return result;
 }
 
 interface PendingPurge extends Removal {
@@ -265,6 +276,7 @@ function finishPurge(
     // Once ownership is in doubt, even seeing the original folder again cannot restart cleanup.
     db.prepare("DELETE FROM meta WHERE key = ?").run(key);
   });
+  if (!filesLeft) nowFinished(db, entry, target.ref);
   return result;
 }
 
@@ -287,22 +299,26 @@ export function finishPurges(
 const pendingOf = (db: DatabaseSync, ref: string): string | undefined =>
   pendingKeys(db).find((key) => pendingPurge(readMeta(db, key)!).ref === ref);
 
-/** The person pressed Delete on the notice `ref`: the same checks as at a start, tried briefly. */
+/**
+ * The person pressed Delete on the notice `ref`: the same checks as at a start, tried briefly.
+ * Undefined where nothing here tells of that deletion any more, as once its notice was dismissed.
+ */
 export async function retryPurge(
   db: DatabaseSync,
   root: string,
   ref: string,
   now: () => number,
   trash?: TrashPlace,
-): Promise<Result> {
-  let result: Result = {};
+): Promise<Result | undefined> {
+  let result: Result | undefined;
   for (const ms of [0, ...RETRY_MS]) {
     if (ms > 0) await delay(ms);
     const key = pendingOf(db, ref);
-    // Finished meanwhile, or given up on: its notice says which.
+    // Given up on, which its notice says, or finished meanwhile.
     if (key === undefined) {
       const filesLeft = leftOf(readMeta(db, LEFT + ref))?.filesLeft;
-      return filesLeft ? { filesLeft } : {};
+      if (filesLeft) return { filesLeft };
+      return finished.get(db)?.has(ref) ? {} : undefined;
     }
     result = finishPurge(db, root, key, now(), trash);
     if (!result.filesLeft || result.filesLeft === "changed") break;

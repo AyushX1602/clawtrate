@@ -1168,7 +1168,7 @@ export function Shell({
     already === undefined;
   // The same for the bots others deleted and the deletions that didn't finish.
   const seeUnfinished = useCallback(() => onOpenSettings("general"), [onOpenSettings]);
-  useDeletionNotices(freeToTell, themeNotice.tell, seeUnfinished);
+  useDeletionNotices(freeToTell, themeNotice.tell, seeUnfinished, themeNotice.swap);
   const mac = isMac();
   useEffect(() => {
     // A dialog waiting behind Settings isn't shown: search opens over Settings as ever.

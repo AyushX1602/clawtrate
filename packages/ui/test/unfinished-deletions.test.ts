@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 import { createElement, useEffect, useState } from "react";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { UNFINISHED_WORDS, unfinishedLine } from "../src/bots/unfinished-words.ts";
-import type { RailNotice } from "../src/RailActions.tsx";
+import { useActionRunner, type RailNotice } from "../src/RailActions.tsx";
 
 type Node = {
   type: unknown;
@@ -299,7 +299,10 @@ it("#6133: a notice says once what was left as the app opened, and not what a de
   const notices: RailNotice[] = [];
   const see = vi.fn<() => void>();
   const tell = (notice: RailNotice) => void notices.push(notice);
-  const Notice = ({ free }: { free: boolean }) => (useDeletionNotices(free, tell, see), null);
+  const Notice = ({ free }: { free: boolean }) => (
+    useDeletionNotices(free, tell, see, () => {}),
+    null
+  );
   const show = (free: boolean) =>
     act(async () => {
       if (view) view.update(createElement(Notice, { free }));
@@ -338,7 +341,7 @@ it("#6133: what others deleted and what didn't finish are each said, one after t
     const [notice, setNotice] = useState<RailNotice | null>(null);
     close = () => setNotice(null);
     useEffect(() => void (notice && seen.push(notice.text)), [notice]);
-    useDeletionNotices(notice === null, setNotice, close);
+    useDeletionNotices(notice === null, setNotice, close, () => {});
     return null;
   };
   await act(async () => {
@@ -349,4 +352,41 @@ it("#6133: what others deleted and what didn't finish are each said, one after t
   expect(seen.slice(1)).toEqual(["Clawtrate couldn't finish deleting Otto."]);
   await act(async () => close());
   expect(seen).toHaveLength(2);
+});
+
+it("#6133: the notice counts down as deletions are finished or dismissed in Settings, and goes with the last", async () => {
+  engine([OLD, BUSY, CHANGED]);
+  let shown: RailNotice | null = null;
+  let close = () => {};
+  const Window = () => {
+    const { notice, tell, swap, dismiss } = useActionRunner(() => {});
+    shown = notice;
+    close = dismiss;
+    useDeletionNotices(notice === null, tell, close, swap);
+    return createElement(UnfinishedDeletions, { announce: () => {} });
+  };
+  const words = () => shown?.text;
+  await act(async () => {
+    view = create(createElement(Window));
+  });
+  expect(words()).toBe("Clawtrate couldn't finish deleting 3 bots.");
+  await press("Dismiss", 1);
+  expect(words()).toBe("Clawtrate couldn't finish deleting 2 bots.");
+  await press("Delete");
+  await press("Yes, Delete");
+  expect(words()).toBe("Clawtrate couldn't finish deleting Iris.");
+  await press("Dismiss");
+  await press("Yes, Dismiss");
+  expect(shown).toBeNull();
+
+  // Put away by the person, it doesn't come back for those left.
+  await act(() => view!.unmount());
+  engine([OLD, BUSY]);
+  await act(async () => {
+    view = create(createElement(Window));
+  });
+  await act(async () => close());
+  await press("Dismiss", 1);
+  expect(text()).toContain("Clawtrate couldn't finish deleting Ada");
+  expect(shown).toBeNull();
 });
