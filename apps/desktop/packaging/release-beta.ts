@@ -36,6 +36,7 @@
 // leaves behind and how to remove it.
 
 import { extractFile, uncache } from "@electron/asar";
+import { appScripts, holdsLiteral } from "./app-scripts.ts";
 import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -547,6 +548,7 @@ export function buildEnvironment(
           CLAWTRATE_ENGINE_VERSION: engine.version,
           CLAWTRATE_ENGINE_TEAM_ID: engine.team,
           CLAWTRATE_ENGINE_FEED: engine.feed,
+          CLAWTRATE_ENGINE_PUSH_URL: PUSH_SENDER_URL,
         }
       : {}),
   };
@@ -653,6 +655,16 @@ export function requireCompiledPackage(app: string, pkg: EnginePackage): void {
     stop(`${app} is not built with this release's engine package.`);
 }
 
+/** The app's own engine must send its notifications to the same sender as a packaged engine. */
+export function requireCompiledSender(app: string): void {
+  if (
+    !appScripts(join(app, "Contents/Resources/app.asar")).some((text) =>
+      holdsLiteral(text, PUSH_SENDER_URL),
+    )
+  )
+    stop(`${app}: its own engine is not built with ${PUSH_SENDER_URL}.`);
+}
+
 /**
  * Each Mac engine's `lib/connections.node`, in its tarball in `engineDir`, must carry exactly
  * `expected` in every slice.
@@ -699,24 +711,6 @@ export function readsBetaFeedAlone(main: string): boolean {
 /** Whether a main bundle's text holds exactly `pkg`'s JSON text as one whole literal. */
 export function carriesPackage(main: string, pkg: EnginePackage): boolean {
   return holdsLiteral(main, JSON.stringify(pkg));
-}
-
-/**
- * Whether `text` holds `value` as one static string literal, delimiters included, in any spelling
- * a bundler emits: double quotes, single quotes, or a template literal with nothing interpolated.
- * Read as text only; nothing in the bundle is run.
- */
-function holdsLiteral(text: string, value: string): boolean {
-  const escaped = (quote: string) =>
-    value
-      .replace(/\\/g, "\\\\")
-      .replace(/\n/g, "\\n")
-      .replace(/\r/g, "\\r")
-      .replaceAll(quote, `\\${quote}`);
-  const template = escaped("`").replace(/\$\{/g, "\\${");
-  return [JSON.stringify(value), `'${escaped("'")}'`, `\`${template}\``].some((literal) =>
-    text.includes(literal),
-  );
 }
 
 /** The app's main bundle from its app.asar. */
@@ -842,7 +836,10 @@ export type PackEngine = (
   given: NodeJS.ProcessEnv,
 ) => Promise<{ team: string }>;
 
-/** The push sender a released engine notifies a closed phone through (docs/development/push-sender.md). */
+/**
+ * The push sender a released engine sends its notifications to, the Mac app's own engine too
+ * (docs/development/push-sender.md).
+ */
 export const PUSH_SENDER_URL = "https://push.clawtrate.dev";
 
 export const packEngine: PackEngine = async (runner, version, out, session, given) => {
@@ -1491,6 +1488,7 @@ async function prepareLocked(
       checkZip(zip);
       requireCompiledFeed(app);
       requireCompiledPackage(app, enginePkg);
+      requireCompiledSender(app);
       requireAppConnections(app, signIn);
       if (checked.teamId !== signing.teamId)
         stop(`${key} is signed by team ${checked.teamId}, not ${signing.teamId}.`);
