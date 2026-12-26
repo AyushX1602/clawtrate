@@ -24,6 +24,20 @@ export function focusUnmoved(): () => boolean {
   };
 }
 
+let latest = 0;
+
+/**
+ * Focus on `target` a frame on, once it is drawn, unless the keyboard has moved meanwhile (#531).
+ * Of several asked for before that frame, only the last moves it.
+ */
+export function focusNextFrame(target: () => HTMLElement | null | undefined): void {
+  const unmoved = focusUnmoved();
+  const mine = ++latest;
+  requestAnimationFrame(() => {
+    if (mine === latest && unmoved()) target()?.focus();
+  });
+}
+
 /** Gives the chat the keyboard, unless something has it. */
 export function focusChat(): void {
   if (document.activeElement && document.activeElement !== document.body) return;
