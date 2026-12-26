@@ -1996,6 +1996,11 @@ const task = flagged<Task>()({
       stands: ENUM,
       service: ENUM,
       place: NAME,
+      channel: object<NonNullable<TaskServiceWait["channel"]>>()({
+        linkedAt: NUMBER,
+        sameName: FLAG,
+        server: NAME,
+      }),
       at: NUMBER,
     }),
   ),

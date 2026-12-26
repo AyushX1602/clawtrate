@@ -3,7 +3,7 @@
 // engine recorded: a reply is "Posted" once the service confirmed it, and never before.
 
 import type { ServicePostFailure, ServiceWaitCard, TaskServiceWait } from "@clawtrate/core";
-import { SERVICE_NAMES } from "../connections/service-words.ts";
+import { channelName, SERVICE_NAMES } from "../connections/service-words.ts";
 import { clockTime, daysAgo, listDay } from "../format.ts";
 import { pressFailed } from "./mail-words.ts";
 
@@ -16,11 +16,17 @@ const placeOf = ({ place, service }: Place): string => place ?? SERVICE_NAMES[se
 const whereOf = ({ place, service }: Place): string =>
   place === null ? SERVICE_NAMES[service] : `${place} on ${SERVICE_NAMES[service]}`;
 
-const postTitle = (wait: Place): string => `Post this in ${whereOf(wait)}?`;
+export const postPlace = (
+  wait: Pick<TaskServiceWait, "place" | "service" | "channel">,
+  now = Date.now(),
+): string => (wait.channel ? channelName(wait.place, wait.channel, now) : whereOf(wait));
 
 /** The question one that waits asks: on its card, above the message field and in Needs you. */
-export const waitTitle = (wait: Pick<ServiceWaitCard, "stands"> & Place): string =>
-  wait.stands === "start" ? "Answer this now?" : postTitle(wait);
+export const waitTitle = (
+  wait: Pick<ServiceWaitCard, "stands" | "channel"> & Place,
+  now = Date.now(),
+): string =>
+  wait.stands === "start" ? "Answer this now?" : `Post this in ${postPlace(wait, now)}?`;
 
 export const whoSees = ({ direct, place }: Pick<ServiceWaitCard, "direct"> & Place): string =>
   direct
