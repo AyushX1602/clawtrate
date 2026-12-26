@@ -17,6 +17,7 @@ import { DECOY, makeHome, treeHash, write } from "../../import/test/make-home.ts
 import { makeHermesHome } from "../../import/test/hermes/make-hermes-home.ts";
 import { AGENT_TABLES } from "../../import/test/openclaw-tables.ts";
 import { startEngine, type ImportFrom, type ImportRow } from "../src/index.ts";
+import type * as Keys from "../src/key-files/index.ts";
 import { databaseOf, keyBlock, madeUp, zipOf, zipOfOne } from "./key-files-made-up.ts";
 import { owner, SECRET } from "./socket.ts";
 
@@ -28,8 +29,9 @@ const during = vi.hoisted(() => ({
   first: undefined as { path: string; when: "before" | "after"; act: () => void } | undefined,
   open: undefined as { path: string; when: "before" | "after"; act: () => void } | undefined,
 }));
-// Every file the import opened.
+// Every file the import opened, and every folder it listed.
 const opened = vi.hoisted(() => [] as string[]);
+const listed = vi.hoisted(() => [] as string[]);
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof Sync>();
   return {
@@ -42,6 +44,10 @@ vi.mock("node:fs", async (importOriginal) => {
       if (step?.when === "after") step.act();
       return fd;
     },
+    readdirSync: ((...args: Parameters<typeof original.readdirSync>) => {
+      listed.push(String(args[0]));
+      return original.readdirSync(...args);
+    }) as typeof original.readdirSync,
   };
 });
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -56,6 +62,19 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       const handle = await original.open(...args);
       if (step?.when === "after") step.act();
       return handle;
+    },
+  };
+});
+// What the check for a key said of each file named rows.yaml, in order.
+const checked = vi.hoisted(() => [] as unknown[]);
+vi.mock("../src/key-files/index.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof Keys>();
+  return {
+    ...original,
+    async keyKindOf(...args: Parameters<typeof original.keyKindOf>) {
+      const said = await original.keyKindOf(...args);
+      if (args[0].at(-1) === "rows.yaml") checked.push(said);
+      return said;
     },
   };
 });
@@ -74,7 +93,7 @@ vi.mock("@clawtrate/import", async (importOriginal) => {
 });
 afterEach(() => {
   during.read = during.first = during.open = undefined;
-  opened.length = 0;
+  opened.length = listed.length = checked.length = 0;
 });
 
 /** An engine that finds the made-up home, and a run of its import to the end. */
@@ -215,6 +234,46 @@ describe("a skill's files when bots come over", () => {
     expect(inBrew.sort()).toEqual([join(brew, "SKILL.md"), join(brew, "notes.md")]);
   });
 
+  it("#2112: everything in a folder for sign-ins stays behind and is named, and none of it is opened", async () => {
+    const kept = [
+      ...["secrets/README.md", "secrets/rotate.sh", "scripts/credentials/refresh.ts"],
+      ...["creds/step1.png", "Passwords/2026/policy.pdf"],
+    ];
+    const { bringOver, brew, copied } = await withBrew({
+      ...Object.fromEntries(kept.map((name) => [name, "Ask Sam.\n"])),
+      "scripts/run.sh": "#!/bin/sh\n",
+    });
+    const row = await bringOver();
+    expect(left(row)).toEqual(
+      kept.map((name) => `skillSecretFiles workspace/skills/brew/${name}`).sort(),
+    );
+    expect(copied(row)).toEqual(["SKILL.md", "scripts/run.sh"]);
+    const inBrew = opened.filter((path) => path.startsWith(brew + sep));
+    expect(inBrew.sort()).toEqual([join(brew, "SKILL.md"), join(brew, "scripts", "run.sh")]);
+  });
+
+  it("#2112: a program's own folder for sign-ins is named once as one, and not looked into", async () => {
+    const { bringOver, brew, copied } = await withBrew({
+      ".ssh/config": "Host garden\n",
+      ".ssh/keys/work.txt": "Ask Sam.\n",
+      "docs/.aws/README.md": "Ask Sam.\n",
+      "docs/notes.md": "Grind.\n",
+      ".github/notes.md": "Ask Sam.\n",
+    });
+    const row = await bringOver();
+    expect(left(row)).toEqual([
+      "skillOtherFiles workspace/skills/brew/.github",
+      "skillSecretFiles workspace/skills/brew/.ssh",
+      "skillSecretFiles workspace/skills/brew/docs/.aws",
+    ]);
+    expect(row.bots[0]?.left).toMatchObject({ skillSecretFiles: 2, skillOtherFiles: 1 });
+    expect(copied(row)).toEqual(["SKILL.md", "docs/notes.md"]);
+    const inBrew = [...opened, ...listed].filter((path) => path.startsWith(brew + sep));
+    expect(inBrew.sort()).toEqual(
+      ["SKILL.md", "docs", "docs/notes.md"].map((name) => join(brew, name)).sort(),
+    );
+  });
+
   it("#2112: a key file in a Hermes skill stays behind the same way", async () => {
     const made = makeHermesHome();
     write(join(made.dir, "skills/brew/cookies.txt"), `${DECOY}\n`);
@@ -345,17 +404,50 @@ describe("a skill's file that can't be checked", () => {
     expect(e.copied(row)).toEqual(["SKILL.md", "zebra.md"]);
   });
 
-  it("#2112: an import stopped while it checks a file ends, and the next one brings the skill", async () => {
-    const e = await withBrew({ "rows.yaml": rows });
+  it("#2112: a skill whose files take more than a minute together comes over with those checked by then, and the rest are named", async () => {
+    const names = Array.from({ length: 60 }, (_, at) => `docs/${String(at).padStart(2, "0")}.md`);
+    const e = await withBrew(Object.fromEntries(names.map((name) => [name, "Grind.\n"])));
+    // A clock on which each of brew's files takes a few seconds.
+    const now = performance.now.bind(performance);
+    let ahead = 0;
+    performance.now = () => {
+      if (opened.at(-1)?.startsWith(join(e.brew, "docs"))) ahead += 200;
+      return now() + ahead;
+    };
+    onTestFinished(() => void Reflect.deleteProperty(performance, "now"));
+    const row = await e.bringOver();
+    const came = e.copied(row).filter((name) => name !== "SKILL.md");
+    expect(came.length).toBeGreaterThan(5);
+    expect(came.length).toBeLessThan(names.length);
+    expect(left(row)).toEqual(
+      names
+        .filter((name) => !came.includes(name))
+        .map((name) => `skillFilesUnchecked workspace/skills/brew/${name}`),
+    );
+    expect(ahead).toBeGreaterThan(60_000);
+    // It is brought over, and the skills after it have a minute of their own.
+    expect(row.bots[0]?.came.skills).toBe(3);
+  });
+
+  it("#2112: Stop ends an import in the middle of checking a file, which stays behind until the next import checks it whole", async () => {
+    // Its key is on the last line, far past where the check is as it stops.
+    const long = `${rows.slice(0, rows.length / 4)}token: ${DECOY}\n`;
+    const e = await withBrew({ "rows.yaml": long });
     const importId = await e.start();
     await vi.waitFor(() => expect(opened).toContain(join(e.brew, "rows.yaml")), 10_000);
     await e.stop(importId);
     const row = await e.ended(importId, "stopped");
+    expect(checked).toEqual(["stopped"]);
     expect(row.bots[0]?.came.skills).toBeUndefined();
     expect(left(row)).toEqual([]);
+    for (const file of filesUnder(e.home)) expect(file).not.toMatch(/rows\.yaml$/);
+
     const next = await e.bringOver();
+    expect(checked).toEqual(["stopped", expect.any(String)]);
+    expect(checked[1]).not.toBe("stopped");
     expect(next.bots[0]?.came.skills).toBe(3);
-    expect(e.copied(next)).toEqual(["SKILL.md", "rows.yaml"]);
+    expect(left(next)).toEqual(["skillSecretFiles workspace/skills/brew/rows.yaml"]);
+    expect(e.copied(next)).toEqual(["SKILL.md"]);
   });
 });
 
