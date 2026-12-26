@@ -343,6 +343,13 @@ function fetchStand(): FetchStand {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 const until = (check: () => void) => vi.waitFor(check, { timeout: 5_000, interval: 5 });
 
+/** A Claude Code with no program and no look of its own. */
+const bareClaude = (): AgentAdapter => ({
+  kind: "claude",
+  capabilities: () => new ClaudeAdapter().capabilities(),
+  openSession: () => Promise.reject(new Error("none here")),
+});
+
 function setUpWork(
   options: {
     setUp?: boolean;
@@ -1415,6 +1422,84 @@ describe("an install", () => {
     // The engine ended none of them itself.
     expect(stand.children.map((child) => child.ends)).toEqual([0, 0]);
   });
+
+  it("#5459: one that was cut off and left a program that doesn't run is offered again, but not over a program found before", async () => {
+    let now: AgentLook = { found: false };
+    const agents = new Map([["claude", { ...bareClaude(), look: async () => now }]]);
+    const { stand, call, entry, records } = setUpWork({ platform: "linux", agents });
+    const press = () => call("agent.install", { agent: "claude" });
+    const again = () => call("agents.look", { agent: "claude", fresh: true });
+    const cut = press();
+    await until(() => expect(stand.children).toHaveLength(1));
+    now = COULD_NOT_LOOK;
+    // While it still runs, what it has put there so far says nothing.
+    stand.lock.says = () => LOCK_BUSY;
+    await again();
+    const unchecked = { state: "unchecked", canInstall: false, installUnfinished: false };
+    expect(entry("claude")).toMatchObject({ ...unchecked, installing: true });
+    stand.lock.says = () => 0;
+    stand.children[0]!.exit(null);
+    expect(await cut).toMatchObject({ value: { result: "failed" } });
+    const offered = { state: "not-found", canInstall: true, installUnfinished: true };
+    expect(entry("claude")).toMatchObject(offered);
+    expect(entry("claude")).not.toHaveProperty("checkFailed");
+
+    const second = press();
+    await until(() => expect(stand.children).toHaveLength(2));
+    now = { found: true, signedIn: true };
+    stand.children[1]!.exit(0);
+    expect(await second).toEqual({ value: { result: "installed" } });
+    expect(entry("claude")).toMatchObject({ state: "ready", installUnfinished: false });
+    expect(records("claude").names()).toEqual([]);
+
+    // Found since: one that can't be checked now is there, whatever start is on record.
+    now = COULD_NOT_LOOK;
+    records("claude").reserve(0);
+    await again();
+    expect(entry("claude")).toMatchObject({ state: "ready", installUnfinished: false });
+  });
+
+  it("#5459: an engine that starts after an install was cut off offers it again over a program that doesn't run, and never without such a start", async () => {
+    const answers = [
+      async () => COULD_NOT_LOOK,
+      () => Promise.reject<AgentLook>(new Error("it doesn't run")),
+    ];
+    for (const look of answers) {
+      const agents = new Map([["claude", { ...bareClaude(), look }]]);
+      const { call, entry, records } = setUpWork({ platform: "linux", agents });
+      const again = () => call("agents.look", { agent: "claude", fresh: true });
+      await again();
+      expect(entry("claude")).toMatchObject({ state: "unchecked", canInstall: false });
+      records("claude").reserve(0);
+      await again();
+      const offered = { state: "not-found", canInstall: true, installUnfinished: true };
+      expect(entry("claude")).toMatchObject(offered);
+    }
+  });
+
+  it.each(["linux", "darwin"] as const)(
+    "#5459: on %s, an installer that failed and left a program that doesn't run is offered again, also by the next engine",
+    async (platform) => {
+      let now: AgentLook = { found: false };
+      const agents = new Map([["claude", { ...bareClaude(), look: async () => now }]]);
+      const { stand, call, entry, records } = setUpWork({ platform, agents });
+      const failing = call("agent.install", { agent: "claude" });
+      await until(() => expect(stand.children).toHaveLength(1));
+      now = COULD_NOT_LOOK;
+      stand.children[0]!.exit(137);
+      expect(await failing).toEqual({ value: { result: "failed", reason: "installer-failed" } });
+      const offered = { state: "not-found", canInstall: true, installUnfinished: true };
+      expect(entry("claude")).toMatchObject(offered);
+      // Its start is on record, which the next engine reads.
+      expect(records("claude").names()).toHaveLength(1);
+      const again = call("agent.install", { agent: "claude" });
+      await until(() => expect(stand.children).toHaveLength(2));
+      now = { found: true, signedIn: false };
+      stand.children[1]!.exit(0);
+      expect(await again).toEqual({ value: { result: "installed" } });
+      expect(records("claude").names()).toEqual([]);
+    },
+  );
 
   it("#5588: on a Mac, one that this engine stopped waiting for isn't called cut off while it runs", async () => {
     const { stand, clock, call, entry } = setUpWork();

@@ -34,6 +34,7 @@ import {
   NO_SESSION_LINE,
   SERVICE_LABEL,
   SERVICE_LOG,
+  SERVICE_UNLOADED,
   stableProgram,
   SYSTEMD_UNIT,
   type ServiceOptions,
@@ -712,6 +713,45 @@ describe("service install", () => {
     expect(readFileSync(linux.file, "utf8")).toBe(unit(other));
     expect(linux.commands).toEqual([...LINUX_START, LINUX_STATE, ...LINGER_TRIED]);
   });
+
+  it.each(["linux", "darwin"] as const)(
+    "#5459: on %s, one cut off between writing the file and loading it is loaded by the next, once, also while the engine before it runs",
+    async (platform) => {
+      const s = stand(platform);
+      const install = (node: string, change: Partial<ServiceOptions> = {}) =>
+        runService(s.options(["install", "--home", s.home], { node, ...change }));
+      await install(NODE);
+      const mark = join(s.home, SERVICE_UNLOADED);
+      expect(existsSync(mark)).toBe(false);
+      s.state = "running";
+      s.answer = { ok: true, port: 4790, engineId: "e-1", version: "2.0.0", devices: 0 };
+      const moved = "/made/up/moved/node";
+      const { starter } = s.options([]);
+      const loads = (command: readonly string[]) =>
+        ["daemon-reload", "bootout", "bootstrap"].some((each) => command.includes(each));
+      // Its process is ended at its first command after the file is there: nothing more happens.
+      const cut = install(moved, {
+        starter: (command, deadline) =>
+          loads(command) ? Promise.reject(new Error("cut off")) : starter(command, deadline),
+      });
+      await expect(cut).rejects.toThrow("cut off");
+      expect(readFileSync(s.file, "utf8")).toContain(moved);
+      expect(existsSync(mark)).toBe(true);
+
+      s.commands.length = 0;
+      await install(moved);
+      expect(s.commands.filter(loads).length).toBeGreaterThan(0);
+      expect(s.printed()).toContain(
+        `The system had not loaded the last change to ${s.file}; the service is started again with it.`,
+      );
+      expect(existsSync(mark)).toBe(false);
+
+      s.commands.length = 0;
+      await install(moved);
+      expect(s.commands.filter(loads)).toEqual([]);
+      expect(s.printed()).toContain("is already installed as a service");
+    },
+  );
 
   it("loads the launch agent again only once launchd says the one taken out is gone", async () => {
     const s = stand("darwin");

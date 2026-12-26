@@ -1186,6 +1186,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return found.at <= now && now - found.at < INSTALL_HOLD_MS ? "busy" : "unfinished";
   };
 
+  /** Whether the last finished look at `agent`'s program found one. */
+  const foundBefore = (agent: BotAgent): boolean =>
+    !["not-found", "unchecked"].includes(defaults.get(agent)?.state ?? "unchecked");
+
   /** The models a look last kept for a subscription, and when it read them. */
   const storedModels = (subscription: string, agent: BotAgent) => {
     const state = record.view((view) => view.subscriptionState(subscription));
@@ -1360,7 +1364,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (running !== undefined) return running;
     /**
      * What a look that did not finish answers: the state the last finished one gave, if any. Never
-     * `not-found` for one that could not be looked at: that program is there.
+     * `not-found` for one that could not be looked at: that program is there. Only `halfInstalled`
+     * says otherwise.
      */
     const unfinished = (checkFailed: CheckFailure): LookResult => {
       const kept = isDefault ? defaults.get(target.agent) : namedSeen(target.id);
@@ -1417,6 +1422,17 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         read = whyReadModels(kept, seenThen, { now, askedAgain: again || forLimits }) !== undefined;
         return read;
       };
+      const cutOffInstall = async (): Promise<boolean> =>
+        records !== undefined && (await startState(target.agent)) === "unfinished";
+      /**
+       * What a program that is there but can't be looked at answers. With none found before, and an
+       * install cut off, it is what that install left, and doesn't run: it counts as not there, so
+       * that it can be installed again. One found before is left to its update.
+       */
+      const halfInstalled = async (checkFailed: CheckFailure): Promise<LookResult> =>
+        !foundBefore(target.agent) && (await cutOffInstall())
+          ? { state: "not-found", finished: true, read: false, cutOff: true }
+          : unfinished(checkFailed);
       const ask: { answered?: LimitsAnswered | undefined } = {};
       const readLimits = (): boolean => (ask.answered = limitReads.take(target.id)) !== undefined;
       try {
@@ -1427,9 +1443,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const answer = await Promise.race([seen, cutShort]);
         // Cut short, by its deadline or the close, failed, or the program could not be looked at:
         // it says nothing of the sign-in.
-        if (answer === "failed") return unfinished("failed");
+        if (answer === "failed") return halfInstalled("failed");
         if (answer === "cut" || cut.signal.aborted) return unfinished("timed-out");
-        if ("couldNotLook" in answer) return unfinished("could-not-look");
+        if ("couldNotLook" in answer) return halfInstalled("could-not-look");
         const looked = stateOf(answer);
         // On Windows, whether a sign-in may start the program a session would: found within the
         // same deadline, since a PATH folder on a share may never answer.
@@ -1480,10 +1496,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           ...(copy !== undefined && { copy }),
           ...(untried !== undefined && { untried }),
         };
-        const cutOff =
-          records !== undefined &&
-          looked.state === "not-found" &&
-          (await startState(target.agent)) === "unfinished";
+        const cutOff = looked.state === "not-found" && (await cutOffInstall());
         const noVersion = needs === "version";
         const said = { models, read, facts, chosen, askLimits, cutOff, noVersion };
         return { ...looked, ...version, finished: true, ...said };
@@ -1820,7 +1833,15 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       // The lock tool started nothing.
       if (lock.neverStarted.includes(ended.code)) return failed("cannot-start");
       const after = await lookAfter(agent);
-      return ended.code === 0 ? after : failed("installer-failed");
+      if (ended.code === 0) return after;
+      // It failed partway and left a program that can't be looked at: its start goes back on
+      // record as one that did not finish, so that the row offers it again (`halfInstalled`). Its
+      // time is past the hold, so that on macOS it isn't taken for one that still runs.
+      if (!after.finished && !foundBefore(agent)) {
+        quietly(() => void record.reserve(at - INSTALL_HOLD_MS));
+        await lookAfter(agent);
+      }
+      return failed("installer-failed");
     } finally {
       installersRunning.delete(agent);
       changed();
