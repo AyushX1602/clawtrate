@@ -371,6 +371,20 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     expect(await confirm(CHANNEL.placeId, bea)).toMatchObject({ botId: bea, direct: false });
   });
 
+  it("#5898: the confirmation carries the signed-in Discord name only when the service gives one", async () => {
+    const { start, at, links, service, confirm, ada, me } = await linking({ both: true });
+    const { finish } = await start("discord");
+    await finish("good");
+    await at("confirm");
+    expect(links().linking).toMatchObject({ person: service.discordAccount.person });
+    const { id: linkId } = await confirm(DISCORD_DIRECT.placeId, ada);
+    await me.apply({ type: "linkServiceChannel", linkId, stamp: stampOf(me) });
+    await at("command");
+    service.mention(`${service.signedIn.at(-1)}.r2`, DISCORD_CHANNEL);
+    await at("confirm");
+    expect(links().linking).not.toHaveProperty("person");
+  });
+
   it("#5460: a channel in Discord is linked by the command there, with no page opened", async () => {
     const { at, bea, channel, confirm, links, me, opened, service } = await linking({ both: true });
     const linkChannel = await channel("discord");

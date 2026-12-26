@@ -176,6 +176,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
     appId: "A0CLAWTRATE" as string | undefined,
     /** What the place a person uses the app in is called there. */
     placeName: "",
+    discordAccount: { person: "Ana", place: DISCORD_DIRECT },
     /** What it answers once a place is linked: with a Discord channel, its server's name. */
     linkedAs: null as unknown,
     socket: undefined as WebSocket | undefined,
@@ -430,14 +431,14 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
                 places: [{ place: DIRECT, name: "" }],
               }
             : {
-                ...{ workspace: "", person: "Ana", appId: DISCORD_APP },
-                places: [{ place: DISCORD_DIRECT, name: "" }],
+                ...{ workspace: "", person: s.discordAccount.person, appId: DISCORD_APP },
+                places: [{ place: s.discordAccount.place, name: "" }],
               },
         );
       }
       case "link": {
         const request = asked.get(call.request);
-        const own = request?.service === "slack" ? DIRECT : DISCORD_DIRECT;
+        const own = request?.service === "slack" ? DIRECT : s.discordAccount.place;
         const places = [request?.through === undefined ? own : undefined, request?.shared?.place];
         const place = places.find((one) => one?.placeId === call.placeId);
         if (request === undefined) return refuse("expired");
