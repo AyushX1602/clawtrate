@@ -423,7 +423,7 @@ describe("a link that is over while another one is made", () => {
     const { linking, made, resolve, room, socket, values } = begins();
     await vi.waitFor(() => expect(values.has("link:link-2")).toBe(true));
     await room.ended({ linkId: "link-1", why: "app-removed" });
-    made.close();
+    made.close(CLOSED.replaced, "replaced");
     const next = socket({ id: "t", nonce: "", signed: true, at: 0, protocol: CHAT_PROTOCOL });
     resolve(true);
     await linking;
