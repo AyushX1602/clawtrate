@@ -1323,7 +1323,6 @@ export class EngineRoom implements EnginePort {
             kept.put(`ending:${linkId}`, link);
             this.#wake(this.#parts.now() + MINUTE);
           }
-          if (linked === null && frame.instead === true) throw new Refused("unsure");
           throw new Refused(linked || "refused");
         }
         kept.delete(`request:${this.#secret(frame.request)}`);
