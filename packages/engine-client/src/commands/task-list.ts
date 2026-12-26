@@ -5,6 +5,7 @@ import {
   MAX_ARCHIVED_LISTED,
   MESSAGE_SEARCH_LIMIT,
   REGENERATE_FAILED,
+  settleAfter,
   taskLabel,
   type ArchivedTask,
   type ArchivedTogether,
@@ -163,6 +164,9 @@ export const TASK_LIST_COMMANDS = {
   },
   async archiveTask(command, { client }) {
     heldTo(client, command.stamp);
+    // Said here too: an engine from before this one would end what waits.
+    const first = settleAfter(listed(client, command.key) ?? {});
+    if (first !== undefined) throw new Error(first);
     try {
       await client.command("task.archive", { taskId: command.key, stop: command.stop });
     } catch (error) {

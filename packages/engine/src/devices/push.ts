@@ -70,6 +70,11 @@ export interface PushMoment {
   brief?: string;
   /** The approval a device may answer from the notification (`answerableApproval`), sent only with its brief. */
   approval?: { turnId: string; requestId: string };
+  /**
+   * On `finished` without a brief: its reply was for Slack or Discord, and nothing says it arrived.
+   * The sender has the words for that; one from before them says "Finished."
+   */
+  unconfirmed?: true;
 }
 
 /** A device with a push address, and the key its briefs are sealed to when it gave one. */
@@ -80,7 +85,7 @@ export interface PushTarget {
 }
 
 export function pushBody(address: string, moment: PushMoment, key: PushKey | null): string {
-  const { kind, engineId, botId, taskId, brief, approval } = moment;
+  const { kind, engineId, botId, taskId, brief, approval, unconfirmed } = moment;
   // Older senders require a string and use the app title when it is empty.
   const body = { address, kind, engineId, botId, taskId, botName: "" };
   if (key !== null && brief !== undefined) {
@@ -89,7 +94,7 @@ export function pushBody(address: string, moment: PushMoment, key: PushKey | nul
     const sealed = JSON.stringify({ ...body, ...approval, brief: sealBrief(key, brief) });
     if (Buffer.byteLength(sealed) <= PUSH_BODY_MAX_BYTES) return sealed;
   }
-  return JSON.stringify(body);
+  return JSON.stringify({ ...body, ...(unconfirmed && { unconfirmed }) });
 }
 
 /**

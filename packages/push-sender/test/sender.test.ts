@@ -175,6 +175,30 @@ describe("the push sender", () => {
     });
   });
 
+  it("#6418: says a finished run's reply may not have arrived, only when the engine says so, and changes nothing else", async () => {
+    const { apnsStandIn, register, push } = await setUp();
+    const address = await register({ apnsToken: TOKEN, environment: "production" });
+    expect((await push(address)).status).toBe(200);
+    const plain = apnsStandIn.pushed.at(-1)!.payload;
+    expect((await push(address, "finished", { unconfirmed: true })).status).toBe(200);
+    const body = "This reply may not have arrived. Check it in Clawtrate.";
+    expect(apnsStandIn.pushed.at(-1)!.payload).toEqual({
+      ...plain,
+      aps: { alert: { title: "Clawtrate", body }, sound: "default" },
+    });
+    // On any other moment, beside an answer's words, or as anything but true, it is refused.
+    const sent = apnsStandIn.pushed.length;
+    for (const [kind, more] of [
+      ["failed", { unconfirmed: true }],
+      ["routine", { unconfirmed: true }],
+      ["finished", { unconfirmed: true, brief: "Otto" }],
+      ["finished", { unconfirmed: false }],
+      ["finished", { unconfirmed: "true" }],
+    ] as const)
+      expect((await push(address, kind, more)).status, JSON.stringify([kind, more])).toBe(400);
+    expect(apnsStandIn.pushed.length).toBe(sent);
+  });
+
   it("F-709: the largest sealed brief fits APNs even when every id needs JSON escaping", async () => {
     const { apnsStandIn, register, push } = await setUp();
     const address = await register({ apnsToken: TOKEN, environment: "production" });

@@ -67,11 +67,13 @@ function personMessage(viewer: Viewer, key: string, id: string): Message {
   const record = viewer.client.record(key);
   const message = record?.messages.find((each) => each.id === id);
   // Only the person's own: a check-in's words, another bot's, or the brief its bot started the task
-  // with are never sent again as theirs.
+  // with are never sent again as theirs. Nor is one that came from Slack or Discord: the copy would
+  // be a message from here, and its answer would never go there.
   const own =
     message?.role === "person" &&
     message.checkInId === null &&
     message.fromBot === null &&
+    message.via === undefined &&
     briefOf(record!) !== id;
   if (message === undefined || !own) throw new Error(NOT_TO_RETRY);
   return message;

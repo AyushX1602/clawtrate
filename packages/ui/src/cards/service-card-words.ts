@@ -2,7 +2,12 @@
 // came late, a reply others there would see, and what became of each. Every line says only what the
 // engine recorded: a reply is "Posted" once the service confirmed it, and never before.
 
-import type { ServicePostFailure, ServiceWaitCard, TaskServiceWait } from "@clawtrate/core";
+import type {
+  ChatServiceName,
+  ServicePostFailure,
+  ServiceWaitCard,
+  TaskServiceWait,
+} from "@clawtrate/core";
 import { channelName, SERVICE_NAMES } from "../connections/service-words.ts";
 import { clockTime, daysAgo, listDay } from "../format.ts";
 import { pressFailed } from "./mail-words.ts";
@@ -195,6 +200,10 @@ export const SERVICE_CARD_WORDS = {
   files: "Files that go with it",
   changed: "The answer has changed. Look at it again.",
 } as const;
+
+/** In place of Try again: an answer to one asked there goes only to a question asked there. */
+export const askThere = (service: ChatServiceName): string =>
+  `Ask again in ${SERVICE_NAMES[service]}.`;
 
 /** What a press that didn't go through says: `changed`, the answer isn't the one it was for. */
 export const pressWords = (error: unknown, changed: boolean): string =>

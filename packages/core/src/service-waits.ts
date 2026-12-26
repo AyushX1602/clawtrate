@@ -33,6 +33,19 @@ export const openServiceWaits = ({
 }: Pick<Task, "serviceWaits">): TaskServiceWait[] =>
   (waits ?? []).filter(({ stands }) => waitsForAnswer(stands));
 
+/** Why a task in which one waits isn't settled, and what its person does first, on its card. */
+export const SETTLE_AFTER = {
+  post: "An answer is waiting. Choose Post or Don’t post first.",
+  start: "A message is waiting. Choose Answer or Don’t answer first.",
+} as const;
+
+/** That of the task, where anything waits in it: a reply first. */
+export const settleAfter = (task: Pick<Task, "serviceWaits">): string | undefined => {
+  const waits = openServiceWaits(task);
+  if (waits.length === 0) return undefined;
+  return SETTLE_AFTER[waits.some(({ stands }) => stands === "post") ? "post" : "start"];
+};
+
 /** Whether its last run failed, also while its message waits to go again at a plan's reset. */
 export const lastRunFailed = (task: Pick<Task, "status" | "waitsForReset">): boolean =>
   task.status === "failed" || task.waitsForReset === true;

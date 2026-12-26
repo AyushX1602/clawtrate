@@ -22,6 +22,7 @@ import {
   pastFailures,
   refusedActiveRun,
   routinesUnder,
+  settleAfter,
   taskLinkMarkdown,
   threadLinkMarkdown,
   THREAD_DRAG_TYPE,
@@ -1788,7 +1789,8 @@ export const Rail = memo(function Rail({
       });
     // Nothing failed: the ordinary notice, which is its own status, says why and goes by itself.
     const busy = () => runner.show({ tone: "info", text: SETTLE_BUSY });
-    if (isActive(task)) {
+    // With an answer or a message that waits, the refusal says so, and nothing is asked before it.
+    if (isActive(task) && settleAfter(task) === undefined) {
       if (fromCircle) busy();
       else askStop();
       return;

@@ -56,6 +56,7 @@ async function drawn(
   own: boolean | object = false,
   run = failed,
   after: object[] = [],
+  more: Partial<ClawtrateState> = {},
 ) {
   const asked = own === true ? {} : own || ROUTINES;
   const transcript = {
@@ -71,6 +72,7 @@ async function drawn(
     bots: [bot],
     routines: { ...initialState.routines, routines: held, listedOn: 4 },
     transcripts: { "chat-1": transcript },
+    ...more,
   } as ClawtrateState;
   const sent: BridgeCommand[] = [];
   const bridge = {
@@ -194,6 +196,7 @@ describe("Run now on a routine's failed run", () => {
 describe("Try again beside a message no person wrote", () => {
   const stopped = { ...failed, state: "stopped" as const, error: null, restarted: true } as Run;
   const usedUp = { ...failed, error: { message: "Used up.", kind: "usage-limit" } } as Run;
+  const SAM = { name: "Sam" };
   const neverRan = { ...failed, error: { message: "It didn't start.", kind: "not-found" } } as Run;
 
   it.each<[string, object]>([
@@ -208,6 +211,41 @@ describe("Try again beside a message no person wrote", () => {
       expect(card.names()).not.toContain("Try again");
     }
   });
+
+  it.each([
+    ["slack", "Ask again in Slack."],
+    ["discord", "Ask again in Discord."],
+  ] as const)(
+    "#6418: a question from %s has none, however its run ended, and says where to ask again",
+    async (via, line) => {
+      // Its agent wasn't there, and since a look after the turn it is.
+      const ready = {
+        accounts: {
+          ...initialState.accounts,
+          bindings: [{ botId: "ada", provider: "claude", account: "claude:claude" }],
+        },
+        engineAgents: [{ agent: "claude", state: "ready", lookedAt: 20 }],
+      } as unknown as Partial<ClawtrateState>;
+      for (const [run, more] of [
+        [failed, {}],
+        [stopped, {}],
+        [usedUp, {}],
+        [neverRan, {}],
+        [neverRan, ready],
+      ] as const) {
+        const own = await drawn([], true, run, [], more);
+        expect(own.names()).toContain("Try again");
+        expect(own.words().join(" ")).not.toContain("Ask again");
+        const card = await drawn([], { via }, run, [], more);
+        expect(card.names()).not.toContain("Try again");
+        expect(card.words().filter((each) => each === line)).toHaveLength(1);
+        // Whoever asked it is told that, nobody else.
+        const theirs = await drawn([], { via, from: SAM }, run, [], more);
+        expect(theirs.names()).not.toContain("Try again");
+        expect(theirs.words()).not.toContain(line);
+      }
+    },
+  );
 
   it("#5899: closing its card asks the engine for nothing, whoever wrote the message", async () => {
     for (const asked of [true, { sender: "bot" }]) {
