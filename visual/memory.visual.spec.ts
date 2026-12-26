@@ -342,6 +342,38 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       ).toBeVisible();
     });
 
+    test("#6390: an Undo that can't put a note back says why and leaves its words to copy", async ({
+      page,
+    }) => {
+      const memory = await openMemory(page);
+      const refusal = "This file changed since it was read.";
+      await page.evaluate((refusal) => {
+        const fixture = (window as unknown as { clawtrateFixture: Fixture })
+          .clawtrateFixture as Fixture & { invoke(command: { type: string }): Promise<unknown> };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          if (command.type === "putMemoryItemBack") throw new Error(refusal);
+          return invoke(command);
+        };
+      }, refusal);
+      await group(page, "About you")
+        .getByRole("listitem")
+        .filter({ hasText: PROFILE_ITEM })
+        .getByRole("button", { name: "Forget", exact: true })
+        .click();
+      await memory.getByRole("button", { name: "Undo" }).click();
+      await expect(memory.getByRole("alert")).toHaveText(refusal);
+      await expect(memory.getByRole("alert")).toBeInViewport({ ratio: 1 });
+      const words = memory.getByLabel("Memory text");
+      await expect(words).toHaveValue(PROFILE_ITEM);
+      await expect(words).not.toBeEditable();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-undo-refused-${size.name}.png`);
+      await memory.getByRole("button", { name: "Dismiss" }).click();
+      await expect(words).toHaveCount(0);
+      await expect(memory.getByRole("alert")).toHaveCount(0);
+    });
+
     test("F-377 F-454: adds to About you and to what the bot remembers", async ({ page }) => {
       const memory = await openMemory(page);
       await memory.getByRole("button", { name: "Add something about you" }).click();
