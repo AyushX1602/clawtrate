@@ -657,8 +657,10 @@ export type Run = {
   stopErrorAt?: number;
   /** With `stopError`: no answer came to that Stop, so the run may be stopped all the same. */
   stopUnconfirmed?: true;
-  /** On the engine: this app sent the run's message again, and the copy is in its task. */
+  /** On the engine: the run's message was sent again, and the copy is in its task. */
   sentAgain?: true;
+  /** On the engine: how many of the person's messages Try again sends, when more than one. */
+  sendsAgain?: number;
   /** Highest per-run `agent` event seq seen, for gap detection. */
   lastSeq: number | null;
   /** The terminal lifecycle or chat event's structured fields, when it carried any. */
@@ -4239,7 +4241,8 @@ export function echoesRunError(text: string, run: Run): boolean {
 /**
  * The row of a stopped or failed run that history holds, between its message and `at`, that its
  * ending speaks for: its last text, when the gateway wrote the failure as that row (`echo`, the
- * card says it once), or a reply the gateway had not reported complete (`incomplete`).
+ * card says it once), or a reply the gateway had not reported complete (`incomplete`). The engine
+ * names each row's run (`endReadWhole`), so another task's answer that came below is never taken.
  */
 export function cutRow(
   run: Run,
@@ -4257,6 +4260,7 @@ export function cutRow(
       (item) =>
         item.role === "assistant" &&
         item.runless !== true &&
+        (run.endReadWhole !== true || item.runId === run.id) &&
         item.blocks.some((block) => block.kind === "text" && block.text.trim()),
     );
   if (!last || stopNoteSaysCut(run)) return null;

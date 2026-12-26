@@ -441,6 +441,7 @@ export const PROJECT: Record<string, Projector> = {
       ...(typeof payload.replyTo === "object" && payload.replyTo !== null
         ? { replyTo: payload.replyTo as NonNullable<Message["replyTo"]> }
         : {}),
+      ...(typeof payload.again === "string" && { again: payload.again }),
       // As the engine keeps it: only a message a client sent has the command that sent it.
       commandId: payload.byClient === true ? commandIdOf(event.commandId) : null,
       createdAt: event.occurredAt,

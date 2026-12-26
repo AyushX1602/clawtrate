@@ -5,6 +5,7 @@ import { cancelTaskEffects } from "../effects.ts";
 import { page } from "../log.ts";
 import { broughtMarks, keptWriter } from "../moved-writer.ts";
 import { stmt } from "../statements.ts";
+import { forgetAgain } from "../turns/again-kept.ts";
 import type {
   Payload,
   Projector,
@@ -602,6 +603,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
   "task.deleted"(db, event) {
     const taskId = String(event.taskId);
     keepDeletedRuns(db, taskId, event.occurredAt);
+    forgetAgain(db, "SELECT id FROM messages WHERE task_id = ?", taskId);
     for (const table of ["turn_homes", "turn_usage"]) {
       db.prepare(
         `DELETE FROM ${table} WHERE turn_id IN (SELECT id FROM turns WHERE task_id = ?)`,

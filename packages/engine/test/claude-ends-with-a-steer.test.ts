@@ -25,6 +25,8 @@ type RunQuery = NonNullable<ClaudeAdapterOptions["run"]>;
 /** One start of the program: the words it got, what it says, and its end. */
 interface Program {
   readonly got: string[];
+  /** The ids those words came under. */
+  readonly ids: string[];
   says(frame: Record<string, unknown>): void;
   /** Answers the start request, as a program that has started does. */
   starts(): void;
@@ -46,6 +48,7 @@ async function firstRuns() {
   const run: RunQuery = ({ prompt, options }) => {
     const frames: Record<string, unknown>[] = [];
     const got: string[] = [];
+    const ids: string[] = [];
     let over = false;
     let wake = () => {};
     const answer = Promise.withResolvers<object>();
@@ -58,6 +61,7 @@ async function firstRuns() {
     };
     const program: Program = {
       got,
+      ids,
       ends,
       starts: () => answer.resolve({ commands: [] }),
       says: (frame) => {
@@ -67,7 +71,11 @@ async function firstRuns() {
     };
     programs.push(program);
     void (async () => {
-      for await (const { message } of prompt) if (!over) got.push(JSON.stringify(message.content));
+      for await (const { message, uuid } of prompt) {
+        if (over) continue;
+        got.push(JSON.stringify(message.content));
+        ids.push(String(uuid));
+      }
     })();
     at.next(program);
     async function* out() {
@@ -143,9 +151,19 @@ async function firstRuns() {
   const turns = () => record.snapshot(taskId).turns;
   const messages = () => record.snapshot(taskId).messages.map(({ text }) => text);
   const statuses = () => turns().map((turn) => turn.failureKind ?? turn.status);
+  /** Try again on the first run, or the `which`th, pressed once; why nothing went, or null. */
+  const again = (which = 0) => {
+    const payload = { taskId, again: turns()[which]!.messageId };
+    return record.commit({ id: randomUUID(), kind: "message.send", payload, at: clock.now() })
+      .receipt.error;
+  };
+  const failure = () => turns()[0]?.failureMessage;
   const stop = (turnId: string) =>
     record.commit({ id: randomUUID(), kind: "turn.stop", payload: { turnId }, at: clock.now() });
-  return { at, programs, clock, send, times, statuses, version, turns, messages, stop, close };
+  return {
+    ...{ at, programs, clock, send, times, statuses, version, turns, messages, stop, close },
+    ...{ record, taskId, again, failure },
+  };
 }
 
 /** `firstRuns` with three more waiting, and "First" ended with its program. */
@@ -358,3 +376,34 @@ it.each([
     expect(e.times("Second")).toBe(0);
   },
 );
+
+it("#6185: says that Claude Code may not have the last message, and Try again sends both, once", async () => {
+  const e = await firstRuns();
+  e.programs[0]!.says({ type: "system", subtype: "init", tools: [], mcp_servers: [] });
+  e.send("Extra");
+  await vi.waitFor(() => expect(e.times("Extra")).toBe(1));
+  e.programs[0]!.ends();
+  await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended"]));
+  expect(e.failure()).toContain("stopped before Clawtrate could tell whether");
+  await settled();
+  expect(e.programs).toHaveLength(1);
+  expect(e.again()).toBeNull();
+  expect(e.again()).toBe("That turn was tried again already.");
+  e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+  await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+  await vi.waitFor(() => expect(e.programs[1]!.got).toHaveLength(1));
+  expect(e.programs[1]!.got[0]).toContain("First\\n\\nExtra");
+});
+
+it("#6185: once Claude Code showed that it took the last message, its end leaves no doubt of it", async () => {
+  const e = await firstRuns();
+  const [program] = e.programs;
+  program!.says({ type: "system", subtype: "init", tools: [], mcp_servers: [] });
+  e.send("Extra");
+  await vi.waitFor(() => expect(program!.ids).toHaveLength(2));
+  program!.says({ type: "command_lifecycle", state: "started", command_uuid: program!.ids[1] });
+  await settled();
+  program!.ends();
+  await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended"]));
+  expect(e.failure() ?? "").not.toContain("could tell whether");
+});

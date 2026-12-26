@@ -3530,6 +3530,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       pushKinds: true,
       routineRestore: true,
       sendsAtReset: true,
+      sendsRunAgain: true,
       ...(callsOn && { calls: true as const }),
       briefs: true,
       briefRoutines: true,

@@ -97,6 +97,7 @@ export function welcomed(
     botTeamOpen: frame.botTeams?.open === true,
     routineRestore: frame.routineRestore === true,
     sendsAtReset: frame.sendsAtReset === true,
+    sendsRunAgain: frame.sendsRunAgain === true,
     routineGuards: frame.routineGuards === true,
     checksBots: frame.checksBots === true,
     macComputer: frame.macComputer === true && frame.scopes.includes("manage"),

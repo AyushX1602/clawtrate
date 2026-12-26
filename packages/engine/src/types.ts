@@ -228,6 +228,10 @@ export interface StateView
    * bot's, a check-in's, an import's or the first message of a task a bot started.
    */
   sentByClient(id: string): boolean;
+  /** The message that sent this one again (`message.send`'s `again`), while it is there. */
+  sentAgain(messageId: string): string | undefined;
+  /** Whether words are still being given to the turn: what came of them isn't written yet. */
+  givingInto(turnId: string): boolean;
   /** Whether the task is its bot's main one or began with a person's words: no routine's, no other bot's. */
   begunByPerson(taskId: string): boolean;
   /** What the bot works without while it asks first, as a chat of its said last (`turn.asks-without`). */

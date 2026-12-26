@@ -468,6 +468,8 @@ function fitsEvent(event: Members): boolean {
         maybe(failure.notChecked, (flag) => flag === true) &&
         maybe(failure.free, (flag) => flag === true) &&
         maybe(failure.tooOld, (flag) => flag === true) &&
+        maybe(failure.unsure, (flag) => flag === true) &&
+        maybe(failure.steersUnsaid, (flag) => flag === true) &&
         maybe(failure.withoutPlugins, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
@@ -599,6 +601,8 @@ const FLAGS: Record<string, readonly string[]> = {
     "rulesOverruled",
     "notChecked",
     "tooOld",
+    "unsure",
+    "steersUnsaid",
     "withoutPlugins",
   ],
 };

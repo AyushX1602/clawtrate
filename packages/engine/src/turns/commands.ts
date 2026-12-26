@@ -24,6 +24,7 @@ import { ENGINE_CARD, letInByYes } from "../chat/tables.ts";
 import { hasAccountsToClose, ONLY_THEIRS } from "../chat/work.ts";
 import { cantPassOnTo, keptFromBot } from "../connections/google-models.ts";
 import { mailChanged } from "../connections/record.ts";
+import { goesAgain } from "./again.ts";
 import { messageQuotes } from "./quotes.ts";
 import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
 import { taskResult } from "./task-result.ts";
@@ -368,6 +369,8 @@ export function sendToTask(
     work?: number;
     /** It holds someone else's words. */
     others?: true;
+    /** The message whose failed run it sends again (`turns/again.ts`). */
+    again?: string;
   } = {},
   task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
@@ -432,7 +435,7 @@ function firstOfAsked(state: StateView, request: AgentRequest): { firstMessageId
   return turn === undefined ? {} : { firstMessageId: firstMessageOf(state, turn) };
 }
 
-const answerBody = (request: AgentRequest, answer: Answer): string =>
+export const answerBody = (request: AgentRequest, answer: Answer): string =>
   `Answer to "${request.prompt}": ${answerWords(request, answer)}`;
 
 /** The answer as the turn that asked took it (`answerInTurn`), while it has no turn of its own. */
@@ -1633,18 +1636,23 @@ const PERSON: Record<string, Decider> = {
     const task = taskId === undefined ? undefined : state.task(taskId);
     if (taskId === undefined || task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt !== null) return { refused: ARCHIVED };
+    const { again: first } = command.payload;
+    const again = first === undefined ? undefined : goesAgain(state, task, command, first);
+    if (again !== undefined && "refused" in again) return again;
     // Refused before anything is kept, so the person's words stay where they wrote them.
     const unsendable =
-      whyNotRunnable(state, task) ?? whyCommandRefused(state, task.botId, command.payload.text);
+      whyNotRunnable(state, task) ??
+      whyCommandRefused(state, task.botId, again?.body ?? command.payload.text);
     if (unsendable !== undefined) return { refused: unsendable };
-    const checked = checkedMessage(state, taskId, command.payload, { task, from: command.from });
+    const checked =
+      again ?? checkedMessage(state, taskId, command.payload, { task, from: command.from });
     if ("refused" in checked) return checked;
     const { body } = checked;
     if (checked.carries.quotes && runsCommand(state, task.botId, body))
       return {
         refused: "This command doesn't take quotes. Remove the command or the quotes to send it.",
       };
-    const replyTo = repliedTo(state, task, command.payload.replyTo);
+    const replyTo = again ? again.replyTo : repliedTo(state, task, command.payload.replyTo);
     if (replyTo === null) return { refused: NOT_IN_TASK };
     const call = saidIn(state, task, command.payload.call);
     if (typeof call === "string") return { refused: call };
@@ -1654,11 +1662,14 @@ const PERSON: Record<string, Decider> = {
       ...checked.carries,
       ...(replyTo && { replyTo }),
       ...(call && { call }),
+      ...(again && { again: String(first) }),
     };
     const running = state.runningTurn(taskId);
-    // Asked to wait (`queue`), it waits for a turn of its own even beside a turn that takes it.
+    // Asked to wait (`queue`), or sent again, it waits for a turn of its own even beside a turn that
+    // takes it.
     if (
       running === undefined ||
+      again !== undefined ||
       command.payload.queue === true ||
       !running.canSteer ||
       running.stopRequested ||
@@ -2940,6 +2951,10 @@ export const unsaidLine = (program: string, bot: string): string =>
 /** The same of one it never answered before it ended. */
 export const stoppedUnsaidLine = (program: string, bot: string): string =>
   `${program} stopped before Clawtrate could tell whether ${bot} got this. Check what ${bot} did before you send it again.`;
+
+/** What is said of a run whose program ended before it showed that it took each message sent in. */
+export const steersUnsaidLine = (program: string, bot: string): string =>
+  `${program} stopped before Clawtrate could tell whether ${bot} got everything you sent. Check what ${bot} did before you send it again.`;
 
 /** Why the steered `message` ends failed: its program is `silent` or `stopped`, or the engine ended. */
 function unsaid(state: StateView, message: Message, why: "silent" | "stopped" | undefined) {

@@ -1,9 +1,11 @@
 // Sending a person's message again on the engine: a turn that failed (Try again), and a message
 // whose turn never started, sent again and the copy that never ran removed so the conversation
-// keeps one row. Each is a new `message.send` with the same words, links and files, the files named
-// by the ids the engine holds them under: nothing is read back or put again. One press sends once.
+// keeps one row. Each is one new `message.send`: the engine sends all the person said into that run
+// from its own record (`again`), and one press, or one on each of two devices, sends once. An engine
+// from before that is sent the first message's words, links and files, the files by the ids it holds
+// them under. Nothing is read back or put again.
 import { unsureSend, type BridgeCommand, type RunRawRead } from "@clawtrate/core";
-import type { Message } from "@clawtrate/engine/wire";
+import { saidInto, type Message } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { briefOf } from "../fold/transcript.ts";
@@ -77,33 +79,85 @@ function personMessage(viewer: Viewer, key: string, id: string): Message {
   return message;
 }
 
+/** The message that sent `message` again, from any device, once the task's record holds it. */
+const copyOf = (client: EngineClient, key: string, message: Message): string | undefined =>
+  client.record(key)?.messages.find((each) => each.again === message.id)?.id;
+
+/** What the engine sends again for `message` from its record; undefined when it is sent from here. */
+function saidWith(client: EngineClient, key: string, message: Message): Message[] | undefined {
+  const record = client.record(key);
+  if (client.state.connection.sendsRunAgain !== true || record === undefined) return undefined;
+  const attempts = record.turns.filter((turn) => turn.messageId === message.id);
+  const status = attempts.at(-1)?.status;
+  return status === "failed" || status === "stopped"
+    ? saidInto(attempts, record.messages)
+    : undefined;
+}
+
 /**
- * A new message of the same words, the tasks it linked and its files, by the ids the engine holds
- * them under. A file the engine no longer holds refuses the whole send, in its words.
+ * All the person said into the run of `message`, as one new message. It gets a run of its own, so it
+ * waits for one that is going on and never joins it. Sent already, from here or another device, it
+ * is that message. A file the engine no longer holds refuses the whole send, in its words.
  */
-function sendCopy(
+async function sendCopy(
   client: EngineClient,
   key: string,
   message: Message,
   past?: true,
 ): Promise<string> {
-  const attachments = message.files.map((file) => ({
+  const known = copyOf(client, key, message);
+  if (known !== undefined) return known;
+  const said = saidWith(client, key, message);
+  try {
+    return await sendRow(client, key, message, said, past);
+  } catch (error) {
+    const copy = error instanceof EngineRefusal ? copyOf(client, key, message) : undefined;
+    if (copy === undefined) throw error;
+    return copy;
+  }
+}
+
+/** Sends it, with its row in the outbox meanwhile. `said`: the messages the engine sends as one. */
+function sendRow(
+  client: EngineClient,
+  key: string,
+  message: Message,
+  said: Message[] | undefined,
+  past?: true,
+): Promise<string> {
+  const given = (said ?? [message]).flatMap((each) => each.files);
+  const attachments = given.map((file) => ({
     fileName: file.name,
     mimeType: file.type,
     sizeBytes: file.size,
   }));
-  const files = message.files.map((file) => ({ fileId: file.id }));
+  const files = given.map((file) => ({ fileId: file.id }));
+  const words = (said ?? [message])
+    .map((each) => each.text)
+    .filter((text) => text.trim() !== "")
+    .join("\n\n");
   const answered = message.replyTo?.messageId;
+  // An engine from before takes no `queue`: there the engine decides, as it always has.
+  const queue = client.state.connection.queueSends === true;
   return client.sending(
     key,
     {
-      text: message.text,
+      text: words,
       attachments,
       files,
       quotes: message.quotes,
       ...(answered && { replyToId: answered }),
+      ...(queue && { queue: true as const }),
     },
     async (outgoing) => {
+      const own = {
+        ...(queue && !outgoing.now && { queue: true as const }),
+        ...(past && { pastWeekLimit: true as const }),
+      };
+      if (said !== undefined) {
+        const payload = { taskId: key, again: message.id, ...own };
+        return (await client.command("message.send", payload, outgoing)).made[0]!;
+      }
       // A link the person took back stays taken back.
       const keys = message.links
         .filter((link) => link.state !== "unlinked")
@@ -116,7 +170,7 @@ function sendCopy(
         ...(message.files.length === 0 ? {} : { files: message.files.map((file) => file.id) }),
         ...(answered !== undefined && { replyTo: answered }),
         ...links,
-        ...(past && { pastWeekLimit: true as const }),
+        ...own,
       };
       const { made } = await client.command("message.send", payload, outgoing);
       return made[0]!;
@@ -161,6 +215,9 @@ async function retryNotRun(command: NotRun, viewer: Viewer): Promise<void> {
       await client.command("message.delete", { messageId: message.id });
       return { messageId };
     } catch (error) {
+      // Another device sent it and removed this one.
+      const gone = !client.record(key)?.messages.some((each) => each.id === message.id);
+      if (error instanceof EngineRefusal && gone) return { messageId };
       return error instanceof EngineRefusal
         ? { messageId, kept: error }
         : { messageId, failed: error };

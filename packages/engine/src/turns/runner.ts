@@ -130,7 +130,12 @@ import { signInNeededLine, signInWithoutPluginsLine } from "../agents/installers
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
-import { personCanSendAgain, stoppedUnsaidLine, whyNotRunnable } from "./commands.ts";
+import {
+  personCanSendAgain,
+  steersUnsaidLine,
+  stoppedUnsaidLine,
+  whyNotRunnable,
+} from "./commands.ts";
 import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
 import { prepareReports } from "../bots/hold-windows.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
@@ -2913,14 +2918,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           const line = programNeedsLine(name, old, computerOf(held.machine));
           return finish(turn, "failed", { kind: "other" }, line);
         }
-        if (
-          event.outcome === "failed" &&
-          event.failure.kind === "process_ended" &&
-          event.failure.unsure === true
-        ) {
+        if (event.outcome === "failed" && event.failure.kind === "process_ended") {
+          const { steersUnsaid, unsure } = event.failure;
+          // Of a message given while it ran as well, the line speaks of everything that was sent.
+          const line = steersUnsaid ? steersUnsaidLine : unsure ? stoppedUnsaidLine : undefined;
           const name = agentNames[held.agent] ?? held.agent;
-          const line = stoppedUnsaidLine(name, botName(held.botId));
-          return finish(turn, "failed", event.failure, line, true);
+          if (line !== undefined)
+            return finish(turn, "failed", event.failure, line(name, botName(held.botId)), true);
         }
         // All it said was the line that asks for more: once, the turn goes on with that.
         if (event.outcome === "finished" && turn.more && turn.asks?.of && !turn.asks.said) {

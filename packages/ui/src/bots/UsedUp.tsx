@@ -79,6 +79,17 @@ export function useNowUntil(resets: readonly (number | null | undefined)[]): num
   return now;
 }
 
+/** By a Try again that sends more than one message: how many (`Run.sendsAgain`). */
+export function SendsAll({ count, className }: { count: number | undefined; className: string }) {
+  if (count === undefined) return null;
+  const all = count === 2 ? "both" : `all ${count}`;
+  return (
+    <p className={className} data-testid="sends-all">
+      Try again sends {all} messages from this run.
+    </p>
+  );
+}
+
 /** The not-run card's Try again, as the card holds it: null where it has none. */
 export type Retry = {
   send: () => void;
@@ -153,6 +164,7 @@ export function UsedUp({
   help,
   retry,
   atReset = null,
+  sendsAgain,
   runNow,
 }: {
   runId: string;
@@ -165,6 +177,8 @@ export function UsedUp({
   help?: ReactNode;
   retry: Retry | null;
   atReset?: AtReset | null;
+  /** How many messages either Try again sends, when more than one. */
+  sendsAgain?: number | undefined;
   /** On a routine's run: Run now, where a person's message is sent again. */
   runNow?: RunNowParts | undefined;
 }) {
@@ -227,6 +241,9 @@ export function UsedUp({
       )}
       {movedTo === undefined && atReset && (
         <WaitsForReset atReset={atReset} now={now} className="fr-line" />
+      )}
+      {((canRetry && !retry.refusing) || again) && (
+        <SendsAll count={sendsAgain} className="fr-line" />
       )}
       {canRetry && retry.atLimit}
       {runNow?.under}

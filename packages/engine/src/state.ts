@@ -56,6 +56,7 @@ import {
   TURN_PROJECTORS,
   turnView,
 } from "./turns/state.ts";
+import { againOf, keepAgain, sentAgain } from "./turns/again-kept.ts";
 import { RETRY_PROJECTORS, retryMayCome, retryView } from "./turns/retry.ts";
 import { ROUTINE_SKIPPED_LINE, runLimitView } from "./turns/run-limit.ts";
 import { keepWeekTold, weekLimitView } from "./turns/week-limit.ts";
@@ -230,10 +231,17 @@ export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
   }
   const states = linkIds !== null ? linkStates(db, linkIds) : EMPTY_STATES;
   const handed = handedTos(db, rows);
+  const again = againOf(db, rows);
   return rows.map((row, i) => {
     const message = toMessage(row, states, parsedLinks?.[i] ?? EMPTY_LINKS);
     const handedTo = handed?.[i];
-    return handedTo === undefined ? message : { ...message, handedTo };
+    const first = again?.get(message.id);
+    if (handedTo === undefined && first === undefined) return message;
+    return {
+      ...message,
+      ...(handedTo !== undefined && { handedTo }),
+      ...(first !== undefined && { again: first }),
+    };
   });
 }
 
@@ -656,6 +664,7 @@ export function stateView(
       const row = stmt(db, SQL_HELD_FILE).get(id, taskId);
       return row === undefined ? undefined : toStored(row);
     },
+    sentAgain: (messageId) => sentAgain(db, messageId),
     sentByClient(id) {
       return stmt(db, SQL_SENT_BY_CLIENT).get(id)?.by_client === 1;
     },
@@ -1029,6 +1038,8 @@ export const PROJECTORS: Record<string, Projector> = {
     passGoogleRead(db, event.payload.checkInId, event.taskId);
     if (handed !== undefined) handOff(db, event, handed);
     if (typeof event.payload.via === "string") writeMeta(db, HEARD_SERVICE, 1);
+    if (typeof event.payload.again === "string")
+      keepAgain(db, text(event, "messageId"), event.payload.again);
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
