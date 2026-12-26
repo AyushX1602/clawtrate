@@ -110,6 +110,9 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory": "read",
   // The person's profile alone, with who saved each item.
   "profile.memory": "read",
+  // One of their items as its file holds it, which an edit starts from (#6382).
+  "bot.memory.source": "manage",
+  "profile.memory.source": "manage",
   // One item a bot replaced in a turn: what it was, what it is, and what it reads now.
   "bot.memory.change": "read",
   // What a bot has of what a person gave it, and the text of one file it was given (#3857).
@@ -270,6 +273,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.kept-always.remove": "manage",
   // One memory item changed or removed, saved as the person's.
   "bot.memory.item": "manage",
+  // One item's source changed, only while its file is as it was listed (#6382).
+  "bot.memory.edit": "manage",
   // An item a bot forgot, put back from its archive as the bot saved it.
   "bot.memory.restore": "manage",
   // An item a bot replaced, put back as it was while it still reads what the bot replaced it with.
@@ -278,6 +283,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory.add": "manage",
   // One item of the person's profile changed or removed, or added, with no bot named.
   "profile.memory.item": "manage",
+  "profile.memory.edit": "manage",
   "profile.memory.add": "manage",
   // A file of the person's given to a bot to use, or taken out of its files again (#3857).
   "bot.reference.add": "manage",

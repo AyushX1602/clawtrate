@@ -242,6 +242,20 @@ it("#6117: editing a memory retries without losing another item saved in the mea
   expect(e.attempts).toEqual([0, 100]);
 });
 
+it.each(["bot", "profile"])(
+  "#6382: an edit of a note's source in a held %s file is tried again, and saved once",
+  async (whose) => {
+    const e = await setUp(whose === "bot" ? "MEMORY.md" : "profile/USER.md", "EBUSY");
+    const { id, revision } = e.memory()[0]!;
+    const saved = e.peer.call(`${whose}.memory.edit`, { botId, id, revision, text });
+    await e.ping();
+    e.clock.advance(100);
+    expect(await saved).toMatchObject({ ok: true });
+    expect(e.attempts).toEqual([0, 100]);
+    expect(e.read()).toBe(text);
+  },
+);
+
 it.each(["add", "item"])("#6117: profile.memory.%s retries the same held profile", async (kind) => {
   const e = await setUp("profile/USER.md", "EBUSY");
   const payload = kind === "add" ? { text } : { id: e.memory()[0]!.id, text };

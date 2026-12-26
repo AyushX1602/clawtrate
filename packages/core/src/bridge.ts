@@ -22,6 +22,7 @@ import {
   type MemoryChange,
   type MemoryDocument,
   type MemoryItems,
+  type MemoryItemSource,
   type MemoryList,
   type TurnContext,
   type MemoryScope,
@@ -842,6 +843,26 @@ export type BridgeCommand =
       botId: string;
       id: string;
       text: string | null;
+      stamp: GatewayStamp;
+    }
+  /**
+   * On the engine: one memory item as its file holds it, for an edit to start from (#6382), of a bot
+   * or, for null, of the person's profile alone. `revision` is the one it was listed with.
+   */
+  | {
+      type: "readMemoryItemSource";
+      botId: string | null;
+      id: string;
+      revision: string;
+      stamp: GatewayStamp;
+    }
+  /** On the engine: that source changed, only while its file is as it was listed. */
+  | {
+      type: "editMemoryItemSource";
+      botId: string | null;
+      id: string;
+      revision: string;
+      text: string;
       stamp: GatewayStamp;
     }
   /** On the engine: one memory item added to a scope, a task's notes by `taskId`, saved as the person's. */
@@ -2247,6 +2268,8 @@ export type BridgeResultByType = {
   listMemoryItems: MemoryItems;
   readTurnContext: TurnContext;
   changeMemoryItem: void;
+  readMemoryItemSource: MemoryItemSource;
+  editMemoryItemSource: void;
   addMemoryItem: void;
   listProfileItems: MemoryItems;
   changeProfileItem: void;
@@ -5990,6 +6013,20 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return command.type === "changeProfileItem"
         ? { type: command.type, ...change }
         : { type: command.type, botId: botId(command.botId), ...change };
+    }
+    case "readMemoryItemSource":
+    case "editMemoryItemSource": {
+      const about = {
+        botId: command.botId === null ? null : botId(command.botId),
+        id: id(command.id, "memory id"),
+        revision: id(command.revision, "memory revision"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+      if (command.type === "readMemoryItemSource") return { type: command.type, ...about };
+      const { text } = command;
+      if (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES)
+        throw new Error("The memory exceeds the edit limit.");
+      return { type: command.type, ...about, text };
     }
     case "addProfileItem": {
       const { text } = command;
