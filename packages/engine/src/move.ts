@@ -34,7 +34,7 @@ import {
   keyOn,
 } from "./bots/index.ts";
 import { notesArrived } from "./bots/note-rows.ts";
-import { noteCame } from "./bots/notes.ts";
+import { noteCame, notesIn } from "./bots/notes.ts";
 import { line, MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
 import { RECEIVED_FOLDER } from "./bots/received.ts";
 import {
@@ -1344,7 +1344,6 @@ export function moveLander(options: {
         try {
           const here = readBotFileBytes(botsRoot, botId, name);
           writeBotFile(botsRoot, botId, name, read, here.hash);
-          noteCame(record, botId, name, read, now());
           record.keepLastLook(botId, null);
         } catch (error) {
           if (error instanceof BotError) break;
@@ -1448,6 +1447,8 @@ export function moveLander(options: {
         // Again, after a try whose answer never reached the machine, or a dropped try's for a bot
         // moved on here by its owner since: nothing changes.
         if (back(row) || (body.dropped === true && row.arrived)) return said;
+        for (const { name } of notesIn(join(botsRoot, row.id)))
+          noteCame(record, row.id, name, readBotFileBytes(botsRoot, row.id, name).bytes!, now());
         taken("move.arrived", { botId: landing(row), machineId });
         // No more of its chats comes, nor of one deleted before its bot arrived.
         record.view((state) => {
