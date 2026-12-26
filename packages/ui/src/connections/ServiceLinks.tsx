@@ -1105,7 +1105,11 @@ export function useServiceLinks({
                 <SettingsRow
                   icon={<ReplyIcon />}
                   title={SERVICE_WORDS.askName}
-                  line={SERVICE_WORDS.askLine[service]}
+                  line={
+                    service === "slack" && !chat
+                      ? SERVICE_WORDS.askLinked
+                      : SERVICE_WORDS.askLine[service]
+                  }
                 />
                 <SettingsRow icon={<DownloadIcon />} title={files.name} line={files.line} />
                 {service === "slack" && (
