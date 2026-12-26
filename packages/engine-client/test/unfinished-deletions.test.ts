@@ -132,6 +132,19 @@ async function before(
   }
 }
 
+it("#6133: an engine from before the list has nothing left, and one that can't be asked isn't read", async () => {
+  const { address } = await engine([]);
+  const me = await peer(address, {
+    // Asked under a kind it doesn't know, as an engine from before is.
+    rewrite: (frame) => {
+      if (frame.kind === "bots.unfinished") frame.kind = "bots.unfinished.later";
+    },
+  });
+  expect(await list(me)).toEqual([]);
+  me.client.stop();
+  await expect(list(me)).rejects.toThrow();
+});
+
 it("#6133: a deletion that left files is listed with the bot's folder, and Delete finishes it", async () => {
   const { first, me, botId, folder } = await setup();
   expect(await list(me)).toEqual([]);
