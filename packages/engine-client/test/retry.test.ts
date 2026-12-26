@@ -264,6 +264,81 @@ describe("Try again on a turn that failed, on the engine", () => {
   });
 });
 
+describe("#1313: Try again while a newer run goes on, with an agent that takes messages as it works", () => {
+  /** A chat whose first message failed, and whose next one's run goes on until `release`. */
+  async function besideNewer() {
+    const held = Promise.withResolvers<void>();
+    const { address, agent } = await engine([FAIL, [{ type: "pause", ms: 1 }], ANSWER], {
+      agent: { clock: { sleep: () => held.promise }, capabilities: { canSteer: true } },
+    });
+    const me = await peer(address);
+    const { key } = await me.apply({ type: "newTask", botId: await bot(me), label: "Plan" });
+    await me.apply({ type: "openSession", key });
+    const send = (text: string) =>
+      me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+    const turns = () => me.client.record(key)?.turns ?? [];
+    const { messageId } = await send("Water the beds");
+    await until(me.client, () => turns()[0]?.status === "failed");
+    await send("Now the ferns");
+    await until(me.client, () => turns()[1]?.status === "running" && turns()[1]!.canSteer);
+    const again = await me.apply({ type: "sendAgain", key, messageId });
+    const outbox = () => me.client.state.transcripts[key]!.outbox;
+    // It shows as every message of the person's that waits.
+    const [row] = await until(me.client, () => outbox()[0]?.status === "queued" && outbox());
+    expect(row).toMatchObject({ id: again.messageId, text: "Water the beds", mode: "queue" });
+    expect(turns().map((turn) => turn.status)).toEqual(["failed", "running", "queued"]);
+    return { me, key, agent, turns, outbox, again: again.messageId, release: held.resolve };
+  }
+
+  it("#1313: waits for that run, never reaches it, and then gets a run of its own", async () => {
+    const { me, key, agent, turns, release } = await besideNewer();
+    release();
+    await answered(me, key);
+    await until(me.client, () => turns()[2]?.status === "finished");
+    expect(agent.steered).toEqual([]);
+    expect(agent.started.map((turn) => turn.text)).toEqual([
+      "Water the beds",
+      "Now the ferns",
+      "Water the beds",
+    ]);
+  });
+
+  it.each(["takeBackMessage", "cancelQueued", "stopRun"] as const)(
+    "#1313: is let go while it waits by %s, and the newer run goes on",
+    async (type) => {
+      const { me, key, agent, turns, outbox, again, release } = await besideNewer();
+      if (type === "stopRun") await me.apply({ type, key, runId: turns()[2]!.id });
+      else {
+        const given = await me.apply({ type, key, messageId: again });
+        if (type === "takeBackMessage") expect(given).toMatchObject({ text: "Water the beds" });
+      }
+      await until(me.client, () => outbox().length === 0);
+      expect(turns()[1]!.status).toBe("running");
+      release();
+      await until(me.client, () => turns()[1]!.status === "finished");
+      expect(agent.started.map((turn) => turn.text)).toEqual(["Water the beds", "Now the ferns"]);
+    },
+  );
+
+  it("#1313: an engine from before is never sent `queue`; it decides as it always has", async () => {
+    const { address } = await engine([FAIL, ANSWER]);
+    const me = await peer(address, {
+      reshape(frame) {
+        if (frame.t === "welcome") delete frame.queueSends;
+      },
+    });
+    const { key } = await me.apply({ type: "newTask", botId: await bot(me), label: "Plan" });
+    await me.apply({ type: "openSession", key });
+    const text = "Water the beds";
+    const sent = { type: "sendMessage", key, text, mode: "auto", attachmentIds: [] } as const;
+    const { messageId } = await me.apply(sent);
+    await until(me.client, () => me.client.record(key)?.turns[0]?.status === "failed");
+    await me.apply({ type: "sendAgain", key, messageId });
+    expect(frames(me, "message.send").at(-1)!.payload).not.toHaveProperty("queue");
+    await answered(me, key);
+  });
+});
+
 describe("#5276: a message sent again when the plan resets", () => {
   const HOUR = 3_600_000;
   /** A chat whose last message answers an earlier one and stopped on a limit that resets in an hour. */

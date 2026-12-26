@@ -79,7 +79,8 @@ function personMessage(viewer: Viewer, key: string, id: string): Message {
 
 /**
  * A new message of the same words, the tasks it linked and its files, by the ids the engine holds
- * them under. A file the engine no longer holds refuses the whole send, in its words.
+ * them under. A file the engine no longer holds refuses the whole send, in its words. It gets a run
+ * of its own, so it waits for one that is going on and never joins it.
  */
 function sendCopy(
   client: EngineClient,
@@ -94,6 +95,8 @@ function sendCopy(
   }));
   const files = message.files.map((file) => ({ fileId: file.id }));
   const answered = message.replyTo?.messageId;
+  // An engine from before takes no `queue`: there the engine decides, as it always has.
+  const queue = client.state.connection.queueSends === true;
   return client.sending(
     key,
     {
@@ -102,6 +105,7 @@ function sendCopy(
       files,
       quotes: message.quotes,
       ...(answered && { replyToId: answered }),
+      ...(queue && { queue: true as const }),
     },
     async (outgoing) => {
       // A link the person took back stays taken back.
@@ -116,6 +120,7 @@ function sendCopy(
         ...(message.files.length === 0 ? {} : { files: message.files.map((file) => file.id) }),
         ...(answered !== undefined && { replyTo: answered }),
         ...links,
+        ...(queue && !outgoing.now && { queue: true as const }),
         ...(past && { pastWeekLimit: true as const }),
       };
       const { made } = await client.command("message.send", payload, outgoing);
