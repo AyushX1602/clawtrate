@@ -212,6 +212,7 @@ import { computerAsking } from "../host/computer-asks.ts";
 import { carryAppSettings, pageSettings } from "../host/app-settings.ts";
 import { carryComputers } from "../host/computer-requests.ts";
 import { savedViews } from "../host/saved-view.ts";
+import { answerWaitingFiles } from "../host/waiting-files.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
 import {
   backgroundEngineHome,
@@ -891,7 +892,7 @@ function lockDownSession(): void {
   ses.setPermissionCheckHandler((_contents, permission) => allowedPermission(permission));
 }
 
-/** A Mac close ends a dialog or a pending rename. Only a real quit stops an accepted stream. */
+/** Putting the Mac window away cancels unanswered dialogs. A chosen save keeps going. */
 let saveWindow = new AbortController();
 const quitSaves = new AbortController();
 /** Only writes count towards a quit, never an unanswered save dialog. */
@@ -922,7 +923,8 @@ async function saveHeld(
   name: string,
 ): Promise<SaveResult> {
   const gone = new AbortController();
-  const signal = AbortSignal.any([gone.signal, saveWindow.signal, quitSaves.signal]);
+  const signal = AbortSignal.any([gone.signal, quitSaves.signal]);
+  const dialog = saveWindow.signal;
   const drop = () => {
     gone.abort();
     saves.release(ticket);
@@ -936,7 +938,7 @@ async function saveHeld(
   try {
     const chosen = await askWhere(contents, name);
     const data = saves.get(ticket);
-    if (chosen.canceled || !chosen.filePath || !data || signal.aborted)
+    if (chosen.canceled || !chosen.filePath || !data || signal.aborted || dialog.aborted)
       return { status: "cancelled" };
     const write = writeExactly(
       { readFile, writeFile, rename, rm, stat },
@@ -995,11 +997,7 @@ async function saveHanded(
       chosen.filePath,
       file.size,
       untilStopped(file.pieces(), signal),
-      async (path) => {
-        await markDownloaded(path);
-        // A close while the bytes arrived left the save running. A close from here stops retries.
-        saveWindow.signal.addEventListener("abort", drop, { once: true, signal });
-      },
+      markDownloaded,
       signal,
     );
     return await finishSave(signal, write);
@@ -1139,7 +1137,12 @@ async function startOnEngine(): Promise<boolean> {
     : null;
   secureBox = box;
   if (box !== null && KEYCHAIN_CHECK) console.log(KEYCHAIN_CHECK_SIGNALS.box);
-  const computers = sealedComputerStore(join(app.getPath("userData"), "other-computer"), box);
+  const machines = sealedMachineStore(join(app.getPath("userData"), "machine"), box);
+  const computers = sealedComputerStore(
+    join(app.getPath("userData"), "other-computer"),
+    box,
+    machines.cancelled,
+  );
   // An automated launch's own data folder, never a person's (`engineHome`).
   const home = engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData"));
   // This computer's background engine, which `open` asks before it dials this computer's own address.
@@ -1231,7 +1234,7 @@ async function startOnEngine(): Promise<boolean> {
       home: userInfo().homedir,
       localUser: userInfo().username,
     }),
-    store: sealedMachineStore(join(app.getPath("userData"), "machine"), box),
+    store: machines,
     views: savedViews(join(app.getPath("userData"), "machine-views"), box),
     // The engine package this build's release ships; a build given none answers `no-package`.
     pkg: ENGINE_PACKAGE,
@@ -1685,6 +1688,16 @@ async function startInterface(): Promise<void> {
   const sessions = new Map<number, BridgeSession>();
   ipcMain.handle("clawtrate:command", async (event, raw: unknown, origin: unknown) => {
     const command = parseBridgeCommand(raw);
+    // The files a page added are this app's to keep or let go, whichever computer is in use by now.
+    const store = policy.attachments;
+    const files =
+      store &&
+      answerWaitingFiles(
+        command,
+        store,
+        (ids) => origin !== originOf(client.state) || !store.belongTo(ids, client.state.botHomeId),
+      );
+    if (files) return files.answer;
     if (
       command.type !== "useBotHome" &&
       command.type !== "retryBotHome" &&
@@ -1712,6 +1725,8 @@ async function startInterface(): Promise<void> {
         if (window && !window.isDestroyed() && window.webContents === contents)
           notifications.calling(null);
         old?.dispose();
+        // Nothing can name the files that page added and didn't send any more.
+        policy.attachments?.releasePage(id);
       });
       session = engine!.session(policy, recovery);
       sessions.set(id, session);
@@ -1766,7 +1781,7 @@ async function startInterface(): Promise<void> {
     return sendsGoing.follow(command, session.apply(command)).catch(crossedRefusal);
   });
   // Files arrive as bytes, never as paths: a renderer cannot make this process read a file of its choosing.
-  ipcMain.handle("clawtrate:attach", (_event, raw: unknown, origin: unknown) => {
+  ipcMain.handle("clawtrate:attach", (event, raw: unknown, origin: unknown) => {
     if (origin !== originOf(client.state)) throw new NotAvailable();
     const file = raw as { name?: unknown; type?: unknown; data?: unknown } | null;
     const data = file?.data;
@@ -1779,6 +1794,7 @@ async function startInterface(): Promise<void> {
       data.byteLength,
       () => Buffer.from(data).toString("base64"),
       client.state.botHomeId,
+      event.sender.id,
     );
   });
   // Saving a file the Work pane holds: its bytes arrive, never a path; the person picks
