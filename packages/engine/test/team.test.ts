@@ -2072,7 +2072,9 @@ describe("#3617: what each role may ask for", () => {
       const move = {
         botId: e.ada,
         worksOn: "loft",
-        ...(kind === "bot.duplicate" ? { name: "Copy" } : { subscription: "codex" }),
+        ...(kind === "bot.duplicate"
+          ? { name: "Copy", sourceCreatedAt: e.record.view((state) => state.bot(e.ada)!.createdAt) }
+          : { subscription: "codex" }),
       };
       const moved = request(peer, "command", kind, move);
       await looking.promise;

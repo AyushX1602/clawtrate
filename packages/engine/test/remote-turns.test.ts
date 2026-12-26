@@ -191,7 +191,13 @@ async function shellNow(peer: Peer) {
   const shell = await until(peer, (frame) => frame.t === "shell");
   peer.send({ t: "unfollow", stream: "shell" });
   return shell as Frame & {
-    bots: { id: string; name: string; model: string | null; subscription: string }[];
+    bots: {
+      id: string;
+      name: string;
+      model: string | null;
+      subscription: string;
+      createdAt: number;
+    }[];
     tasks: { id: string; botId: string; isMain: boolean }[];
   };
 }
@@ -295,11 +301,10 @@ async function machineAndHome(
     agent: "codex",
   });
   const botId = (made.made as string[])[0]!;
-  await settle(async () => {
-    first.me.send({ t: "follow", stream: "shell" });
-    const shell = await until(first.me, (frame) => frame.t === "shell");
-    first.me.send({ t: "unfollow", stream: "shell" });
-    expect(shell.bots).toContainEqual(expect.objectContaining({ id: botId, status: "ready" }));
+  const sourceCreatedAt = await settle(async () => {
+    const bot = (await shellNow(first.me)).bots.find((bot) => bot.id === botId);
+    expect(bot).toMatchObject({ status: "ready" });
+    return bot!.createdAt;
   });
   const task = await command(first.me, "task.create", { botId, title: "Plan" });
   const taskId = (task.made as string[])[0]!;
@@ -348,6 +353,7 @@ async function machineAndHome(
     engineHome,
     work,
     botId,
+    sourceCreatedAt,
     taskId,
     machineId,
     atHome,
@@ -950,7 +956,12 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       t: "command",
       id: "copy",
       kind: "bot.duplicate",
-      payload: { botId: at.botId, worksOn: at.machineId, name: "Twin" },
+      payload: {
+        botId: at.botId,
+        worksOn: at.machineId,
+        name: "Twin",
+        sourceCreatedAt: at.sourceCreatedAt,
+      },
     });
     await shellNow(at.me);
     expect(await looks()).toBe(true);
@@ -980,7 +991,12 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
         t: "command",
         id,
         kind: "bot.duplicate",
-        payload: { botId: at.botId, worksOn: at.machineId, name: id },
+        payload: {
+          botId: at.botId,
+          worksOn: at.machineId,
+          name: id,
+          sourceCreatedAt: at.sourceCreatedAt,
+        },
       });
     copy("First");
     await asked.promise;
@@ -1009,6 +1025,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     try {
       const copy = command(at.me, "bot.duplicate", {
         botId: at.botId,
+        sourceCreatedAt: at.sourceCreatedAt,
         worksOn: at.machineId,
         name: "Twin",
       });
@@ -1034,6 +1051,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       const copy = async (local = false) => {
         const result = await command(at.me, "bot.duplicate", {
           botId: at.botId,
+          sourceCreatedAt: at.sourceCreatedAt,
           name: "Twin",
           worksOn: local ? null : at.machineId,
         });
@@ -3299,6 +3317,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       expect(
         await command(at.me, "bot.duplicate", {
           botId: at.botId,
+          sourceCreatedAt: at.sourceCreatedAt,
           worksOn: at.machineId,
           name: "Twin",
         }),
