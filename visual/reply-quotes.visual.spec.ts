@@ -1,5 +1,6 @@
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, TranscriptItem } from "../packages/core/src/index.ts";
+import { contrastOf } from "../packages/ui/src/appearance/colour.ts";
 import {
   contextFor,
   expect,
@@ -8,6 +9,7 @@ import {
   settle,
   showList,
   SIZES,
+  THEMES,
 } from "./fixture.ts";
 import { onEngine, OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
 
@@ -123,6 +125,123 @@ test.describe("reply quotes, with a key held", () => {
     expect(await sends(page)).toBe(1);
   });
 });
+
+/**
+ * What a quote above the message box is drawn with, read in the page: its left line, its corners,
+ * its own fill, that fill as it stands on the message box, and its words' colours there.
+ */
+const drawnQuote = (page: Page) =>
+  draft(page)
+    .first()
+    .evaluate((quote) => {
+      const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+      const paint = (...colors: string[]) => {
+        ctx.clearRect(0, 0, 1, 1);
+        for (const color of colors) {
+          ctx.fillStyle = color;
+          ctx.fillRect(0, 0, 1, 1);
+        }
+        const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+        return { r: r!, g: g!, b: b!, a: a! };
+      };
+      const box = getComputedStyle(quote.closest(".composer-box")!).backgroundColor;
+      const style = getComputedStyle(quote);
+      const fill = style.backgroundColor;
+      const token = (name: string) => style.getPropertyValue(name).trim();
+      return {
+        line: style.borderLeftWidth,
+        shadow: style.boxShadow,
+        corner: style.borderTopLeftRadius,
+        round: token("--radius-md"),
+        fill: paint(fill),
+        neutral: paint(token("--bg-selected")),
+        box: paint(box),
+        ground: paint(box, fill),
+        // The bot's name, the passage's first words and the comment.
+        words: [...quote.querySelectorAll(".unfold b, .unfold span, p")].map((el) => ({
+          text: el.textContent,
+          color: paint(box, fill, getComputedStyle(el).color),
+        })),
+      };
+    });
+
+for (const theme of THEMES) {
+  for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
+    test.describe("reply quotes " + size.name + " " + theme, () => {
+      test.use(contextFor(size, theme));
+
+      test("#6326: a quote above the message box stands on a quiet fill, with no line at its left and words that keep their contrast", async ({
+        page,
+      }) => {
+        await open(page);
+        for (const [which, words] of [
+          ["first", "Go slower"],
+          ["second", "Keep both"],
+        ] as const) {
+          await select(page, which);
+          await quote(page).click();
+          await comment(page).fill(words);
+          await comment(page).press("Enter");
+        }
+        await expect(draft(page)).toHaveCount(2);
+        await settle(page);
+        const seen = await drawnQuote(page);
+        expect(seen.line).toBe("0px");
+        expect(seen.shadow).toBe("none");
+        expect(seen.corner).toBe(seen.round);
+        expect(seen.fill).toEqual(seen.neutral);
+        expect(seen.ground).not.toEqual(seen.box);
+        expect(seen.words.map(({ text }) => text)).toEqual(["Otto", repeated, "Go slower"]);
+        for (const { text, color } of seen.words)
+          expect(contrastOf(color, seen.ground), text ?? "").toBeGreaterThanOrEqual(4.5);
+        // Two quotes stand apart, and neither is wider than the box they are in.
+        const [one, two] = await draft(page).evaluateAll((all) =>
+          all.map((each) => {
+            const { top, bottom, left, right } = each.getBoundingClientRect();
+            const box = each.closest(".composer-box")!.getBoundingClientRect();
+            return { top, bottom, within: left > box.left && right < box.right };
+          }),
+        );
+        expect(two!.top).toBeGreaterThan(one!.bottom);
+        expect([one!.within, two!.within]).toEqual([true, true]);
+
+        // The comment's field keeps a ground and a line of its own on the quote's fill, as far from
+        // the row above it as from the quote's edges.
+        const ring = () =>
+          page.locator(".composer-box").evaluate((box) => getComputedStyle(box).boxShadow);
+        await page.getByTestId("composer-input").focus();
+        const typing = await ring();
+        await page.getByTestId("composer-input").blur();
+        const still = await ring();
+        expect(typing).not.toBe(still);
+        await draft(page).first().getByText("Edit").click();
+        const edit = page.getByRole("textbox", { name: "Edit comment" });
+        await expect(edit).toBeFocused();
+        const field = await edit.evaluate((el) => {
+          const quoted = el.closest(".quoted-passage")!;
+          const its = el.getBoundingClientRect();
+          const around = quoted.getBoundingClientRect();
+          const row = quoted.querySelector(".quote-row")!.getBoundingClientRect();
+          const { backgroundColor, borderLeftWidth } = getComputedStyle(el);
+          const gaps = [
+            its.top - row.bottom,
+            its.left - around.left,
+            around.right - its.right,
+            around.bottom - its.bottom,
+          ];
+          return {
+            line: borderLeftWidth,
+            apart: backgroundColor !== getComputedStyle(quoted).backgroundColor,
+            gaps: gaps.map(Math.round),
+          };
+        });
+        expect(field).toEqual({ line: "1px", apart: true, gaps: [10, 10, 10, 10] });
+        // The field typed in has the only ring.
+        await expect.poll(ring).toBe(still);
+      });
+    });
+  }
+}
 
 for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
   test.describe("reply quotes " + size.name + " dark", () => {
