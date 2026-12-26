@@ -52,7 +52,7 @@
     - button "Delete"
     - button "Dismiss"
     - note:
-      - paragraph: "Its folder: /Users/you/clawtrate/bots/.removed/quartermaster-2"
+      - paragraph: "Its folder: /Volumes/Work/clawtrate/bots/.removed/quartermaster-2"
       - paragraph: "Last tried: Nov 16 at 4:40 PM"
       - paragraph: Clawtrate also tries again the next time the engine starts.
     - text: Clawtrate couldn't finish deleting Iris

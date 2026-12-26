@@ -16,7 +16,7 @@ import {
   THEMES,
 } from "./fixture.ts";
 
-const BOTS = "/Users/you/clawtrate/bots/.removed";
+const BOTS = "/Volumes/Work/clawtrate/bots/.removed";
 const LEFT: UnfinishedDeletion[] = [
   { id: "ada-1", name: "Ada", botId: "ada", path: `${BOTS}/ada-1`, trash: true },
   {
