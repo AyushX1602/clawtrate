@@ -2373,9 +2373,13 @@ export async function withOtherComputer(
       for (const { id, kept, client } of remotes.values()) {
         if (kept.engineId !== engineId || (kept.lan?.pin ?? kept.key ?? client.engineKey) !== key)
           continue;
+        const route = kept.lan ? "lan" : engineUrl(kept.host);
+        if (via === route) return id;
+        // The background engine retries each loopback name on its current port, using
+        // the exact address the code specified. Only the notice shares a page.
         if (
-          via === (kept.lan ? "lan" : engineUrl(kept.host)) ||
-          (via === undefined && isHere(kept))
+          isHere(kept) &&
+          (via === undefined || (background?.retriesHere?.(route) && background.retriesHere(via)))
         )
           return id;
       }

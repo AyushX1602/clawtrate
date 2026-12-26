@@ -347,6 +347,57 @@ describe("checking the list before removing a device", () => {
     },
   );
 
+  it.each(["before", "during"])(
+    "#6058: a confirmed deletion that failed %s quit is retried once unlocked so reopening shows no notice",
+    async (when) => {
+      const dir = tempDir("kept-");
+      const path = join(dir, "store");
+      await pending(path);
+      const file = join(dir, readdirSync(dir)[0]!);
+      const start = () => sealedComputerStore(path, box().box).cancelled!;
+      const queue = start();
+      const removing = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      interrupted.removing.mockImplementationOnce(async () => {
+        removing.resolve();
+        await release.promise;
+      });
+      lockedFiles.add(file);
+      try {
+        const forgotten = queue.forget({
+          engineId: kept.engineId,
+          key: "A".repeat(43),
+          deviceId: kept.device.id,
+          token: kept.device.token,
+        });
+        await removing.promise;
+        if (when === "before") {
+          release.resolve();
+          await forgotten;
+        }
+        expect(existsSync(file)).toBe(true);
+        lockedFiles.delete(file);
+        const flushed = queue.flush();
+        release.resolve();
+        await flushed;
+      } finally {
+        release.resolve();
+        lockedFiles.delete(file);
+        interrupted.removing.mockReset();
+      }
+      const reopened = start();
+      const shown = Promise.withResolvers<void>();
+      const stop = reopened.follow(shown.resolve);
+      try {
+        expect(await settlesWithin(shown.promise, STILL_WAITING_MS)).toBe(false);
+        expect(reopened.pending(() => undefined)).toEqual([]);
+        expect(readdirSync(dir)).toEqual([]);
+      } finally {
+        stop();
+      }
+    },
+  );
+
   it.each(["after", "during"])(
     "#6058: confirmation %s a failed temporary deletion leaves only file cleanup to retry",
     async (when) => {

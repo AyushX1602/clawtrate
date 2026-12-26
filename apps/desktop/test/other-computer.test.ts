@@ -439,6 +439,44 @@ describe("bots on another computer", () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+  it("#6058: a listed background engine shows removals for its current loopback names only", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const engineId = other.engine.engineId;
+    const key = other.owner.engineKey!;
+    const listed = `ws://${other.host}/ws`;
+    const localhost = `ws://localhost:${other.engine.port}/ws`;
+    const ipv6 = `ws://[::1]:${other.engine.port}/ws`;
+    const background = {
+      engineId,
+      shown: () => undefined,
+      follow: () => {},
+      retriesHere: (via: string) => [listed, localhost, ipv6].includes(via),
+    };
+    const runtime = await withOtherComputer({
+      local,
+      background,
+      store: sealedComputerStore(join(tempDir("kept-"), "store"), fakeBox()),
+      deviceName: "Studio Mac",
+      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+    });
+    onTestFinished(() => runtime.stop());
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    const home = runtime.client.state.botHomes!.find((home) => home.thisMac)!;
+    expect(runtime.removalHome(engineId, key, listed)).toBe(home.id);
+    expect(runtime.removalHome(engineId, key, localhost)).toBe(home.id);
+    expect(runtime.removalHome(engineId, key, ipv6)).toBe(home.id);
+    expect(runtime.removalHome(engineId, key, "ws://localhost:1/ws")).toBeUndefined();
+    expect(runtime.removalHome(engineId, key, "lan")).toBeUndefined();
+    expect(runtime.removalHome(engineId, "A".repeat(43), localhost)).toBeUndefined();
+    expect(runtime.removalHome("other", key, localhost)).toBeUndefined();
+    background.engineId = "other";
+    expect(runtime.removalHome(engineId, key, localhost)).toBeUndefined();
+    background.engineId = engineId;
+    background.retriesHere = (via) => via === "ws://localhost:1/ws";
+    expect(runtime.removalHome(engineId, key, "ws://localhost:1/ws")).toBeUndefined();
+  });
+
   it("#6058: a failed setup code write leaves the saved sign-in usable and removes only the new device after restart", async () => {
     const local = await thisMac();
     const other = await otherComputer();

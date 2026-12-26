@@ -334,14 +334,24 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
     },
     forget,
     async flush() {
-      // Writes for devices already removed can still occupy every place. Give each
-      // device held at the start one turn, even if it has to wait for those writes.
-      for (const name of [...held.keys()]) {
-        if (writes.has(name)) continue;
+      // Give each pending save or failed deletion one turn. A file locked at confirmation
+      // may be free by quit, even if the app never reconnected to that computer.
+      for (const name of [...held.keys(), ...confirmed]) {
+        const writing = writes.get(name);
+        if (writing) {
+          if (!confirmed.has(name)) continue;
+          // Quit can overlap the first deletion. Give it a retry only if it failed.
+          await writing;
+          if (!confirmed.has(name)) continue;
+        }
         // Deletions count too, and another flush can take the place that just opened.
         while (writes.size >= MAX_PENDING) await Promise.race(writes.values());
-        const entry = held.get(name)?.entry;
-        if (entry) seal(name, entry);
+        if (writes.has(name)) continue;
+        if (confirmed.has(name)) track(name, removeFiles(name));
+        else {
+          const entry = held.get(name)?.entry;
+          if (entry) seal(name, entry);
+        }
       }
       await Promise.all(writes.values());
     },
