@@ -113,12 +113,12 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const shown = await bot(page, "Pip");
         await expect(shown.getByRole("group")).toHaveCount(2);
         const desk = card(page, "desk@example.com");
-        await expect(desk.getByRole("switch", { name: "Read Gmail", exact: true })).toBeChecked();
+        await expect(desk.getByRole("switch", { name: "Read Gmail" })).toBeChecked();
         await expect(desk.getByRole("switch", { name: "Read calendar" })).not.toBeChecked();
         await expect(desk.getByRole("button", { name: "Remove Pip's access" })).toBeVisible();
         const club = card(page, "club@example.com");
         await expect(club.getByRole("switch", { name: "Read calendar" })).toBeChecked();
-        await expect(club.getByRole("switch", { name: "Read Gmail", exact: true })).toHaveCount(0);
+        await expect(club.getByRole("switch", { name: "Read Gmail" })).toHaveCount(0);
         await picture(page, name("bot"));
         // The account's words, each ability's and the line between two start at one left edge,
         // which the record of a screen's words can't say.
@@ -244,7 +244,7 @@ test("#4249: Remove on the bot's page asks about that account, and leaves the ot
 
   await page.keyboard.press("Enter");
   await ask.getByRole("button", { name: "Remove access" }).click();
-  await expect(desk.getByRole("switch", { name: "Read Gmail", exact: true })).not.toBeChecked();
+  await expect(desk.getByRole("switch", { name: "Read Gmail" })).not.toBeChecked();
   // The button went with the access: the keyboard stays on that account's card.
   await expect(desk).toBeFocused();
   await expect(
@@ -405,7 +405,7 @@ test("#4696: Remove all names the accounts, not all, when the bot was given acce
   );
   expect(await asked()).toEqual(["account-desk", "account-club"]);
   await expect(
-    card(page, "desk@example.com").getByRole("switch", { name: "Read Gmail", exact: true }),
+    card(page, "desk@example.com").getByRole("switch", { name: "Read Gmail" }),
   ).toBeChecked();
   await expect(shown.getByRole("alert")).toHaveCount(0);
 });
@@ -447,17 +447,17 @@ test("#4249: Send email on a bot's page is Off or Ask, as on the account's page"
   await expect(row(page, "Pip")).toContainText("Gmail");
   await bot(page, "Pip");
   const desk = card(page, "desk@example.com");
-  const send = desk.getByRole("combobox", { name: "Send email", exact: true });
+  const send = desk.getByRole("combobox", { name: "Send email" });
   await expect(send).toHaveValue("ask");
   await expect(desk.getByText("Only the person who connected this account")).toBeVisible();
   // Drafts off takes sending with it, so it asks first here too.
-  await desk.getByRole("switch", { name: "Save drafts", exact: true }).click();
+  await desk.getByRole("switch", { name: "Save drafts" }).click();
   const both = page.getByTestId("confirm");
   await expect(both.getByRole("heading")).toHaveText("Turn off drafts and sending?");
   await both.getByRole("button", { name: "Cancel" }).click();
   await send.selectOption("off");
   await expect(send).toHaveValue("off");
-  await expect(desk.getByRole("switch", { name: "Save drafts", exact: true })).toBeChecked();
+  await expect(desk.getByRole("switch", { name: "Save drafts" })).toBeChecked();
 });
 
 test("#4249: a bot that's gone while its page is open takes the page with it", async ({ page }) => {
@@ -484,7 +484,7 @@ test("#4249: a bot whose access was turned off as its setup changed can have it 
   await expect(row(page, "Marlow")).toContainText("Turned off when its setup changed");
   await bot(page, "Marlow");
   const desk = card(page, "desk@example.com");
-  const gmail = desk.getByRole("switch", { name: "Read Gmail", exact: true });
+  const gmail = desk.getByRole("switch", { name: "Read Gmail" });
   const line = desk.getByText(
     "Turned off when Marlow's setup changed. Once it's on, Marlow reads without asking each time.",
   );
@@ -504,7 +504,7 @@ test("#4249: a refused change shows on the card of the account it was for", asyn
   await byBot(page, "failing");
   await bot(page, "Otto");
   const desk = card(page, "desk@example.com");
-  const gmail = desk.getByRole("switch", { name: "Read Gmail", exact: true });
+  const gmail = desk.getByRole("switch", { name: "Read Gmail" });
   await gmail.click();
   await expect(desk.getByRole("alert")).toHaveText("The bot or account has changed.");
   await expect(card(page, "club@example.com").getByRole("alert")).toHaveCount(0);
