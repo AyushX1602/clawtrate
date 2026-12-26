@@ -2108,15 +2108,16 @@ export function Composer({
         });
         return;
       }
-      // "Stop now" typed during a run is Stop, as the button is: it is not sent as words. With
-      // files, quotes or behind a chip, it is a message.
+      // A passage from Ask about this stays in the draft on Stop. A quoted reply, a question
+      // over an open file or a message to a team still sends its quotes with the words.
       if (
         how !== "new-task" &&
         (runId !== null || mayStop) &&
         files.length === 0 &&
         tokens.length === 0 &&
-        quotes.length === 0 &&
-        linked.length === 0 &&
+        (quotes.length === 0 ||
+          (teamName === null && reading === null && !quotes.some(({ reply }) => reply))) &&
+        taskKeys.length === 0 &&
         handTo === null &&
         isStopNow(text)
       ) {
@@ -2505,6 +2506,7 @@ export function Composer({
       secretStays,
       linked,
       engine,
+      taskKeys.length,
       setTaskKeys,
       quotes,
       place,
@@ -2531,6 +2533,7 @@ export function Composer({
       handedOff,
       view,
       mayStop,
+      teamName,
       stop,
       runId,
     ],
