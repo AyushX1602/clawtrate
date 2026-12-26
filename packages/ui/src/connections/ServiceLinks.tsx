@@ -162,16 +162,16 @@ export function linkableBots(state: ServiceLinksState, bots: readonly Bot[]) {
 
 /**
  * A step of linking that is still under way: which one it is, until the next. Null once ended, and
- * for a step this app doesn't know, as a newer engine may send.
+ * for a step this app doesn't know, as a newer engine may send. `id`: which linking it is of.
  */
-export function stepKey(linking: ServiceLinking | null): string | null {
+export function stepKey(linking: ServiceLinking | null, id = ""): string | null {
   switch (linking?.step) {
     case "confirm":
       return `confirm:${linking.request}`;
     case "browser":
     case "command":
     case "linking":
-      return `${linking.step}:${linking.service}`;
+      return `${linking.step}:${linking.service}:${id}`;
     default:
       return null;
   }
@@ -336,7 +336,7 @@ export function useServiceLinks({
     if (!overHeld) setOver(null);
   }, [overHeld]);
 
-  const step = stepKey(linking);
+  const step = stepKey(linking, links?.linkingId);
   const known = links !== undefined;
   // While the engine still waits for the browser, a way back that came too late is said all the same.
   const lateStands = opened?.service === null && linking?.step === "browser";
@@ -479,13 +479,14 @@ export function useServiceLinks({
       },
       "[data-link-channel]",
     );
-  // Closed on this device at once, whatever is under way and whatever the engine answers; a
-  // refusal then shows on the page.
+  // Closed on this device at once, whatever the engine answers; a refusal then shows on the page.
   const cancel = () => {
+    const { linkingId } = links;
+    if (linkingId === undefined) return;
     setClosed(step);
     setAnswer(null);
     bridge
-      .invoke({ type: "cancelServiceLink", stamp })
+      .invoke({ type: "cancelServiceLink", linkingId, stamp })
       .catch((failure: unknown) => setAnswer(changeFailed(failure)))
       .finally(() => landOnTitle());
   };

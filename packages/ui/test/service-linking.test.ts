@@ -41,8 +41,12 @@ vi.mock("../src/bots/Dialog.tsx", async () => {
   const react = await import("react");
   return {
     Confirm: () => null,
-    Dialog: ({ testId, children }: { testId: string; children: React.ReactNode }) =>
-      react.createElement("dialog", { "data-testid": testId }, children),
+    Dialog: (props: { testId: string; onClose(): void; children: React.ReactNode }) =>
+      react.createElement(
+        "dialog",
+        { "data-testid": props.testId, onClose: props.onClose },
+        props.children,
+      ),
   };
 });
 vi.mock("react-dom", async (actual) => ({
@@ -252,6 +256,52 @@ it.each<ServiceLinking>([
   await at.says({ linking: { step: "browser", service: "discord" } });
   await at.says({ linking: { step: "ended", service: "discord", why: "expired" } });
   expect(dialogs()).toHaveLength(1);
+});
+
+const button = (name: string) =>
+  tree!.root.findAllByType("button").find((each) => words(each) === name);
+
+it("#6401: Cancel names the linking it stands beside, and closes that one alone", async () => {
+  const slack = { asked: { service: "slack" as const }, first: null };
+  const browser: ServiceLinking = { step: "browser", service: "slack" };
+  const at = await shows({ linking: browser, linkingId: "l1" }, slack);
+  await act(() => (button("Cancel")!.props.onClick as () => void)());
+  const { invoke } = at;
+  expect(invoke.mock.calls).toMatchObject([[{ type: "cancelServiceLink", linkingId: "l1" }]]);
+  expect(button("Cancel")).toBeUndefined();
+  // The next one is at the same step, and is another.
+  await at.says({ linking: browser, linkingId: "l2" });
+  await act(() => (button("Cancel")!.props.onClick as () => void)());
+  expect(invoke.mock.calls.at(-1)).toMatchObject([{ linkingId: "l2" }]);
+});
+
+it("#6401: once Link is pressed, Cancel and Escape do nothing until its answer is there", async () => {
+  const at = await shows({ linking: asks(DIRECT), linkingId: "l1" });
+  const { promise, reject } = Promise.withResolvers<never>();
+  at.invoke.mockReturnValueOnce(promise);
+  await press({ "data-link": "" });
+  const escape = () =>
+    act(() => (tree!.root.findAllByType("dialog")[0]!.props.onClose as () => void)());
+  const kinds = () => at.invoke.mock.calls.map(([{ type }]) => type);
+  const stays = async () => {
+    expect(button("Cancel")!.props.disabled).toBe(true);
+    await escape();
+    expect(tree!.root.findAllByType("dialog")).toHaveLength(1);
+    expect(kinds()).toEqual(["confirmServiceLink"]);
+  };
+  await stays();
+  await at.says({
+    linking: { step: "linking", service: "slack", botId: "otto" },
+    linkingId: "l1",
+  });
+  await stays();
+  await at.says({ linking: asks(DIRECT), linkingId: "l1" });
+  await act(async () => reject(new Error("Slack can't be reached.")));
+  expect(alerts()).toContain("Slack can't be reached.");
+  expect(button("Cancel")!.props.disabled).toBe(false);
+  await escape();
+  expect(tree!.root.findAllByType("dialog")).toEqual([]);
+  expect(kinds()).toEqual(["confirmServiceLink", "cancelServiceLink"]);
 });
 
 it("#4187: the bot that answers in a place already is offered there before the one the person came from", async () => {

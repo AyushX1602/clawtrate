@@ -669,12 +669,16 @@ it("#4187: it is on once its person is back from Slack, and the page is the serv
   expect(service.calls.at(-1)).toMatchObject({ kind: "read-off", linkId });
 });
 
-it("#4187: turned off or given up while Slack is open in the browser, it stays off whatever comes back", async () => {
+it("#4187: turned off while Slack is open in the browser, it stays off whatever comes back", async () => {
   const { engine, linkId, service, turnOff } = await reading({ on: false });
-  for (const over of [turnOff, () => engine.call("cancel", {})]) {
+  for (let n = 0; n < 2; n++) {
     const { request } = await engine.call<{ request: string }>("read", { linkId, on: true });
     await soon(() => expect(readOf(engine, linkId)).toBe("asking"));
-    await over();
+    // It is no linking: its switch alone ends it.
+    expect(engine.links()).not.toHaveProperty("linkingId");
+    await expect(engine.cancel()).rejects.toThrow("can't be finished");
+    expect(readOf(engine, linkId)).toBe("asking");
+    await turnOff();
     await soon(() => expect(readOf(engine, linkId)).toBe("off"));
     await expect(engine.call("finish", { request, code: "good" })).rejects.toThrow(
       "can't be finished",

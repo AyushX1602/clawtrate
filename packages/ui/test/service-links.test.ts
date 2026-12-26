@@ -143,7 +143,7 @@ describe("#4187: Slack and Discord in Connections", () => {
       expect(endedNote(ended, "slack")).toBe("Nothing was linked.");
     }
     expect(stepKey({ step: "resting", service: "slack" } as unknown as ServiceLinking)).toBeNull();
-    expect(stepKey({ step: "browser", service: "slack" })).toBe("browser:slack");
+    expect(stepKey({ step: "browser", service: "slack" }, "l1")).toBe("browser:slack:l1");
   });
 
   it("#5721: says that messages aren't saved or logged wherever it says how they travel", () => {

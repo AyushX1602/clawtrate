@@ -279,7 +279,7 @@ export function LinkingDialog({
   /** What the last press on this card was refused with. */
   answer: string | null;
   onChoose: (botId: string) => void;
-  /** Closes the card here at once, whatever the engine answers. */
+  /** Closes the card here at once, whatever the engine answers. Never once Link is pressed. */
   onCancel: () => void;
   onConfirm: (botId: string, replaces: string | null) => void;
   /** Starts what ran out of time once more. */
@@ -390,8 +390,17 @@ export function LinkingDialog({
   }
 
   const name = chosen?.name ?? SERVICE_WORDS.aBot;
+  const making = linking.step === "linking";
+  // Once Link is pressed, only its answer says whether there is a link.
+  const pressed = making || (busy && linking.step === "confirm");
   const cancel = (
-    <button type="button" className="button" data-variant="quiet" onClick={onCancel}>
+    <button
+      type="button"
+      className="button"
+      data-variant="quiet"
+      disabled={pressed}
+      onClick={onCancel}
+    >
       {SERVICE_WORDS.cancel}
     </button>
   );
@@ -433,7 +442,6 @@ export function LinkingDialog({
 
   // Confirm, and while the engine makes the link.
   const confirm = linking.step === "confirm" ? linking : null;
-  const making = linking.step === "linking";
   // A place has one bot for each person: linking it again takes over from the one there.
   const replaces = confirm ? ownLinkAt(state, confirm) : undefined;
   const from = replaces && botNamed(bots, replaces.botId);
@@ -488,7 +496,7 @@ export function LinkingDialog({
             : undefined
       }
       answer={answer}
-      onClose={onCancel}
+      onClose={pressed ? () => {} : onCancel}
       testId="link-confirm"
       actions={
         <>
@@ -500,7 +508,7 @@ export function LinkingDialog({
             data-link=""
             data-b-focus=""
             aria-describedby={confirm?.person && `${id}-account${switches ? ` ${id}-switch` : ""}`}
-            disabled={busy || making || !chosen || !confirm}
+            disabled={pressed || !chosen || !confirm}
             onClick={() => chosen && onConfirm(chosen.id, stands ? replaces!.id : null)}
           >
             {making ? SERVICE_WORDS.linking : action}
