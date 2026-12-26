@@ -34,6 +34,11 @@ export type KeptSend = {
   at: number;
   /** Its words make a new chat, which isn't known here: nothing can be asked of it. */
   newTask?: true;
+  /**
+   * Not a message on its way, but one that Edit takes out of its chat (#5884), by its id there:
+   * `id` is the one it goes out under. It is "sent" while it stays in the chat.
+   */
+  edit?: string;
   /** The box was emptied of it. Until then the box holds it still. */
   emptied?: true;
   /** The question it was to wait behind, and not to answer. */
@@ -264,6 +269,8 @@ const CHECKING: Why = {
   title: "This message isn't confirmed yet.",
   reason: "Clawtrate is checking whether it arrived.",
 };
+/** Why those are back that the storage had no room to say it of, by id, till it has. */
+const unwritten = new Map<string, Why>();
 /**
  * One that is back and waits for its box to be free, and the name it is kept under. `asked`: not
  * back yet, as its engine is still to say whether it arrived.
@@ -272,11 +279,15 @@ export type WaitingSend = { name: string; send: KeptSend & { said: Why }; asked?
 /** Those of the drafts `keys`, in the order they were pressed. */
 export const waitingSends = (keys: readonly string[]): WaitingSend[] =>
   keptFor(keys).flatMap(({ name, send }): WaitingSend[] => {
-    if (send.said) return [{ name, send: { ...send, said: send.said } }];
+    const said = send.said ?? unwritten.get(send.id);
+    if (said) return [{ name, send: { ...send, said } }];
     // One the box still holds is there to read.
     if (!send.emptied || (unsaid.get(send.id)?.since ?? 0) < SLOW_MS) return [];
     return [{ name, send: { ...send, said: CHECKING }, asked: true }];
   });
+/** What asks the host for one of the chat `key`. */
+export const askOf = (key: string, { id, edit }: KeptSend) =>
+  ({ type: "findSent", key, sendId: id, ...(edit !== undefined && { edit }) }) as const;
 /** Asks for `send`, until its engine has said or was given long enough. */
 async function askFor(send: KeptSend, ask: Ask): Promise<Became> {
   const wait = unsaid.get(send.id) ?? { since: 0, connected: 0 };
@@ -394,11 +405,15 @@ async function recoverOnce(
     // Gone meanwhile: with its chat, or given back in another window.
     if (read(name) === null) return;
     const said = settle(send, became);
+    unwritten.delete(send.id);
     if (said === null) {
       // Only now: the draft it is in is on the disk first. A full store has room for both after it.
       remove(name);
       stored();
-    } else if (!send.said) put(name, { ...send, emptied: true, said });
+    } else if (!send.said && !put(name, { ...send, emptied: true, said })) {
+      unwritten.set(send.id, said);
+      changed();
+    }
   };
   const recover = async (name: string, send: KeptSend): Promise<boolean> => {
     if (!send.said && !send.newTask) ids.add(send.id);
