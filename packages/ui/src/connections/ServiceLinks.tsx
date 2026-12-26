@@ -569,7 +569,7 @@ export function useServiceLinks({
             // As on a Google account's row, the name has said where.
             line={
               <>
-                <span aria-hidden="true">
+                <span>
                   {where}
                   {needs && " · "}
                 </span>

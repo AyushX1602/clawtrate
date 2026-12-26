@@ -619,11 +619,6 @@ ul.cx-rows {
     padding-block: 6px;
   }
 
-  .cx-tabs [role="tab"]:focus-visible > span:last-child {
-    overflow: visible;
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
 
   .cx-tabs .cx-avatar {
     width: 25px;

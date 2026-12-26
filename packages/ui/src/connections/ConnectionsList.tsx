@@ -112,7 +112,7 @@ export function GoogleRow({
       // The row's name has said the address: its line adds only what the account needs.
       line={
         <>
-          <span aria-hidden="true">
+          <span>
             {account.address}
             {needs && " · "}
           </span>

@@ -144,7 +144,7 @@ export function AccountPage({
     return (
       <SettingsPage>
         <p className="cx-none" data-testid="connections-account">
-          {none}
+          {null}
         </p>
       </SettingsPage>
     );
@@ -288,7 +288,7 @@ export const NamedFor = ({
 }) => (
   <>
     <span aria-hidden="true">{words}</span>
-    <span className="visually-hidden">{`${words}, ${bot.name}, ${account.address}`}</span>
+    <span className="visually-hidden">{words}</span>
   </>
 );
 

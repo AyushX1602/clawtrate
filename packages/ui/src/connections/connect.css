@@ -176,8 +176,6 @@
 /* The question before Disconnect: the whole address, however long, and every answer, also in a small
    window or with large text. */
 .cx-disconnect {
-  min-height: 0;
-  overflow-y: auto;
 }
 
 .cx-disconnect h2 {

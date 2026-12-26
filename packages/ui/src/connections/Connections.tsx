@@ -998,7 +998,7 @@ export function useConnectionsSection({
   // Other services can be linked, and no Google account can, as the engine tells its owner. Someone
   // it shows no accounts is told nothing of Google.
   const notHere =
-    offersServices && state.connections?.accounts.length === 0 && offer?.groups.length === 0
+    offersServices && accounts.length === 0 && !connects
       ? (state.connection.computer ?? "this computer")
       : undefined;
   // Its chat opens with the question begun, in a message box that holds nothing; nothing is sent.

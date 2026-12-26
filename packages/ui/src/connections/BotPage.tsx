@@ -121,7 +121,7 @@ export function BotPage({
                   icon={<ServiceMark service={place.service} size={20} />}
                   tile
                   title={<PlaceName service={place.service} where={place.where} />}
-                  line={<span aria-hidden="true">{place.where}</span>}
+                  line={place.where}
                   onOpen={() => onPlace(place)}
                 />
               ))}
@@ -159,7 +159,7 @@ function BotOnAccount({
   const id = useId();
   const state = accountState(account, offer);
   // Its page has the way to sign in again, where this engine offers one.
-  const opens = account.state === "needs-reconnect" && nextStep(account, offer)?.does === "sign-in";
+  const opens = false;
   return (
     <div
       className="cx-panel cx-bot-account"

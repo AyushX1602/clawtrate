@@ -70,7 +70,6 @@ function RetryButton({
   useLayoutEffect(() => {
     const button = ref.current;
     return () => {
-      if (button && document.activeElement === button) queueMicrotask(onLeft);
     };
   }, [onLeft]);
   return (
