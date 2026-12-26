@@ -207,6 +207,30 @@ describe("nobody asking", () => {
   });
 });
 
+describe("a link that ends at Slack", () => {
+  /** What its end costs until nothing of it is left, with the word to its engine lost so often. */
+  const ends = async (lost: number) => {
+    engine = await world.engine({}, own);
+    await world.link(engine, { linkId: `link-${(number += 1)}` });
+    await later(3 * DAY);
+    await later(3 * DAY);
+    const before = costs();
+    if (lost > 0) world.host.lost.add("ended");
+    await world.post(world.event({ type: "app_uninstalled" }));
+    await world.host.settled();
+    for (let i = 1; i <= lost; i += 1) {
+      if (i === lost) world.host.lost.clear();
+      await later(i * MINUTE);
+    }
+    await later(DAY);
+    return since(before);
+  };
+
+  it("#6381: costs what it takes to tell its engine once, and the same again each time that is lost", async () => {
+    expect([await ends(0), await ends(1), await ends(2)]).toEqual([]);
+  });
+});
+
 describe("one question in Slack", () => {
   const ask = async (more: object = {}) => {
     const message = world.direct("What's next?", more);

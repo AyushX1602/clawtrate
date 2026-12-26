@@ -389,6 +389,48 @@ describe("an engine of an older version", () => {
   });
 });
 
+describe("a link that is over while another one is made", () => {
+  const place = { placeId: "U0ANA", installationId: "slack:T0" };
+  const begins = () => {
+    const until = Date.now() + MINUTE;
+    const request = { service: "slack", until, stage: "finished", private: place };
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const old: [string, unknown] = ["link:link-1", { installationId: "slack:T0" }];
+    const made = createRoom([old, ["request:secret", request]], { link: () => promise });
+    const signed = made.signed();
+    const frame = {
+      ...{ t: "call", id: "c1", kind: "link", linkId: "link-2", request: "engine.secret" },
+      ...{ placeId: "U0ANA", face: { name: "Otto", picture: null } },
+    };
+    const linking = made.room.message(signed.made, JSON.stringify(frame));
+    return { ...made, ...signed, linking, resolve };
+  };
+
+  it("#6381: is told to its engine once that has its answer", async () => {
+    const { closed, frames, linking, resolve, room, values } = begins();
+    await vi.waitFor(() => expect(values.has("link:link-2")).toBe(true));
+    await room.ended({ linkId: "link-1", why: "app-removed" });
+    expect(closed).toEqual([]);
+    resolve(true);
+    await linking;
+    expect(frames).toEqual([{ t: "answer", id: "c1", ok: true, value: null }]);
+    expect(closed).toEqual([CLOSED.replaced]);
+    expect(values.has("link:link-2")).toBe(true);
+    expect(values.has("ended:link-1")).toBe(true);
+  });
+
+  it("#6381: closes no connection that came meanwhile", async () => {
+    const { linking, made, resolve, room, socket, values } = begins();
+    await vi.waitFor(() => expect(values.has("link:link-2")).toBe(true));
+    await room.ended({ linkId: "link-1", why: "app-removed" });
+    made.close();
+    const next = socket({ id: "t", nonce: "", signed: true, at: 0, protocol: CHAT_PROTOCOL });
+    resolve(true);
+    await linking;
+    expect(next.closed).toEqual([]);
+  });
+});
+
 describe("an open connection that another version of the service left", () => {
   const link: [string, unknown] = ["link:link-1", { installationId: "slack:T0" }];
   const run = { linkId: "link-1", eventId: "e0", threadId: "1", at: 0 };

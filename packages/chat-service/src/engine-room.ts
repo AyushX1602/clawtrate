@@ -38,6 +38,7 @@ import type {
   Delivered,
   EnginePort,
   HeldRun,
+  InstallationPort,
   LinkRequest,
   Parts,
   Question,
@@ -232,6 +233,8 @@ interface Open {
    */
   press?: { card: string; posts: boolean; again: () => void; giveUp: () => void };
 }
+/** What an installation says of a link it no longer has. */
+type GoneThere = NonNullable<Awaited<ReturnType<InstallationPort["gone"]>>>;
 /** Why a question no longer waits for its computer. */
 type Over = "ended" | "taken-back";
 /** A question that waits for its computer. The store has its ids alone (`"held"`). */
@@ -355,6 +358,14 @@ export class EngineRoom implements EnginePort {
   readonly #late = new Map<string, () => void>();
   /** How many sign-ins began. A newer one takes the place of one that isn't done. */
   #signIns = 0;
+  /**
+   * What waited for a link that moved, when a sign-in heard of that first: its installation ends it
+   * for the person, once it says so itself.
+   */
+  readonly #moved = new Map<string, HeldRun[]>();
+  /** How many linkings the engine still waits for, and the socket that is closed after them. */
+  #linking = 0;
+  #toShut: string | undefined;
 
   constructor(id: string, parts: Parts, host: RoomHost & { sockets(): RoomSocket[] }) {
     this.#id = id;
@@ -424,7 +435,8 @@ export class EngineRoom implements EnginePort {
     if (frame.t === "here") return;
     if (frame.t === "got") return this.#got(socket, frame);
     if (frame.t !== "call" || !token(frame.id)) return socket.close(CLOSED.frame, "frame");
-    const { id } = frame;
+    const { id, kind } = frame;
+    if (kind === "link") this.#linking += 1;
     let answer: ChatAnswer;
     try {
       if (!this.#calls()) throw new Refused("full");
@@ -439,6 +451,15 @@ export class EngineRoom implements EnginePort {
       };
     }
     this.#frame(socket, answer);
+    if (kind === "link") this.#linked();
+  }
+  /** Closes what a link's end left open for the answer to a linking. */
+  #linked(): void {
+    if ((this.#linking -= 1) > 0) return;
+    const socket = this.#socket();
+    if (socket && socket.state!.id === this.#toShut)
+      this.#shut(socket, CLOSED.replaced, "replaced");
+    this.#toShut = undefined;
   }
 
   async #signIn(socket: RoomSocket, frame: Record<string, unknown>): Promise<void> {
@@ -466,17 +487,21 @@ export class EngineRoom implements EnginePort {
     }
     if (this.#idled()) return this.#dismiss(socket, CLOSED.busy, "busy");
     const signIn = (this.#signIns += 1);
-    const asked = new Set<string>();
+    const asked = new Map<string, GoneThere | null>();
     // Looked at anew after each wait: nothing else runs from the last look until all is handed over.
     for (let ask = this.#toAsk(asked); ask.length > 0; ask = this.#toAsk(asked)) {
-      const known = await this.#ask(ask);
+      const known = await this.#ask(ask, asked);
       if (!this.#late.has(state.id)) return;
       if (signIn !== this.#signIns) return this.#dismiss(socket, CLOSED.replaced, "replaced");
       if (!known) return this.#dismiss(socket, CLOSED.busy, "busy");
-      for (const linkId of ask) asked.add(linkId);
     }
     this.#stopLate(state.id);
     const { kept } = this.#host;
+    // Only now, as this connection is the one that hears of it.
+    for (const [linkId, gone] of asked) {
+      const held = gone ? this.#over(linkId, gone.why) : [];
+      if (gone?.why === "moved" && held.length > 0) this.#moved.set(linkId, held);
+    }
     if (this.#isOutdated()) kept.delete("outdated");
     const away = kept.get<Away>("away");
     if (away) kept.delete("away");
@@ -538,17 +563,17 @@ export class EngineRoom implements EnginePort {
   }
 
   /** The links of what waits to be handed over, except those already asked about. */
-  #toAsk(asked: ReadonlySet<string>): string[] {
+  #toAsk(asked: ReadonlyMap<string, unknown>): string[] {
     const again = [...this.#open.values()].filter((one) => !one.over && (one.again ?? one.press));
     const links = [...this.#held.values(), ...again].map(({ delivery }) => delivery.linkId);
     return [...new Set(links)].filter((linkId) => !asked.has(linkId));
   }
   /**
    * Asks each link's installation whether it is still there, as the word that it isn't may not have
-   * come yet. One that isn't is over here too. False when one of them can't be asked: then nothing
-   * is handed over, and what waits goes on waiting for as long as it may.
+   * come yet. `asked` gets the answers. False when one of them can't be asked: then nothing is
+   * handed over, and what waits goes on waiting for as long as it may.
    */
-  async #ask(linkIds: string[]): Promise<boolean> {
+  async #ask(linkIds: string[], asked: Map<string, GoneThere | null>): Promise<boolean> {
     const { kept } = this.#host;
     const answers = await Promise.allSettled(
       linkIds.map(async (linkId) => {
@@ -556,7 +581,7 @@ export class EngineRoom implements EnginePort {
         const gone = link
           ? await this.#parts.installation(link.installationId).gone(this.#id, linkId)
           : {};
-        if (gone) this.#over(linkId, gone.why);
+        asked.set(linkId, gone);
       }),
     );
     return answers.every(({ status }) => status === "fulfilled");
@@ -1216,12 +1241,18 @@ export class EngineRoom implements EnginePort {
 
   async ended(...[removed]: Parameters<EnginePort["ended"]>): Promise<HeldRun[]> {
     const { linkId, why } = removed;
-    if (!this.#host.kept.get(`link:${linkId}`)) return [];
+    if (!this.#host.kept.get(`link:${linkId}`)) {
+      const moved = this.#moved.get(linkId) ?? [];
+      this.#moved.delete(linkId);
+      return moved;
+    }
     const held = this.#over(linkId, why);
     const socket = this.#socket();
-    if (socket && "t" in removed) this.#frame(socket, removed);
+    if (!socket) return held;
+    if ("t" in removed) this.#frame(socket, removed);
     // Told again it names no place, so the engine hears it with its next `ready`.
-    else if (socket) this.#shut(socket, CLOSED.replaced, "replaced");
+    else if (this.#linking === 0) this.#shut(socket, CLOSED.replaced, "replaced");
+    else this.#toShut = socket.state!.id;
     return held;
   }
   /** Nothing of this link is handed over from now on. What still waited for its computer. */
