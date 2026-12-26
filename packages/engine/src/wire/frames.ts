@@ -2718,6 +2718,7 @@ export const INSTRUCTIONS_CONTROL_REFUSED =
 export const SOUL_CONTROL_REFUSED =
   "A bot's soul cannot hold a control character other than a tab or a line break.";
 
+/** `path` as it is shown (`fromHome`). */
 export function missingFolderWords(name: string, path: string) {
   const title = `${name}'s folder is missing.`;
   const reason = `Put it back at ${path}, or remove ${name}.`;
@@ -2884,7 +2885,10 @@ export interface CanAsk {
 export interface ShellBot {
   /** Creation sequence, zero for bots predating account history. */
   botSequence?: number;
-  /** The expected path on the engine's machine, only while the bot's folder is missing. */
+  /**
+   * Where the bot's folder should be on the engine's machine, only while it is missing, as a person
+   * is shown it: in short from their own folder (`~`, `%USERPROFILE%`). Never a path to open.
+   */
   missingFolder?: string;
   canUseMac?: boolean;
   /** Beside `canUseMac`, from an engine that keeps it: what the bot may do on that Mac. */
