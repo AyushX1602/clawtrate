@@ -308,6 +308,12 @@ test("#6374: over a person's own picture, the Context line stands on the date's 
   };
   const chat = page.getByTestId("transcript");
   await expect(chat.getByTestId("task-context")).toContainText("Context:");
+  await chat.getByTestId("task-context").evaluate((node) => {
+    for (let box = node.parentElement; box; box = box.parentElement) box.scrollTop = 0;
+  });
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(600);
+  await expect(page).toHaveScreenshot("own-picture-context-dark-1440.png");
   const context = await chat.getByTestId("task-context").evaluate(seen);
   const date = await chat.locator(".stamp").first().evaluate(seen);
   expect(date.ground).not.toBe("rgba(0, 0, 0, 0)");
