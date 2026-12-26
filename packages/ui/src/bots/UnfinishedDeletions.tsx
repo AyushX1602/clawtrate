@@ -1,0 +1,209 @@
+// The permanent deletions that didn't finish, at the foot of Settings › General for whoever may
+// delete a bot, nothing at all while there are none; and the notice that says so as the app opens.
+// Delete tries once, with the engine's own checks. Nothing here deletes anything by itself.
+import type { UnfinishedDeletion } from "@clawtrate/core";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { useMinuteClock } from "../cards/context.tsx";
+import { machineName } from "../format.ts";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import type { RailNotice } from "../RailActions.tsx";
+import { SettingsCard, SettingsGroup, SettingsPage, SettingsRow } from "../settings/parts.tsx";
+import { useWindowInFront } from "../window-front.ts";
+import { Confirm } from "./Dialog.tsx";
+import {
+  triedLine,
+  UNFINISHED_WORDS as W,
+  unfinishedLine,
+  unfinishedNotice,
+} from "./unfinished-words.ts";
+
+/** Read as the engine is reached and whenever its bots change; null before, "failed" for no answer. */
+function useUnfinished() {
+  const bridge = useBridge();
+  const { connection, bots } = useClawtrateState();
+  const { gatewayId, hello, status } = connection;
+  const on = connection.engine === true && status === "connected" && connection.canManage;
+  const [read, setRead] = useState<{
+    of: string | null;
+    left: UnfinishedDeletion[] | "failed";
+  }>();
+  const asked = useRef(0);
+  const ask = useCallback(async () => {
+    const mine = ++asked.current;
+    const left = await bridge
+      .invoke({ type: "listUnfinishedDeletions" })
+      .catch(() => "failed" as const);
+    if (mine === asked.current) setRead({ of: gatewayId, left });
+  }, [bridge, gatewayId]);
+  useEffect(() => {
+    if (!on) return;
+    void ask();
+    const turn = asked;
+    // An answer still on its way is of the engine as it was.
+    return () => void turn.current++;
+  }, [ask, on, hello, bots.length]);
+  return { left: on && read?.of === gatewayId ? read.left : null, ask };
+}
+
+export function UnfinishedDeletions({ announce }: { announce: (text: string) => void }) {
+  const { left, ask } = useUnfinished();
+  const bridge = useBridge();
+  const on = machineName(useClawtrateState().connection);
+  const now = useMinuteClock();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [said, setSaid] = useState<{ id: string; text: string } | null>(null);
+  const [asking, setAsking] = useState<{
+    of: UnfinishedDeletion;
+    what: "delete" | "dismiss";
+  } | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  if (left === null || left.length === 0) return null;
+  const act = async ({ id }: UnfinishedDeletion, what: "delete" | "dismiss") => {
+    setAsking(null);
+    setSaid(null);
+    setBusy(id);
+    let text: string | null = null;
+    try {
+      if (what === "dismiss") await bridge.invoke({ type: "dismissDeletion", id });
+      else {
+        const { filesLeft } = await bridge.invoke({ type: "finishDeletion", id });
+        if (filesLeft !== undefined) text = W.still;
+      }
+    } catch (error) {
+      text = W.failed(error instanceof Error ? error.message : String(error));
+    }
+    await ask();
+    setBusy(null);
+    if (text === null) heading.current?.focus();
+    else {
+      // What a deletion left may go by another id than the bot's.
+      setSaid({ id, text });
+      announce(text);
+    }
+  };
+  const question =
+    asking && (asking.what === "delete" ? W.sure(asking.of) : W.unsure(asking.of, on));
+  return (
+    <div className="b-deleted-bots" data-testid="unfinished-deletions">
+      <SettingsPage>
+        <SettingsGroup
+          heading={W.heading}
+          headingRef={heading}
+          foot={
+            left !== "failed" &&
+            left.some(({ filesLeft }) => filesLeft !== undefined && filesLeft !== "changed") &&
+            W.again
+          }
+        >
+          <SettingsCard>
+            {left === "failed" ? (
+              <SettingsRow title={W.readFailed} />
+            ) : (
+              left.map((each) => {
+                const info = each.path !== undefined && `unfinished-${each.id}`;
+                const retries = each.filesLeft !== undefined && each.filesLeft !== "changed";
+                return (
+                  <div key={each.id}>
+                    <SettingsRow
+                      title={W.title(each)}
+                      line={
+                        said?.id === each.id
+                          ? `${said.text} ${unfinishedLine(each, on)}`
+                          : unfinishedLine(each, on)
+                      }
+                      info={info && <InfoTip id={info} about={W.title(each)} describes={false} />}
+                      beside={
+                        <span className="b-unfinished-actions">
+                          {each.filesLeft !== "changed" && (
+                            <button
+                              type="button"
+                              className="button"
+                              data-size="sm"
+                              data-tone="danger"
+                              disabled={busy !== null}
+                              onClick={() =>
+                                each.botId === undefined
+                                  ? void act(each, "delete")
+                                  : setAsking({ of: each, what: "delete" })
+                              }
+                            >
+                              {busy === each.id ? `${W.delete}…` : W.delete}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="button"
+                            data-size="sm"
+                            disabled={busy !== null}
+                            onClick={() =>
+                              retries
+                                ? void act(each, "dismiss")
+                                : setAsking({ of: each, what: "dismiss" })
+                            }
+                          >
+                            {W.dismiss}
+                          </button>
+                        </span>
+                      }
+                    />
+                    {info && (
+                      <InfoCard id={info} block>
+                        <p className="b-unfinished-path">{`${W.place}: ${each.path}`}</p>
+                        {each.triedAt !== undefined && (
+                          <p>{`${W.tried}: ${triedLine(each.triedAt, now)}`}</p>
+                        )}
+                      </InfoCard>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </SettingsCard>
+        </SettingsGroup>
+      </SettingsPage>
+      {question && (
+        <Confirm
+          title={question.title}
+          text={question.text}
+          action={asking!.what === "delete" ? W.delete : W.dismiss}
+          {...(asking!.what === "dismiss" && { plain: true as const })}
+          onAction={() => void act(asking!.of, asking!.what)}
+          onCancel={() => setAsking(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Says what the engine had left as the app reached it, once each time the app opens, while `free`
+ * for a notice and the window is in front. One that a deletion leaves later is said by its dialog.
+ */
+export function useUnfinishedNotice(
+  free: boolean,
+  tell: (notice: RailNotice) => void,
+  see: () => void,
+): void {
+  const { left } = useUnfinished();
+  const { gatewayId } = useClawtrateState().connection;
+  const front = useWindowInFront();
+  const met = useRef(new Map<string | null, UnfinishedDeletion[]>());
+  const told = useRef(new Set<string | null>());
+  useEffect(() => {
+    if (left === null || left === "failed") return;
+    if (!met.current.has(gatewayId)) met.current.set(gatewayId, left);
+    const there = met.current
+      .get(gatewayId)!
+      .filter(({ id }) => left.some((each) => each.id === id));
+    if (!free || !front || told.current.has(gatewayId) || there.length === 0) return;
+    told.current.add(gatewayId);
+    tell({
+      text: unfinishedNotice(there),
+      tone: "info",
+      stays: true,
+      action: { label: W.see, onSelect: see },
+      ...(gatewayId !== null && { on: gatewayId }),
+    });
+  }, [free, front, gatewayId, left, see, tell]);
+}

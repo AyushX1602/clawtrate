@@ -3869,3 +3869,12 @@ pre.instructions-text {
 .b-deleted-bots {
   margin-top: 28px;
 }
+
+.b-unfinished-actions {
+  display: flex;
+  gap: 9px;
+}
+
+.b-unfinished-path {
+  overflow-wrap: anywhere;
+}
