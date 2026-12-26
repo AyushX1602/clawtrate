@@ -483,6 +483,42 @@ describe("#4322: whose words a bot asked from an open chat is given", () => {
     expect(entries(e.given(asked)).map(([, text]) => text)).toEqual([...said, "Go", "Kept"]);
   });
 
+  it.each<[string, (e: Homes, chat: string) => void]>([
+    [
+      "archived and brought back",
+      (e, chat) => {
+        e.commit("task.archive", { taskId: chat, stop: true });
+        e.commit("task.restore", { taskId: chat });
+      },
+    ],
+    [
+      "deleted with its lead and brought back",
+      (e) => {
+        const settle = { botId: "pip", ok: true };
+        e.commit("bot.remove", { botId: "pip", stopWork: true });
+        e.commit("bot.settle", { ...settle, work: "remove", entry: "bot-1-removed" });
+        e.commit("bot.restore", { botId: "pip" });
+        e.commit("bot.settle", { ...settle, work: "restore", name: "Pip" });
+      },
+    ],
+    ["left by who wrote it", (e) => void e.commit("person.remove", { personId: "sam" })],
+  ])("#6218: the same for messages that wait in a chat %s, begun or not", (_, stops) => {
+    const e = homes();
+    const chat = e.chat();
+    e.answers(e.says(chat, "First"), "Yes");
+    const began = e.says(chat, "Began", SAM);
+    e.commit("message.send", { taskId: chat, text: "Never began", queue: true }, SAM);
+    e.commit("turn.requeue", { turnId: began.turnId });
+    stops(e, chat);
+    const stopped = { status: "stopped", handed: false };
+    expect(e.turns(chat).slice(1)).toMatchObject([stopped, stopped]);
+    const texts = e.messages(chat).map(({ text }) => text);
+    expect(texts).toEqual(expect.arrayContaining(["Began", "Never began"]));
+    const run = e.hands(chat, "june", "Go");
+    expect(entries(e.given(run)).map(([, text]) => text)).toEqual(["First", "Yes"]);
+    expect(rights(e, run)).toMatchObject({ signsIn: true, accounts: [true, false, false] });
+  });
+
   it("#6218: a bot's answer stays among what was said, also when the lead's run on it was stopped before it read it", () => {
     const e = homes();
     const chat = e.chat();
