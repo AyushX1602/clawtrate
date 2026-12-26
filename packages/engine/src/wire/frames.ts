@@ -3521,6 +3521,7 @@ export interface T3CodeHere {
 export interface ShellTask extends Task {
   /** When its last message was stored; null when it has none. */
   lastMessageAt: number | null;
+  replyInProgress?: true;
   /**
    * The last thing the person, the bot or another bot said, on one line and cut; empty when nobody
    * said anything. No line of Clawtrate's own, except a routine's missed run, which is whole.

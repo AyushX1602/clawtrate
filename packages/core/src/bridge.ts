@@ -1724,7 +1724,14 @@ export type BridgeCommand =
    * writes. It carries the unread marker the viewer saw, omitted for an unmarked reply.
    * The person's mark has `stamp` as for archiving.
    */
-  | { type: "markTask"; key: string; unread: boolean; opened: true; unreadMarker?: number }
+  | {
+      type: "markTask";
+      key: string;
+      unread: boolean;
+      opened: true;
+      unreadMarker?: number;
+      readThrough?: number;
+    }
   | { type: "markTask"; key: string; unread: boolean; opened: false; stamp: GatewayStamp }
   /**
    * Archive; `stop` stops an active run first ("Stop and archive"). `stamp` is where the rail
@@ -6123,7 +6130,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const key = sessionKey(command.key);
       const unread = flag(command.unread);
       if (command.opened !== undefined && flag(command.opened)) {
-        const { unreadMarker } = command;
+        const { unreadMarker, readThrough } = command;
         return {
           type: "markTask",
           key,
@@ -6131,6 +6138,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           opened: true,
           ...(unreadMarker !== undefined && {
             unreadMarker: count(unreadMarker, Number.MAX_SAFE_INTEGER, "unread marker"),
+          }),
+          ...(readThrough !== undefined && {
+            readThrough: count(readThrough, Number.MAX_SAFE_INTEGER, "read sequence"),
           }),
         };
       }

@@ -115,6 +115,50 @@ describe("the task list on the engine", () => {
     expect(row(me, botId, key)?.unread).toBe(false);
   });
 
+  it.each([true, false])(
+    "#6366: a read delayed between window and host preserves a later reply (unread: %s)",
+    async (unread) => {
+      const { address } = await engine([
+        [{ type: "say", pieces: ["Monday."] }],
+        [{ type: "say", pieces: ["Tuesday."] }],
+      ]);
+      const other = await peer(address);
+      const botId = await bot(other);
+      const key = other.client.state.tasksByBot[botId]![0]!.key;
+      const me = await peer(address);
+      await other.apply({ type: "openSession", key, preview: true });
+      await sendAll(other, key, ["When?"]);
+      await until(
+        me.client,
+        () => row(me, botId, key)?.preview === "Monday." && row(me, botId, key)?.unread,
+      );
+      if (!unread)
+        await me.apply({
+          type: "markTask",
+          key,
+          opened: false,
+          unread: false,
+          stamp: stamp(me.client),
+        });
+      const first = row(me, botId, key)!;
+      expect(first.unread).toBe(unread);
+      const read = parseBridgeCommand({
+        type: "markTask",
+        key,
+        opened: true,
+        unread: false,
+        readThrough: first.readThrough,
+      });
+      await sendAll(other, key, ["And the next day?"]);
+      await until(
+        me.client,
+        () => row(me, botId, key)?.preview === "Tuesday." && row(me, botId, key)?.unread,
+      );
+      await me.apply(read);
+      expect(row(me, botId, key)?.unread).toBe(true);
+    },
+  );
+
   it.each(["connected", "reconnecting"])(
     "#6366: an automatic read in flight leaves the next reply unread while %s",
     async (connection) => {

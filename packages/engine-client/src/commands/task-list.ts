@@ -166,7 +166,7 @@ export const TASK_LIST_COMMANDS = {
           taskId: command.key,
           unread: command.unread,
           ifMarkedAt: command.unreadMarker ?? null,
-          readThrough: client.shellSequence,
+          readThrough: command.readThrough ?? task.readThrough,
         },
         `read:${randomHex()}`,
       );

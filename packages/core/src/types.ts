@@ -780,6 +780,10 @@ export type Task = {
    * none: a read made on opening names it, so it never clears a newer "Mark as unread".
    */
   unreadMarker?: number | null;
+  /** The last event this viewer saw for the task, before sending its read. */
+  readThrough?: number;
+  /** The last reply can grow without changing the time it was first shown. */
+  replyInProgress?: true;
   /**
    * The reasoning effort the task asks for (`thinkingLevel` on its session
    * row), as the gateway names it. Absent when the task records none.

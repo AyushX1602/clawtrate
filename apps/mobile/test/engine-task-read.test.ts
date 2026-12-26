@@ -191,6 +191,7 @@ describe("F-022 on the engine: opening a task reads it", () => {
   it("#3801: the open chat asks once even when the list shows the read before its answer", async () => {
     const { me, key, row } = await answered(true);
     const unreadMarker = row()?.unreadMarker;
+    const readThrough = row()?.readThrough;
     await appGoes("background");
     const asked = await openChat(me, key);
     // Away: nothing is read, and the task stays unread.
@@ -210,7 +211,9 @@ describe("F-022 on the engine: opening a task reads it", () => {
     await act(async () => {
       for (const held of me.hold.frames.splice(0)) held.deliver();
     });
-    expect(asked).toEqual([{ type: "markTask", key, unread: false, opened: true, unreadMarker }]);
+    expect(asked).toEqual([
+      { type: "markTask", key, unread: false, opened: true, unreadMarker, readThrough },
+    ]);
     expect(reads(me)).toEqual([
       { taskId: key, unread: false, ifMarkedAt: unreadMarker, readThrough: expect.any(Number) },
     ]);
@@ -281,7 +284,9 @@ describe("F-022 on the engine: opening a task reads it", () => {
     const asked = await openChat(me, key);
     // The chat's read goes on opening, as for any task; the engine's client keeps it for one that
     // is unread (packages/engine-client's `markTask`).
-    expect(asked).toEqual([{ type: "markTask", key, unread: false, opened: true }]);
+    expect(asked).toEqual([
+      { type: "markTask", key, unread: false, opened: true, readThrough: row()?.readThrough },
+    ]);
     expect(reads(me)).toEqual([]);
   });
 });

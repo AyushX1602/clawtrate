@@ -36,6 +36,14 @@ describe("unread dots (C7)", () => {
     expect(isUnread(task(140), readAgain)).toBe(true);
   });
 
+  it("#6366: leaving during a marked reply does not hide its end from a read-only viewer", () => {
+    const done = { ...task(100), unreadMarker: 90 };
+    const writing = { ...done, status: "running", replyInProgress: true } as const;
+    const seen = markSeen({}, writing);
+    expect(isUnread(done, seen)).toBe(true);
+    expect(isUnread(done, markSeen(seen, done))).toBe(false);
+  });
+
   it("#6366: a local read of a repeated mark does not hide the next reply at that time", () => {
     const marked = { ...task(100), unreadMarker: 101 };
     const seen = markSeen({}, marked);

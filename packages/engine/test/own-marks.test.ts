@@ -159,6 +159,20 @@ async function engine() {
 }
 
 describe("#3617: each person has their own read marks", () => {
+  it("#6366: the task list distinguishes a partial reply from its end at the same time", async () => {
+    const e = await engine();
+    const taskId = e.chat(FROM.me);
+    const turnId = e.running(taskId, FROM.me);
+    const messageId = randomUUID();
+    const row = () => e.record.shell().tasks.find((task) => task.id === taskId)!;
+    e.done("turn.message", { turnId, messageId, text: "Here", whole: false });
+    const partial = row();
+    expect(partial.replyInProgress).toBe(true);
+    e.done("turn.message", { turnId, messageId, text: "Here it is.", whole: true });
+    expect(row().replyInProgress).toBeUndefined();
+    expect(row().lastMessageAt).toBe(partial.lastMessageAt);
+  });
+
   it.each(["step", "question"])(
     "#6366: a delayed read from a member after a new %s",
     async (what) => {
