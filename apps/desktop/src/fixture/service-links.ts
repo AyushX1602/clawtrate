@@ -229,6 +229,7 @@ const BACK_FROM_SLACK: Confirming = {
 const BACK_FROM_DISCORD: Confirming = {
   step: "confirm",
   request: "request-discord",
+  person: "Sky",
   ...placeOf(ANSWERS.discord),
   chosenAt: null,
   laterIgnored: false,

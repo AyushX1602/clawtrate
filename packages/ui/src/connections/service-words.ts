@@ -267,6 +267,8 @@ export const SERVICE_WORDS = {
   /** Slack holds a mention in a channel the app isn't in, and passes it on once the app is added. */
   mentionAdd: "If Slack says Clawtrate isn't in the channel, press Add Them.",
   signedInAs: "Signed in to Discord as",
+  signedIn: "Signed in as",
+  wrongAccount: "Wrong account? Cancel, and switch accounts in your browser.",
   place: "Place",
   openIn: (service: ChatServiceName) => `Open in ${SERVICE_NAMES[service]}`,
   laterIgnored: "A later mention was ignored.",

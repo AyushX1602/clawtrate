@@ -92,7 +92,10 @@ const linkIn = (place: ServiceLinkPlace, over: Partial<ServiceLink> = {}): Servi
   trouble: null,
   ...over,
 });
-const asks = (place: ServiceLinkPlace, request = "r1"): ServiceLinking => ({
+const asks = (
+  place: ServiceLinkPlace,
+  request = "r1",
+): Extract<ServiceLinking, { step: "confirm" }> => ({
   step: "confirm",
   request,
   chosenAt: place.direct ? null : 0,
@@ -191,6 +194,31 @@ const choosePip = async () => {
   await press({ "data-change": "" });
   await press({ "data-pick": "pip" });
 };
+
+it("#5898: Link and Move identify the signed-in account and only Discord explains switching it", async () => {
+  const direct = { ...DIRECT, service: "discord" as const, workspaceId: "@me", workspace: null };
+  const channel = { ...DESK, service: "discord" as const };
+  const person = "Sky";
+  const hint = "Wrong account? Cancel, and switch accounts in your browser.";
+  const at = await shows({ linking: { ...asks(direct), person } });
+  const signed = () => {
+    expect(tree!.root.findAllByType("dt").map(words).at(-1)).toBe("Signed in as");
+    expect(tree!.root.findAllByType("dd").map(words).at(-1)).toBe(person);
+  };
+  signed();
+  expect(words(tree!.root)).toContain(hint);
+  await at.says({ links: [linkIn(channel)], linking: { ...asks(channel, "r2"), person } });
+  await choosePip();
+  expect(titles()[0]).toMatch(/^Move /);
+  signed();
+  expect(words(tree!.root)).toContain(hint);
+  await at.says({ linking: asks(direct, "r3") });
+  expect(words(tree!.root)).not.toContain("Signed in as");
+  expect(words(tree!.root)).not.toContain(hint);
+  await at.says({ linking: { ...asks(DIRECT, "r4"), person } });
+  signed();
+  expect(words(tree!.root)).not.toContain(hint);
+});
 
 it("#4187: the bot that answers in a place already is offered there before the one the person came from", async () => {
   const from = { asked: null, first: "pip" };

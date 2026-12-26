@@ -381,6 +381,40 @@ async function phone(engine: Awaited<ReturnType<typeof chatEngine>>) {
   return { ...device, links };
 }
 
+it("#5898: only the device linking Discord sees the signed-in name and cancelling lets it choose a different account", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service, {
+    config: { origin: service.origin, discordKey: discord().key },
+  });
+  const other = await phone(engine);
+  const confirm = async () => {
+    const { request } = await engine.call<{ request: string }>("start", { service: "discord" });
+    await engine.call("finish", { request, code: "good" });
+    const {
+      person,
+      place: { placeId },
+    } = service.discordAccount;
+    await soon(() =>
+      expect(engine.links()?.linking).toMatchObject({ step: "confirm", request, person, placeId }),
+    );
+    expect(other.links()?.linking).toBeNull();
+    return { request, placeId, botId: "maple", replaces: null };
+  };
+  await confirm();
+  await engine.call("cancel");
+  await soon(() => expect(engine.links()?.linking).toBeNull());
+  expect(service.links.size).toBe(0);
+  const id = "100000000000000009";
+  service.discordAccount = {
+    person: "Sky",
+    place: { ...DISCORD_DIRECT, senderId: id, placeId: id, installationId: `discord:${id}` },
+  };
+  await engine.call("confirm", await confirm());
+  expect([...service.links.values()]).toEqual([service.discordAccount.place]);
+  await soon(() => expect(other.links()?.links).toMatchObject([{ placeId: id }]));
+  expect(other.links()?.linking).toBeNull();
+});
+
 it("#4187: a linking is shown and finished on the device it began on, and the links on each", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
