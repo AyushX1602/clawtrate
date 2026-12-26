@@ -254,7 +254,8 @@ export function Editor({
   useLayoutEffect(() => {
     if (deleted) attempt.current += 1;
   }, [deleted]);
-  // Changed elsewhere: by the gateway's event while open, or found just before saving.
+  // Changed elsewhere: by the gateway's event while open, or found just before saving. On an engine
+  // that keeps guards, any change since counts, even one whose fields came back as they were.
   const changed =
     save.status === "conflict"
       ? live && (live.updatedAt ?? 0) > (save.current.updatedAt ?? 0)
@@ -265,6 +266,7 @@ export function Editor({
           !busy &&
           (accepted.textCut !== live.textCut ||
             accepted.payload !== live.payload ||
+            (connection.routineGuards === true && accepted.change !== live.change) ||
             changedFields(fieldsOf(accepted), fieldsOf(live)).length > 0)
         ? live
         : null;

@@ -91,7 +91,8 @@ const UNANSWERED = { status: "unknown", error: "The engine didn't answer." };
  * without sending it; `land` sends it on later, as a write whose answer was lost might arrive,
  * and drops its answer. `holdCommand` holds one command: sent on (`forward`) with its answer held,
  * or not sent at all; either way the test gives the answer, or an error for one not sent. `omit`
- * leaves a routine out of the host's list, as a list past its cap of 200 would.
+ * leaves a routine out of the host's list, as a list past its cap of 200 would. `freeze` keeps the
+ * list as the page last drew it, as a page whose next list hasn't come yet.
  */
 async function intercept(page: Page) {
   let reads = 0;
@@ -99,6 +100,7 @@ async function intercept(page: Page) {
   let held: { type: string; forward: boolean; ready: (reply: Reply) => void } | null = null;
   let omitted: string | null = null;
   let older = false;
+  let frozen = false;
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
     let hold: { id: string; ready: (reply: Reply) => void } | null = null;
@@ -150,6 +152,10 @@ async function intercept(page: Page) {
           delete (response.value as { restorable?: true }).restorable;
         message = JSON.stringify(response);
       }
+      if (frozen && response.patch?.set?.routines) {
+        delete response.patch.set.routines;
+        message = JSON.stringify(response);
+      }
       // A full state, or a patch's new routines when the list changed since the last one sent.
       const routines = response.state?.routines ?? response.patch?.set?.routines;
       if (routines && omitted !== null) {
@@ -179,6 +185,10 @@ async function intercept(page: Page) {
     /** The engine shows itself as one from before it kept deleted routines: Delete asks first. */
     asOlderEngine() {
       older = true;
+    },
+    /** The page's list stays as it is drawn, or follows the host's again with false. */
+    freeze(on: boolean) {
+      frozen = on;
     },
     holdCommand(type: string, forward: boolean): Promise<Reply> {
       const ready = Promise.withResolvers<Reply>();
@@ -848,6 +858,62 @@ test("F-352: an unanswered delete can be closed without saying it was deleted", 
   // Nothing claimed it gone: the routine is still the engine's, and still shown.
   await expect(view(page).getByRole("heading", { name: made.name })).toBeVisible();
   expect((await readBack(made.id))?.id).toBe(made.id);
+});
+
+test("#6427: a delete question opened before another viewer's rename asks again with the new name, and deletes only on a new press", async ({
+  page,
+}) => {
+  const bridge = await intercept(page);
+  bridge.asOlderEngine();
+  const botId = await seedBot(url(), "Mugwort");
+  const made = await seedRoutine(url(), { botId, name: "Mugwort delete", schedule: HOURLY });
+  await openPage(page, made.name);
+  await view(page).getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Delete…" }).click();
+  const dialog = page.getByTestId("routine-delete");
+  await expect(dialog.getByRole("heading")).toHaveText("Delete Mugwort delete?");
+  await change(made, { name: "Mugwort renamed" });
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(dialog.getByTestId("delete-changed")).toHaveText(
+    "This routine changed. Check it before deleting it.",
+  );
+  await expect(dialog.getByRole("heading")).toHaveText("Delete Mugwort renamed?");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  expect(await readBack(made.id)).toMatchObject({ name: "Mugwort renamed" });
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await readBack(made.id)).toBeNull();
+});
+
+test("#6427: Delete of a routine changed and changed back since its row showed it keeps it and asks first, with no line saying it was deleted", async ({
+  page,
+}) => {
+  const bridge = await intercept(page);
+  const botId = await seedBot(url(), "Feverfew");
+  const made = await seedRoutine(url(), { botId, name: "Feverfew hour", schedule: HOURLY });
+  await openRoutines(page);
+  await expect(row(page, made.name)).toBeVisible();
+  // Another viewer renames it and names it back before the page's list follows.
+  bridge.freeze(true);
+  await change(made, { name: "Feverfew renamed" });
+  await change((await readBack(made.id))!, { name: made.name });
+  await row(page, made.name).locator(".r-row-main").click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
+  const dialog = page.getByTestId("routine-delete");
+  await expect(dialog.getByTestId("delete-changed")).toHaveText(
+    "This routine changed. Check it before deleting it.",
+  );
+  await expect(dialog.getByRole("heading")).toHaveText("Delete Feverfew hour?");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  const notice = view(page).getByTestId("rail-notice");
+  await expect(notice).toHaveCount(0);
+  expect(await readBack(made.id)).toMatchObject({ name: made.name });
+  bridge.freeze(false);
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(notice).toContainText("Deleted “Feverfew hour”");
+  await expect(row(page, made.name)).toHaveCount(0);
+  expect(await readBack(made.id)).toBeNull();
 });
 
 test("F-192: a routine's menu edits, runs, copies and deletes it; its switch pauses it", async ({

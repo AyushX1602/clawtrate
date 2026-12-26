@@ -91,6 +91,7 @@ import {
   zoneCity,
 } from "./schedule.ts";
 import {
+  deleteGuard,
   folderWaitWords,
   nextRunWords,
   nextRunZoneWords,
@@ -936,14 +937,19 @@ export function RoutinesView({
     const now = latest.current.nav;
     if (now.routine === id) onNav({ ...now, routine: null, run: null });
   };
-  /** A delete with no confirmation, on an engine that keeps the routine for Undo. */
+  /**
+   * A delete with no confirmation, on an engine that keeps the routine for Undo. One changed since
+   * the row showed it is kept, and asked about again as it is now.
+   */
   const removeNow = async (routine: Routine) => {
     let result: RoutineRemove;
     const shown = shownStamp(state.connection);
+    const guard = deleteGuard(state.connection, routine);
     try {
       result = await bridge.invoke({
         type: "removeRoutine",
         id: routine.id,
+        ...guard,
         listedOn: store.listedOn,
         stamp: await screenStamp(bridge, shown),
       });
@@ -952,6 +958,8 @@ export function RoutinesView({
       return notices.tell({ tone: "danger", text: `Couldn't delete “${routine.name}”: ${why}` });
     }
     if (!mounted.current) return;
+    if (result.status === "conflict")
+      return setDeleting({ routine: result.current, changed: true });
     if (result.status !== "removed")
       return notices.tell({
         tone: "danger",
@@ -1024,7 +1032,7 @@ export function RoutinesView({
       mounted.current = false;
     };
   }, []);
-  const [deleting, setDeleting] = useState<Routine | null>(null);
+  const [deleting, setDeleting] = useState<{ routine: Routine; changed: boolean } | null>(null);
   const [menu, setMenu] = useState<{
     routine: Routine;
     x: number;
@@ -1038,7 +1046,7 @@ export function RoutinesView({
   const remove = (routine: Routine) => {
     if (!admin) return;
     if (deletesAtOnce(state.connection)) void removeNow(routine);
-    else setDeleting(routine);
+    else setDeleting({ routine, changed: false });
   };
   // A row pressed opens the editor; as it closes, focus goes back to that row, wherever its
   // routine is listed now (a new time moves it to another day).
@@ -1607,18 +1615,18 @@ export function RoutinesView({
       )}
       {deleting && (
         <DeleteRoutine
-          routine={deleting}
+          routine={deleting.routine}
+          changed={deleting.changed}
           listedOn={store.listedOn}
           shown={shownStamp(state.connection)}
           onCancel={() => setDeleting(null)}
-          onDeleted={(restorable, change) => {
+          onDeleted={(gone, restorable, change) => {
             const shown = shownStamp(state.connection);
             // A reply that comes back once this view is gone (closed, covered, another machine)
             // is said, focused and followed nowhere.
             if (!mounted.current) return;
             haptic("confirm");
             // Undo only where the engine keeps it to put back.
-            const gone = deleting;
             if (restorable)
               notices.tell({
                 tone: "info",

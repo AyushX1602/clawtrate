@@ -9,6 +9,7 @@ import {
 } from "@clawtrate/core";
 import { selectionAsync } from "expo-haptics";
 import { createElement } from "react";
+import { AccessibilityInfo } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { deferred } from "./fixtures/waits.ts";
@@ -512,6 +513,63 @@ it("F-352: a refused delete shows the scrubbed reason and stays open", async () 
   expect(tree()).toContain(`Denied with ${REDACTED}`);
   expect(tree()).not.toContain(secret);
   expect(onBack).not.toHaveBeenCalled();
+});
+
+it("#6427: Delete is held to the version the sheet showed, and one changed since is asked about again with its new name", async () => {
+  vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mockClear();
+  const shown = { ...initialRoutine, change: "change-1" };
+  const renamed = { ...shown, name: "Evening notes", change: "change-2" };
+  send.mockImplementation(async (command) => {
+    if (command.type !== "removeRoutine") return EMPTY_RUNS;
+    return command.ifChange === shown.change
+      ? { status: "conflict", current: renamed }
+      : { status: "removed" };
+  });
+  const state = fixture({ admin: true, routines: [shown] });
+  await render({ ...state, connection: { ...state.connection, routineGuards: true } }, shown.id);
+  await press("routine-delete");
+  await press("routine-delete-confirm");
+
+  // Kept, and nothing says it was deleted: the sheet asks again about the routine as it is now.
+  expect(allById("routine-delete-sheet")).toHaveLength(1);
+  expect(textOf(byId("routine-delete-changed"))).toBe(
+    "This routine changed. Check it before deleting it.",
+  );
+  expect(textOf(allById("routine-delete-title")[0]!)).toBe("Delete Evening notes?");
+  expect(onBack).not.toHaveBeenCalled();
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalled();
+
+  // Only a new press deletes it, held to the version it asked about.
+  await press("routine-delete-confirm");
+  const removes = send.mock.calls.flatMap(([c]) => (c.type === "removeRoutine" ? [c] : []));
+  expect(removes.map((each) => each.ifChange)).toEqual(["change-1", "change-2"]);
+  expect(allById("routine-delete-sheet")).toHaveLength(0);
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith(
+    "Deleted Evening notes",
+    { queue: true },
+  );
+  expect(onBack).toHaveBeenCalledTimes(1);
+});
+
+it("#6427: on an engine that doesn't know guards, Delete sends none and deletes as before", async () => {
+  send.mockImplementation(async (command) =>
+    command.type === "removeRoutine" ? { status: "removed" } : EMPTY_RUNS,
+  );
+  const shown = { ...initialRoutine, change: "change-1" };
+  await render(fixture({ admin: true, routines: [shown] }), shown.id);
+  await press("routine-delete");
+  await press("routine-delete-confirm");
+  expect(send.mock.calls.filter(([c]) => c.type === "removeRoutine")).toEqual([
+    [
+      {
+        type: "removeRoutine",
+        id: shown.id,
+        listedOn: 4,
+        stamp: { gatewayId: "engine-alder", target: 7 },
+      },
+    ],
+  ]);
+  expect(onBack).toHaveBeenCalledTimes(1);
 });
 
 it("F-189: offers the Bot as a system choice even with a single bot", async () => {

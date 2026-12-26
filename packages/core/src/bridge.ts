@@ -4318,7 +4318,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         id: id(command.id, "routine id"),
         original: routineFields(record(command.original, "routine")),
         edit: routineFields(record(command.edit, "routine")),
-        expected: { ...routineFields(expected), updatedAt },
+        expected: {
+          ...routineFields(expected),
+          updatedAt,
+          ...(expected.change === undefined
+            ? {}
+            : { change: id(expected.change, "routine change") }),
+        },
         stamp: gatewayStampOf(command.stamp),
       };
     }

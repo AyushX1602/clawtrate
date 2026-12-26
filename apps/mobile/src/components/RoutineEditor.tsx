@@ -336,6 +336,8 @@ export function RoutineEditor({
           !busy &&
           (accepted.textCut !== live.textCut ||
             accepted.payload !== live.payload ||
+            // On an engine that keeps guards, any change since, even one undone field by field.
+            (connection.routineGuards === true && accepted.change !== live.change) ||
             changedFields(fieldsOf(accepted), fieldsOf(live)).length > 0)
         ? live
         : null;
