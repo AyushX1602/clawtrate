@@ -176,6 +176,7 @@ describe("another bot is chosen for a linked channel", () => {
 
   it.each(["between the service's rooms", "on its way to the engine"])(
     "#6414: a yes to that whose answer is lost %s leaves no link on either side, until the person links it again",
+    { repeats: 60 },
     async (where) => {
       const ends = await bothEnds();
       const person = atSlack(ends);
