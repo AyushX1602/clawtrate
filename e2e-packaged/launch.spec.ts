@@ -23,6 +23,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
+import { appScripts, holdsLiteral } from "../apps/desktop/packaging/app-scripts.ts";
 import { fuseMismatches } from "../apps/desktop/packaging/fuse-check.ts";
 import { checkUniversal } from "../apps/desktop/packaging/mac-slices.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
@@ -935,6 +936,14 @@ test("F-143: the Mac app includes both computer executables and leaves the stage
     expect(file.isFile(), name).toBe(true);
     expect(file.mode & 0o100, name).toBeTruthy();
   }
+});
+
+test("#6292: the Mac app's own engine carries the sender its build was given, and no other", () => {
+  const sender = process.env.CLAWTRATE_PACKAGED_SENDER;
+  test.skip(sender === undefined, "Only a check build made here is given one");
+  const scripts = appScripts(join(realpathSync(APP), "Contents/Resources/app.asar"));
+  expect(scripts.some((text) => holdsLiteral(text, sender!))).toBe(true);
+  expect(scripts.filter((text) => text.includes("push.clawtrate.dev"))).toEqual([]);
 });
 
 test("#3636: the Mac app includes its speech helper, and a setup sandbox has no Dictate and never starts it", async () => {
