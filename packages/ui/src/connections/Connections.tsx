@@ -19,7 +19,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { BACKGROUND_WORDS } from "../background-engine.ts";
+import { BACKGROUND_WORDS, backgroundShown } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { HistoryIcon, PlusIcon } from "../icons.tsx";
@@ -143,20 +143,24 @@ const shownAccounts = (accounts: readonly GoogleAccount[] | undefined) =>
 
 /**
  * Why Google's page has no account to show: no engine to ask, one that is still telling, one that
- * has none, or one that shows them only on the computer it runs on.
+ * has none, or one that shows them only on the computer it runs on. That one is named unless it is
+ * this one, whatever the person called it.
  */
 export function noAccountWords({
   connection,
   connections,
   discovery,
-}: Pick<ClawtrateState, "connection" | "connections" | "discovery">): string {
+  botHomes,
+}: Pick<ClawtrateState, "connection" | "connections" | "discovery" | "botHomes">): string {
   const { computer, googleAccounts, scopes, status } = connection;
   if (status !== "connected") return BACKGROUND_WORDS.notConnected;
   if (connections) return BY_WORDS.noAccounts;
   // The accounts come with the bots and their tasks.
   if (googleAccounts && scopes.includes("owner") && !liveRead(discovery.tasksRead, connection))
     return ACCESS_WORDS.loadingAccounts;
-  return computer === undefined || /^this (?:Mac|PC|computer)$/.test(computer)
+  return computer === undefined ||
+    /^this (?:Mac|PC|computer)$/.test(computer) ||
+    backgroundShown(connection, botHomes)
     ? ACCESS_WORDS.notShown
     : ACCESS_WORDS.shownOn(computer);
 }

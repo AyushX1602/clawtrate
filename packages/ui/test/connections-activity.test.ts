@@ -335,6 +335,63 @@ it("#6358: Activity keeps an account's attempts when a later read of it fails, n
   expect(page.said).toEqual([]);
 });
 
+it("#6358: Activity gives a time only while all that is listed was read", async () => {
+  const club = { ...DESK, id: "account-club", address: "club@example.com" };
+  const at = new Date(2026, 11, 26, 14, 36).getTime();
+  const rows = [{ ...TRY, id: 1, at, outcome: "ok" as const }];
+  let answer: ((rows: GoogleActivity[]) => void) | undefined;
+  let waits = false;
+  let fails = false;
+  const page = await open(
+    (id) => {
+      if (fails && id === club.id) throw new Error("This isn't available yet.");
+      return waits ? new Promise((resolve) => (answer = resolve)) : rows;
+    },
+    { accounts: [DESK, club] },
+  );
+  expect(page.shown()).toContain(W.updatedAt(clockTime(at)));
+  // It goes as soon as one failed, also while another is still being read.
+  waits = fails = true;
+  await page.pass(HALF_MINUTE);
+  expect(page.shown()).toContain(W.readFailed([club.address]));
+  expect(page.shown()).not.toContain("Updated at");
+  waits = fails = false;
+  await act(async () => answer!(rows));
+  await page.pass(HALF_MINUTE);
+  expect(page.shown()).toContain(W.updatedAt(clockTime(at + 60_000)));
+
+  // A time was for the accounts listed then, and says nothing of others, nor of none.
+  await page.change({ accounts: undefined });
+  expect(page.shown()).toContain(W.loading);
+  expect(page.shown()).not.toContain("Updated at");
+  const before = page.reads.length;
+  await page.change({ accounts: [] });
+  expect(page.shown()).toContain(W.noActivity);
+  expect(page.shown()).not.toContain("Updated at");
+  expect(page.reads).toHaveLength(before);
+  waits = true;
+  await page.change({ accounts: [club] });
+  expect(page.shown()).not.toContain("Updated at");
+  await act(async () => answer!(rows));
+  await page.pass(0);
+  expect(page.shown()).toContain(W.updatedAt(clockTime(at + 60_000)));
+});
+
+it("#6358: Activity opened again reads again, and an answer to the time before says nothing", async () => {
+  const answers: ((rows: GoogleActivity[]) => void)[] = [];
+  const at = new Date(2026, 11, 26, 14, 36).getTime();
+  const page = await open(() => new Promise((resolve) => void answers.push(resolve)));
+  await page.change({ shown: false });
+  await page.change({ shown: true });
+  expect(page.reads).toHaveLength(2);
+  await act(async () => answers[1]!([{ ...TRY, id: 2, at, outcome: "ok" }]));
+  await page.pass(0);
+  await act(async () => answers[0]!([{ ...TRY, id: 1, at, outcome: "failed" }]));
+  await page.pass(0);
+  expect(page.shown()).toContain("Allowed");
+  expect(page.shown()).not.toContain("Failed");
+});
+
 it("#6358: Try again stays while it reads, reads once for two presses, and says once what came of it", async () => {
   let answer: { give(rows: GoogleActivity[]): void; refuse(): void } | undefined;
   const at = new Date(2026, 11, 26, 14, 36).getTime();
@@ -400,6 +457,36 @@ it("#6358: as the day turns, Activity says nothing of the new one until it was r
   expect(since).toEqual([new Date(2026, 11, 26).getTime(), new Date(2026, 11, 27).getTime()]);
 });
 
+it("#6358: Try again pressed as the day turns says what came of the new day, once", async () => {
+  const start = new Date(2026, 11, 26, 23, 59, 50);
+  const turned = start.getTime() + HALF_MINUTE;
+  const since: number[] = [];
+  let answer: ((rows: GoogleActivity[]) => void) | undefined;
+  const page = await open(
+    (_id, from) => {
+      since.push(from);
+      if (since.length === 1) throw new Error("This isn't available yet.");
+      return new Promise((resolve) => (answer = resolve));
+    },
+    { start },
+  );
+  await page.press();
+  await page.pass(HALF_MINUTE);
+  await act(async () => answer!([]));
+  await page.pass(0);
+  // The last day had none, which says nothing of this one: it is read before anything is said.
+  expect(since).toEqual([26, 26, 27].map((day) => new Date(2026, 11, day).getTime()));
+  expect(page.shown()).toContain(W.loading);
+  expect(page.shown()).not.toContain(W.noActivity);
+  expect(page.button()!.props["aria-busy"]).toBe(true);
+  expect(page.said).toEqual([]);
+  await act(async () => answer!([{ ...TRY, id: 1, at: turned, outcome: "ok" }]));
+  await page.pass(0);
+  expect(page.shown()).toContain("Allowed");
+  expect(page.shown()).not.toContain(W.tryAgain);
+  expect(page.said).toEqual([W.updatedAt(clockTime(turned))]);
+});
+
 it("#6358: Google's page without an account says why", () => {
   const read = { gatewayId: "engine", target: 1, connectedAt: 5 };
   const connection = {
@@ -421,8 +508,25 @@ it("#6358: Google's page without an account says why", () => {
   );
   const elsewhere = { scopes: ["operate"], computer: "studio-mac" };
   expect(words(elsewhere)).toBe("Google accounts are only shown on studio-mac.");
+  const notHere = "Google accounts aren't shown here.";
   for (const computer of ["this Mac", "this PC", "this computer", undefined])
-    expect(words({ scopes: [], computer } as Partial<typeof connection>)).toBe(
-      "Google accounts aren't shown here.",
-    );
+    expect(words({ scopes: [], computer } as Partial<typeof connection>)).toBe(notHere);
+  // An engine that told its owner everything but its accounts, or that doesn't know of them.
+  const told = { discovery: { ...discovery, tasksRead: read } };
+  expect(words({}, told)).toBe(notHere);
+  expect(words({ googleAccounts: undefined } as Partial<typeof connection>)).toBe(notHere);
+  // This Mac's own background engine is here, whatever the person called it.
+  const backgroundEngine = { state: "running", app: "on" };
+  const desk = { scopes: ["operate"], computer: "Desk", backgroundEngine };
+  const named = (change: object, botHomes?: object[]) =>
+    words({ ...desk, ...change } as Partial<typeof connection>, { botHomes });
+  expect(named({})).toBe(notHere);
+  const beside = { backgroundEngine: { ...backgroundEngine, app: "off" } };
+  expect(named(beside, [{ thisMac: true, current: true }])).toBe(notHere);
+  for (const [change, homes] of [
+    [{ otherComputer: { current: true } }, undefined],
+    [beside, [{ thisMac: true, current: false }, { current: true }]],
+    [{ backgroundEngine: undefined }, undefined],
+  ] as const)
+    expect(named(change, homes && [...homes])).toBe("Google accounts are only shown on Desk.");
 });
