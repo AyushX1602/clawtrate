@@ -409,6 +409,31 @@ export async function lookUntil(
   }
 }
 
+/**
+ * Answers the app's own question in a dialog of Windows, which no page shows: presses `button` once
+ * a look sees it, and returns the names that look saw. Null when `over` holds first, as for a
+ * version that asks nothing, or when `ms` have passed.
+ */
+export async function pressDialog(
+  look: (press?: RegExp) => Promise<Look>,
+  button: RegExp,
+  over: () => boolean,
+  ms: number,
+  pace: Pace = {},
+): Promise<string[] | null> {
+  const now = pace.now ?? Date.now;
+  const deadline = now() + ms;
+  let asked: string[] | null = null;
+  while (!over() && now() < deadline) {
+    // A look can fail as the app quits: `over` says so next.
+    const seen: Look | null = await look(asked ? button : undefined).catch(() => null);
+    if (seen?.pressed) return asked;
+    if (seen && !asked && shows(seen, button)) asked = seen.names;
+    else await (pace.wait ?? sleep)(pace.pause ?? 2000);
+  }
+  return null;
+}
+
 /** Whether `look` is the app's one window, answering, on the ordinary data folder. */
 export const settled = (look: Look | Failed): look is Look =>
   !("error" in look) && windowFault(look) === null && look.held;

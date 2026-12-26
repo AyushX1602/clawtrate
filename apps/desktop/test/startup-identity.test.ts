@@ -2482,9 +2482,16 @@ describe("quitting with bots on this Mac", () => {
         cancelId: 1,
       }),
     );
+    const held = () => recorded.runtimeUse.filter((use) => use.startsWith("engine.pauseRuns"));
+    const { pauseRuns } = updating.mock.calls[0]![0];
+    await pauseRuns!(false);
+    expect(held()).toEqual(["engine.pauseRuns false"]);
     heard.get("query-session-end")!();
     expect(shown.mock.calls[0]![1].signal!.aborted).toBe(true);
     expect(await asked).toBe(false);
+    // The runs stay held for the sign-out, whatever that restart lets go.
+    await pauseRuns!(false);
+    expect(held().at(-1)).toBe("engine.pauseRuns true");
     quit();
     await vi.waitFor(() => expect(recorded.quits).toBe(1));
     expect(shown).toHaveBeenCalledOnce();

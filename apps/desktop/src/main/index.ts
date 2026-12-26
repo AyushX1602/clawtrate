@@ -859,6 +859,7 @@ const windowsRestart = windowsRestartAsk({
       : dialog.showMessageBox(options));
     return response;
   },
+  caughtUp: () => caughtUp(engine ? [engine.local] : []),
   quitting: () => quitting,
 });
 
@@ -1638,7 +1639,10 @@ async function startInterface(): Promise<void> {
     store: createUpdatePreferenceStore(join(userDir, "update-preferences.json")),
     // The Windows installer waits for the app to quit before it updates it.
     ...(process.platform === "win32" && { quitAfterLaunch: () => app.quit() }),
-    pauseRuns: async (on) => engineProcess?.pauseRuns(on),
+    // The pause for the end of the Windows session ends by itself, never with the restart it ended.
+    pauseRuns: async (on) => {
+      if (on || !windowsRestart.ended) await engineProcess?.pauseRuns(on);
+    },
     ...(process.platform === "darwin" && { asksPassword }),
     ...(place && { misplaced }),
     changed(snapshot) {

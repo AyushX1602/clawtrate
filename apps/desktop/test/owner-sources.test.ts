@@ -344,6 +344,10 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/engine/login-path.ts:NAMES": "static, the four names read from a login shell",
   "apps/desktop/src/engine/login-path.ts:DEBUG_TRAP_SHELLS": "static, five shell names",
   "apps/desktop/src/engine/mode.ts:REAL_KINDS": "static, the two agent kinds a run may name",
+  "apps/desktop/src/main/update/windows-restart-ask.ts:BUTTONS":
+    "static, the two buttons of the question before a restart",
+  "apps/desktop/src/main/update/windows-restart-ask.ts:windowsRestartAsk>agreed":
+    "ids of bots of this computer's own engine the person agreed to stop for one restart, set anew at each question and emptied at the next Restart",
   "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the three artifacts a feed names",
   "apps/desktop/src/main/update/windows-feed.ts:ROOT_FIELDS":
     "static, the fields a Windows feed has",

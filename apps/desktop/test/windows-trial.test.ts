@@ -31,6 +31,7 @@ import {
   lookUntil,
   ordinaryProfile,
   parseLook,
+  pressDialog,
   restartEndings,
   restartStates,
   row,
@@ -1101,6 +1102,43 @@ describe("the first window after the installer reopens the app", () => {
     expect(settled(stuck)).toBe(false);
     expect(settled({ error: "gone" })).toBe(false);
     expect(settled({ ...base, held: false })).toBe(false);
+  });
+
+  it("#6302: a busy upgrade presses Quit and stop once the predecessor asks, and goes on where it asks nothing", async () => {
+    const question = ["Fern is still working. Quit and stop it?", "Quit and stop", "Cancel"];
+    const run = async (looks: (string[] | "fails")[], quitsAfter = Infinity) => {
+      const presses: (string | undefined)[] = [];
+      const look = async (press?: RegExp) => {
+        const names = looks[Math.min(presses.length, looks.length - 1)]!;
+        presses.push(press?.source);
+        if (names === "fails") throw new Error("gone");
+        const pressed = names.find((name) => press?.test(name)) ?? null;
+        return { windows: [], names, responding: true, held: true, pressed };
+      };
+      let clock = 0;
+      const pace = { pause: 1, now: () => clock++, wait: async () => {} };
+      const over = () => presses.length >= quitsAfter;
+      return { said: await pressDialog(look, /^Quit and stop$/, over, 20, pace), presses };
+    };
+    // The question's own words hold the button's: only the button is pressed, once it is seen.
+    expect(await run([["Fern"], question])).toEqual({
+      said: question,
+      presses: [undefined, undefined, "^Quit and stop$"],
+    });
+    // A look that fails, or a press that did, is tried again.
+    expect((await run([question, "fails", question])).said).toEqual(question);
+    // An older predecessor quits with no question, and one that shows none is given up on.
+    expect(await run([["Fern"], "fails"], 2)).toEqual({
+      said: null,
+      presses: [undefined, undefined],
+    });
+    expect((await run([["Fern is still working. Quit and stop it?"]])).said).toBeNull();
+    // The trial takes the words from the app's own question, for its bot.
+    const trial = readFileSync(
+      new URL("../../../e2e-packaged/windows-beta/trial.ts", import.meta.url),
+      "utf8",
+    );
+    expect(trial).toContain("`${BOT} is still working. Quit and stop it?`");
   });
 
   it("#4005: reads only the reopened app's own windows, and its data folder's lock", () => {

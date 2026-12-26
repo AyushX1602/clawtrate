@@ -1100,7 +1100,7 @@ export class DesktopUpdateService {
             if (choice === "cancel") this.republish();
             return choice;
           },
-          ask && (() => ask.ready()),
+          ask && (() => ask.ready(async () => this.options.pauseRuns?.(true))),
         );
       })
       .finally(() => {

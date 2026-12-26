@@ -85,6 +85,7 @@ import {
   lookUntil,
   ordinaryProfile,
   parseLook,
+  pressDialog,
   restartStates,
   runState,
   settled,
@@ -696,6 +697,23 @@ async function upgrade(busy: boolean) {
   log(
     `asked to restart; panel said ${JSON.stringify(panel)}, prompt ${JSON.stringify(result.prompt)}`,
   );
+  if (busy) {
+    // A predecessor that asks about the run does so in a dialog of Windows; an older one just quits.
+    const { pid, child } = opened.running;
+    const asked = await pressDialog(
+      async (press) => parseLook(await powershellAsync(lookScript(pid, profile, press))),
+      /^Quit and stop$/,
+      () => child.exitCode !== null,
+      60_000,
+    );
+    result.asked = asked !== null;
+    if (asked)
+      check(
+        "Restart asked about the bot at work, and offered Cancel",
+        asked.includes(`${BOT} is still working. Quit and stop it?`) && asked.includes("Cancel"),
+        asked.flatMap((name) => kept(name) ?? []).slice(-10),
+      );
+  }
   await opened.browser.close().catch(() => {});
   await until("the predecessor to quit", 180_000, () =>
     opened.running.child.exitCode !== null ? true : null,

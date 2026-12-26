@@ -1321,7 +1321,10 @@ describe("#6302: Restart to Update on Windows, asked about first", () => {
     onTestFinished(() => service.shutdown());
     const id = await offer(service);
     await service.download(id);
-    const ask = { first: vi.fn(async () => true), ready: vi.fn(async () => true) };
+    const ask = {
+      first: vi.fn(async () => true),
+      ready: vi.fn(async (_pause: () => Promise<void>) => true),
+    };
     const restart = () => service.askRestart(id, service.get().revision, () => undefined, ask);
     return { installer, quitAfterLaunch, pauseRuns, service, id, ask, restart };
   }
@@ -1357,6 +1360,18 @@ describe("#6302: Restart to Update on Windows, asked about first", () => {
     answer.resolve(true);
     for (const { outcome } of await Promise.all(both)) expect(outcome).toBe("accepted");
     expect(ask.first).toHaveBeenCalledOnce();
+    expect(installer.launch).toHaveBeenCalledOnce();
+  });
+
+  it("#6302: a yes just before the installer holds the engine's runs again until the quit", async () => {
+    const { ask, restart, pauseRuns, installer } = await asked();
+    ask.ready.mockImplementationOnce(async (pause) => {
+      expect(pauseRuns.mock.calls).toEqual([[true]]);
+      await pause();
+      return true;
+    });
+    expect((await restart()).outcome).toBe("accepted");
+    expect(pauseRuns.mock.calls).toEqual([[true], [true]]);
     expect(installer.launch).toHaveBeenCalledOnce();
   });
 
