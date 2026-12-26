@@ -270,6 +270,27 @@ it.each([
   }
 });
 
+it.each([
+  ["still in its chat isn't there a second time", ["m2"], 0],
+  ["out of its chat stands there", [], 1],
+])(
+  "#6428: a message whose Edit nobody confirmed in two minutes that is %s",
+  async (_, inChat, count) => {
+    vi.useFakeTimers({ toFake: [...TIMERS], shouldAdvanceTime: true });
+    try {
+      const engine = engineId();
+      waits(engine, { said: undefined as never, edit: "m2" });
+      const at = await rows(engine, () => new Promise(() => {}), { box: false, inChat });
+      await act(async () => void (await vi.advanceTimersByTimeAsync(125_000)));
+      expect(sendings()[0]!.said).toBeDefined();
+      expect(at.count()).toBe(count);
+      await at.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 it("#5884: in a chat with no box, a message Edit took out as the app closed stands there with Copy and Delete", async () => {
   const engine = engineId();
   waits(engine, { said: undefined as never, edit: "m2" });

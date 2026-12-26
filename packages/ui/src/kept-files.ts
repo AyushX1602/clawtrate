@@ -35,6 +35,8 @@ export type Attached = {
   onEngine?: true;
   /** This device's disk has it under `info`'s id: it is there after a restart. */
   onDisk?: true;
+  /** Back with a message that named it for the disk: the draft names it before the host has said. */
+  wasNamed?: true;
   /** Added while a secret was asked for: it is never written to the disk. */
   besideSecret?: true;
   /** It is not kept over a restart: the disk is `full`, or can't take it for another reason. */
@@ -132,7 +134,11 @@ const LASTING: readonly {
     lasts: (file) => file.onEngine === true,
     as: { onEngine: true },
   },
-  { start: HELD, lasts: (file) => file.onDisk === true && isHere(file), as: { onDisk: true } },
+  {
+    start: HELD,
+    lasts: (file) => (file.onDisk === true || file.wasNamed === true) && isHere(file),
+    as: { onDisk: true },
+  },
 ];
 
 /** The files kept in the browser under `name`; none it can't read as such. */
