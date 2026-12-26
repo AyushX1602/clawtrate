@@ -845,6 +845,29 @@ describe("#3617: what each role may ask for", () => {
     ]);
   });
 
+  it("#6218: after a restart a Member still can't stop another's message whose run never began", async () => {
+    const e = engine();
+    const { sam } = await apps(e);
+    const taskId = e.chat(e.ada, OWNERS);
+    const messageId = e.commit("message.send", { taskId, text: "Print this" }, OWNERS).receipt
+      .made[0]!;
+    const { id: turnId } = e.record.view((state) => state.turnOfMessage(messageId))!;
+    // The engine had taken its start, and ended before the run began.
+    e.db
+      .prepare(
+        "UPDATE effects SET status = 'running' WHERE kind = 'turn.start' AND status = 'pending'",
+      )
+      .run();
+    e.commit("turns.recover", {});
+    expect(e.record.view((state) => state.attempt(turnId))).toMatchObject({ phase: "queued" });
+    expect(await request(sam, "command", "turn.stop", { turnId })).toMatchObject(
+      only("change this message"),
+    );
+    const { turns, messages } = await snapshotOf(sam, taskId);
+    expect(turns).toMatchObject([{ id: turnId, status: "queued" }]);
+    expect(messages).toMatchObject([{ id: messageId, text: "Print this" }]);
+  });
+
   it("#3617: a Member changes only their own message, in any chat, and each other is marked for them", async () => {
     const e = engine();
     const { sam, kit } = await apps(e);

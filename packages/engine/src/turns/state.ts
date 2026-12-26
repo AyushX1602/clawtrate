@@ -421,6 +421,7 @@ type TurnView = Pick<
   | "unfinishedTurns"
   | "givingAtStop"
   | "attempt"
+  | "everBegan"
   | "firstAttempt"
   | "recoveriesSince"
   | "turnStart"
@@ -744,6 +745,11 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(turnId);
       return row === undefined ? undefined : toAttempt(row);
     },
+    everBegan: (turnId) =>
+      // `queued`: put back by a restart and not begun. Begun, an attempt never goes back to it.
+      db
+        .prepare("SELECT 1 FROM turn_attempts WHERE turn_id = ? AND phase <> 'queued' LIMIT 1")
+        .get(turnId) !== undefined,
     firstAttempt(turnId) {
       const row = db
         .prepare(

@@ -1072,6 +1072,26 @@ describe("#4322: botTeam.asked", () => {
     expect(states(e, chat)).toEqual([["otto", "stopped"]]);
   });
 
+  it("#6218: after a restart a Stop still leaves a message whose run never began, and ends one that had begun", () => {
+    for (const began of [false, true]) {
+      const e = homes();
+      const chat = e.chat();
+      const { receipt } = e.commit("message.send", { taskId: chat, text: "Print the flyers" });
+      if (began) e.commit("turn.requeue", { turnId: e.begin("pip", chat).turnId });
+      // The engine had taken its start, and ended before the run began.
+      e.db
+        .prepare(
+          "UPDATE effects SET status = 'running' WHERE kind = 'turn.start' AND status = 'pending'",
+        )
+        .run();
+      const recovered = e.commit("turns.recover", {}).events.map(({ kind }) => kind);
+      expect(recovered).toEqual(["turn.recovering"]);
+      e.tried("botTeam.stop", { taskId: chat });
+      expect(e.turns(chat)).toMatchObject([{ status: began ? "stopped" : "queued" }]);
+      expect(e.messages(chat)[0]).toMatchObject({ id: receipt.made[0], text: "Print the flyers" });
+    }
+  });
+
   it("#4322: a Stop's line has the answers of the lead's round when a person asked a bot in the middle of it", () => {
     const e = homes();
     const chat = e.chat();

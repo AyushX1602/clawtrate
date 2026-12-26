@@ -37,10 +37,11 @@ export function startsLater(state: StateView, turn: Pick<Turn, "id">, at: number
 
 /**
  * Whether `turn` had begun and waits again, as its program or its machine went before it was given
- * anything: an app may still show it as running. Its first begin made an attempt, which stays.
+ * anything: an app may still show it as running. The attempt a restart makes
+ * for a turn that never began doesn't count.
  */
 export const cameBack = (state: StateView, turn: Pick<Turn, "id" | "status">): boolean =>
-  turn.status === "queued" && state.attempt(turn.id) !== undefined;
+  turn.status === "queued" && state.everBegan(turn.id);
 
 /** Restarts that put the same turn back with nothing to show between them, at most, in... */
 export const MAX_RECOVERIES = 3;

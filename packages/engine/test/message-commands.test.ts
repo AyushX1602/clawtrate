@@ -858,6 +858,31 @@ describe("#6218: Stop of a run whose program ended before it was given its messa
     expect(refusal(first.stop())).toBe("That turn does not exist.");
     expect(first.shown().messages).toEqual([]);
   });
+
+  it("#6218: after a restart a Stop keeps the message of a run that had begun, and takes back one that never did", () => {
+    const path = recordPath();
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const { record, commit, taskId, other, send } = turnsRecord(path);
+    const back = send("Print this");
+    commit("turn.begin", { turnId: back.turnId });
+    commit("turn.requeue", { turnId: back.turnId });
+    const never = send("And this", other);
+    // The engine had taken both starts, and ended before either run began.
+    db.prepare(
+      "UPDATE effects SET status = 'running' WHERE kind = 'turn.start' AND status = 'pending'",
+    ).run();
+    commit("turns.recover", {});
+    for (const { turnId } of [back, never]) {
+      expect(record.view((state) => state.attempt(turnId))).toMatchObject({ phase: "queued" });
+      expect(refusal(commit("turn.stop", { turnId }))).toBe("accepted");
+    }
+    expect(record.snapshot(taskId)).toMatchObject({
+      turns: [{ id: back.turnId, status: "stopped" }],
+      messages: [{ id: back.messageId, text: "Print this" }],
+    });
+    expect(record.snapshot(other)).toMatchObject({ turns: [], messages: [] });
+  });
 });
 
 describe("whether a turn reached the agent's program", () => {

@@ -569,6 +569,8 @@ export interface StateView
     messageId?: string;
     requestId?: string;
   }[];
+  /** Whether the turn ever began, one that was put back to wait since included. */
+  everBegan(turnId: string): boolean;
   /** The turn's first attempt that began: its time limit counts from then, on what it began on. */
   firstAttempt(turnId: string): TurnAttempt | undefined;
   /**
