@@ -1276,6 +1276,9 @@ const engineLine = union<EngineLine, "kind">("kind")({
     decides: LINE_NAME,
     rules: FLAG,
     routines: NUMBER,
+    notYet: LINE_NAME,
+    limited: FLAG,
+    others: FLAG,
   }),
   // The engine cuts a job in a line to 300 characters (`LINE_JOB_CHARS`), as a made bot's: room
   // for its quotes and six JSON characters each keeps them whole, whatever they are.
@@ -1770,6 +1773,8 @@ const connection = object<ConnectionState>()({
     back: NAME,
     update: object<BackgroundEngineUpdate>()({
       back: FLAG,
+      restarting: FLAG,
+      long: FLAG,
       state: ENUM,
       why: ENUM,
       missing: NUMBER,
@@ -1829,6 +1834,8 @@ const bot = flagged<Bot>()({
   needsModel: FLAG,
   arriving: FLAG,
   cantChat: FLAG,
+  // A sentence with the bot's name in it, up to three times.
+  cantChatWhy: text(MAX_MESSAGE_LINE_CHARS),
   cantStartMain: FLAG,
 });
 const nameLine = object<NameLine>()({
@@ -2167,6 +2174,7 @@ const account = object<GatewayAccount>()({
   neverSignedIn: FLAG,
   freeModels: ENUM,
   programNeeds: ENUM,
+  asksNotYet: FLAG,
   programUntried: NUMBER,
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
@@ -2471,6 +2479,13 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   botHomeId: ID,
   // A partial list could hide the focused home. Keep the sidebar collection whole or omit it.
   botHomes: json(8_388_608),
+  pendingRemovals: list(
+    100,
+    object<NonNullable<ClawtrateState["pendingRemovals"]>[number]>()({
+      homeId: ID,
+      computer: NAME,
+    }),
+  ),
   newEngine: object<NonNullable<ClawtrateState["newEngine"]>>()({ id: ID, name: NAME }),
   deviceMarked: object<NonNullable<ClawtrateState["deviceMarked"]>>()({
     id: ID,
@@ -2521,6 +2536,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       agent: ENUM,
       state: ENUM,
       canAskFirst: FLAG,
+      asksNotYet: FLAG,
       canInstall: FLAG,
       canSignIn: FLAG,
       signsInBy: ENUM,
@@ -2565,6 +2581,10 @@ export const STATE: Bound = flagged<ClawtrateState>()({
           tooOldToAsk: list(3, ENUM),
         }),
       ),
+      asksNotYet: object<NonNullable<WorkMachine["asksNotYet"]>>()({
+        agents: list(8, ENUM),
+        limited: FLAG,
+      }),
       bringing: FLAG,
       sendsFiles: FLAG,
       twoConnected: FLAG,
@@ -2780,7 +2800,10 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       waitsForBots: FLAG,
       stopsBots: FLAG,
     }),
-    restarting: object<Extract<EngineUpdateState, { phase: "restarting" }>>()({ phase: ENUM }),
+    restarting: object<Extract<EngineUpdateState, { phase: "restarting" }>>()({
+      phase: ENUM,
+      long: FLAG,
+    }),
     updated: object<Extract<EngineUpdateState, { phase: "updated" }>>()({
       phase: ENUM,
       from: NAME,

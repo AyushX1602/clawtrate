@@ -1,5 +1,6 @@
 export type * from "./adapter.ts";
 export {
+  asksNotYet,
   COULD_NOT_LOOK,
   ASK_PARTS,
   FOLDER_PARTS,
@@ -67,6 +68,7 @@ export {
   unusedSkills,
 } from "./claude/plain.ts";
 export {
+  AsksNotYetError,
   CantAnswerOnlyError,
   CantAskEveryTimeError,
   RULES_NOT_TAKEN,
@@ -133,6 +135,7 @@ export {
   type CodexAccount,
 } from "./codex/account.ts";
 export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
+export { START_ANSWER_MS } from "./claude/session.ts";
 export { AcpAdapter, type AcpAdapterOptions } from "./acp/adapter.ts";
 export { ASK_LABEL_MAX_CHARS, ASK_PROMPT_MAX_CHARS } from "./acp/asks.ts";
 export { OPENCODE } from "./acp/opencode.ts";

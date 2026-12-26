@@ -20,12 +20,14 @@ import {
   RulesNotHeldError,
   RulesNotTakenError,
   CantAnswerOnlyError,
+  AsksNotYetError,
   CantAskEveryTimeError,
   folderChangedLine,
   FolderSettingsError,
   settingsRefusalText,
   serverForm,
   SignInNeededError,
+  asksNotYet,
   TOOL_SERVER_NAME,
   unenforced,
   untriedLine,
@@ -129,8 +131,9 @@ import type { LimitReads } from "../subscriptions/limit-reads.ts";
 import { signInNeededLine, signInWithoutPluginsLine } from "../agents/installers.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
+import { notYetLine, notYetThere } from "../bots/ask-words.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
-import { personCanSendAgain, whyNotRunnable } from "./commands.ts";
+import { personCanSendAgain, stoppedUnsaidLine, whyNotRunnable } from "./commands.ts";
 import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
 import { prepareReports } from "../bots/hold-windows.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
@@ -197,7 +200,7 @@ export const STOP_UNCONFIRMED =
 export const INPUT_UNCONFIRMED =
   "The machine this bot works on didn't confirm it took that, so the run was stopped. Nothing was sent again.";
 /** How long a chat's next run waits at most for a message that comes back from the one before. */
-const RETURNED_WAIT_MS = 5_000;
+export const RETURNED_WAIT_MS = 5_000;
 /** A Stop that hasn't ended its turn in this long is taken as not confirmed. */
 export const STOP_CONFIRM_MS = 30_000;
 
@@ -488,6 +491,7 @@ export interface TurnRunnerOptions {
   machines?: Pick<
     MachineHub,
     | "adapter"
+    | "asksNotYet"
     | "linked"
     | "dropped"
     | "cut"
@@ -1120,6 +1124,8 @@ export function conversationGoesOn(named: boolean, made: string | null, now: str
 /** A task's open agent session, kept for its later turns. */
 interface Held {
   readonly session: AgentSession;
+  /** Why its program ended by itself, once it has. */
+  over?: TurnFailure;
   /** The model the program said this session runs on, once it said one. */
   ranModel?: string;
   /**
@@ -2508,7 +2514,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   const onSession = (taskId: string, held: Held, event: SessionEvent): void => {
     if (event.status === "closed") {
-      if (sessions.get(taskId) === held) void closeSession(taskId, held);
+      if (sessions.get(taskId) === held) {
+        held.over = event.failure ?? { kind: "process_ended" };
+        void closeSession(taskId, held);
+      }
       const turn = active.get(taskId);
       if (turn?.session === held && turn.delegated) return handedOff(turn);
       if (turn?.session !== held) return;
@@ -2936,6 +2945,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           const line = programNeedsLine(name, old, computerOf(held.machine));
           return finish(turn, "failed", { kind: "other" }, line);
         }
+        if (
+          event.outcome === "failed" &&
+          event.failure.kind === "process_ended" &&
+          event.failure.unsure === true
+        ) {
+          const name = agentNames[held.agent] ?? held.agent;
+          const line = stoppedUnsaidLine(name, botName(held.botId));
+          return finish(turn, "failed", event.failure, line, true);
+        }
         // All it said was the line that asks for more: once, the turn goes on with that.
         if (event.outcome === "finished" && turn.more && turn.asks?.of && !turn.asks.said) {
           return turn.stopRequested ? finish(turn, "stopped") : leaves(turn, held);
@@ -3044,6 +3062,18 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     return { saved, subscription, moved, resume, text, given };
   };
 
+  /**
+   * `held` once its program has shown that it started, or `off`. One that ends before that was given
+   * nothing, so a turn is written as given only from then on.
+   */
+  const onceStarted = async (held: Held, off: AbortSignal): Promise<Held> => {
+    if (held.session.started !== undefined) {
+      await until(held.session.started(), off);
+      if (closing) throw new EngineClosingError();
+    }
+    return held;
+  };
+
   /** The models the bot's subscription's program last listed, or null. */
   const modelsOf = (bot: BotSetup): KeptModel[] | null =>
     record.view((state) => {
@@ -3088,7 +3118,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     ) {
       kept.closeIdle?.();
       kept.closeIdle = undefined;
-      return kept;
+      // A Stop may have ended the run it was opened for before its program started.
+      return onceStarted(kept, off);
     }
     // One closed before, as idle or by a Stop, can still have its program in the conversation.
     const closed = kept === undefined ? ending.get(task.id) : closeSession(task.id, kept);
@@ -3313,6 +3344,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
               ? CANT_ASK_REFUSED
               : updateToAskLine(AGENT_NAMES[bot.agent as BotAgent], computerOf(machine)),
         );
+      if (error instanceof AsksNotYetError) {
+        const program = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
+        const cant = error.fullNotAllowed ? "limited" : true;
+        throw new LineError(notYetLine(cant, program, botName(task.botId)));
+      }
       if (error instanceof FolderSettingsError) {
         const { name = "this bot" } = record.view((state) => state.bot(task.botId)) ?? {};
         throw new LineError(settingsRefusalText(name, error.refusal));
@@ -3359,7 +3395,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     // Its task was deleted: the delete ended the turn.
     if (held === undefined || gone()) throw new Error("This task was deleted.");
-    return held;
+    return onceStarted(held, off);
   };
 
   const run = async (turn: Running): Promise<void> => {
@@ -3517,7 +3553,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? canAskEveryTime(agents, bot.agent)
           : canAskFirst(agents, bot.agent) && adapter.capabilities().asksEveryTime === true;
       if (!can) {
-        return finish(turn, "failed", { kind: "other" }, CANT_ASK_REFUSED);
+        const cant =
+          machine === undefined
+            ? asksNotYet(adapter.capabilities())
+            : notYetThere(machines?.asksNotYet(machine), bot.agent);
+        // It runs for nobody there yet, so nobody else is said to use it.
+        const nobody = cant === "limited" || (cant && bot.permissions === "ask");
+        const program = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
+        const why = nobody ? notYetLine(cant, program, botName(task.botId)) : CANT_ASK_REFUSED;
+        return finish(turn, "failed", { kind: "other" }, why);
       }
       bot = { ...bot, permissions: "ask", forWords: true };
     }
@@ -3684,6 +3728,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const held = (turn.session = opened);
       const work = record.view((state) => state.workOf(message.id));
       if (calledOff(turn, task.id) || work?.holds === false) return finish(turn, "stopped");
+      // Its program ended as it opened, before this turn held it: it was given nothing.
+      const { over } = held;
+      if (over !== undefined && held.machine === undefined) {
+        const now = clock.now();
+        // One too old, or that refuses the model, would only say so again.
+        const mayStart = over.kind === "process_ended" && over.tooOld !== true;
+        if (mayStart && record.view((state) => startsLater(state, turn, now)))
+          return waitsAgain(turn, "", now + PROGRAM_ENDED_WAIT_MS);
+        const ended = { type: "turn_ended", turnId: turn.id, outcome: "failed" } as const;
+        return onEvent(task.id, held, { ...ended, failure: over });
+      }
       // Its machine went as the session opened, before this turn held it, or linked again.
       if (machines?.dropped(held.session) === true || machines?.cut(held.session) === true) {
         return waitsAgain(turn);
@@ -3988,6 +4043,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * write that fails runs the effect again, and the program may have the words.
    */
   const steersOver = new Map<string, { said: Payload; later: UnansweredError["later"] }>();
+  /** Each message being given to a run, by its steer: called once what came of it is written. */
+  const beingGiven = new Map<string, () => void>();
 
   const handlers: Record<string, EffectHandler> = {
     "turn.start": startTurn,
@@ -4127,15 +4184,25 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return undefined;
     },
   };
-  // The task's next run waits for each message being given to this one (`Running.returned`).
+  // The task's next run waits for each message being given to this one (`Running.returned`), until
+  // what came of it is written: a write that fails is tried again, for the same effect.
   const giveSteer = handlers["turn.steer"]!;
   handlers["turn.steer"] = (effect, rest) => {
+    const { effectId } = effect;
     const given = giveSteer(effect, rest);
-    const settled = given.then(
-      () => {},
-      () => {},
-    );
-    runningFor(effect.payload)?.steers.add(settled);
+    const turn = runningFor(effect.payload);
+    if (turn !== undefined && !beingGiven.has(effectId)) {
+      const written = Promise.withResolvers<void>();
+      beingGiven.set(effectId, written.resolve);
+      turn.steers.add(written.promise);
+    }
+    const over = () => {
+      beingGiven.get(effectId)?.();
+      beingGiven.delete(effectId);
+    };
+    given.then(over, () => {
+      if (closing) over();
+    });
     return given;
   };
 
@@ -4251,6 +4318,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       closing = true;
       // Those left as they are end as any run going on does now: the record has them as running.
       this.leaveEnded(false);
+      for (const over of beingGiven.values()) over();
       unsubscribe();
       stopLimitCheck();
       stopLinks.abort();

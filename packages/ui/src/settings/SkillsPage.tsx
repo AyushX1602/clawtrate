@@ -12,8 +12,9 @@ import {
   type SharedSkill,
   type SkillLibrary,
   type SkillPlace,
+  type WaitingSkill,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { canOperate } from "../access.ts";
 import { Avatar } from "../Avatar.tsx";
@@ -60,7 +61,7 @@ import {
   skillRows,
   type SkillRow,
 } from "./skills-list.ts";
-import { SKILLS_WORDS as W } from "./skills-words.ts";
+import { SKILLS_WORDS as W, waitingBeside } from "./skills-words.ts";
 import "./skills.css";
 
 /** From this many skills on, the list has a search field. */
@@ -170,6 +171,19 @@ function removalLines(skill: SharedSkill | DeletedSkill, bots: readonly Bot[]) {
       : [];
   });
 }
+
+/** The bots' own that wait for the deleted skill `name`'s copy to go, each beside its bot's name. */
+const waitingLines = (waiting: readonly WaitingSkill[], name: string, bots: readonly Bot[]) =>
+  waiting.flatMap((each, at) => {
+    const bot = bots.find(({ id }) => id === each.botId);
+    return bot
+      ? [
+          <span key={`waits-${at}`}>
+            <strong>{bot.name}</strong> {waitingBeside(each, name)}{" "}
+          </span>,
+        ]
+      : [];
+  });
 
 /** One row of the list; the same skill on several bots is one row, on the first of them. */
 function ListRow({
@@ -1414,6 +1428,13 @@ export function useSkillsSection({
                     theirs={listed?.own.find(
                       (each) => each.botId === bot.id && sameName(each, skill),
                     )}
+                    waits={
+                      sharedNow
+                        ? (listed?.waiting?.filter(
+                            (each) => each.botId === bot.id && each.skillId === sharedNow.id,
+                          ) ?? [])
+                        : []
+                    }
                     mayChange={editable && !(own && edit)}
                     readOnly={!editable}
                     busy={busy.includes(switchOf(row, bot.id))}
@@ -1659,7 +1680,14 @@ export function useSkillsSection({
                   {deleted.map((each) => {
                     const restorable = each.canRestore !== false;
                     const taken = restorable && nameTaken(each);
-                    const failed = removalLines(each, bots);
+                    const failed = [
+                      ...removalLines(each, bots),
+                      ...waitingLines(
+                        listed?.waiting?.filter(({ skillId }) => skillId === each.id) ?? [],
+                        each.name,
+                        bots,
+                      ),
+                    ];
                     const line = taken
                       ? W.nameTaken(each.name)
                       : W.wasOn(botsNamed(bots, each.wasOn));
@@ -1786,6 +1814,7 @@ function BotRow({
   bot,
   row,
   theirs,
+  waits,
   mayChange,
   readOnly,
   busy,
@@ -1795,6 +1824,8 @@ function BotRow({
   row: SkillRow;
   /** Its own skill of the same name. */
   theirs: OwnSkill | undefined;
+  /** Its own that this skill put aside and that are still in its archive. */
+  waits: readonly WaitingSkill[];
   mayChange: boolean;
   /** No switches at all: this device only reads, or only the bot changes the skill. */
   readOnly: boolean;
@@ -1805,7 +1836,7 @@ function BotRow({
     row.kind === "shared" ? row.skill.bots.find((each) => each.botId === bot.id) : undefined;
   const on = standing?.on === true;
   const away = bot.worksOn !== undefined;
-  const line = away
+  const stands = away
     ? W.away
     : on && standing!.changed === true
       ? W.follows
@@ -1819,7 +1850,22 @@ function BotRow({
             ? sameSkill(theirs, row.skill)
               ? W.hasSame
               : W.hasOwn(theirs.name)
-            : bot.theme;
+            : undefined;
+  // Beside how it stands with this skill, whether that is on, off or under a new name. With nothing
+  // to report, what the bot is for.
+  const said = [
+    ...(stands ? [stands] : []),
+    ...waits.map((each) => waitingBeside(each, row.skill.name)),
+  ];
+  const line =
+    said.length < 2
+      ? (said[0] ?? bot.theme)
+      : said.map((each, at) => (
+          <Fragment key={at}>
+            {at > 0 && <br />}
+            {each}
+          </Fragment>
+        ));
   const look = { icon: <Avatar bot={bot} />, title: bot.name, testId: `skill-bot-${bot.id}` };
   // The bot whose own it is has it already: there is nothing to turn on or off.
   if (row.kind === "own" && row.skill.botId === bot.id)
