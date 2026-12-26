@@ -236,7 +236,13 @@ describe("the service on Cloudflare", () => {
     const opened = await ask(new URL(url!).pathname);
     const cookie = opened.headers.get("set-cookie")!.split(";")[0]!;
     const state = new URL(opened.headers.get("location")!).searchParams.get("state")!;
-    slack.codes.set("code-1", { team: "T0", name: "Team", user: "U0ANA", token: "xoxb-1" });
+    const marker = "worker.canary";
+    slack.codes.set("code-1", {
+      team: "T0",
+      name: `${marker} Team`,
+      user: "U0ANA",
+      token: `xoxb-${marker}`,
+    });
     const back = await ask(`/slack/return?${new URLSearchParams({ code: "code-1", state })}`, {
       headers: { cookie },
     });
@@ -255,7 +261,7 @@ describe("the service on Cloudflare", () => {
       channel_type: "im",
       channel: "D0ANA",
       user: "U0ANA",
-      text: "canary-text",
+      text: `${marker}-text`,
       ts: "1700000001.000100",
     };
     slack.joined.add(event.channel);
@@ -265,13 +271,13 @@ describe("the service on Cloudflare", () => {
       Date.now(),
     );
     expect((await ask(path, init)).status).toBe(200);
-    await vi.waitFor(() => expect(socket!.frames.at(-1)).toMatchObject({ text: "canary-text" }));
+    await vi.waitFor(() => expect(socket!.frames.at(-1)).toMatchObject({ text: event.text }));
     await say({ t: "got", linkId: "link-1", eventId: "Ev1", result: "running" });
     await installations.settled();
     expect(slack.of("agents.sessions.setStatus")).toHaveLength(1);
     engines.rest();
     installations.rest();
-    const what = { as: "post", text: "canary-answer" };
+    const what = { as: "post", text: `${marker}-answer` };
     const send = {
       kind: "send",
       sendId: "s1",
@@ -292,7 +298,7 @@ describe("the service on Cloudflare", () => {
         ),
       );
     expect(kept()).toContain("link-1");
-    expect(kept()).not.toMatch(/canary|xoxb-1|Team/);
+    expect(kept()).not.toContain(marker);
 
     // The last link goes, and a day later nothing says that anyone was ever here.
     await call({ kind: "end", linkId: "link-1" });
@@ -457,6 +463,37 @@ describe("the service on Cloudflare", () => {
     // For each: its person's room, the listener's and two frames. They are told ten at a time.
     expect(rooms).toBeGreaterThan(70);
     expect(rooms).toBeLessThan(110);
+  });
+
+  it("#5847: the time an engine's room is awake counts for everybody's day, also for one that never signs in", async () => {
+    vi.useFakeTimers();
+    env.CHAT_DAY_REQUESTS = "1000";
+    const upgrade = { headers: { upgrade: "websocket" } };
+    for (let i = 0; i < 3; i += 1) await ask(chatEnginePath(engineKey().id), upgrade);
+    // Each is closed after ten seconds. Nothing else happens there.
+    await vi.advanceTimersByTimeAsync(20_000);
+    await engines.settled();
+    for (const { sockets } of engines.objects.values()) expect(sockets[0]!.closed).toBe(true);
+    const { awake } = days.objects.get("day")!.values.get("today") as { awake: number };
+    expect(Math.abs(awake - 30)).toBeLessThan(2);
+  });
+
+  it("#5847: the time a room works after its alarm counts for everybody's day", async () => {
+    vi.useFakeTimers();
+    env.CHAT_DAY_REQUESTS = "1000";
+    const { EngineRoom } = await import("../src/engine-room.ts");
+    vi.spyOn(EngineRoom.prototype, "wake").mockImplementation(
+      () => new Promise((done) => setTimeout(done, 40_000)),
+    );
+    const { id } = engineKey();
+    const room = engines.one(id);
+    engines.objects.get(id)!.values.set("room", id);
+    const woken = room.alarm();
+    await vi.advanceTimersByTimeAsync(40_000);
+    await woken;
+    await engines.settled();
+    const { awake } = days.objects.get("day")!.values.get("today") as { awake: number };
+    expect(Math.abs(awake - 40)).toBeLessThan(2);
   });
 
   it("#4187: a service without all its settings isn't offered", async () => {

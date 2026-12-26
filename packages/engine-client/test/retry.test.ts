@@ -1,7 +1,7 @@
 // Sending a message again on the engine, against a real engine in this process with its scripted
 // agent: a turn that failed is tried again with the same words, link and file, the file by its id;
-// a message whose turn never started is sent again and its copy that never ran removed, or
-// dismissed.
+// a message whose turn never started is sent again and its copy that never ran removed. Closing its
+// card removes nothing.
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import {
@@ -11,14 +11,13 @@ import {
   validateAttachmentMeta,
   type BridgeSession,
 } from "@clawtrate/core";
-import type { ScriptStep } from "@clawtrate/agents";
+import { UnansweredError, type LateAnswer, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { readWhole } from "../src/commands/files.ts";
 import { NOT_TO_RETRY } from "../src/commands/retry.ts";
 import { OutcomeUnknownError } from "../src/errors.ts";
 import { accountIdOf, createEngineSession, DEFAULT_MODEL } from "../src/index.ts";
-import { EngineRefusal } from "../src/requests.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const NOTES = Buffer.from("Water the beds on Tuesday.\n");
@@ -43,7 +42,8 @@ const ANSWER: ScriptStep[] = [{ type: "say", pieces: ["Done."] }];
  * `turns`; `start: false` makes the agent's program not start for it.
  */
 async function sent(turns: ScriptStep[][], start = true) {
-  const { address, agent } = await engine(turns);
+  const started = await engine(turns);
+  const { address, agent } = started;
   if (!start) {
     const open = agent.openSession.bind(agent);
     let refuse = true;
@@ -75,7 +75,7 @@ async function sent(turns: ScriptStep[][], start = true) {
     const found = me.client.record(key)?.turns.find((each) => each.messageId === messageId);
     return found?.status === "failed" && found;
   });
-  return { me, session, key, other, messageId, turn };
+  return { started, me, session, key, other, messageId, turn };
 }
 
 const frames = (me: Peer, kind: string) =>
@@ -133,6 +133,108 @@ describe("Try again on a turn that failed, on the engine", () => {
     await expect(session.apply({ type: "sendAgain", key, messageId })).rejects.toThrow();
     expect(frames(me, "message.send")).toHaveLength(2);
     await until(me.client, () => persons(me, key).length === 2);
+  });
+
+  it("#6093: sends once also when the chat is read again or the connection drops in between, and no longer offers it", async () => {
+    const { me, session, key, messageId } = await sent([FAIL, ANSWER]);
+    const run = () =>
+      me.client.state.transcripts[key]?.runs.find((each) => each.anchorItemId === messageId);
+    expect(run()!.sentAgain).toBeUndefined();
+    const first = await session.apply({ type: "sendAgain", key, messageId });
+    await until(me.client, () => run()?.sentAgain);
+    await answered(me, key);
+    await session.apply({ type: "closeSession", key });
+    await session.apply({ type: "openSession", key });
+    await until(me.client, () => run()?.sentAgain);
+    expect(await session.apply({ type: "sendAgain", key, messageId })).toEqual(first);
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status !== "connected");
+    me.clock.advance(60_000);
+    await until(me.client, (state) => state.connection.status === "connected" && run()?.sentAgain);
+    expect(await session.apply({ type: "sendAgain", key, messageId })).toEqual(first);
+    expect(frames(me, "message.send")).toHaveLength(2);
+  });
+
+  it("#6093: a message whose copy the person took back can be sent again", async () => {
+    const HOLD: ScriptStep[] = [{ type: "ask", id: "q", kind: "question", prompt: "Which bed?" }];
+    const { me, session, key, messageId } = await sent([FAIL, HOLD, ANSWER]);
+    const run = () =>
+      me.client.state.transcripts[key]?.runs.find((each) => each.anchorItemId === messageId);
+    await me.client.command("message.send", { taskId: key, text: "Wait" });
+    await until(me.client, () =>
+      me.client.record(key)?.turns.some((turn) => turn.status === "running"),
+    );
+    const { messageId: copy } = await session.apply({ type: "sendAgain", key, messageId });
+    await until(
+      me.client,
+      () => run()?.sentAgain && persons(me, key).some(({ id }) => id === copy),
+    );
+    await me.client.command("queued.cancel", { messageId: copy });
+    await until(me.client, () => run()?.sentAgain === undefined);
+    const { messageId: next } = await session.apply({ type: "sendAgain", key, messageId });
+    expect(next).not.toBe(copy);
+    await until(me.client, () => run()?.sentAgain);
+  });
+
+  it("#6093: isn't sent a second time when the bot's program refuses the first late, and its card no longer offers it", async () => {
+    const HOLD: ScriptStep[] = [{ type: "ask", id: "q", kind: "question", prompt: "Which bed?" }];
+    const started = await engine([HOLD], { agent: { capabilities: { canSteer: true } } });
+    const { agent, address } = started;
+    const later = Promise.withResolvers<LateAnswer | undefined>();
+    const steers: string[] = [];
+    const open = agent.openSession.bind(agent);
+    agent.openSession = async (input) => {
+      const session = await open(input);
+      const steer = session.steerTurn.bind(session);
+      session.steerTurn = (given) => {
+        steers.push(given.text);
+        return steers.length === 1
+          ? Promise.reject(new UnansweredError("It did not answer in time.", later.promise))
+          : steer(given);
+      };
+      return session;
+    };
+    const me = await peer(address);
+    const { session } = me;
+    const { key } = await session.apply({ type: "newTask", botId: await bot(me), label: "Plan" });
+    await session.apply({ type: "openSession", key });
+    const send = (text: string) =>
+      session.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+    await send("Go on");
+    await until(me.client, () =>
+      me.client.record(key)?.turns.some((turn) => turn.status === "running" && turn.canSteer),
+    );
+    const { messageId } = await send("And the beds");
+    const run = () =>
+      me.client.state.transcripts[key]?.runs.find((each) => each.anchorItemId === messageId);
+    const unsaid = await until(me.client, () => run()?.state === "failed" && run());
+    expect(unsaid.error?.message).toContain("hasn't said whether");
+    await session.apply({ type: "sendAgain", key, messageId });
+    await until(me.client, () => run()?.sentAgain);
+    await vi.waitFor(() => expect(steers).toHaveLength(2));
+
+    later.resolve({ took: false, why: "no active turn to steer" });
+    const refused = await until(
+      me.client,
+      () =>
+        me.client.record(key)?.turns.every(({ id }) => id !== unsaid.id) &&
+        run()?.state === "failed" &&
+        run(),
+    );
+    expect(refused).toMatchObject({
+      sentAgain: true,
+      error: { message: "no active turn to steer" },
+    });
+    // As its card would send it, and as another view's might.
+    await session.apply({ type: "retryNotRun", key, runId: refused.id, stamp: stamp(me.client) });
+    await session.apply({ type: "sendAgain", key, messageId });
+    expect(frames(me, "message.send")).toHaveLength(3);
+    expect(steers).toHaveLength(2);
+    expect(persons(me, key).map(({ text }) => text)).toEqual([
+      "Go on",
+      "And the beds",
+      "And the beds",
+    ]);
   });
 
   it("leaves out a link the person took back", async () => {
@@ -273,7 +375,7 @@ describe("#5276: a message sent again when the plan resets", () => {
 });
 
 it("#5682: the brief a bot started its own task with is refused, as another bot's message is, and nothing goes", async () => {
-  const { me, session, key, messageId, turn } = await sent([FAIL, ANSWER]);
+  const { me, session, key, messageId } = await sent([FAIL, ANSWER]);
   const record = me.client.record(key)!;
   const [first, ...rest] = record.messages;
   const { botId } = record.task!;
@@ -292,12 +394,9 @@ it("#5682: the brief a bot started its own task with is refused, as another bot'
     await expect(session.apply({ type: "sendAgain", key, messageId })).rejects.toThrow(
       NOT_TO_RETRY,
     );
-    const put = { type: "dismissNotRun", key, runId: turn.id, stamp: stamp(me.client) } as const;
-    await expect(session.apply(put)).rejects.toThrow(NOT_TO_RETRY);
     reads.mockRestore();
   }
   expect(frames(me, "message.send")).toHaveLength(1);
-  expect(frames(me, "message.delete")).toHaveLength(0);
 });
 
 describe("a message whose turn never started, on the engine", () => {
@@ -328,15 +427,27 @@ describe("a message whose turn never started, on the engine", () => {
     expect(persons(me, key).map((each) => each.id)).toContain(messageId);
   });
 
-  it("is removed with its files when dismissed", async () => {
-    const { me, session, key, turn } = await sent([ANSWER], false);
-    const [file] = persons(me, key)[0]!.files;
+  it("#5899: closing its card keeps the message, its link and its file, also after a restart", async () => {
+    const { started, me, session, key, other, messageId, turn } = await sent([ANSWER], false);
     await session.apply({ type: "dismissNotRun", key, runId: turn.id, stamp: stamp(me.client) });
-    await until(me.client, () => persons(me, key).length === 0);
-    await expect(
-      me.client.read("task.file", { taskId: key, fileId: file!.id, offset: 0 }),
-    ).rejects.toBeInstanceOf(EngineRefusal);
-    expect(frames(me, "message.send")).toHaveLength(1);
+    expect(frames(me, "message.delete")).toHaveLength(0);
+    await started.close();
+
+    const { address } = await engine([ANSWER], { home: started.home });
+    const next = await peer(address);
+    await next.apply({ type: "openSession", key });
+    const [kept] = await until(next.client, () => {
+      const found = persons(next, key);
+      return found.length > 0 && found;
+    });
+    expect(kept).toMatchObject({ id: messageId, text: "Look at these" });
+    expect(kept!.links.map((link) => link.taskId)).toEqual([other]);
+    const [file] = kept!.files;
+    const bytes = await readWhole(next.client, key, file!.id, file!.size);
+    expect(Buffer.from(bytes!)).toEqual(NOTES);
+    // Try again still sends it.
+    await next.apply({ type: "retryNotRun", key, runId: turn.id, stamp: stamp(next.client) });
+    await answered(next, key);
   });
 
   it("keeps both rows, in the engine's words, when the engine says its program had it", async () => {
@@ -351,11 +462,14 @@ describe("a message whose turn never started, on the engine", () => {
   it("sends nothing for a write held to an earlier engine", async () => {
     const { me, session, key, turn } = await sent([ANSWER], false);
     const earlier = { ...stamp(me.client), gatewayId: "0f0e0d0c-0b0a-4908-8706-050403020100" };
-    for (const type of ["retryNotRun", "dismissNotRun"] as const) {
-      // As the card sends it, through the bridge's check of a command.
-      const command = parseBridgeCommand({ type, key, runId: turn.id, stamp: earlier });
-      await expect(session.apply(command)).rejects.toThrow(CHANGED_WHILE_CHOOSING);
-    }
+    // As the card sends it, through the bridge's check of a command.
+    const command = parseBridgeCommand({
+      type: "retryNotRun",
+      key,
+      runId: turn.id,
+      stamp: earlier,
+    });
+    await expect(session.apply(command)).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     expect(frames(me, "message.send")).toHaveLength(1);
     expect(frames(me, "message.delete")).toHaveLength(0);
     expect(frames(me, "file.put.begin")).toHaveLength(1);

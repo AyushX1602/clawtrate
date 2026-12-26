@@ -33,7 +33,7 @@ import { ITEMS, toItem } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
-import { ANYONES, LAST_SHOWN } from "./shown.ts";
+import { ANYONES, LAST_SAID, LAST_SHOWN } from "./shown.ts";
 import { drawnWords } from "./words.ts";
 
 /** Length of a message excerpt. A missed run has a complete plain preview. */
@@ -162,8 +162,19 @@ export function searchPage(db: DatabaseSync, botId: string | null): string {
 /** Claude Code's tool that opens a web page: its request says the tool, then the address. */
 const WEB_PAGE_TOOL = "WebFetch";
 
-/** One line of an agent's words, cut at a word: what an `asking` carries of them. */
-const cutLine = (text: unknown, max: number): string => cutAtWord(oneLine(String(text)), max);
+/**
+ * One line of an agent's words, cut at a word: what an `asking` or a chat's preview carries of them.
+ * The shell asks it of every open chat, so a long text is made one line only as far as that takes.
+ */
+export function cutLine(text: unknown, max: number): string {
+  const whole = String(text);
+  for (let read = Math.max(max, 1) * 4; read < whole.length; read *= 4) {
+    const line = oneLine(whole.slice(0, read));
+    // One more character than is looked at: the last here may be half of one.
+    if (graphemes(line, max + 2).length > max + 1) return cutAtWord(line, max);
+  }
+  return cutAtWord(oneLine(whole), max);
+}
 
 /** The engine's own question: what is asked on one line, and on the next what a yes does. */
 function ownersQuestion(prompt: string): string {
@@ -445,10 +456,10 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
   const runs = routineRuns(db);
   return stmt(
     db,
-    `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
-         CASE WHEN last.role = 'system' THEN last.check_in_id END AS missed_id,
-         CASE WHEN json_extract(last.missed_run_json, '$.kind') = 'routine-missed'
-           THEN last.missed_run_json END AS missed_run_json,
+    `SELECT tasks.*, last.created_at AS last_message_at, ${shown("said")} AS last_said,
+         CASE WHEN said.role = 'system' THEN said.check_in_id END AS missed_id,
+         CASE WHEN json_extract(said.missed_run_json, '$.kind') = 'routine-missed'
+           THEN said.missed_run_json END AS missed_run_json,
          CASE WHEN tasks.status = 'failed' THEN (
            SELECT turns.failure_kind FROM turns
              JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
@@ -466,6 +477,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
            WHERE bots.id = tasks.bot_id AND bots.works_on IS NULL)) AS may_use_mac
        FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
          AND last.ordinal = ${LAST_SHOWN}
+         LEFT JOIN messages AS said ON said.task_id = tasks.id AND said.ordinal = ${LAST_SAID}
        WHERE tasks.archived_at IS NULL
        ORDER BY tasks.pinned DESC, COALESCE(last.created_at, tasks.created_at) DESC,
          tasks.rowid DESC`,
@@ -482,12 +494,9 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
           },
         }),
       ...(row.missed_id != null
-        ? { preview: String(row.last_text), previewPlain: true as const }
+        ? { preview: String(row.last_said), previewPlain: true as const }
         : {
-            preview:
-              row.last_text === null
-                ? ""
-                : cutAtWord(oneLine(String(row.last_text)), PREVIEW_MAX_CHARS),
+            preview: row.last_said === null ? "" : cutLine(row.last_said, PREVIEW_MAX_CHARS),
           }),
       changedFiles: Number(row.changed_files),
       filesRev: Number(row.files_rev),
@@ -828,14 +837,20 @@ export const TASK_READERS: Record<string, Reader> = {
     const taskId = optionalText(payload, "taskId");
     const before = optionalText(payload, "before");
     const pages = paging(payload);
-    if (typeof taskId !== "string" || typeof before !== "string" || pages === undefined) {
+    const { steps = true } = payload;
+    if (
+      typeof taskId !== "string" ||
+      typeof before !== "string" ||
+      typeof steps !== "boolean" ||
+      pages === undefined
+    ) {
       return { refused: "Bad read." };
     }
     const from = db
       .prepare("SELECT ordinal FROM messages WHERE id = ? AND task_id = ?")
       .get(before, taskId);
     if (from === undefined) return { refused: "That message is not in the task." };
-    return { value: page(db, taskId, { limit: pages.limit, before: Number(from.ordinal) }) };
+    return { value: page(db, taskId, { limit: pages.limit, before: Number(from.ordinal), steps }) };
   },
 
   /**
