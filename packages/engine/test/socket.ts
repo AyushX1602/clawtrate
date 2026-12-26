@@ -5,6 +5,7 @@ import { expect, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import {
   ENGINE_PROTOCOL,
+  SLEPT_FROM_MS,
   startEngineServer,
   type EngineRecord,
   type EngineServerOptions,
@@ -214,6 +215,15 @@ export function manualClock(): ServerClock & { advance(ms: number): void; jump(m
       }
     },
   };
+}
+
+/**
+ * `ms` pass on `clock` while the computer is awake: in steps, as one jump of a minute or more is
+ * time asleep to a run's time limit (`SLEPT_FROM_MS`).
+ */
+export function awake(clock: { advance(ms: number): void }, ms: number): void {
+  for (let left = ms; left > 0; left -= SLEPT_FROM_MS / 2)
+    clock.advance(Math.min(left, SLEPT_FROM_MS / 2));
 }
 
 export const sequences = (frame: Frame) =>

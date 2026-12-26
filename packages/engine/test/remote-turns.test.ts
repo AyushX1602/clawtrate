@@ -127,7 +127,16 @@ import type { ComputerHost } from "../src/computer.ts";
 import { FOLLOW_LOOK_MS } from "../src/agents/setup.ts";
 import { CANT_ASK_REFUSED } from "../src/devices/roles.ts";
 import { addPerson, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import {
+  awake,
+  connect,
+  manualClock,
+  owner,
+  SECRET,
+  serve,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 // The switch is read again as each of the home's frames comes, as well as when the machine's home
 // folder changes. With no watcher, the frame is all that reads it, which these tests need.
@@ -2350,14 +2359,14 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([{ status: "open" }]),
     );
     // Waiting on the person, its run is past its limit and goes on.
-    at.clock.advance(2 * 60_000);
+    awake(at.clock, 2 * 60_000);
     expect(await at.turns()).toMatchObject([{ status: "running", stopRequested: false }]);
     expect(vi.getTimerCount()).toBe(1);
     cut.abort();
     await settle(() => expect(vi.getTimerCount()).toBe(0));
     // The call ended at home too: the run no longer waits, and its time counts again.
     await settle(async () => {
-      at.clock.advance(60_000 + TURN_LIMIT_CHECK_MS);
+      awake(at.clock, 60_000 + TURN_LIMIT_CHECK_MS);
       expect(await at.turns()).toMatchObject([{ status: "stopped", stopReason: "limit" }]);
     });
   });

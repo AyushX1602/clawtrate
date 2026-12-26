@@ -52,7 +52,7 @@ import type { From } from "../src/turns/speaker.ts";
 import { googleServer } from "./google-server.ts";
 import { addPerson, recordPath } from "./helpers.ts";
 import { moveTo, otherComputer } from "./moved.ts";
-import { manualClock, owner, serve, type Frame } from "./socket.ts";
+import { awake, manualClock, owner, serve, type Frame } from "./socket.ts";
 
 const T0 = Date.UTC(2026, 11, 22, 9, 0);
 const DESK = "desk@example.com";
@@ -1298,7 +1298,7 @@ it("#4187: once the card for an account closed with the accounts, the run's time
   await f.card(turnId);
   expect(f.answer(turnId, beside(f, turnId, COMMAND), "allow_once")).toBeNull();
   await vi.waitFor(() => expect(f.calls(turnId)[0]!.status).toBe("failed"), WAIT);
-  f.clock.advance(4 * 60_000);
+  awake(f.clock, 4 * 60_000);
   await f.over(turnId);
   expect(f.record.view((state) => state.turn(turnId))).toMatchObject({ stopReason: "limit" });
 });
