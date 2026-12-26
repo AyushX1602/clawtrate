@@ -1270,13 +1270,14 @@ test.describe("saved work across an update's restart", () => {
       // Windows asks about the run in a dialog of its own, which no page shows (#6302).
       const { timeout } = longWait(60_000);
       const asked = await pressDialog(look, /^Quit and stop$/, () => false, timeout);
-      expect(asked).toEqual(
+      expect(asked?.names).toEqual(
         expect.arrayContaining([
           `${BOT} is still working. Quit and stop it?`,
           "Quit and stop",
           "Cancel",
         ]),
       );
+      expect(asked!.pressed, `what was tried: ${JSON.stringify(asked!.tried, null, 1)}`).toBe(true);
     }
     await expect(page.getByRole("group", { name: "Update status" })).toContainText(
       "Clawtrate handed the update to the macOS updater.",

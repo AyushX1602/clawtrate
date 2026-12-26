@@ -707,12 +707,15 @@ async function upgrade(busy: boolean) {
       60_000,
     );
     result.asked = asked !== null;
-    if (asked)
+    if (asked) {
+      const { names, pressed, tried } = asked;
       check(
         "Restart asked about the bot at work, and offered Cancel",
-        asked.includes(`${BOT} is still working. Quit and stop it?`) && asked.includes("Cancel"),
-        asked.flatMap((name) => kept(name) ?? []).slice(-10),
+        names.includes(`${BOT} is still working. Quit and stop it?`) && names.includes("Cancel"),
+        names.flatMap((name) => kept(name) ?? []).slice(-10),
       );
+      check("Quit and stop answered it", pressed, tried);
+    }
   }
   await opened.browser.close().catch(() => {});
   await until("the predecessor to quit", 180_000, () =>

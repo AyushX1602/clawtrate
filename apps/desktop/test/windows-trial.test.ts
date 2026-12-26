@@ -1106,14 +1106,16 @@ describe("the first window after the installer reopens the app", () => {
 
   it("#6302: a busy upgrade presses Quit and stop once the predecessor asks, and goes on where it asks nothing", async () => {
     const question = ["Fern is still working. Quit and stop it?", "Quit and stop", "Cancel"];
-    const run = async (looks: (string[] | "fails")[], quitsAfter = Infinity) => {
+    const run = async (looks: (string[] | "fails")[], quitsAfter = Infinity, stays = false) => {
       const presses: (string | undefined)[] = [];
       const look = async (press?: RegExp) => {
         const names = looks[Math.min(presses.length, looks.length - 1)]!;
         presses.push(press?.source);
-        if (names === "fails") throw new Error("gone");
-        const pressed = names.find((name) => press?.test(name)) ?? null;
-        return { windows: [], names, responding: true, held: true, pressed };
+        if (names === "fails")
+          throw new Error("C:\\private went\n    + FullyQualifiedErrorId : InvokeFailed");
+        const pressed = (!stays && names.find((name) => press?.test(name))) || null;
+        const tried = names.some((name) => press?.test(name)) ? [stays ? "stays" : "Invoke"] : [];
+        return { windows: [], names, responding: true, held: true, pressed, tried };
       };
       let clock = 0;
       const pace = { pause: 1, now: () => clock++, wait: async () => {} };
@@ -1122,14 +1124,14 @@ describe("the first window after the installer reopens the app", () => {
     };
     // The question's own words hold the button's: only the button is pressed, once it is seen.
     expect(await run([["Fern"], question])).toEqual({
-      said: question,
+      said: { names: question, pressed: true, tried: ["Invoke"] },
       presses: [undefined, undefined, "^Quit and stop$"],
     });
     // A look that fails, or a press that did, is tried again.
-    expect((await run([question, "fails", question])).said).toEqual(question);
+    expect((await run([question, "fails", question])).said?.pressed).toBe(true);
     // One that quits on the press, before it is reported, has asked all the same.
     expect(await run([question, "fails"], 2)).toEqual({
-      said: question,
+      said: { names: question, pressed: true, tried: ["the look failed", "InvokeFailed"] },
       presses: [undefined, "^Quit and stop$"],
     });
     // An older predecessor quits with no question, and one that shows none is given up on.
@@ -1138,6 +1140,13 @@ describe("the first window after the installer reopens the app", () => {
       presses: [undefined, undefined],
     });
     expect((await run([["Fern is still working. Quit and stop it?"]])).said).toBeNull();
+    // A press that leaves the question up is none, and says what was tried; one it goes after is.
+    const left = { names: question, pressed: false, tried: ["stays"] };
+    expect((await run([question], Infinity, true)).said).toEqual(left);
+    expect((await run([question, question, ["Fern"]], Infinity, true)).said).toEqual({
+      ...left,
+      pressed: true,
+    });
     // The trial takes the words from the app's own question, for its bot.
     const trial = readFileSync(
       new URL("../../../e2e-packaged/windows-beta/trial.ts", import.meta.url),
@@ -1147,14 +1156,15 @@ describe("the first window after the installer reopens the app", () => {
   });
 
   it("#4005: reads only the reopened app's own windows, and its data folder's lock", () => {
-    const script = lookScript(4242, "C:\\Users\\runner\\AppData\\Roaming\\O'Clawtrate");
+    const folder = "C:\\Users\\runner\\AppData\\Roaming\\O'Clawtrate";
+    expect(lookScript(4242, folder)).toContain("$press = $null");
+    const script = lookScript(4242, folder, /^Quit and stop$/);
     expect(script).toContain("$app = Get-Process -Id 4242");
     expect(script).toContain("PropertyCondition($ae::ProcessIdProperty, 4242)");
     expect(script).toContain("$ae::RootElement.FindAll($scope::Children, $own)");
     expect(script).toContain(
       "Join-Path 'C:\\Users\\runner\\AppData\\Roaming\\O''Clawtrate' 'lockfile'",
     );
-    expect(script).toContain("$press = $null");
     expect(script).not.toMatch(/remote-debugging|DevTools|SetFocus|SendKeys/);
     // The lock file's holders, from the Restart Manager: this process and no other.
     expect(script).toContain("$holders = @([LockHolders]::Of($lock))");
@@ -1187,7 +1197,8 @@ describe("the first window after the installer reopens the app", () => {
     // The walk reads this process's elements alone, and at most 4000 of them.
     expect(script).not.toContain("TrueCondition");
     expect(script).toContain("[Math]::Min($all.Count, 4000)");
-    // A press is Invoke, or Expand on a row that also opens a menu; a press that throws is none.
+    // A press is Invoke, or Expand on a row that also opens a menu; one that throws is none, and
+    // says why.
     const invoke = script.indexOf("$pattern.Invoke()");
     const expand = script.indexOf("$pattern.Expand()");
     expect(invoke).toBeGreaterThan(walked);
@@ -1195,9 +1206,23 @@ describe("the first window after the installer reopens the app", () => {
     expect(script).toContain(
       "$pattern.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded",
     );
-    expect(script.slice(invoke, script.indexOf("} catch {}", invoke))).toContain(
-      "$pressed = $name",
+    const thrown = script.indexOf("} catch { $tried.Add(", expand);
+    expect(thrown).toBeGreaterThan(expand);
+    expect(script.slice(invoke, thrown)).toContain(
+      "elseif ($dialog -eq [IntPtr]::Zero) { $pressed = $name }",
     );
+    // In a dialog of Windows a press counts once that is gone. One that stays is clicked by the
+    // button's id, then in the button's own window, each only in a dialog of this process.
+    const ways = ["if ($null -ne $did) {", "::ById($dialog, 4242, $id)"];
+    ways.push("::ByWindow($dialog, $button, 4242)");
+    const at = ways.map((way) => script.indexOf(way, thrown));
+    expect(at.every((each) => each > thrown)).toBe(true);
+    expect(at).toEqual(at.toSorted((a, b) => a - b));
+    expect(script.split("if (Gone $dialog 4242) { $pressed = $name }")).toHaveLength(4);
+    expect(script.split("if (!Open(dialog, process)) return")).toHaveLength(3);
+    // A look that presses nothing brings none of it.
+    const plain = lookScript(4242, "C:\\p");
+    expect(plain).not.toMatch(/DialogPress \{|SendMessage|SetForegroundWindow/);
     expect(lookScript(4242, "C:\\p", row("Fern"))).toContain("$press = '^Fern(,|$)'");
   });
 
@@ -1214,11 +1239,12 @@ describe("the first window after the installer reopens the app", () => {
       held: true,
       holders: [],
       pressed: null,
+      tried: [],
     });
     // Windows PowerShell 5.1 can print a list it wrapped with its count.
     expect(
       parseLook(
-        '{"windows":{"value":[{"className":"#32770","name":"Error"}],"Count":1},"dialogs":{"kind":"page","name":"Oops"},"names":{"value":["Fern","Trial"],"Count":2},"responding":true,"held":true,"holders":4242,"pressed":"Fern"}',
+        '{"windows":{"value":[{"className":"#32770","name":"Error"}],"Count":1},"dialogs":{"kind":"page","name":"Oops"},"names":{"value":["Fern","Trial"],"Count":2},"responding":true,"held":true,"holders":4242,"pressed":"Fern","tried":"Fern: Invoke"}',
       ),
     ).toEqual({
       windows: [{ className: "#32770", name: "Error" }],
@@ -1228,6 +1254,7 @@ describe("the first window after the installer reopens the app", () => {
       held: true,
       holders: [4242],
       pressed: "Fern",
+      tried: ["Fern: Invoke"],
     });
     expect(parseLook('{"windows":[],"names":null,"responding":false,"held":false}')).toEqual({
       windows: [],
@@ -1237,6 +1264,7 @@ describe("the first window after the installer reopens the app", () => {
       held: false,
       holders: [],
       pressed: null,
+      tried: [],
     });
   });
 

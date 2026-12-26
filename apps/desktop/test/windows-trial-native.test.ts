@@ -7,7 +7,7 @@
 // another app holds, or has an error dialog open, beside it, owned by it or in its page. No
 // installer, signing key, feed or network is used, and nothing presses a key or moves the mouse: a
 // press is UI Automation's Invoke, or Expand on a row that also opens a menu, on a button in the
-// page.
+// page, or a click message to a message box of this file's own.
 //
 // It opens windows on the desktop, so it runs only on a disposable GitHub-hosted Windows runner,
 // and only when CLAWTRATE_WINDOWS_TRIAL_NATIVE_TESTS=1 asks for it. The variable also makes another
@@ -31,6 +31,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { ClawtrateState } from "@clawtrate/core";
+import type { MessageBoxOptions } from "electron";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { powershellAsync, stoppable } from "../../../e2e-packaged/windows-beta/app.ts";
 import {
@@ -38,14 +40,18 @@ import {
   lookUntil,
   ordinaryProfile,
   parseLook,
+  pressDialog,
   row,
   shows,
   summary,
   walkWindow,
+  windowFault,
+  type Answered,
   type Look,
   type Seen,
 } from "../../../e2e-packaged/windows-beta/first-window.ts";
 import { PRODUCT_NAME } from "../src/main/identity.ts";
+import { CANCEL_BUTTON, windowsRestartAsk } from "../src/main/update/windows-restart-ask.ts";
 
 const DESKTOP = resolve(import.meta.dirname, "..");
 const PREFIX = "clawtrate-first-window-";
@@ -179,7 +185,13 @@ async function show() {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   await win.loadFile(job.page);
-  if (job.dialog) {
+  if (job.dialog && job.dialog.buttons) {
+    const { signal } = new AbortController();
+    void dialog.showMessageBox(win, { ...job.dialog, signal }).then(({ response }) => {
+      writeFileSync(job.answer + ".part", String(response));
+      renameSync(job.answer + ".part", job.answer);
+    });
+  } else if (job.dialog) {
     const box = {
       type: "error",
       title: job.dialog.title,
@@ -204,7 +216,8 @@ try {
 }
 `;
 
-type Dialog = { owned: boolean; title: string };
+/** An error the window's process shows, or a question the window asks, whose answer it writes down. */
+type Dialog = { owned: boolean; title: string } | MessageBoxOptions;
 type Bounds = { x: number; y: number; width: number; height: number };
 
 interface App {
@@ -213,6 +226,8 @@ interface App {
   profile: string;
   /** Where its window is on the screen. */
   bounds: Bounds;
+  /** The file that holds the number of the button its question was answered with. */
+  answer: string;
 }
 
 describe.skipIf(!electron)("the first window's probe against real Electron windows", () => {
@@ -267,6 +282,7 @@ describe.skipIf(!electron)("the first window's probe against real Electron windo
       crashDumps: join(dir, "crash-dumps"),
       page: join(dir, "page.html"),
       ready: join(dir, "ready.json"),
+      answer: join(dir, "answer.txt"),
       title: PRODUCT_NAME,
       dialog,
       side,
@@ -314,7 +330,7 @@ describe.skipIf(!electron)("the first window's probe against real Electron windo
     expect(ready.failed, "Electron's main script").toBeUndefined();
     // The process the probe reads is the one this file started.
     expect(ready.pid).toBe(child.pid);
-    return { pid: ready.pid!, profile: job.userData, bounds: ready.bounds! };
+    return { pid: ready.pid!, profile: job.userData, bounds: ready.bounds!, answer: job.answer };
   }
 
   /** One look at `app`'s window and at the data folder `profile`, as the trial takes it. */
@@ -433,23 +449,17 @@ describe.skipIf(!electron)("the first window's probe against real Electron windo
   );
 
   it(
-    "#4005: fails a window while its process shows the error dialog the app shows when it can't start",
-    { timeout: 240_000 },
+    "#4005: fails a window while the error dialog of a start that failed, one it owns, or one in its page, is open",
+    { timeout: 480_000 },
     async () => {
+      // As the app shows it when it can't start.
       const app = await start("dialog", RAIL, { owned: false, title: DIALOG });
       await until(app, "the dialog", (seen) =>
         seen.windows.some((each) => each.className === "#32770"),
       );
-      const seen = await walk(app);
-      expect(failing(seen), said(seen)).toEqual([ONE_WINDOW, SHOWS_BOT]);
-      expect((seen[0]!.seen as { fault: string }).fault).toBe("a dialog is open");
-    },
-  );
-
-  it(
-    "#4005: fails a window while a dialog it owns, or one in its page, is open",
-    { timeout: 240_000 },
-    async () => {
+      const failed = await walk(app);
+      expect(failing(failed), said(failed)).toEqual([ONE_WINDOW, SHOWS_BOT]);
+      expect((failed[0]!.seen as { fault: string }).fault).toBe("a dialog is open");
       const owned = await start("owned-dialog", RAIL, { owned: true, title: DIALOG });
       // UI Automation may list a dialog a window owns beside that window or under it: the probe
       // must see it either way, as that process's.
@@ -474,6 +484,51 @@ describe.skipIf(!electron)("the first window's probe against real Electron windo
       const inPage = await walk(drawn);
       expect(failing(inPage), said(inPage)).toEqual([ONE_WINDOW, SHOWS_BOT]);
       expect((inPage[0]!.seen as { fault: string }).fault).toBe("a dialog is open");
+    },
+  );
+
+  it(
+    "#6302: presses Quit and stop in the message box Restart to Update shows on Windows, and the app gets that answer",
+    { timeout: 240_000 },
+    async () => {
+      const own = {
+        bots: [{ id: BOT, name: BOT }],
+        tasksByBot: { [BOT]: [{ key: BOT, botId: BOT, status: "running" }] },
+      } as unknown as ClawtrateState;
+      let shown = null as { app: App; asked: Answered | null } | null;
+      const ask = windowsRestartAsk({
+        own: () => own,
+        async show(question) {
+          // As the app shows it (`windowsRestart` in src/main/index.ts).
+          const ids = { defaultId: CANCEL_BUTTON, cancelId: CANCEL_BUTTON };
+          const app = await start("question", RAIL, { ...question, ...ids, noLink: true });
+          const asked = await pressDialog(look(app), /^Quit and stop$/, () => false, 60_000);
+          shown = { app, asked };
+          const deadline = Date.now() + 10_000;
+          while (!existsSync(app.answer) && Date.now() < deadline) await sleep(250);
+          return existsSync(app.answer) ? Number(readFileSync(app.answer, "utf8")) : -1;
+        },
+        caughtUp: async () => {},
+        quitting: () => false,
+      });
+      const goesOn = await ask.first();
+      const { app, asked } = shown!;
+      expect(asked?.names).toEqual(
+        expect.arrayContaining([
+          `${BOT} is still working. Quit and stop it?`,
+          "Quit and stop",
+          "Cancel",
+        ]),
+      );
+      const tried = `what was tried: ${JSON.stringify(asked!.tried, null, 1)}`;
+      // Which way worked stays in the job's log.
+      console.log(tried);
+      expect(asked!.pressed, tried).toBe(true);
+      expect(existsSync(app.answer), tried).toBe(true);
+      expect(goesOn).toBe(true);
+      // The window is there as before, with nothing open over it.
+      const after = await look(app)();
+      expect(windowFault(after), JSON.stringify(summary(after))).toBeNull();
     },
   );
 

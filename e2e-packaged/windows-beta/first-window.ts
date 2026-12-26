@@ -115,13 +115,22 @@ export interface Look {
   held: boolean;
   /** The processes the Restart Manager says hold that lock file. `parseLook` always gives it. */
   holders?: number[];
-  /** The name of the element pressed, when a press was asked for and one matched. */
+  /**
+   * The name of the element pressed, when a press was asked for and one matched. A button in a
+   * dialog of Windows counts as pressed only once that dialog is gone.
+   */
   pressed: string | null;
+  /**
+   * Each way of pressing that was tried, and what came of it: what the element is and offers, and
+   * the kind of error, never its words. `parseLook` always gives it.
+   */
+  tried?: string[];
 }
 
 const MAX_ELEMENTS = 4000;
 const MAX_NAMES = 2000;
 const MAX_DIALOGS = 10;
+const MAX_TRIED = 20;
 const quoted = (text: string) => `'${text.replaceAll("'", "''")}'`;
 
 /** Lists the processes that have a file open, through Windows' Restart Manager. */
@@ -184,9 +193,93 @@ public static class LockHolders {
 '@`;
 
 /**
+ * What Windows itself offers for a button in a dialog that UI Automation doesn't press. Electron
+ * draws a message box as a task dialog, which takes a click by the button's id
+ * (TDM_CLICK_BUTTON), also while it isn't in front. BM_CLICK goes to a button's own window, and can
+ * fail while its dialog isn't active. Each goes only to a window of the process it is given.
+ */
+const DIALOG_PRESS = `
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class DialogPress {
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+  [DllImport("user32.dll", SetLastError = true)]
+  static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr first, IntPtr second,
+    uint flags, uint ms, out IntPtr result);
+  static bool Is(IntPtr window, int process, string name) {
+    int owner;
+    GetWindowThreadProcessId(window, out owner);
+    StringBuilder said = new StringBuilder(64);
+    GetClassName(window, said, said.Capacity);
+    return owner == process && said.ToString() == name;
+  }
+  // 2: gives up on a window that hangs.
+  static string Send(IntPtr window, uint message, int first) {
+    IntPtr result;
+    if (SendMessageTimeout(window, message, new IntPtr(first), IntPtr.Zero, 2, 5000, out result) != IntPtr.Zero)
+      return "sent";
+    return "not answered, error " + Marshal.GetLastWin32Error();
+  }
+  public static bool Open(IntPtr dialog, int process) {
+    return IsWindow(dialog) && IsWindowVisible(dialog) && Is(dialog, process, "#32770");
+  }
+  public static string ById(IntPtr dialog, int process, int id) {
+    if (!Open(dialog, process)) return "no such dialog";
+    return Send(dialog, 0x0466, id);
+  }
+  public static string ByWindow(IntPtr dialog, IntPtr button, int process) {
+    if (!Open(dialog, process)) return "no such dialog";
+    if (!Is(button, process, "Button")) return "no button window";
+    string front = SetForegroundWindow(dialog) ? "in front, " : "not in front, ";
+    return front + Send(button, 0x00F5, 0);
+  }
+}
+'@
+$walker = [Windows.Automation.TreeWalker]::RawViewWalker
+# The kind of an error, never its words.
+function KindOf($problem) {
+  $cause = $problem.Exception.GetBaseException()
+  '{0} 0x{1:X8}' -f $cause.GetType().Name, $cause.HResult
+}
+# What an element is, and which patterns it offers.
+function About($element) {
+  try {
+    $now = $element.Current
+    $offers = @($element.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName -replace 'PatternIdentifiers.*$', '' }) -join ' '
+    $type = $now.ControlType.ProgrammaticName -replace '^ControlType.', ''
+    '{0} class {1} id {2} window {3} enabled {4} offers {5}' -f $type, $now.ClassName, $now.AutomationId, ($now.NativeWindowHandle -ne 0), $now.IsEnabled, $offers
+  } catch { 'unreadable, ' + (KindOf $_) }
+}
+# The dialog of Windows that holds an element, by its window; zero for an element of the page.
+function DialogOf($element) {
+  for ($up = 0; $up -lt 20 -and $null -ne $element; $up++) {
+    if ($element.Current.ClassName -eq '#32770') { return [IntPtr]$element.Current.NativeWindowHandle }
+    if ($element.Current.ClassName -like 'Chrome_WidgetWin_*') { break }
+    $element = $walker.GetParent($element)
+  }
+  return [IntPtr]::Zero
+}
+# Whether a dialog is gone, or goes within three seconds.
+function Gone($dialog, $process) {
+  for ($wait = 0; $wait -lt 15; $wait++) {
+    if (-not [DialogPress]::Open($dialog, $process)) { return $true }
+    Start-Sleep -Milliseconds 200
+  }
+  return $false
+}`;
+
+/**
  * The PowerShell that looks at process `pid` once: its top-level windows, the names and dialogs in
  * its one app window, whether it answers, and which processes hold `profile`'s lock file. With
- * `press`, it also presses the first element whose name matches, as UI Automation presses a button.
+ * `press`, it also presses the first element whose name matches, as UI Automation presses a button,
+ * and in a dialog of Windows that stays, as Windows does (`DIALOG_PRESS`).
  * It reads only elements of that process, at most a fixed number of them, and looks for the
  * windows the app window owns and the dialogs in its page apart from that walk, so a long page
  * can't hide one. It prints one line of JSON for `parseLook`.
@@ -197,7 +290,7 @@ export function lookScript(pid: number, profile: string, press?: RegExp): string
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-${LOCK_HOLDERS}
+${LOCK_HOLDERS}${press ? DIALOG_PRESS : ""}
 $ae = [Windows.Automation.AutomationElement]
 $scope = [Windows.Automation.TreeScope]
 $app = Get-Process -Id ${id}
@@ -214,6 +307,7 @@ $names = New-Object 'Collections.Generic.List[string]'
 $dialogs = New-Object 'Collections.Generic.List[object]'
 $press = ${press ? quoted(press.source) : "$null"}
 $pressed = $null
+$tried = New-Object 'Collections.Generic.List[string]'
 if ($frames.Count -eq 1) {
   $frame = $frames[0]
   # A window the app window owns, such as a message box: UI Automation puts it under its owner.
@@ -253,18 +347,48 @@ if ($frames.Count -eq 1) {
     if ($null -ne $press -and $null -eq $pressed -and $name -cmatch $press) {
       # A button that also opens a menu, as the rail's rows do (aria-haspopup), offers Expand
       # instead of Invoke; Chromium answers either with the button's own action. A press that
-      # fails leaves it unpressed.
+      # fails leaves it unpressed, and says why.
+      $element = $all[$i]
+      $about = About $element
+      $tried.Add($about)
+      $dialog = [IntPtr]::Zero
+      $button = [IntPtr]::Zero
+      $id = $null
+      $did = $null
       $pattern = $null
       try {
-        if ($all[$i].TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+        $dialog = DialogOf $element
+        $button = [IntPtr]$element.Current.NativeWindowHandle
+        # A task dialog's button is named by its id: CommandButton_100.
+        if ($element.Current.AutomationId -match '^Command(Button|Link)_([0-9]+)$') { $id = [int]$Matches[2] }
+        if ($element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+          $did = 'Invoke'
           $pattern.Invoke()
-          $pressed = $name
-        } elseif ($all[$i].TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern) -and
+        } elseif ($element.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern) -and
           $pattern.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) {
+          $did = 'Expand'
           $pattern.Expand()
-          $pressed = $name
         }
-      } catch {}
+        if ($null -eq $did) { $tried.Add('neither Invoke nor Expand') }
+        elseif ($dialog -eq [IntPtr]::Zero) { $pressed = $name }
+      } catch { $tried.Add(('{0} failed, {1}' -f $did, (KindOf $_))) }
+      if ($dialog -ne [IntPtr]::Zero) {
+        # In a dialog of Windows, only one that is gone was answered.
+        if ($null -ne $did) {
+          if (Gone $dialog ${id}) { $pressed = $name }
+          $tried.Add(('{0}, dialog gone {1}' -f $did, ($null -ne $pressed)))
+        }
+        if ($null -eq $pressed -and $null -ne $id) {
+          $said = [DialogPress]::ById($dialog, ${id}, $id)
+          if (Gone $dialog ${id}) { $pressed = $name }
+          $tried.Add(('TDM_CLICK_BUTTON {0} {1}, dialog gone {2}' -f $id, $said, ($null -ne $pressed)))
+        }
+        if ($null -eq $pressed -and $button -ne [IntPtr]::Zero) {
+          $said = [DialogPress]::ByWindow($dialog, $button, ${id})
+          if (Gone $dialog ${id}) { $pressed = $name }
+          $tried.Add(('BM_CLICK {0}, dialog gone {1}' -f $said, ($null -ne $pressed)))
+        }
+      }
     }
   }
 }
@@ -276,6 +400,7 @@ ConvertTo-Json -Compress -Depth 4 -InputObject ([pscustomobject]@{
   held = $held
   holders = @($holders)
   pressed = $pressed
+  tried = $tried.ToArray()
 })`;
 }
 
@@ -308,6 +433,7 @@ export function parseLook(text: string): Look {
     held: raw.held === true,
     holders: list(raw.holders).filter((each): each is number => Number.isInteger(each)),
     pressed: typeof raw.pressed === "string" ? raw.pressed : null,
+    tried: list(raw.tried).map(String),
   };
 }
 
@@ -333,6 +459,10 @@ const failed = (error: unknown): Failed => ({
     ? "the process is gone"
     : "the look failed",
 });
+
+/** The ids PowerShell gives an error, which name its kind and hold none of the script's words. */
+const errorIds = (error: unknown): string[] =>
+  [...String(error).matchAll(/FullyQualifiedErrorId\s*:\s*([\w.,]+)/g)].map((each) => each[1]!);
 
 /** At most this many of a window's texts go in a check's record, each cut to this length. */
 const KEPT_TEXTS = 60;
@@ -366,6 +496,7 @@ export function summary(look: Look | Failed) {
     held: look.held,
     holders: (look.holders ?? []).length,
     pressed: look.pressed === null ? null : kept(look.pressed),
+    ...(look.pressed === null && look.tried?.length && { tried: look.tried.slice(0, MAX_TRIED) }),
     fault: windowFault(look),
     names: keptAll(look.names),
   };
@@ -409,11 +540,20 @@ export async function lookUntil(
   }
 }
 
+/** What came of `pressDialog`'s question. */
+export interface Answered {
+  /** The names the look that saw the question had. */
+  names: string[];
+  /** Whether the button was pressed: the dialog is gone, or the app is. */
+  pressed: boolean;
+  /** Each way that was tried in the last look that tried one (`Look.tried`), or why it failed. */
+  tried: string[];
+}
+
 /**
  * Answers the app's own question in a dialog of Windows, which no page shows: presses `button` once
- * a look sees it, until a press is reported, `over` holds or `ms` have passed. Returns the names
- * the look that saw it had, also when no press was reported, as when the app quits on it; null when
- * none saw it, as for a version that asks nothing.
+ * a look sees it, until the question is gone, `over` holds or `ms` have passed. Null when no look
+ * saw it, as for a version that asks nothing.
  */
 export async function pressDialog(
   look: (press?: RegExp) => Promise<Look>,
@@ -421,18 +561,33 @@ export async function pressDialog(
   over: () => boolean,
   ms: number,
   pace: Pace = {},
-): Promise<string[] | null> {
+): Promise<Answered | null> {
   const now = pace.now ?? Date.now;
   const deadline = now() + ms;
-  let asked: string[] | null = null;
+  let names: string[] | null = null;
+  let tried: string[] = [];
   while (!over() && now() < deadline) {
-    // A look can fail as the app quits: `over` says so next.
-    const seen: Look | null = await look(asked ? button : undefined).catch(() => null);
-    if (seen?.pressed) return asked;
-    if (seen && !asked && shows(seen, button)) asked = seen.names;
-    else await (pace.wait ?? sleep)(pace.pause ?? 2000);
+    let seen: Look | null = null;
+    try {
+      seen = await look(names ? button : undefined);
+    } catch (error) {
+      // A look can fail as the app quits: `over` says so next.
+      if (names) tried = [failed(error).error, ...errorIds(error)];
+    }
+    if (seen && !names && shows(seen, button)) {
+      names = seen.names;
+      continue;
+    }
+    if (seen && names) {
+      if (seen.tried?.length) tried = seen.tried;
+      if (seen.pressed) return { names, pressed: true, tried };
+      // It went after the look that tried gave up on it.
+      if (seen.names.length > 0 && !shows(seen, button) && tried.length > 0)
+        return { names, pressed: true, tried };
+    }
+    await (pace.wait ?? sleep)(pace.pause ?? 2000);
   }
-  return asked;
+  return names && { names, pressed: over(), tried };
 }
 
 /** Whether `look` is the app's one window, answering, on the ordinary data folder. */
