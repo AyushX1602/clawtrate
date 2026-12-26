@@ -303,6 +303,42 @@ it.each<[string, (program: Program) => void]>([
   },
 );
 
+it.each([
+  ["at once", 0],
+  ["nine seconds later", 9000],
+])(
+  "#6186: a message whose Claude Code ended just before its time to start was over waits and goes again, its version known %s",
+  async (_, ms) => {
+    const e = await firstRuns();
+    e.programs[0]!.says({ type: "system", subtype: "init", tools: [], mcp_servers: [] });
+    e.send("Second", true);
+    e.programs[0]!.ends();
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued"]));
+    await settled();
+    e.at.next = () => {};
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+    await settled();
+    e.clock.advance(START_ANSWER_MS - 1);
+    await settled();
+    e.programs[1]!.ends();
+    await settled();
+    e.clock.advance(1);
+    await settled();
+    e.clock.advance(ms);
+    await settled();
+    expect(e.turns()[1]).toMatchObject({ status: "running", handed: false });
+    e.version.resolve({ code: 1, stdout: "", stderr: "" });
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued"]));
+    expect(e.turns()[1]).toMatchObject({ handed: false });
+    await settled();
+    e.at.next = (program) => program.starts();
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() => expect(e.times("Second")).toBe(1));
+    expect(e.programs).toHaveLength(3);
+  },
+);
+
 it("#6186: Stop while Claude Code starts ends the run at once, and its message is kept and never given", async () => {
   const e = await threeWait();
   e.at.next = () => {};
