@@ -657,6 +657,8 @@ export type BridgeCommand =
       replyQuotes?: true;
       look?: true;
       editId?: string;
+      /** From the rail, for the last waiting message even if the task isn't open. */
+      settling?: GatewayStamp;
     }
   /**
    * On the engine: what became of the message sent to this task as `sendId`, also by an app that has
@@ -1744,6 +1746,7 @@ export type BridgeCommand =
    * listed the task: a restored copy has the same keys, so nothing goes anywhere else.
    */
   | { type: "archiveTask"; key: string; stop: boolean; stamp: GatewayStamp }
+  | { type: "waitingToSettle"; key: string; stamp: GatewayStamp }
   /** Restore an archived task; with `stamp` (where the list was read), as for archiving. */
   | { type: "restoreTask"; key: string; stamp?: GatewayStamp }
   /**
@@ -2180,7 +2183,12 @@ export type BridgeResultByType = {
   cancelQueued: void;
   sendQueuedNow: void;
   /** `links`: on the engine, the threads the message linked, by key, to put back as chips. */
-  takeBackMessage: { text: string; attachments: AttachmentInfo[]; links?: string[] };
+  takeBackMessage: {
+    text: string;
+    attachments: AttachmentInfo[];
+    links?: string[];
+    quotes?: ReplyQuote[];
+  };
   /**
    * "unsure" when the engine can't say, or can't keep it from arriving still. `reason`: why it came
    * back, when the host that sent it is still there: its page alone was loaded again.
@@ -2424,6 +2432,7 @@ export type BridgeResultByType = {
   pinTask: void;
   markTask: void;
   archiveTask: ArchiveResult;
+  waitingToSettle: { count: number; last: string | null; older?: true };
   restoreTask: void;
   archiveTasks: ArchivedMany;
   restoreTasks: string[];
@@ -5649,6 +5658,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.type === "takeBackMessage" && command.look === true && { look: true as const }),
         ...(command.type === "takeBackMessage" &&
           command.editId !== undefined && { editId: id(command.editId, "edit id") }),
+        ...(command.type === "takeBackMessage" &&
+          command.settling !== undefined && { settling: gatewayStampOf(command.settling) }),
         ...(command.type === "sendAgain" && pastWeekLimitOf(command.pastWeekLimit)),
       };
     case "findSent":
@@ -6150,9 +6161,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stop: flag(command.stop),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "waitingToSettle":
     case "deleteTask":
       return {
-        type: "deleteTask",
+        type: command.type,
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
       };

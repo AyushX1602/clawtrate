@@ -447,7 +447,7 @@ export function followDraft(
 /** What Edit gives back of a waiting message. */
 type TakenBack = { text: string; attachments: AttachmentInfo[]; links?: string[] };
 /** The copy of one that is on its way out of its chat, and the id it goes out under. */
-type KeptEdit = Pick<ReturnType<typeof keepSend>, "leaves" | "settled"> & { id: string };
+export type KeptEdit = Pick<ReturnType<typeof keepSend>, "leaves" | "settled"> & { id: string };
 
 /**
  * Keeps what Edit takes out of the chat `taskKey` until its draft has it (#5884), as a message on
@@ -457,7 +457,7 @@ type KeptEdit = Pick<ReturnType<typeof keepSend>, "leaves" | "settled"> & { id: 
 export function keepEdit(
   scope: string | null | undefined,
   taskKey: string,
-  message: OutgoingMessage,
+  message: Pick<OutgoingMessage, "id" | "quotes">,
   back: TakenBack,
   queueFor: string | null = null,
 ): KeptEdit | null {
@@ -481,13 +481,13 @@ export function keepEdit(
 }
 
 /**
- * A message taken back while its chat has no composer: its words, tasks, files and passages go into
+ * A message taken back from the bar or the rail: its words, tasks, files and passages go into
  * the draft kept there, ahead of what it holds, as the composer puts them (`onTakenBack`).
  */
 export function keepTakenBack(
   scope: string | null,
   place: QuotePlace,
-  message: OutgoingMessage,
+  message: Pick<OutgoingMessage, "quotes">,
   back: TakenBack,
 ): void {
   const home = draftHome(`${scope ?? ""}|${place.taskKey}`);
@@ -505,14 +505,14 @@ export function keepTakenBack(
     at: { from: 0, to: front.length },
   });
   writeDraftHandTo(home, kept.handTo);
-  writeDraftTasks(home, [...new Set([...readDraftTasks(home), ...(back.links ?? [])])]);
+  writeDraftTasks(home, [...new Set([...(back.links ?? []), ...readDraftTasks(home)])]);
   const task = home.slice(home.indexOf("|") + 1);
   const ids = back.attachments.map(({ id }) => id);
   keepFiles(scope, task, [
-    ...keptFilesOf(scope, task).filter((file) => !file.info || !ids.includes(file.info.id)),
     ...back.attachments.map((info) => ({ ...attachedAs(info), onEngine: true as const })),
+    ...keptFilesOf(scope, task).filter((file) => !file.info || !ids.includes(file.info.id)),
   ]);
-  // A composer drawn again meanwhile reads them.
+  // A box already open, or drawn again meanwhile, reads the draft before the chat closes.
   draftWritten(home);
   draftWritten(`files:${home}`);
 }
