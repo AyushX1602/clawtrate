@@ -1734,9 +1734,8 @@ export function talks(way: Way): void {
       await ends.world.host.settled();
       await ends.offline();
       await person.stops!(thread);
-      await soon(() => expect(person.sees()).toHaveLength(1));
+      await soon(() => expect(person.sees()).toEqual([expect.stringContaining(WONT)]));
       const after = person.sees();
-      expect(after[0]).toContain(WONT);
       await ends.alone(24 * 60 * MINUTE);
       expect(ends.world.host.inRooms()).not.toContain('"stop:');
       ends.engine.clock.advance(24 * 60 * MINUTE);

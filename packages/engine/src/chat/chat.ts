@@ -1365,9 +1365,6 @@ export class Chat {
       if (changes === 0) return true;
       this.#db.prepare("DELETE FROM chat_posts WHERE seq = ?").run(seq);
       this.#db.prepare("UPDATE chat_cards SET gone = 0 WHERE seq = ?").run(seq);
-      // Its address may have gone with an engine before this one.
-      const live = this.#live(seq);
-      if (live !== undefined && this.#expired(live)) this.#settle(seq, "expired");
       return true;
     });
   }
