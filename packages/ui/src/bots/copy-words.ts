@@ -31,17 +31,14 @@ export function copyUnavailable(name: string, offer: CopyOffer, on?: string): st
   return null;
 }
 
-/** Why the engine copies no bot that works on another computer, in its own words. */
-export const copyElsewhere = (name: string) =>
-  `${name} works on another computer, so Clawtrate can't duplicate it yet.`;
-
-/** Why Duplicate… isn't offered for this bot on this connection; null when it is. */
+/**
+ * Why Duplicate… isn't offered for this bot on this connection; null when it is. A bot on another
+ * computer is offered too: the engine says when that computer isn't there for its copy.
+ */
 export const duplicateReason = (
-  bot: Pick<Bot, "name" | "worksOn">,
+  bot: Pick<Bot, "name">,
   connection: ConnectionState,
-): string | null =>
-  copyUnavailable(bot.name, copyOffer(connection), engineMachine(connection)) ??
-  (bot.worksOn === undefined ? null : copyElsewhere(bot.name));
+): string | null => copyUnavailable(bot.name, copyOffer(connection), engineMachine(connection));
 
 export const NAME_LABEL = "Name of the copy";
 export const defaultCopyName = (name: string) => `${name} copy`;

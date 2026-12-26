@@ -94,42 +94,42 @@ describe("the computers that run the engine's bots", () => {
   });
 });
 
+/** A computer that joined and linked to `address`, which says `there` as its models, asked or told. */
+async function linked(me: Peer, address: string, there: { models?: AgentModel[] }) {
+  const made = await me.apply({ type: "workCode" });
+  const joined = await join(address, made.kind === "made" ? made.code : "");
+  // Joined, it links with the credential it was given.
+  const { token: credential } = joined.welcome.machine as { token: string };
+  joined.socket.terminate();
+  const socket = new WebSocket(address);
+  onTestFinished(() => socket.terminate());
+  await new Promise((resolve) => socket.once("open", resolve));
+  const welcomed = new Promise((resolve) => socket.once("message", resolve));
+  socket.send(JSON.stringify({ t: "hello", protocol: ENGINE_PROTOCOL, credential }));
+  await welcomed;
+  const agents = { codex: new ScriptedAgent({ turns: [] }).capabilities() };
+  const say = () => {
+    const models = there.models && { codex: there.models };
+    const body = {
+      kind: "agents",
+      agents,
+      signIns: { codex: "ready" },
+      ...(models && { models }),
+    };
+    socket.send(JSON.stringify({ t: "work", body }));
+  };
+  socket.on("message", (data) => {
+    const frame = JSON.parse(String(data));
+    if (frame.t === "work" && frame.body.kind === "look") say();
+  });
+  say();
+  return socket;
+}
+
 describe("#4240: the models of a computer that runs bots", () => {
   const model = (id: string, efforts: string[], fast: boolean): AgentModel => ({
     ...{ id, name: id.toUpperCase(), isDefault: id !== "gpt-y", efforts, fast },
   });
-
-  /** A computer that joined and linked to `address`, which says `there` as its models, asked or told. */
-  async function linked(me: Peer, address: string, there: { models?: AgentModel[] }) {
-    const made = await me.apply({ type: "workCode" });
-    const joined = await join(address, made.kind === "made" ? made.code : "");
-    // Joined, it links with the credential it was given.
-    const { token: credential } = joined.welcome.machine as { token: string };
-    joined.socket.terminate();
-    const socket = new WebSocket(address);
-    onTestFinished(() => socket.terminate());
-    await new Promise((resolve) => socket.once("open", resolve));
-    const welcomed = new Promise((resolve) => socket.once("message", resolve));
-    socket.send(JSON.stringify({ t: "hello", protocol: ENGINE_PROTOCOL, credential }));
-    await welcomed;
-    const agents = { codex: new ScriptedAgent({ turns: [] }).capabilities() };
-    const say = () => {
-      const models = there.models && { codex: there.models };
-      const body = {
-        kind: "agents",
-        agents,
-        signIns: { codex: "ready" },
-        ...(models && { models }),
-      };
-      socket.send(JSON.stringify({ t: "work", body }));
-    };
-    socket.on("message", (data) => {
-      const frame = JSON.parse(String(data));
-      if (frame.t === "work" && frame.body.kind === "look") say();
-    });
-    say();
-    return socket;
-  }
 
   it("#4240: a bot on another computer goes by that computer's models, and Refresh asks it", async () => {
     const { address } = await engine([], {
@@ -286,6 +286,46 @@ describe("#4240: the models of a computer that runs bots", () => {
     reads[6]!.give("new", "two");
     await new Promise((resolve) => setImmediate(resolve));
     expect(held()).toBeUndefined();
+  });
+});
+
+describe("F-048 #6247: Duplicate of a bot on another computer", () => {
+  it("F-048 #6247: makes the copy on that computer, a bot here is copied here, and nothing is made while that computer isn't connected", async () => {
+    const { address } = await engine([], { remoteTurns: true });
+    const me = await peer(address);
+    await connected(me.client);
+    const home = await bot(me, "Ada");
+    const away = await bot(me, "Ben");
+    const socket = await linked(me, address, {});
+    const { id: machine } = await until(me.client, (state) =>
+      state.workMachines?.find((each) => each.agents?.some(({ state }) => state === "ready")),
+    );
+    await me.client.command("bot.relocate", {
+      botId: away,
+      worksOn: machine,
+      subscription: "codex",
+    });
+    await until(me.client, () => me.client.bot(away)?.worksOn === machine);
+    const duplicate = async (botId: string, name: string) => {
+      const read = await me.apply({ type: "readBotCopy", botId });
+      return me.apply({ type: "duplicateBot", botId, stamp: read.stamp, name, copy: [], job: "" });
+    };
+    const made = async (botId: string, name: string) => {
+      const outcome = await duplicate(botId, name);
+      if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
+      return until(me.client, () => me.client.bot(outcome.plan.botId));
+    };
+
+    expect(await made(away, "Ben copy")).toMatchObject({ worksOn: machine, subscription: "codex" });
+    expect(await made(home, "Ada copy")).not.toHaveProperty("worksOn");
+
+    socket.terminate();
+    await until(me.client, (state) => state.workMachines?.[0]?.connected === false);
+    expect(await duplicate(away, "Ben again")).toEqual({
+      kind: "not-sent",
+      message: "MacBook Air isn't connected.",
+    });
+    expect(me.client.state.bots.map((each) => each.name)).not.toContain("Ben again");
   });
 });
 

@@ -124,14 +124,11 @@ test.describe("behaviour", () => {
     await expect(page.getByText("Duplicating Pip needs admin access.")).toBeVisible();
   });
 
-  test("a bot on another computer has Duplicate… turned off in its settings and its menu, with the reason", async ({
+  test("#6247: a bot on another computer has Duplicate… offered in its settings and its menu", async ({
     page,
   }) => {
     await openFixture(page, `${PIP}&access=admin`, "dark");
     await onEngine(page);
-    const why = "Pip works on another computer, so Clawtrate can't duplicate it yet.";
-    const button = page.getByRole("button", { name: "Duplicate…" });
-    await expect(button).toBeEnabled();
     await page.evaluate(() => {
       const { clawtrateFixture } = window as unknown as {
         clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
@@ -141,15 +138,11 @@ test.describe("behaviour", () => {
         bots: state.bots.map((bot) => (bot.id === "pip" ? { ...bot, worksOn: "m-air" } : bot)),
       }));
     });
-    await expect(button).toBeDisabled();
-    await page.getByRole("button", { name: "About Duplicate" }).click();
-    await expect(page.getByText(why)).toBeVisible();
-    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Duplicate…" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "About Duplicate" })).toHaveCount(0);
     const list = page.getByTestId("bot-list");
     await list.getByRole("button", { name: /^Pip(,|$)/ }).click({ button: "right" });
-    const item = page.getByRole("menuitem", { name: "Duplicate…" });
-    await expect(item).toBeDisabled();
-    await expect(item).toHaveAccessibleDescription(why);
+    await expect(page.getByRole("menuitem", { name: "Duplicate…" })).toBeEnabled();
   });
 
   test("F-048: Duplicate… in a bot's menu opens the dialog, and closing returns focus to the bot", async ({

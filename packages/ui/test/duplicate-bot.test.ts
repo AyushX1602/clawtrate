@@ -54,10 +54,8 @@ describe("who can be duplicated", () => {
   };
   const away = { name: "Ben", worksOn: "machine-1" };
 
-  it("a bot on another computer isn't duplicated, with the reason, and one that works here is", () => {
-    expect(duplicateReason(away, connection)).toBe(
-      "Ben works on another computer, so Clawtrate can't duplicate it yet.",
-    );
+  it("#6247: a bot on another computer is offered Duplicate, as one that works here is", () => {
+    expect(duplicateReason(away, connection)).toBeNull();
     expect(duplicateReason({ name: "Ben" }, connection)).toBeNull();
   });
 

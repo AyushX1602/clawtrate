@@ -2475,7 +2475,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       }
       // A call is started by the device that sends it, or the owner's own app: the server says
       // which, whatever the payload says.
-      // A move is judged on what the engine finds there now, whatever the payload says.
+      // A move, or a copy of a bot on another computer, is judged on what the engine finds there
+      // now, whatever the payload says.
       const given =
         kind === "call.start"
           ? { ...payload, startedBy: deviceId ?? null }
@@ -2489,7 +2490,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                     ...payload,
                     device: deviceId === undefined ? undefined : devices.name(deviceId),
                   }
-                : payload;
+                : kind === "bot.duplicate"
+                  ? copiedThere(payload)
+                  : payload;
       // Who sends it, as this connection proves: what it may do, and whether it is the original
       // owner's own, by their credential or a device they marked as theirs. A repeat of an earlier
       // command keeps who sent that one.
@@ -3427,6 +3430,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ready.map((agent) => [agent, tooOldToAsk(machine.id, agent)]),
       ),
     };
+  };
+  /** A copy of a bot on a machine is made there only while it is there (`duplicateBot`). */
+  const copiedThere = (payload: Payload): Payload => {
+    const worksOn = record.view((state) => state.bot(String(payload.botId))?.worksOn ?? null);
+    return worksOn === null ? payload : { ...payload, there: thereNow(worksOn) };
   };
   /** Why no subscription is chosen for a bot still arriving, by whether its computer is there now. */
   const stillArriving = (botId: unknown): string => {

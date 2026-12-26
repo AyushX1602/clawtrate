@@ -2582,31 +2582,35 @@ describe("a copy of a bot", () => {
     expect(readdirSync(w.root).sort()).toEqual([...folders, "later"].sort());
   });
 
-  it("refuses a source that works on another computer and leaves nothing, and copies it once it is back", async () => {
+  it("F-048 #6247: a source on another computer is copied onto that computer while it is there, and refused, leaving nothing, while it isn't", async () => {
     const w = worked();
     await w.source();
     const there = {
       ...{ known: true, name: "studio", runs: true, two: false },
       ...{ connected: true, reported: true, ready: ["codex"] },
     };
-    const move = (worksOn: string | null) => {
-      const payload = { botId: "notes", worksOn, subscription: "codex", there };
-      return commit(w.record, "bot.relocate", payload, `move-${worksOn ?? "back"}`);
-    };
-    expect(move("machine-1").receipt.status).toBe("accepted");
+    const payload = { botId: "notes", worksOn: "machine-1", subscription: "codex", there };
+    expect(commit(w.record, "bot.relocate", payload, "move").receipt.status).toBe("accepted");
     const bots = () => w.record.shell().bots.map((bot) => bot.id);
     const before = [bots(), readdirSync(w.root).sort()];
-    expect(w.duplicate({ botId: "notes", name: "Copy" }).receipt).toMatchObject({
-      status: "refused",
-      error: `${NOTES.name} works on another computer, so Clawtrate can't duplicate it yet.`,
-    });
+    for (const [away, error] of [
+      [undefined, "Running a bot on another computer isn't turned on yet."],
+      [{ ...there, connected: false }, "studio isn't connected."],
+    ] as const) {
+      expect(w.duplicate({ botId: "notes", name: "Copy", there: away }).receipt).toMatchObject({
+        status: "refused",
+        error,
+      });
+    }
     await w.worker.drain();
     expect([bots(), readdirSync(w.root).sort()]).toEqual(before);
 
-    expect(move(null).receipt.status).toBe("accepted");
-    expect(w.duplicate({ botId: "notes", name: "Copy" }).receipt.status).toBe("accepted");
+    expect(w.duplicate({ botId: "notes", name: "Copy", there }).receipt.status).toBe("accepted");
     await w.worker.drain();
     expect(w.status("copy")).toEqual(["ready", null]);
+    const copy = w.record.shell().bots.find((bot) => bot.id === "copy");
+    expect(copy).toMatchObject({ worksOn: "machine-1", subscription: "codex" });
+    expect(copy).not.toHaveProperty("needsSubscription");
   });
 
   it("refuses a source while a turn of its tasks is queued or running", async () => {
