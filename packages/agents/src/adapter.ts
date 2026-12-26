@@ -553,6 +553,11 @@ export interface AgentSession {
    * have the input all the same; any other rejection, that it hasn't taken it and won't.
    */
   steerTurn(input: SteerInput): Promise<void>;
+  /**
+   * Whether the agent says when it takes a steer, as far as it has shown. For one that doesn't, the
+   * end of `steerTurn` tells nothing of when.
+   */
+  saysWhenTaken?(): boolean;
   interruptTurn(): Promise<void>;
   respond(input: { readonly requestId: string; readonly answer: RequestAnswer }): Promise<void>;
   close(): Promise<void>;

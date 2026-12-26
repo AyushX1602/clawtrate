@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter, AgentEvent, LateAnswer } from "@clawtrate/agents";
 import { ScriptedAgent, UnansweredError } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { pushKindOf } from "../src/devices/push.ts";
 import { MAX_ATTEMPTS, RETRY_BASE_MS, RETRY_MAX_MS } from "../src/effects.ts";
 import { createTurnRunner, ERROR_RETRY_MS, Live } from "../src/index.ts";
 import { RETURNED_WAIT_MS } from "../src/turns/runner.ts";
@@ -22,9 +23,10 @@ const WAITING = ["Second", "Third", "Fourth"];
 /**
  * An agent program: with `works` it answers each turn, with `holds` it takes its turn and goes on,
  * and with `gone` it can't be started. `given` is each text a turn began with and `steered` each
- * one sent into a turn, which stays unanswered until the test says how it went.
+ * one sent into a turn, which stays unanswered until the test says how it went. `says`: it is one
+ * that says when it takes what it was sent.
  */
-function agent(program: "works" | "holds" | "gone") {
+function agent(program: "works" | "holds" | "gone", says = false) {
   const at = {
     program,
     given: [] as string[],
@@ -87,6 +89,7 @@ function agent(program: "works" | "holds" | "gone") {
           onTheirWay.push(onItsWay);
           await onItsWay.promise;
         },
+        saysWhenTaken: () => says,
         async interruptTurn() {
           at.stops += 1;
         },
@@ -153,10 +156,10 @@ function fates({ record }: Pick<ReturnType<typeof engine>, "record">, taskId: st
 }
 
 /** "First" runs, "Extra" is on its way into it with a file, and those of `waiting` wait behind it. */
-async function onItsWay(waiting: readonly string[] = WAITING) {
+async function onItsWay(waiting: readonly string[] = WAITING, says = false) {
   const path = recordPath();
   const clock = manualClock();
-  const bot = agent("holds");
+  const bot = agent("holds", says);
   const now = engine(path, clock, bot);
   const sql = (text: string) => {
     const db = new DatabaseSync(path);
@@ -204,6 +207,85 @@ type OnItsWay = Awaited<ReturnType<typeof onItsWay>>;
 
 const WAIT = WAITING.map((text) => `${text}: queued`);
 const WENT = WAITING.map((text) => `${text}: finished`);
+
+describe("#6228: a message the program has and hasn't taken yet", () => {
+  /** The message as the record has it now, and the kinds of the events that name it. */
+  const extra = ({ now: { record }, taskId }: OnItsWay) => {
+    const message = record.snapshot(taskId).messages.find(({ text }) => text === "Extra")!;
+    const kinds = record
+      .eventsAfter(0, { taskId })
+      .filter(({ payload }) => payload.messageId === message.id)
+      .map(({ kind }) => kind);
+    return { message, kinds };
+  };
+
+  it("#6228: says so until the program takes it, which leaves the chat unread and alerts no phone", async () => {
+    const e = await onItsWay([], true);
+    expect(extra(e).message).toMatchObject({ status: "steered", handed: true, taken: false });
+    expect(extra(e).kinds).toEqual(["message.sent", "message.handed"]);
+    e.now.send({ taskId: e.taskId, unread: true }, "task.mark");
+    const { record } = e.now;
+    const { sequence } = record.snapshot(e.taskId);
+
+    e.bot.at.takes();
+    await vi.waitFor(() =>
+      expect(extra(e).kinds).toEqual(["message.sent", "message.handed", "message.taken"]),
+    );
+    expect(extra(e).message).toMatchObject({ status: "steered", handed: true });
+    expect(extra(e).message).not.toHaveProperty("taken");
+    expect(e.fates()).toEqual(["First: running", "Extra"]);
+    expect(record.snapshot(e.taskId).task).toMatchObject({ unread: true });
+    const since = record.eventsAfter(sequence, { taskId: e.taskId });
+    expect(since.map(({ kind }) => kind)).toEqual(["message.taken"]);
+    expect(record.view((state) => pushKindOf(since[0]!, state))).toBeUndefined();
+  });
+
+  it("#6228: isn't said of a program that doesn't say when it takes one", async () => {
+    const e = await onItsWay([]);
+    expect(extra(e).message).toMatchObject({ status: "steered", handed: true });
+    expect(extra(e).message).not.toHaveProperty("taken");
+    e.bot.at.takes();
+    await settled();
+    expect(extra(e).kinds).toEqual(["message.sent", "message.handed"]);
+  });
+
+  it.each<[string, (e: OnItsWay) => void]>([
+    ["finishes", (e) => e.bot.at.finishes()],
+    ["is stopped", (e) => e.bot.at.stopped()],
+    ["crashes", (e) => e.bot.at.ends(false)],
+  ])("#6228: is over when its run %s", async (_, ends) => {
+    const e = await onItsWay([], true);
+    ends(e);
+    await vi.waitFor(() => expect(e.fates()[0]).not.toBe("First: running"));
+    expect(extra(e).message).not.toHaveProperty("taken");
+    // Heard only now, it changes nothing: the run's end said it.
+    e.bot.at.takes();
+    await settled();
+    expect(extra(e).message).not.toHaveProperty("taken");
+    expect(extra(e).kinds).not.toContain("message.taken");
+  });
+
+  it("#6228: isn't given again when it can't be written that the program took it", async () => {
+    const e = await onItsWay([], true);
+    const { record } = e.now;
+    const commit = record.commit.bind(record);
+    let tries = 0;
+    const full = vi.spyOn(record, "commit").mockImplementation((command) => {
+      if (command.kind !== "message.take") return commit(command);
+      tries += 1;
+      throw new Error("disk full");
+    });
+    onTestFinished(() => full.mockRestore());
+    e.bot.at.takes();
+    await vi.waitFor(() => expect(tries).toBe(1));
+    await settled();
+    e.clock.advance(RETRY_MAX_MS);
+    await settled();
+    expect(e.bot.at.steered).toEqual(["Extra"]);
+    expect(e.fates()).toEqual(["First: running", "Extra"]);
+    expect(extra(e).message).not.toHaveProperty("taken");
+  });
+});
 
 describe("#6228: a message the program had and never took", () => {
   /** What an adapter says of one its program surely never took. */

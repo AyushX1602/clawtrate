@@ -733,6 +733,10 @@ export class ClaudeSession implements AgentSession {
     return taken;
   }
 
+  saysWhenTaken(): boolean {
+    return this.#saysTaken;
+  }
+
   /**
    * Resolves once the turn has ended. A stop asked before Claude Code has taken the turn's prompt
    * waits until it has, then is sent. Every task Claude Code runs is asked to end with it, but a
