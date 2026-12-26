@@ -14,6 +14,7 @@ import type {
 } from "@clawtrate/core";
 import { begins, DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, settles, sweep } from "./room.ts";
 import type {
+  ChatRemoved,
   Delivered,
   FileSource,
   HeldRun,
@@ -73,6 +74,14 @@ export interface Sign {
   eventId?: string;
   reply?: string;
 }
+/** A link that is over here, until its engine's room has that. */
+interface Gone {
+  why: ChatEnded;
+  at: number;
+  /** How often its engine's room was told, and when it is again. */
+  tries: number;
+  next: number;
+}
 interface Day {
   at: number;
   count: number;
@@ -82,6 +91,7 @@ interface Day {
 }
 
 const linkKey = (placeId: string, senderId: string) => `link:${placeId}:${senderId}`;
+const goneKey = (engineId: string, linkId: string) => `gone:${engineId}:${linkId}`;
 export const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export abstract class InstallationRoom implements InstallationPort {
@@ -244,6 +254,12 @@ export abstract class InstallationRoom implements InstallationPort {
     return true;
   }
 
+  async gone(engineId: string, linkId: string): Promise<{ why?: ChatEnded } | null> {
+    if (this.ready() && this.find(engineId, linkId)) return null;
+    const why = this.host.kept.get<Gone>(goneKey(engineId, linkId))?.why;
+    return why === undefined ? {} : { why };
+  }
+
   async end(engineId: string, linkId: string, runs: Run[]): Promise<{ revoking: string } | null> {
     const found = this.find(engineId, linkId);
     if (found) {
@@ -303,10 +319,12 @@ export abstract class InstallationRoom implements InstallationPort {
   }
   protected tellEnded(link: Link, why: ChatEnded): void {
     const at = this.parts.now();
+    const name = goneKey(link.engineId, link.linkId);
     this.host.background(
-      this.parts
-        .engine(link.engineId)
-        .ended({
+      this.#tellGone(
+        name,
+        { why, at, tries: 0 },
+        {
           ...this.place(link.workspaceId, link.placeId, link.senderId, link.audience),
           t: "event",
           linkId: link.linkId,
@@ -315,7 +333,8 @@ export abstract class InstallationRoom implements InstallationPort {
           threadId: "",
           kind: "removed",
           why,
-        })
+        },
+      )
         .then((held) => {
           // What waited for its computer has an end there too, though another bot is there now.
           if (why !== "moved" || held.length === 0) return;
@@ -325,9 +344,37 @@ export abstract class InstallationRoom implements InstallationPort {
             true,
           );
         })
-        .catch(() => {})
         .finally(() => this.#forgetLink(link)),
     );
+  }
+  /**
+   * Kept until that engine's room has it, and tried again in a while, for a day at most. What is
+   * kept names no person and no place.
+   */
+  async #tellGone(
+    name: string,
+    { at, tries, why }: Omit<Gone, "next">,
+    removed?: ChatRemoved,
+  ): Promise<HeldRun[]> {
+    const { kept } = this.host;
+    const next = Math.min(this.parts.now() + (tries + 1) * MINUTE, at + KEEP_MS);
+    kept.put(name, { why, at, tries: tries + 1, next } satisfies Gone);
+    this.plan(next);
+    const [, engineId, linkId] = name.split(":") as [string, string, string];
+    try {
+      const held = await this.parts.engine(engineId).ended(removed ?? { linkId, why });
+      kept.delete(name);
+      return held;
+    } catch {
+      return [];
+    }
+  }
+  #tellGoneAgain(now: number): void {
+    const { kept } = this.host;
+    for (const [name, gone] of kept.list<Gone>("gone:"))
+      if (gone.at + KEEP_MS <= now) kept.delete(name);
+      else if (gone.next > now) this.plan(gone.next);
+      else this.host.background(this.#tellGone(name, gone));
   }
 
   /** The request this person is in the middle of, if any: the newest, as engines don't know of each other. */
@@ -566,6 +613,7 @@ export abstract class InstallationRoom implements InstallationPort {
       } else next = Math.min(next, hold.until);
     if (next < Infinity) this.plan(Math.max(next, now + 1_000), true);
     else kept.delete("wake");
+    this.#tellGoneAgain(now);
     await this.leave(engineId);
   }
 }

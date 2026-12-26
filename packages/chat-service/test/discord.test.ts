@@ -936,6 +936,20 @@ describe("Discord", () => {
     expect(await engine.seen("event")).toMatchObject({ kind: "removed", why: "app-removed" });
   });
 
+  it("#6381: the app taken away there ends its links, also when the first word of that is lost", async () => {
+    const linkId = "link-1";
+    await link(await world.engine({}, own));
+    world.pass(2_000);
+    world.host.lost.add("ended");
+    await takenAway(world.now());
+    await world.host.settled();
+    world.host.lost.clear();
+    await later(MINUTE);
+    const { ready } = await world.engine({}, own);
+    expect(ready).toMatchObject({ links: [], ended: [{ linkId, why: "app-removed" }] });
+    expect(world.host.inRooms()).not.toContain('"gone:');
+  });
+
   it.each([
     ["leaves a linking begun since", LINES.chosen()],
     ["ends one begun before", LINES.notLinked()],

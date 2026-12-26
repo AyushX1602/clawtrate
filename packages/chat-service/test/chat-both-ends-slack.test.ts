@@ -477,3 +477,23 @@ it("#5897: an Ask that fails while the line is cut says so once at its own addre
   await ends.quiet();
   expect(said()).toHaveLength(1);
 });
+
+it("#6381: a question that waited doesn't begin once the app was removed, though the engine's room missed that", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  const { world } = ends;
+  await ends.link(person, "own");
+  await ends.offline();
+  await person.types("Is the light on?");
+  await ends.waits(1);
+  world.host.lost.add("ended");
+  await world.post(world.event({ type: "app_uninstalled" }));
+  await world.host.settled();
+  world.host.lost.clear();
+  await ends.waits(1);
+  await ends.online();
+  await soon(() => expect(ends.engine.links()?.links).toMatchObject([{ trouble: "app-removed" }]));
+  await ends.waits(0);
+  expect(ends.given).toEqual([]);
+  expect(await ends.chats()).toEqual([]);
+});
