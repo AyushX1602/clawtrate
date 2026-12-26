@@ -268,6 +268,7 @@ export const WINDOWS_PATHS = [
   "packages/import/test/make-home.ts",
   "packages/import/test/openclaw-tables.ts",
   "test/says-where.ts",
+  "packages/engine/test/changed-bots.ts",
   "packages/engine/test/files.test.ts",
   "packages/engine/test/held-open.ts",
   "packages/engine/test/held-start.test.ts",
