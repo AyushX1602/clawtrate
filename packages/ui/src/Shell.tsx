@@ -1329,13 +1329,17 @@ export function Shell({
   useEffect(() => {
     if (!taskKey) return;
     shown.current = taskKey;
-    void open(taskKey);
     return () => {
       shown.current = null;
       setHeldChat(null);
       if (bridge.getState().botHomeId === botHomeId) doneWith(taskKey);
     };
-  }, [taskKey, doneWith, open, bridge, botHomeId]);
+  }, [taskKey, doneWith, bridge, botHomeId]);
+  // A covered chat keeps its place. Only a window showing it or hearing the call reads it.
+  const previewChat = !!state.connection.engine && !conversationVisible && calling !== taskKey;
+  useEffect(() => {
+    if (taskKey) void open(taskKey, previewChat);
+  }, [taskKey, previewChat, open]);
   // File cards can read only an open task. Preview keeps the run's task open
   // without replacing the chat this window remembers.
   const runKey = routines?.run && "sessionKey" in routines.run ? routines.run.sessionKey : null;
@@ -1541,10 +1545,9 @@ export function Shell({
     conversationVisible,
     readingChat,
   ]);
-  // The engine leaves a task some window holds open as it is read. The chat left for a result is
-  // held open unseen, so what arrives there marks it unread; going back reads it. Not another
-  // person's chat: what is new there is unread for them alone.
-  const leftChat = leftKey === null ? undefined : state.transcripts[leftKey];
+  // Only the engine knows whether another window is still reading the chat we left.
+  const leftChat =
+    leftKey === null || state.connection.engine ? undefined : state.transcripts[leftKey];
   const leftNews =
     leftChat?.status === "ready"
       ? [

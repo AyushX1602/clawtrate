@@ -26,11 +26,18 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useBridge } from "./bridge.tsx";
 import { readPreference, writePreference } from "./preferences.ts";
 
-import { fromSidebar, SORT_ORDERS, type RosterPrefs, type SortOrder } from "./arrangement.ts";
+import {
+  fromSidebar,
+  rosterScope,
+  SORT_ORDERS,
+  type RosterPrefs,
+  type SortOrder,
+} from "./arrangement.ts";
 
 export {
   arrange,
   latestActivity,
+  rosterScope,
   SORT_ORDERS,
   type Arrangement,
   type RosterPrefs,
@@ -39,15 +46,6 @@ export {
 
 /** The preference key of one gateway's arrangement. */
 export const rosterKey = (scope: string) => `roster:${scope}`;
-
-/** Which gateway an arrangement belongs to: its identity, else its address. Null with neither. */
-export function rosterScope(
-  connection: Pick<ConnectionState, "gatewayId" | "gatewayUrl">,
-): string | null {
-  if (connection.gatewayId) return `gateway:${connection.gatewayId}`;
-  if (connection.gatewayUrl) return `address:${connection.gatewayUrl}`;
-  return null;
-}
 
 const ids = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];

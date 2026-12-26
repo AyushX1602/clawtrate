@@ -130,9 +130,13 @@ test("#6366: Unread opens only the chosen folded task, keeping each draft and le
   await expect(draft).toHaveValue("Unsent 2");
   await expect(waiting).toContainText("Change the draft?");
   const sent = await page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.sent);
-  expect(
-    sent.filter((command) => command.type === "openSession").map((command) => command.key),
-  ).toEqual(keys);
+  const opens = sent.filter((command) => command.type === "openSession");
+  expect(opens.filter((c) => c.preview).map((c) => c.key)).toEqual([home, ...keys]);
+  expect(opens.filter((c) => !c.preview).map((c) => c.key)).toEqual([...keys, keys.at(-1)]);
+  expect(sent.filter((c) => c.type === "closeSession").map((c) => c.key)).toEqual([
+    home,
+    ...keys.slice(0, -1),
+  ]);
   expect(
     sent.filter((command) =>
       /^(send|answer|resolve|restoreTask|newTask|useBotHome)/.test(command.type),

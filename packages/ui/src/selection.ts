@@ -16,7 +16,7 @@ import {
 import { useCallback, useEffect, useMemo, useState, type SetStateAction } from "react";
 import { taskInSync } from "./live-flags.ts";
 import { readIdSet, readPreference, writeIdSet, writePreference } from "./preferences.ts";
-import { rosterScope } from "./roster.ts";
+import { rosterScope } from "./arrangement.ts";
 import { isUnread, markSeen, unreadSeenOf, type SeenMap } from "./unread.ts";
 
 export { unreadSeenOf };
