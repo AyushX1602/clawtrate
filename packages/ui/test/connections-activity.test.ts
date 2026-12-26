@@ -514,7 +514,8 @@ it("#6358: Google's page without an account says why", () => {
   // An engine that told its owner everything but its accounts, or that doesn't know of them.
   const told = { discovery: { ...discovery, tasksRead: read } };
   expect(words({}, told)).toBe(notHere);
-  expect(words({ googleAccounts: undefined } as Partial<typeof connection>)).toBe(notHere);
+  const { googleAccounts: _known, ...before } = connection;
+  expect(noAccountWords({ connection: before, discovery })).toBe(notHere);
   // This Mac's own background engine is here, whatever the person called it.
   const backgroundEngine = { state: "running", app: "on" };
   const desk = { scopes: ["operate"], computer: "Desk", backgroundEngine };
