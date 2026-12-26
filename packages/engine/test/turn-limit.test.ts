@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   CodexAdapter,
@@ -9,6 +10,7 @@ import {
   type ScriptStep,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import {
   COMMAND_SCOPES,
   createTurnRunner,
@@ -21,8 +23,10 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
+import { startEngine } from "../src/start.ts";
 import { MAX_SESSIONS } from "../src/work.ts";
 import { BEFORE_KEPT_COMMANDS, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { owner, SECRET, type Frame } from "./socket.ts";
 
 const BOT: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
 const MINUTE = 60_000;
@@ -353,6 +357,7 @@ describe("the turn limit", () => {
   it.each([
     ["back", [-30]],
     ["forward and back, three times", [60, -60, 60, -60, 60, -60]],
+    ["a little forward and back, three times", [0.5, -0.5, 0.5, -0.5, 0.5, -0.5]],
   ])("#6208: a clock set %s changes nothing of how long the turn may work", async (_, steps) => {
     const e = engine([WORKS]);
     e.command("message.send", { taskId: e.taskId, text: "Hello" });
@@ -365,6 +370,29 @@ describe("the turn limit", () => {
     e.clock.advance((50 - 5 * steps.length) * MINUTE - 2 * TURN_LIMIT_CHECK_MS);
     expect(turns(e.record, e.taskId)[0]).toMatchObject({ status: "running", stopRequested: false });
     e.clock.advance(4 * TURN_LIMIT_CHECK_MS);
+    await vi.waitFor(() =>
+      expect(turns(e.record, e.taskId)[0]).toMatchObject({
+        status: "stopped",
+        stopReason: "limit",
+      }),
+    );
+  });
+
+  it("#6208: on a computer that holds back every check, a run still ends at the limit", async () => {
+    const e = engine([WORKS]);
+    e.command("message.send", { taskId: e.taskId, text: "Hello" });
+    await atWork(e);
+    const LATE = 30_000;
+    const began = e.clock.now();
+    const checked = () => {
+      e.clock.sleep(LATE);
+      e.clock.advance(TURN_LIMIT_CHECK_MS);
+      return e.clock.now() - began;
+    };
+    while (checked() < 50 * MINUTE - LATE - TURN_LIMIT_CHECK_MS);
+    expect(turns(e.record, e.taskId)[0]).toMatchObject({ status: "running", stopRequested: false });
+    checked();
+    checked();
     await vi.waitFor(() =>
       expect(turns(e.record, e.taskId)[0]).toMatchObject({
         status: "stopped",
@@ -403,6 +431,58 @@ describe("the turn limit", () => {
     first.record.close();
     const again = engine([], path, false, undefined, at);
     const [turn] = turns(again.record, first.taskId);
+    expect(turn).toMatchObject({ status: "stopped", failureKind: "engine-restarted" });
+    expect(turn?.recovery).toBeDefined();
+    expect(turn?.recovery?.reasons ?? []).not.toContain("time-limit");
+  });
+
+  it("#6208: an engine closed as the computer wakes, before any check, doesn't name the limit either", async () => {
+    const home = join(tempDir("limit-"), "h");
+    const clock = sleepingClock();
+    clock.advance(10_000);
+    const start = async () => {
+      const agent = new ScriptedAgent({
+        turns: [WORKS],
+        clock: { sleep: () => new Promise<void>(() => {}) },
+      });
+      const agents = new Map([["codex", agent]]);
+      const e = await startEngine({ home, ownerSecret: SECRET, agents, env: {}, clock });
+      onTestFinished(() => e.close());
+      const peer = await owner(e.port, null);
+      // As the app does: it is then told what a restart did to a run.
+      const understands = { agents: ["codex"], recovery: true };
+      expect(await peer.call("connection.understands", understands)).toMatchObject({ ok: true });
+      const until = async (found: (frame: Frame) => boolean) => {
+        for (;;) {
+          const frame = await peer.next();
+          if (found(frame)) return frame;
+        }
+      };
+      return { e, peer, until };
+    };
+    const first = await start();
+    const command = async (id: string, kind: string, payload: Frame) => {
+      first.peer.send({ t: "command", id, kind, payload });
+      const result = await first.until((frame) => frame.t === "result" && frame.id === id);
+      expect(result).toMatchObject({ ok: true });
+      return (result.made as string[] | undefined)?.[0] ?? "";
+    };
+    const botId = await command("c-1", "bot.create", {
+      name: "Ada",
+      job: "Helps.",
+      agent: "codex",
+    });
+    const taskId = await command("c-2", "task.create", { botId, title: "One" });
+    first.peer.send({ t: "follow", stream: "task", taskId });
+    await command("c-3", "message.send", { taskId, text: "Hello" });
+    await first.until((frame) => JSON.stringify(frame).includes('"make"'));
+    clock.sleep(120 * MINUTE);
+    await first.e.close();
+
+    const next = await start();
+    next.peer.send({ t: "follow", stream: "task", taskId });
+    const { turns: kept } = await next.until((frame) => frame.t === "task.snapshot");
+    const [turn] = kept as ReturnType<typeof turns>;
     expect(turn).toMatchObject({ status: "stopped", failureKind: "engine-restarted" });
     expect(turn?.recovery).toBeDefined();
     expect(turn?.recovery?.reasons ?? []).not.toContain("time-limit");

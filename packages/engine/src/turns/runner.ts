@@ -174,11 +174,13 @@ export const SESSION_IDLE_MS = 10 * 60_000;
  * after the close began is closed at once and its turn is not started.
  */
 export const SESSION_OPEN_WAIT_MS = 10_000;
-/**
- * While a turn runs, its age by the clock is checked against the engine's limit this often. A gap
- * between two checks of twice as long or more is time the computer slept.
- */
+/** While a turn runs, its age by the clock is checked against the engine's limit this often. */
 export const TURN_LIMIT_CHECK_MS = 5000;
+/**
+ * A check that comes this much late is taken for a sleep. One less late counts as work: a busy
+ * computer may hold back every check, and a run there would have no end if none of that counted.
+ */
+export const SLEPT_FROM_MS = 60_000;
 /** While a reply or a thought streams, the record is written at most this often. */
 export const STREAM_WRITE_MS = 2000;
 /** A handoff is already committed. Give the program this long to identify its completed call. */
@@ -641,6 +643,11 @@ export interface TurnRunner {
    * program can't be started waits. Off, a run left so ends as it would have; a Stop ends it at once.
    */
   leaveEnded(on: boolean): void;
+  /**
+   * Writes a sleep that no check saw yet, for the next start. Called as the engine closes, while
+   * the record still takes it: `close` comes after that.
+   */
+  noteSleep(): void;
   /**
    * Closes the bot's open sessions, whose programs run in its folder; resolves once they have
    * closed. Windows refuses to move a folder a program is running in.
@@ -2322,15 +2329,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /**
    * Leaves the time the computer slept since the last look out of the turn's time limit. The clock
    * tells it on every system: whether a timer counts time asleep or not, the check after it comes
-   * late. A clock set forward looks the same, so one set back is taken back too. A wait on a person
-   * leaves all its time out already. The record keeps it for a restart.
+   * late (`SLEPT_FROM_MS`). A clock set forward looks the same, so one set back by as much is taken
+   * back too. A wait on a person leaves all its time out already. The record keeps it for a restart.
    */
   const leaveOutSleep = (turn: Running): void => {
     const now = clock.now();
-    const gap = now - turn.looked;
+    const ms = now - turn.looked - TURN_LIMIT_CHECK_MS;
     turn.looked = now;
-    if (turn.waitingSince !== undefined || (gap >= 0 && gap < 2 * TURN_LIMIT_CHECK_MS)) return;
-    const ms = gap - TURN_LIMIT_CHECK_MS;
+    if (turn.waitingSince !== undefined || Math.abs(ms) < SLEPT_FROM_MS) return;
     turn.waited += ms;
     report(turn, "turn.slept", { ms });
   };
@@ -4268,6 +4274,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const ends = endsLater;
       endsLater = on ? (ends ?? new Map()) : undefined;
       if (!on) for (const end of ends?.values() ?? []) end();
+    },
+    noteSleep() {
+      for (const turn of active.values()) if (turn.startedAt !== undefined) leaveOutSleep(turn);
     },
     async close() {
       closing = true;
