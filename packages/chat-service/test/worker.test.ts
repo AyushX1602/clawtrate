@@ -614,6 +614,13 @@ describe("the service on Cloudflare", () => {
       expect(first.socket.code).toBe(4401);
       await second.say({ t: "deleted", message: ids });
       expect(second.frames().at(-1)).toEqual({ t: "taken", id: "deleted-1" });
+      // The old one's end, heard later, costs the new one no answer.
+      const next = post();
+      await vi.waitFor(() => expect(second.frames().at(-1)).toMatchObject({ t: "call" }));
+      await listeners.one("listener").webSocketClose(first.socket);
+      const { id } = second.frames().at(-1) as Extract<ToListener, { t: "call" }>;
+      await second.say({ t: "answer", id, answer: { ok: true, value: { id: "3" } } });
+      expect(await next).toMatchObject({ ok: true });
     });
   });
 
