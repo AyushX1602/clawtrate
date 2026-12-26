@@ -264,6 +264,18 @@ it("#4187: a restart while a file is on its way gets it again, and the message s
   expect(second.tasks()).toHaveLength(1);
 });
 
+it("#6418: a message that was started and waits for its files alone doesn't keep its task from being settled", async () => {
+  const service = await chatService();
+  service.filing = () => new Promise<undefined>(() => {});
+  const engine = await chatEngine(service);
+  const linkId = await engine.link();
+  expect(await service.got(service.deliver(linkId, { files: [NOTES] }))).toBe("running");
+  const taskId = engine.tasks()[0]!.id;
+  expect(await engine.ask("command", "task.archive", { taskId })).toMatchObject({ ok: true });
+  await soon(() => expect(engine.tasks()).toEqual([]));
+  expect(service.texts()).toEqual([]);
+});
+
 it("#4187: all the files of a message have ten minutes together, and then it goes on without them", async () => {
   const service = await chatService();
   service.filing = () => new Promise<undefined>(() => {});
