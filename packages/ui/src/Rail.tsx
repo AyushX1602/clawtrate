@@ -1402,7 +1402,7 @@ export const Rail = memo(function Rail({
     dot !== "connected" && dot !== "busy",
   );
   const footQuiet = settings && engineAt !== null && !news;
-  const onScreenKey = routinesOpen ? null : (selection.task?.key ?? null);
+  const onScreenKey = routinesOpen || onePane ? null : (selection.task?.key ?? null);
   const manual = roster.prefs.sort === "manual";
   const sortLabel = SORT_ORDERS.find((order) => order.id === roster.prefs.sort)!.label;
 

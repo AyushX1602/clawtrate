@@ -1,6 +1,14 @@
 import { test } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState, Task } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  escapeSettings,
+  expect,
+  openFixture,
+  settingsPage,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 type Fixture = {
   clawtrateFixture: {
@@ -408,6 +416,76 @@ for (const scenario of ["loading", "refused", "refused cached", "behind", "marke
     await expect.poll(reads).toHaveLength(1);
   });
 }
+
+test.describe("phone", () => {
+  test.use(contextFor(SIZES.find((size) => size.phone)!));
+
+  for (const cover of ["Back to bots", "Settings", "Work drawer"]) {
+    test(`#6366: ${cover} before history arrives leaves the task unread until it is shown again`, async ({
+      page,
+    }) => {
+      const key = "agent:pip:week";
+      await openFixture(
+        page,
+        "scene=rail-write&bot=quartermaster&task=agent:quartermaster:school-supplies&panel=closed",
+      );
+      const back = page.getByRole("button", { name: "Back to bots" });
+      const search = page.getByRole("button", { name: "Search", exact: true });
+      const choose = async () => {
+        await search.tap();
+        await page.getByRole("button", { name: "Unread", exact: true }).tap();
+        await page.getByRole("option", { name: /Plan the week, Pip/ }).tap();
+        await expect(back).toBeVisible();
+      };
+      await back.tap();
+      await page.evaluate((key) => {
+        const host = (window as unknown as Fixture).clawtrateFixture;
+        host.hold();
+        host.setState((state) => {
+          const transcripts = { ...state.transcripts };
+          delete transcripts[key];
+          return { ...state, transcripts };
+        });
+      }, key);
+      const history = () =>
+        page.evaluate((key) => {
+          const host = (window as unknown as Fixture).clawtrateFixture;
+          return {
+            status: host.getState().transcripts[key]?.status,
+            reads: host.sent.filter((c) => c.type === "markTask" && c.key === key),
+            seen: localStorage.getItem("clawtrate.seen")?.includes(key) ?? false,
+          };
+        }, key);
+      await choose();
+      await expect.poll(history).toMatchObject({ status: "loading" });
+      if (cover === "Settings") {
+        await page.keyboard.press("ControlOrMeta+,");
+        await expect(settingsPage(page).first()).toBeVisible();
+      } else if (cover === "Work drawer") {
+        await page.getByRole("button", { name: "Show work panel" }).tap();
+        await expect(page.getByTestId("work-panel")).toHaveAttribute("role", "dialog");
+      } else {
+        await back.tap();
+        await expect(search).toBeVisible();
+      }
+      await page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.release());
+      await settle(page);
+      expect(await history()).toEqual({ status: "ready", reads: [], seen: false });
+      if (cover === "Settings") await escapeSettings(page);
+      else if (cover === "Work drawer") await page.keyboard.press("Escape");
+      else {
+        await expect(page.getByRole("button", { name: "Plan the week, unread" })).toBeVisible();
+        await choose();
+      }
+      await expect(page.getByTestId("transcript")).toContainText(
+        "Here is the week, with Thursday kept clear.",
+      );
+      await expect
+        .poll(history)
+        .toMatchObject({ reads: [{ type: "markTask", key, unread: false, opened: true }] });
+    });
+  }
+});
 
 for (const size of SIZES.filter((each) => each.phone || each.name === "1440")) {
   test.describe(size.name, () => {

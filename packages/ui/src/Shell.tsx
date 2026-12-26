@@ -387,18 +387,11 @@ export function Shell({
     setConversationFailed(failed);
   }, []);
   const windowShown = useWindowShown() || info.kind === "web";
-  const conversationVisible = windowShown && routines === null && !conversationFailed;
-  const [heldChat, setHeldChat] = useState<{ home: typeof botHomeId; key: string } | null>(null);
-  const heldKey = heldChat && heldChat.home === botHomeId ? heldChat.key : null;
-  const selection = useSelection(state, interactive, conversationVisible, heldKey);
-  const { bot, task } = selection;
   const [panelOpen, setPanelOpen] = useState(() => readPreference("panel") === "open");
   // Whether the pane has the whole window (a handed-over file's view asks for it).
   const [workWide, setWorkWide] = useState(false);
   // In the one-pane layout the rail and the conversation take turns.
   const [view, setView] = useState<"list" | "detail">("detail");
-  // The card has the pane without moving the person: the chat they were in is back after it.
-  if (botHomes && !bot && view === "detail" && !routines && !cover) setView("list");
   const shellRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -545,6 +538,18 @@ export function Shell({
       }),
     [setPanel, setWorkTab],
   );
+
+  const listShown = onePane && view === "list";
+  const chatShown = !routinesOpen && !settingsShown && !listShown;
+  const conversationVisible =
+    windowShown && chatShown && !conversationFailed && !drawerOpen && !wideShown;
+  const [heldChat, setHeldChat] = useState<{ home: typeof botHomeId; key: string } | null>(null);
+  const heldKey = heldChat && heldChat.home === botHomeId ? heldChat.key : null;
+  const selection = useSelection(state, interactive, conversationVisible, heldKey);
+  const { bot, task } = selection;
+  // The card has the pane without moving the person: the chat they were in is back after it.
+  if (botHomes && !bot && view === "detail" && !routines && !cover) setView("list");
+
   // "Change model" and "Change account" under a message the gateway couldn't run (#663), and Get
   // help's repairs (#1649). From a failed routine run, Routines is left (Work shows only without
   // it) and the run's bot selected, so its Settings tab is the one that opens.
@@ -1501,7 +1506,7 @@ export function Shell({
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
   const openedChat = useRef<{ key: string; marker: number | null; read: boolean } | null>(null);
   useEffect(() => {
-    // Covered by Routines, it is not open: coming back opens it again.
+    // Returning to the same task after it was hidden opens it again.
     if (!conversationVisible) openedChat.current = null;
     if (
       !taskKey ||
@@ -1921,7 +1926,6 @@ export function Shell({
   );
   if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
-  const chatShown = !routinesOpen && !settingsShown && (!onePane || view === "detail");
   const openFromSearch = useCallback(
     (target: SearchTarget, term = "", pressed = true) => {
       setSearchTerm(term);
@@ -2582,7 +2586,7 @@ export function Shell({
     botId: bot?.id ?? null,
     conversationVisible,
     covered: inert || settingsShown || chatCovered,
-    listShown: onePane && view === "list",
+    listShown,
   });
   useEffect(() => {
     notifyHost?.showing(showingBot);
@@ -2673,7 +2677,9 @@ export function Shell({
   const unread =
     palette === "search" &&
     canLeave &&
-    conversationVisible &&
+    windowShown &&
+    !conversationFailed &&
+    !routinesOpen &&
     !settingsShown &&
     !calling &&
     !opening &&
@@ -2690,7 +2696,7 @@ export function Shell({
           listed.filter((bot) => !roster.prefs.hidden.includes(bot.id)),
           state.tasksByBot,
           selection.unreadSeen,
-          taskKey,
+          conversationVisible ? taskKey : null,
         )
       : null;
   const { openedHere } = selection;
