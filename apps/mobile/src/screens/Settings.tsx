@@ -3,6 +3,7 @@ import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import {
   gatewayStamp,
   listedBots,
+  WHILE_OPEN,
   type ClawtrateState,
   type ConnectionState,
   type UsagePeriod,
@@ -747,6 +748,7 @@ function GatewayDetails({
   const machine = engine
     ? (sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession)))
     : undefined;
+  const label = sharedMachineLabel(runtime);
   const mark = useOwnMark(runtime.ownMark);
   const marking = mark && machine !== undefined ? ownMarkView(mark.state, machine) : null;
   const press = (which: MarkButton["press"]) => void mark?.model[which]();
@@ -763,6 +765,12 @@ function GatewayDetails({
 
   return (
     <Form testID="gateway-details" modifiers={look}>
+      {/* The bar cuts a long title at its end, where it says which of a Mac's two engines this is. */}
+      {label?.endsWith(WHILE_OPEN) && (
+        <Group>
+          <Words testID="machine-full-name">{label}</Words>
+        </Group>
+      )}
       {actions.reconnect && (
         <Group>
           <UIButton

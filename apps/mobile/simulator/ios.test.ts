@@ -41,6 +41,7 @@ import {
   threadLinkMarkdown,
   THREAD_LINK_PREFIX,
   THREAD_LINK_WORDS,
+  WHILE_OPEN,
   type AvatarChoice,
   type Task,
 } from "@clawtrate/core";
@@ -89,6 +90,7 @@ import {
   tapDuo,
   waitForDuoGone,
   waitForDuoLabels,
+  type DuoTarget,
 } from "./duo-posture.ts";
 import { SAMPLE_REPLY } from "../src/sample-bots.ts";
 import { SAMPLE_ROW_PROOF_ARG } from "../src/sample-bot-data.ts";
@@ -204,6 +206,8 @@ import {
   KIRO_SIGN_IN,
   serveMachineEngine,
   serveSignedOutEngine,
+  serveTwoEngines,
+  TWO_ENGINES_COMPUTER,
   JOIN_COMMAND,
   ENGINE_MACHINE,
   MACHINE_SAYS,
@@ -4821,6 +4825,174 @@ describe("the iOS app", () => {
         waitGone({ text: lit("Let a new device in?") }, 20_000),
       ]);
       expect(await joined).toBe(true);
+    },
+  );
+
+  it(
+    "#4280: on the engine: on iPhone and iPhone Duo, a Mac's two engines with one long name are told apart beside a bot, in its chat's title, where a new bot lives, in Settings' computer menu and on each one's page",
+    { tags: ["engine"], timeout: 60 * 60_000 },
+    async () => {
+      const at = await serveTwoEngines();
+      onTestFinished(() => at.close());
+      const name = TWO_ENGINES_COMPUTER;
+      const open = `${name}, ${WHILE_OPEN}`;
+      const newBotTitle = "Where should the new bot live?";
+      const computers = { id: "gateway-details-open" };
+      const menu = { id: "settings-computer" };
+      const page = { id: "gateway-details" };
+      const fullName = { id: "machine-full-name" };
+      const engines = [
+        { ...at.background, tag: "background", bot: "Fern", label: name },
+        { ...at.app, tag: "app", bot: "Moss", label: open },
+      ];
+      /** The text of a label that begins with `label` and isn't the other engine's. */
+      const begins = (label: string) => `${lit(label)}(?!, ${lit(WHILE_OPEN)})(?:,[\\s\\S]*)?`;
+      const join = async (tag: string, { url, credential }: (typeof engines)[number]) => {
+        const link = await engineLink(url, credential);
+        await withSetupCode(`two-engines-join-${tag}`, link, () =>
+          steps(`two-engines-join-${tag}`, [
+            waitFor({ id: "paste-setup-code" }, 120_000),
+            tap({ id: "paste-setup-code" }),
+            typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+            { pressKey: "Enter" },
+            waitFor({ id: "setup-code-review" }),
+            scrollTo({ id: "connect-setup-code" }, "DOWN"),
+            tap({ id: "connect-setup-code" }),
+            waitFor({ id: "home" }, 120_000),
+          ]),
+        );
+      };
+      type Place = { id: string } | { text: string };
+      /** One screen's look and touch: Maestro's on the cover display, the Duo's tool on the inner. */
+      const hand = (unfolded: boolean) => {
+        const target = (place: Place): DuoTarget =>
+          "id" in place ? place : new RegExp(`^(?:${place.text})$`);
+        const shows = async (step: string, ...places: Place[]) => {
+          if (unfolded) await waitForDuoLabels(...places.map(target));
+          else await steps(step, [...places.map((place) => waitFor(place, 30_000)), still]);
+        };
+        const press = async (step: string, place: Place) => {
+          if (!unfolded) return steps(step, [still, tap(place)]);
+          await waitForDuoLabels(target(place));
+          const { frame } = duoEntries(target(place)).entries[0]!;
+          tapDuo({
+            point: {
+              x: Math.round(frame.x + frame.width / 2),
+              y: Math.round(frame.y + frame.height / 2),
+            },
+          });
+        };
+        return { shows, press };
+      };
+
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: "joined" });
+        await join("background", engines[0]!);
+        await steps("two-engines-add", [
+          still,
+          ...openSettings,
+          scrollTo(computers, "DOWN", SETTINGS_SCROLL_MS),
+          tap(computers),
+          waitFor({ id: "add-machine" }, 20_000),
+          tap({ id: "add-machine" }),
+        ]);
+        await join("app", engines[1]!);
+
+        for (const posture of [
+          phonePosture,
+          ...(canUnfold ? (["upright", "wide"] as const) : []),
+        ] as const) {
+          const unfolded = posture === "upright" || posture === "wide";
+          const { shows, press } = hand(unfolded);
+          const step = (what: string) => `two-engines-${what}-${posture}`;
+          const picture = (what: string) => shoot(step(what), "dark");
+          // A chat's title is tall only until its first message, so each posture has bots anew.
+          const bots = await Promise.all(
+            engines.map(async (engine) => {
+              const [id] = await engineBots(engine.url, engine.credential, [engine.bot]);
+              const [main] = await engineTasks(engine.url, engine.credential, id!);
+              return { ...engine, row: { id: `bot-${id}` }, key: main!.key };
+            }),
+          );
+          launch({ engine: "joined" });
+          await steps(step("home"), [
+            waitFor({ id: "home" }, 120_000),
+            ...bots.map(({ row }) => homeRow(row)),
+          ]);
+          if (unfolded) await duoPosture(posture);
+          await shows(step("rows"), ...bots.map(({ row }) => row));
+          await picture("rows");
+
+          // The system's sheet: each engine is one of its buttons.
+          await press(step("new-bot"), { id: "new-bot-open" });
+          await shows(
+            step("choose"),
+            { text: newBotTitle },
+            { text: lit(name) },
+            { text: lit(open) },
+          );
+          await picture("choose");
+          // On the open Duo the sheet can come as a popover, with no Cancel but a touch beside it.
+          if (unfolded && !hasDuoLabel(/^Cancel$/)) tapDuo({ point: { x: 4, y: 4 } });
+          else await press(step("choose-cancel"), { text: "Cancel" });
+          if (unfolded) await waitForDuoGone(new RegExp(`^${lit(newBotTitle)}$`));
+
+          await press(step("settings"), homeBar.settings);
+          if (!unfolded)
+            await steps(step("menu-row"), [scrollTo(menu, "DOWN", SETTINGS_SCROLL_MS)]);
+          await press(step("menu-open"), menu);
+          await shows(step("menu"), { text: lit(name) }, { text: lit(open) });
+          await picture("menu");
+          await press(step("menu-close"), { text: lit(name) });
+
+          if (!unfolded)
+            await steps(step("computers-row"), [scrollTo(computers, "DOWN", SETTINGS_SCROLL_MS)]);
+          await press(step("computers-open"), computers);
+          await shows(step("computers"), ...engines.map(({ label }) => ({ text: begins(label) })));
+          await picture("computers");
+          for (const { tag, label } of engines) {
+            await press(step(`page-open-${tag}`), { text: begins(label) });
+            await shows(step(`page-${tag}`), page, ...(tag === "app" ? [fullName] : []));
+            await picture(`page-${tag}`);
+            if (tag === "app") continue;
+            if (unfolded) expect(hasDuoLabel(fullName)).toBe(false);
+            else await steps(step("page-plain"), [notSee(fullName)]);
+            await press(step("page-back"), { id: "BackButton" });
+          }
+
+          // The chats last, from a Home of their own.
+          if (unfolded) await duoPosture("folded");
+          for (const { tag, row, label, bot, key, url, credential } of bots) {
+            launch({ engine: "joined" });
+            const title = { id: "title-pill", text: lit(`${bot}, ${label}`) };
+            await steps(step(`chat-${tag}`), [
+              waitFor({ id: "home" }, 120_000),
+              homeRow(row),
+              still,
+              tap(row),
+              waitFor(title, 30_000),
+              still,
+            ]);
+            if (unfolded) {
+              await duoPosture(posture);
+              await waitForDuoLabels(new RegExp(`^${title.text}$`));
+            }
+            await picture(`title-${tag}`);
+            await engineSend(url, credential, key, "Water the beds");
+            await shows(step(`chat-said-${tag}`), {
+              text: `[\\s\\S]*${lit(ENGINE_REPLY)}[\\s\\S]*`,
+            });
+            await picture(`title-compact-${tag}`);
+            if (unfolded) await duoPosture("folded");
+          }
+        }
+      } finally {
+        await reset(
+          () => simctlOnce(["ui", env.device, "appearance", "light"]),
+          ...(canUnfold ? [() => duoPosture("folded"), stopDuoTouch] : []),
+        );
+      }
     },
   );
 

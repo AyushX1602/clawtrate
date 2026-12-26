@@ -1157,24 +1157,22 @@ describe("F-207: a tapped notification", () => {
     expect(shown(root, "NewBotSheet").props.state.connection.gatewayId).toBe("engine-1");
   });
 
-  it("#4280: a Mac's two engines are told apart by which runs only while Clawtrate is open, in lists and beside a bot; sentences say the name alone", async () => {
+  it("#4280: a Mac's two engines are told apart by which runs only while Clawtrate is open, in lists, beside a bot and in a sentence", async () => {
     const machines = createStore<readonly Runtime[]>([]);
     const named = (...withApp: boolean[]) => {
       machines.set(withApp.map((own, at) => pair(machines, at + 1, own)));
       return machines.get().map((each) => [machineLabel(each), sharedMachineInside(each)]);
     };
     const open = "Forge, while Clawtrate is open";
-    const both = [
-      ["Forge", "Forge"],
-      [open, "Forge"],
-    ];
+    const own = [open, "Forge (while Clawtrate is open)"];
+    const both = [["Forge", "Forge"], own];
     expect(named(false, true)).toEqual(both);
     expect(named(true, false)).toEqual(both.toReversed());
     // Two that say the same, or nothing as an older engine does, are numbered as before.
     const numbered = ["Forge 1", "Forge 2"].map((name) => [name, name]);
     expect(named(true, true)).toEqual(numbered);
     expect(named(false, false)).toEqual(numbered);
-    expect(named(false, true, false)).toEqual([numbered[0], [open, "Forge"], numbered[1]]);
+    expect(named(false, true, false)).toEqual([numbered[0], own, numbered[1]]);
     // Alone, it is the computer's one engine for this phone.
     expect(named(true)).toEqual([["Forge", undefined]]);
 

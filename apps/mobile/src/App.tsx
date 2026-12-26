@@ -149,7 +149,7 @@ import {
   useRuntime,
   type Runtime,
 } from "./runtime.ts";
-import { machineLabel, useMachines } from "./machine.ts";
+import { machineLabel, sharedMachineInside, useMachines } from "./machine.ts";
 import { dismissSheet, showSheet } from "./system-sheet.ts";
 import type { PickedFile } from "./host/pickers.ts";
 import type { NoticeAnswer, Tap } from "./host/push.ts";
@@ -703,7 +703,7 @@ function Screens({
       if (ended && !codeSource)
         return (
           <SessionEnded
-            computer={phoneMachine(connection, engineSession)}
+            computer={sharedMachineInside(runtime) ?? phoneMachine(connection, engineSession)}
             onScan={() => setCodeSource("scan")}
           />
         );

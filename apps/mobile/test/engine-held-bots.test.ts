@@ -464,7 +464,7 @@ describe("Home on the engine", () => {
     expect(textOf(note!)).toBe(`${LIST_WORDS.emptyTitle}No bots on Garden Mac 2 yet.`);
   });
 
-  it("#4280: beside a Mac's own other engine, a row says in full that its bot works while Clawtrate is open, and a sentence says the name alone", async () => {
+  it("#4280: beside a Mac's own other engine, a row says in full that its bot works while Clawtrate is open, and its heading's Reconnect and a sentence say it too", async () => {
     const machines = createStore<readonly Runtime[]>([]);
     const pair = async (generation: number) => {
       const chat = await engineChat([]);
@@ -487,12 +487,16 @@ describe("Home on the engine", () => {
     const one = await pair(1);
     const two = await pair(2);
     machines.set([one.runtime, two.runtime]);
-    const home = (bots: boolean) =>
+    const home = (bots: boolean, { chat, runtime } = two, change = {}) =>
       drawOver(
-        two.chat,
+        chat,
         (state) =>
           createElement(Home, {
-            state: { ...state, ...(!bots && { bots: [], tasksByBot: {} }) },
+            state: {
+              ...state,
+              connection: { ...state.connection, ...change },
+              ...(!bots && { bots: [], tasksByBot: {} }),
+            },
             seen: {},
             now: Date.now(),
             kept: null,
@@ -504,8 +508,29 @@ describe("Home on the engine", () => {
             onSettings: () => {},
             onSearch: () => {},
           }),
-        { runtime: two.runtime },
+        { runtime },
       );
+    // The list's header is drawn on its own, as the test's list leaves it out.
+    const reconnect = async (away: typeof one) => {
+      const drawn = await home(true, away, { status: "disconnected" });
+      const [list] = drawn.root.findAll(
+        (node) => String(node.type) === "ScrollView" && node.props.testID === "home",
+      );
+      const [, heading] = list!.props.ListHeaderComponent.props.children;
+      let header!: ReactTestRenderer;
+      await act(async () => {
+        header = create(
+          createElement(
+            RuntimeContext.Provider,
+            { value: away.runtime },
+            createElement(ThemeContext.Provider, { value: themeFor("light") }, heading),
+          ),
+        );
+      });
+      return header.root
+        .findAll((node) => String(node.type) === "Pressable" && textOf(node) === "Reconnect")
+        .map((node) => node.props.accessibilityLabel);
+    };
     const found = async (bots: boolean, id: RegExp) =>
       (await home(bots)).root.findAll(
         (node) => typeof node.type === "string" && id.test(String(node.props.testID)),
@@ -517,7 +542,11 @@ describe("Home on the engine", () => {
     const row = await found(true, /^(bot|pin)-(?!preview)/);
     expect(row.props.accessibilityLabel).toMatch(new RegExp(`, ${open}$`));
     const note = await found(false, /^list-note-empty$/);
-    expect(textOf(note)).toBe(`${LIST_WORDS.emptyTitle}No bots on Garden Mac yet.`);
+    expect(textOf(note)).toBe(
+      `${LIST_WORDS.emptyTitle}No bots on Garden Mac (while Clawtrate is open) yet.`,
+    );
+    expect(await reconnect(one)).toEqual(["Reconnect to Garden Mac"]);
+    expect(await reconnect(two)).toEqual(["Reconnect to Garden Mac (while Clawtrate is open)"]);
   });
 
   it("F-707: one pull retries once with one impact, releases even on failure and lets you pull again", async () => {

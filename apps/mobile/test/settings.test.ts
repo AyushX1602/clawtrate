@@ -45,6 +45,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   DEVICE_SWITCHES,
+  MACHINE_WORDS,
   SETTINGS_WORDS,
   type DeviceSwitch,
 } from "../src/presentation/gateway-state.ts";
@@ -643,7 +644,12 @@ describe("Settings' device switches on iPhone", () => {
 function pairedSettings(
   connected: boolean,
   layout?: Panes,
-  { push, bots, atOwnMark }: { push?: Push; bots?: Bot[]; atOwnMark?: boolean } = {},
+  {
+    push,
+    bots,
+    atOwnMark,
+    withApp = false,
+  }: { push?: Push; bots?: Bot[]; atOwnMark?: boolean; withApp?: boolean } = {},
 ) {
   const machines = createStore<readonly Runtime[]>([]);
   const add = vi.fn();
@@ -674,7 +680,7 @@ function pairedSettings(
       generation,
       ...(generation === 1 && push && { push }),
       engine: true,
-      engineSession: session,
+      engineSession: { ...session, withApp: withApp && generation === 2 },
       machines,
       client: {
         store,
@@ -727,6 +733,27 @@ it("#3721: Machines reconnects only the chosen computer and can add another pair
   back(renderer);
   press(renderer, "add-machine");
   expect(add).toHaveBeenCalledOnce();
+  act(() => renderer.unmount());
+});
+
+it("#4280: the page of a Mac's engine that runs while Clawtrate is open says so in full under its title, and the two engines' Forget questions differ", () => {
+  const { renderer } = pairedSettings(true, undefined, { withApp: true });
+  press(renderer, "gateway-details-open");
+  const page = (generation: number) => {
+    press(renderer, `machine-open-${generation}`);
+    const line = renderer.root.findAllByProps({ testID: "machine-full-name" });
+    const { computer } = renderer.root.findByType("ForgetComputer" as never).props;
+    const shown = [
+      titles(renderer),
+      line.slice(0, 1).map(textOf),
+      MACHINE_WORDS.forgetTitle(computer),
+    ];
+    back(renderer);
+    return shown;
+  };
+  const open = "Garden Mac, while Clawtrate is open";
+  expect(page(1)).toEqual([["Garden Mac"], [], "Forget Garden Mac?"]);
+  expect(page(2)).toEqual([[open], [open], "Forget Garden Mac (while Clawtrate is open)?"]);
   act(() => renderer.unmount());
 });
 
