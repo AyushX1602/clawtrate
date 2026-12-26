@@ -238,6 +238,9 @@ for (const theme of THEMES) {
         expect(field).toEqual({ line: "1px", apart: true, gaps: [10, 10, 10, 10] });
         // The field typed in has the only ring.
         await expect.poll(ring).toBe(still);
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot("6326-edit-" + theme + "-" + size.name + ".png");
       });
     });
   }
