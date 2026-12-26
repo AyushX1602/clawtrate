@@ -68,7 +68,7 @@ const COST = {
   },
 } satisfies Record<string, Record<string, Measured>>;
 /** Less than one request or one written row for each question. */
-const SPARE = [0, 0.5, 5, 0.5];
+const SPARE = [-1, -1, -1, -1];
 
 let world: World;
 let own: EngineKey;
