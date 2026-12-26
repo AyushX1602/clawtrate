@@ -2356,7 +2356,7 @@ describe("a Mac session in the menu bar", () => {
       const late = vi.fn();
       host.activity!({ ...actor, stop: late });
       expect(late).toHaveBeenCalledOnce();
-      emit("browser-window-created");
+      emit("browser-window-created", {}, { on: () => {} });
       expect(recorded.tray).toBeNull();
     },
   );
@@ -2419,6 +2419,20 @@ describe("quitting with bots on this Mac", () => {
     expect(quit()).toBe(true);
     expect(paused()).toEqual(["engine.pauseRuns true", "engine.pauseRuns false"]);
   });
+
+  it.each(["query-session-end", "session-end"])(
+    "#6093: this computer's engine starts no run once a window hears %s",
+    async (name) => {
+      await startWith("win32", []);
+      const heard = new Map<string, () => void>();
+      const on = (event: string, listener: () => void) => heard.set(event, listener);
+      emit("browser-window-created", {}, { on });
+      const paused = () => recorded.runtimeUse.filter((use) => use.includes("pauseRuns"));
+      expect(paused()).toEqual([]);
+      heard.get(name)!();
+      expect(paused()).toEqual(["engine.pauseRuns true"]);
+    },
+  );
 
   it("F-749: Quit and stop counts bots once and asks only once through shutdown", async () => {
     recorded.tasks = { a: [open, other], b: [{ ...open, botId: "b", key: "third" }] };
@@ -2901,5 +2915,39 @@ describe("Clawtrate links and the window once the app quits", () => {
     askForWindow();
     expect(recorded.calls).toEqual([]);
     expect(recorded.windows).toHaveLength(1);
+  });
+
+  it("#1125: a window opened just before the quit, and not painted yet, stays hidden while the quit waits", async () => {
+    let end!: () => void;
+    recorded.engineStop = new Promise<void>((resolve) => (end = resolve));
+    close(await startWith("darwin", []));
+    emit("open-url", { preventDefault() {} }, link("Late"));
+    const reopened = recorded.windows[1]!;
+    expect(quit(), "the quit waits").toBe(true);
+    await reopened.listeners.get("ready-to-show")!();
+    expect(reopened.visible).toBe(false);
+    end();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+  });
+
+  it("#1125: a start that ends while the quit waits shows no window", async () => {
+    let started!: () => void;
+    recorded.engineReady = new Promise<void>((resolve) => (started = resolve));
+    let end!: () => void;
+    recorded.engineStop = new Promise<void>((resolve) => (end = resolve));
+    Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+    recorded.packaged = true;
+    await import("../src/main/index.ts");
+    await vi.waitFor(() => expect(recorded.windows).toHaveLength(1));
+    const own = recorded.windows[0]!;
+    void own.listeners.get("ready-to-show")!();
+    expect(quit(), "the quit waits").toBe(true);
+    started();
+    await vi.waitFor(() => expect(recorded.runtimeUse).toContain("engine.stop"));
+    // Past the last step of a start.
+    for (let turn = 0; turn < 20; turn += 1) await new Promise((next) => setTimeout(next, 5));
+    expect(recorded.windows.map((window) => window.visible)).toEqual([false]);
+    end();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
   });
 });

@@ -1,10 +1,19 @@
 // A steer Codex was sent and hasn't answered may have reached it (#6093): when its program ends, its
 // session closes or its time runs out, the adapter says so with an `UnansweredError`. One Codex
-// refused, or was never sent, fails as any other call.
-import { describe, expect, it } from "vitest";
+// refused, or was never sent, fails as any other call. One it answered is open until Codex says it
+// took it, as an item of its own (#6228).
+import type * as crypto from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
 import { UnansweredError, type Recording, type RecordingEntry } from "../../src/index.ts";
 import { loadRecording } from "../recordings.ts";
 import { closed, heldClock, playCodex, recordedText } from "./replay.ts";
+
+/** The id each steer goes with, so that a recorded item can name it. */
+const OURS = "00000000-0000-4000-8000-00000000beef";
+vi.mock("node:crypto", async (original) => ({
+  ...(await original<typeof crypto>()),
+  randomUUID: () => OURS,
+}));
 
 const RECORDED = loadRecording("message_steering/codex_transcript.ndjson");
 const STEER = RECORDED.entries.findIndex(
@@ -12,6 +21,22 @@ const STEER = RECORDED.entries.findIndex(
 );
 const STEER_ID = (RECORDED.entries[STEER] as { frame: { id: number } }).frame.id;
 const EXIT: RecordingEntry = { type: "runtime_exit", status: "error", error: { code: 1 } };
+
+/** What followed the steer in the recording: a message it takes names the id it went with. */
+const AFTER = RECORDED.entries.slice(STEER + 1).map((entry): RecordingEntry => {
+  const { params } =
+    (entry as { frame?: { params?: { item?: { clientId?: unknown } } } }).frame ?? {};
+  if (entry.type !== "emit_inbound" || typeof params?.item?.clientId !== "string") return entry;
+  const item = { ...params.item, clientId: OURS };
+  return { ...entry, frame: { ...(entry.frame as object), params: { ...params, item } } };
+});
+const isMessage = (entry: RecordingEntry) =>
+  (entry as { frame?: { params?: { item?: { type?: unknown } } } }).frame?.params?.item?.type ===
+  "userMessage";
+/** The items of the run's own message, and of the steer once Codex takes it: started and completed. */
+const [OWN, TAKEN] = [AFTER.filter(isMessage).slice(0, 2), AFTER.filter(isMessage).slice(2)];
+/** Up to the run's own message: the steer is answered, and not taken yet. */
+const ANSWERED = AFTER.slice(0, AFTER.indexOf(OWN[1]!) + 1);
 
 /** The recorded run with the steer sent, and `then` in place of all that followed it. */
 const steered = (...then: RecordingEntry[]): Recording => ({
@@ -77,10 +102,17 @@ describe("#6093: a steer Codex never answered", () => {
   });
 
   it("#6093: says it may have it when its time runs out, and later that it took it", async () => {
-    const e = await silent(said({ result: { turnId: "any" } }));
+    const e = await silent(said({ result: { turnId: "any" } }), ...TAKEN);
     e.answers();
     expect(await e.later).toEqual({ took: true });
     await e.session.close();
+  });
+
+  it("#6228: says nothing more of one it answered late and never took", async () => {
+    const e = await silent(said({ result: { turnId: "any" } }));
+    e.answers();
+    await e.session.close();
+    expect(await e.later).toBeUndefined();
   });
 
   it("#6093: says it may have it when its time runs out, and later that it refused it", async () => {
@@ -116,5 +148,112 @@ describe("#6093: a steer Codex never answered", () => {
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(UnansweredError);
     expect(sent()).toBe(0);
+  });
+});
+
+describe("#6228: a steer Codex answered and hasn't taken", () => {
+  const settled = async () => {
+    for (let i = 0; i < 20; i += 1) await new Promise((done) => setImmediate(done));
+  };
+  /** The steer sent, with `then` after it: how it went once that is known, and whether it was written. */
+  async function sent(...then: RecordingEntry[]) {
+    const e = await running(steered(...then));
+    const at = { fate: "open" as unknown, written: false };
+    const text = recordedText(RECORDED, "turn/steer");
+    e.session.steerTurn({ text, written: () => (at.written = true) }).then(
+      () => (at.fate = "taken"),
+      (error: unknown) => (at.fate = error),
+    );
+    await expect.poll(e.sent).toBe(1);
+    await settled();
+    return { ...e, at };
+  }
+
+  it("#6228: is open until Codex takes it", async () => {
+    const e = await sent(...ANSWERED);
+    expect(e.at).toEqual({ fate: "open", written: true });
+    await e.session.close();
+    await settled();
+    // Closed from here, with the rest of what Codex said unread.
+    expect(e.at.fate).toBeInstanceOf(UnansweredError);
+  });
+
+  it("#6228: is taken in one more round of the same run when it comes as the run ends", async () => {
+    // Recorded so: the run's own answer is whole before Codex takes the steer.
+    const { at, play } = await sent(...AFTER);
+    await play.events.until(closed);
+    expect(at.fate).toBe("taken");
+    expect(play.events.of("turn_ended").map(({ outcome }) => outcome)).toEqual(["finished"]);
+  });
+
+  it("#6228: was surely not taken when Codex ends first", async () => {
+    const { at, play } = await sent(...ANSWERED, EXIT);
+    await play.events.until(closed);
+    await settled();
+    expect(at.fate).toBeInstanceOf(Error);
+    expect(at.fate).not.toBeInstanceOf(UnansweredError);
+  });
+
+  it("#6228: was taken when that is the last Codex says", async () => {
+    const { at, play } = await sent(...ANSWERED, ...TAKEN, EXIT);
+    await play.events.until(closed);
+    await settled();
+    expect(at.fate).toBe("taken");
+  });
+
+  /** A Stop asked and answered, with what Codex says `meanwhile`: it ends the run and lists no command. */
+  const stopping = (...meanwhile: RecordingEntry[]): RecordingEntry[] => {
+    const { threadId, expectedTurnId: turnId } = (
+      RECORDED.entries[STEER] as { frame: { params: Record<string, string> } }
+    ).frame.params;
+    const asks = (id: number, method: string, params: object): RecordingEntry => ({
+      ...{ type: "expect_outbound", label: method },
+      frame: { id, method, params },
+    });
+    const says = (label: string, frame: object): RecordingEntry => ({
+      ...{ type: "emit_inbound", label },
+      frame,
+    });
+    const over = { id: turnId, items: [], status: "interrupted", error: null };
+    const LIST = "thread/backgroundTerminals/list";
+    return [
+      asks(101, "turn/interrupt", { threadId, turnId }),
+      ...meanwhile,
+      says("turn/completed", { method: "turn/completed", params: { threadId, turn: over } }),
+      says("turn/interrupt", { id: 101, result: {} }),
+      asks(102, LIST, { threadId, cursor: null }),
+      says(LIST, { id: 102, error: { code: -32601, message: "unknown method" } }),
+    ];
+  };
+
+  it("#6228: was surely not taken when a Stop ends the run first, and was when Codex takes it in that moment", async () => {
+    for (const [meanwhile, taken] of [
+      [[], false],
+      [TAKEN, true],
+    ] as const) {
+      const e = await sent(...ANSWERED, ...stopping(...meanwhile));
+      expect(e.at.fate).toBe("open");
+      await e.session.interruptTurn();
+      await settled();
+      expect(e.play.events.of("turn_ended").map(({ outcome }) => outcome)).toEqual(["stopped"]);
+      if (taken) expect(e.at.fate).toBe("taken");
+      else {
+        expect(e.at.fate).toBeInstanceOf(Error);
+        expect(e.at.fate).not.toBeInstanceOf(UnansweredError);
+      }
+      await e.session.close();
+    }
+  });
+
+  it("#6228: can't be told of a Codex that names no message it takes, unless its run finishes", async () => {
+    const unnamed = AFTER.filter((entry) => !isMessage(entry));
+    const crashed = await sent(...unnamed.slice(0, 1), EXIT);
+    await crashed.play.events.until(closed);
+    await settled();
+    expect(crashed.at.fate).toBeInstanceOf(UnansweredError);
+    const finished = await sent(...unnamed);
+    await finished.play.events.until(closed);
+    await settled();
+    expect(finished.at.fate).toBe("taken");
   });
 });
