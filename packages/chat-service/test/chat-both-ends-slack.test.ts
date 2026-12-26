@@ -196,7 +196,8 @@ describe("another bot is chosen for a linked channel", () => {
       expect(removed).toMatchObject({ linkId: "link-1", why: "moved" });
       if (!inside) {
         await soon(() => expect(ends.stuck()).toContain('"ok":true'));
-        await ends.blinks();
+        // The line is cut. The engine comes back only to end this, so nobody waits to see it there.
+        await ends.online();
       }
       await expect(made).rejects.toThrow("Nothing was");
       // Never that nothing changed.
