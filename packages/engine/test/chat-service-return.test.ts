@@ -11,6 +11,7 @@ import { WebSocketServer } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { chatKey } from "../src/chat/service-key.ts";
 import { CHAT_LOOK_MS, ChatSocket } from "../src/chat/service-socket.ts";
+import type { ServiceWaiting } from "../src/wire/frames.ts";
 import {
   CHANNEL,
   chatEngine,
@@ -36,6 +37,8 @@ async function linked(placeId = DIRECT.placeId, first: Said | Promise<Said> = LO
   const said: (Said | Promise<Said>)[] = [first];
   const options = { answer: () => said.shift() ?? "It is on now." };
   let engine = await chatEngine(service, options);
+  // A run may last for a day, so only the time away ends one.
+  await engine.ask("command", "settings.set", { turnLimitMinutes: 24 * 60 });
   const linkId = await engine.link(placeId);
   const reachable = (is: boolean) => soon(() => expect(engine.links()?.reachable).toBe(is));
   /** No engine is heard there from now on. */
@@ -130,8 +133,8 @@ it("#6396: a run goes on and is answered while the service still knows of every 
 
 it("#6396: two shorter times away don't add up to a long one", async () => {
   const { f, release } = await holding();
-  await f.gone(12 * HOUR);
-  await f.gone(12 * HOUR);
+  await f.gone(CHAT_KEPT_MS / 2 + MINUTE);
+  await f.gone(CHAT_KEPT_MS / 2 + MINUTE);
   release();
   await soon(() => expect(f.service.texts()).toEqual(["The light is on."]));
 });
@@ -165,7 +168,7 @@ it("#6396: a long time away is told by the service's clock, whatever this comput
 it("#6396: a clock that was only put forward ends nothing", async () => {
   const { f, release } = await holding();
   await f.leaves();
-  f.engine.clock.advance(2 * CHAT_KEPT_MS);
+  f.engine.clock.advance(CHAT_KEPT_MS + MINUTE);
   await f.returns();
   release();
   await soon(() => expect(f.service.texts()).toEqual(["The light is on."]));
@@ -225,17 +228,17 @@ it.each([
   const held = Promise.withResolvers<Said>();
   onTestFinished(() => held.resolve("The light is on."));
   const f = await linked(DIRECT.placeId, after ? held.promise : LONG_RUN);
-  const eventId = f.service.deliver(f.linkId, {
-    threadId: "100.1",
-    sentAt: Date.now() - HOUR,
-  } as never);
+  // It came late, so it waits for Start.
+  await f.gone(20 * MINUTE);
+  const sentAt = f.engine.clock.now() - 15 * MINUTE;
+  const eventId = f.service.deliver(f.linkId, { sentAt, threadId: "100.1" });
   expect(await f.service.got(eventId)).toBe("waiting");
-  const [{ seq }] = (await f.engine.waiting()) as [{ seq: number }];
+  const [{ seq }] = (await f.engine.waiting()) as [ServiceWaiting];
   await f.leaves();
   if (after) f.passes(CHAT_KEPT_MS + HOUR);
   await f.engine.call("run", { seq });
   await soon(() => expect(f.engine.opened).toHaveLength(1));
-  if (!after) f.passes(CHAT_KEPT_MS + HOUR);
+  if (!after) f.passes(CHAT_KEPT_MS + MINUTE);
   await f.returns();
   if (after) {
     held.resolve("The light is on.");
