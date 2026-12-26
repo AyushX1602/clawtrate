@@ -287,14 +287,16 @@ it("with a bot that runs for nobody yet, the bar says why and whom to ask in pla
   expect(drawn(why)).not.toContain(others);
 });
 
-it("#5884: a device with room for the words only once has those of a message edited on the bar in the draft", async () => {
+it("#5884: a device with room for it only once has the words and the file of a message edited on the bar in the draft", async () => {
   const kept = new Map<string, string>();
   const names = (of: (name: string) => boolean) => [...kept.keys()].filter(of);
   const isDraft = (name: string) => name.startsWith("clawtrate.draft.");
+  const isFiles = (name: string) => name.startsWith("clawtrate.draft-engine-files.");
   vi.stubGlobal("localStorage", {
     getItem: (name: string) => kept.get(name) ?? null,
     setItem: (name: string, value: string) => {
-      if (isDraft(name) && names(isKeptSend).length > 0) throw new Error("QuotaExceededError");
+      if ((isDraft(name) || isFiles(name)) && names(isKeptSend).length > 0)
+        throw new Error("QuotaExceededError");
       kept.set(name, value);
     },
     removeItem: (name: string) => void kept.delete(name),
@@ -306,6 +308,7 @@ it("#5884: a device with room for the words only once has those of a message edi
   await here.answer();
   await waitUntil(() => names(isKeptSend).length === 0, "its copy let go");
   expect(names(isDraft).map((name) => kept.get(name))).toEqual(["Then the pots."]);
+  expect(names(isFiles).map((name) => JSON.parse(kept.get(name)!))).toEqual([[FILE]]);
 });
 
 it("#5883: an open box shows two returned messages ahead of the draft and keeps them on Reopen", async () => {
