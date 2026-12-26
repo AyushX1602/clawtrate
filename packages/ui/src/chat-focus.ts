@@ -24,6 +24,14 @@ export function focusUnmoved(): () => boolean {
   };
 }
 
+/** Focus on `target` a frame on, once it is drawn, unless the keyboard has moved meanwhile (#531). */
+export function focusNextFrame(target: () => HTMLElement | null | undefined): void {
+  const unmoved = focusUnmoved();
+  requestAnimationFrame(() => {
+    if (unmoved()) target()?.focus();
+  });
+}
+
 /** Gives the chat the keyboard, unless something has it. */
 export function focusChat(): void {
   if (document.activeElement && document.activeElement !== document.body) return;
