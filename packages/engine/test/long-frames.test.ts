@@ -290,6 +290,20 @@ it("#5913: automatic refreshes wait for room, and closing cancels a waiting read
   expect(reads).toHaveBeenCalledTimes(1);
 });
 
+it("#5913: queued replies count the escaping added when they go out in pieces", async () => {
+  const record = testRecord();
+  const a = chat(record, ...steps(1));
+  const b = chat(record);
+  const { app, next, ping } = await stuck(record);
+  follow(app, a);
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: a });
+  follow(app, b);
+  await ping();
+  // The second layer of quotes takes the two replies past the limit.
+  for (let i = 0; i < 2; i++) run(record, "message.send", { taskId: a, text: '"'.repeat(MIB + 1) });
+  expect(await Promise.race([app.closed, ping().then(() => "still open")])).toBe(1006);
+});
+
 it("#5913: events ahead of and behind a waiting follow share the same byte limit", async () => {
   const record = testRecord();
   const a = chat(record, ...steps(1));

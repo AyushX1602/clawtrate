@@ -591,7 +591,7 @@ const MAX_ACTIONS_NAMED = 32;
 const MAX_ACTION_CHARS = 64;
 
 type TaskFollow = Extract<ClientFrame, { t: "follow"; stream: "task" }>;
-type PendingReply = TaskFollow | { text: string; out?: () => void };
+type PendingReply = TaskFollow | { pieces: string[]; out?: () => void };
 
 interface Connection {
   /** A cursor belongs to one socket, including across reconnects of the same device. */
@@ -775,7 +775,8 @@ function raisePayloadLimit(socket: WebSocket): void {
 }
 
 /** The pieces of a long frame, for an app that joins them. */
-function inParts(text: string): string[] {
+function inParts({ parts }: Connection, text: string): string[] {
+  if (!parts || text.length <= PART_CHARS) return [text];
   const pieces: string[] = [];
   for (let at = 0; at < text.length; at += PART_CHARS) {
     const last = at + PART_CHARS >= text.length;
@@ -876,7 +877,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     });
   // Follows are checked again on drain, but a queued answer already holds the old view.
   const hasQueuedAnswer = ({ pending }: Connection): boolean => {
-    for (const reply of pending.keys()) if ("text" in reply) return true;
+    for (const reply of pending.keys()) if ("pieces" in reply) return true;
     return false;
   };
   const names = computerNames(record.deviceRows(), options.computer?.host);
@@ -1119,7 +1120,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   const writeText = (
     connection: Connection,
-    text: string,
+    text: string | string[],
     out?: () => void,
     snapshot = false,
   ): void => {
@@ -1127,23 +1128,28 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (socket.readyState !== WebSocket.OPEN) return;
     const waiting = bufferedAmount(socket);
     if (overLimit(connection, waiting)) return void socket.terminate();
-    const pieces = connection.parts && text.length > PART_CHARS ? inParts(text) : [text];
+    const pieces = typeof text === "string" ? inParts(connection, text) : text;
     const last = pieces.pop()!;
     for (const piece of pieces) socket.send(piece);
     socket.send(last, out);
     connection.buffered = bufferedAmount(socket);
     if (waiting === 0 || snapshot) connection.inFlight = connection.buffered;
+    else if (overLimit(connection, connection.buffered)) socket.terminate();
   };
   const holdReply = (connection: Connection, reply: PendingReply): void => {
     const { pending, socket } = connection;
-    const bytes = Buffer.byteLength("text" in reply ? reply.text : JSON.stringify(reply));
+    // The envelope around each piece escapes the message a second time.
+    const bytes =
+      "pieces" in reply
+        ? reply.pieces.reduce((n, piece) => n + Buffer.byteLength(piece), 0)
+        : Buffer.byteLength(JSON.stringify(reply));
     connection.pendingBytes += bytes;
     if (overLimit(connection, bufferedAmount(socket))) return void socket.terminate();
     pending.set(reply, bytes);
   };
   const sendText = (connection: Connection, text: string, out?: () => void): void => {
     if (connection.pending.size === 0 || connection.refused) writeText(connection, text, out);
-    else holdReply(connection, { text, ...(out && { out }) });
+    else holdReply(connection, { pieces: inParts(connection, text), ...(out && { out }) });
   };
   const send = (connection: Connection, frame: ServerFrame): void =>
     sendText(connection, JSON.stringify(frame));
@@ -3272,8 +3278,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if ("taskId" in reply && bufferedAmount(socket) >= FOLLOW_BELOW_BYTES) return;
       pending.delete(reply);
       connection.pendingBytes -= bytes;
-      if ("text" in reply) {
-        writeText(connection, reply.text, reply.out);
+      if ("pieces" in reply) {
+        writeText(connection, reply.pieces, reply.out);
         continue;
       }
       const { taskId } = reply;
@@ -3799,8 +3805,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (most === undefined) return hello(connection, frame);
     // A session that has ended, or is past its time, is served nothing more, nor is one of a person
     // no longer in the team.
-    if (deviceId !== undefined && !devices.use(deviceId, frame.t !== "ping"))
-      return refuse(connection, "revoked");
+    if (deviceId !== undefined) {
+      const waiting =
+        frame.t === "follow" && frame.stream === "task" && connection.tasks.get(frame.taskId);
+      const again = Array.isArray(waiting) && waiting[0] === frame;
+      if (!devices.use(deviceId, again ? "recheck" : frame.t !== "ping"))
+        return refuse(connection, "revoked");
+    }
     const role = standing(most, deviceId);
     if (role === "removed") return refuseRemoved(connection);
     const scopes = scopesFor(role, most);

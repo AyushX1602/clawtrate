@@ -1221,6 +1221,35 @@ describe("#3617: what each role may ask for", () => {
     expect(after?.upToDate).toBe(true);
   });
 
+  it("#5913: draining an open chat does not make a quiet device active again", async () => {
+    const e = engine();
+    const clock = manualClock();
+    const credential = deviceOf(e, null, DEVICES, true);
+    const { taskId } = e.working(e.ada, OWNERS);
+    let line: WebSocket | undefined;
+    let blocked = true;
+    const { port } = await serve(e.record, {
+      clock,
+      bufferedAmount(socket) {
+        line ??= socket;
+        return blocked && socket === line ? 1024 * 1024 : 0;
+      },
+    });
+    const { peer } = await welcomed(port, { credential });
+    clock.jump(1_000);
+    peer.send({ t: "follow", stream: "task", taskId });
+    await once(line!, "message");
+    const opened = clock.now();
+    clock.jump(60_000);
+    blocked = false;
+    (line as unknown as { _socket: Socket })._socket.emit("drain");
+    expect(await peer.next()).toMatchObject({ t: "task.snapshot", taskId });
+    const me = await owner(port);
+    expect((await request(me, "read", "devices.list", {})).value).toMatchObject([
+      { activeAt: opened },
+    ]);
+  });
+
   it.each([
     ["the owner unmarks the device", true],
     ["the first teammate joins", false],
