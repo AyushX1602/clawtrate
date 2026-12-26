@@ -481,7 +481,7 @@ describe("the first-run page on the engine", () => {
     }
   });
 
-  it("#5929: on an older engine a dismissed screen never stops a replacement sign-in", async () => {
+  const olderEngine = async () => {
     const run = await setUp();
     run.place("codex");
     run.opened();
@@ -493,8 +493,22 @@ describe("the first-run page on the engine", () => {
     });
     await connected(app.client);
     const target = { agent: "codex", away: true } as const;
-    const start = () => app.apply({ type: "signInAgent", ...target });
-    const stop = () => app.apply({ type: "stopAgentSignIn", ...target });
+    const stops = () =>
+      app.sockets
+        .flatMap(({ sent }) => sent)
+        .filter((frame) => frame.kind === "agent.sign-in.away.stop");
+    return {
+      run,
+      app,
+      target,
+      stops,
+      start: () => app.apply({ type: "signInAgent", ...target }),
+      stop: () => app.apply({ type: "stopAgentSignIn", ...target }),
+    };
+  };
+
+  it("#5929: on an older engine Cancel stops the open sign-in at once, never one a late answer replaced", async () => {
+    const { run, app, target, stops, start, stop } = await olderEngine();
     app.hold.when = (frame) =>
       frame.t === "answer" && (frame.value as AgentSignInStart)?.result === "started";
     const first = start();
@@ -514,22 +528,22 @@ describe("the first-run page on the engine", () => {
     app.hold.when = null;
     expect(await retry).toMatchObject({ result: "failed", reason: "signing-in" });
     expect(calls()).toHaveLength(2);
-    expect(app.sockets[0]!.sent.some((frame) => frame.kind === "agent.sign-in.away.stop")).toBe(
-      false,
-    );
+    expect(stops()).toHaveLength(0);
     await run.client.call("agent.sign-in.stop", { agent: "codex" });
     expect(await start()).toMatchObject({ result: "started" });
-    // Another device can replace the sign-in even after this screen has its code.
-    await run.client.call("agent.sign-in.stop", { agent: "codex" });
-    expect(await run.apply({ type: "signInAgent", ...target })).toMatchObject({
-      result: "started",
-    });
     await stop();
-    expect(await start()).toMatchObject({ result: "failed", reason: "signing-in" });
+    expect(stops().map((frame) => frame.payload)).toEqual([{ agent: "codex" }]);
+    expect(await start()).toMatchObject({ result: "started" });
     const other = createEngineSession(app.client);
     const refused = other.apply({ type: "signInAgent", ...target });
     await other.apply({ type: "stopAgentSignIn", ...target });
     expect(await refused).toMatchObject({ result: "failed", reason: "signing-in" });
+    expect(stops()).toHaveLength(1);
+  });
+
+  it("#5929: on an older engine a Cancel after a reconnect never stops a replacement sign-in", async () => {
+    const { run, app, target, stops, start, stop } = await olderEngine();
+    expect(await start()).toMatchObject({ result: "started" });
     app.client.pause();
     await run.client.call("agent.sign-in.stop", { agent: "codex" });
     expect(await run.apply({ type: "signInAgent", ...target })).toMatchObject({
@@ -538,10 +552,7 @@ describe("the first-run page on the engine", () => {
     app.client.retry();
     await connected(app.client);
     await stop();
-    const stops = app.sockets
-      .flatMap(({ sent }) => sent)
-      .filter((frame) => frame.kind === "agent.sign-in.away.stop");
-    expect(stops).toHaveLength(0);
+    expect(stops()).toHaveLength(0);
   });
 
   it("#5929: losing a start's answer stops only that attempt and an old screen cannot stop the next", async () => {

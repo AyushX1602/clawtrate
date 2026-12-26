@@ -33,6 +33,7 @@ function signInOf(client: EngineClient, agent: string, profileId: string | undef
 type Away = {
   agent: string;
   profileId: string | undefined;
+  target: ReturnType<typeof signInOf>;
   ref: string | undefined;
   signal: AbortSignal;
   stamp: GatewayStamp;
@@ -81,8 +82,12 @@ function stopAway(client: EngineClient, page: Away): Promise<void> | void {
   if (page.stopping) return page.stopping;
   const { connection } = client.state;
   const { attempt } = page;
-  // A subscription-wide stop can end another device's newer sign-in, even while connected.
-  if (!attempt) return forget(client, page);
+  // An engine without attempts is stopped by agent or subscription, on this connection alone: the
+  // next welcome forgets the page. There a paired device can stop only its own sign-in.
+  if (!attempt) {
+    forget(client, page);
+    return client.call("agent.sign-in.away.stop", page.target).then(() => {});
+  }
   if (!client.sendsNow()) {
     page.retry = true;
     return Promise.reject(new Error(NOT_CONNECTED));
@@ -125,6 +130,7 @@ export const AGENT_COMMANDS = {
     const page: Away = {
       agent,
       profileId,
+      target,
       ref,
       signal,
       stamp: gatewayStamp(connection),
@@ -168,7 +174,7 @@ export const AGENT_COMMANDS = {
         };
       const answer = (await start) as AgentSignInStart;
       delete page.cancel;
-      if (answer.result !== "started" || !attempt) forget(client, page);
+      if (answer.result !== "started" || (!attempt && page.stopping)) forget(client, page);
       else if (pages.has(page)) {
         for (const old of before) if (!old.stopping) forget(client, old);
       }
