@@ -1704,7 +1704,7 @@ export class ClaudeSession implements AgentSession {
 function told(ending: Ending, left: boolean): Ending {
   if (!left || ending.outcome !== "failed") return ending;
   const { failure } = ending;
-  if (failure.kind !== "process_ended" || failure.tooOld) return ending;
+  if (failure.kind !== "process_ended") return ending;
   return { ...ending, failure: { ...failure, steersUnsaid: true } };
 }
 
