@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
-import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD, DECLINES } from "@clawtrate/agents";
+import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD } from "@clawtrate/agents";
 import { FOLLOW_LOOK_MS, type AgentWork } from "./agents/setup.ts";
 import {
   appSettingChange,
@@ -178,11 +178,15 @@ import { CALL_NOT_SETTLEABLE, CALL_NOT_YOURS, callNamed } from "./calls/record.t
 import { shownGoogle } from "./connections/google-models.ts";
 import { connectedAccounts } from "./connections/record.ts";
 import {
-  answersInWords,
+  answerOf,
   arrivingAwayLine,
   arrivingFromTwoLine,
   DECLINE,
+  isInWords,
+  isNo,
+  isOneForm,
   MAIL_SEND,
+  NOT_AN_ANSWER,
   STILL_ARRIVING,
 } from "./turns/commands.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
@@ -2387,6 +2391,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // person who connected this particular account. Declining or skipping sends nothing.
       let approved: (() => void) | undefined;
       if (kind === "request.answer") {
+        // One of an answer's forms at a time, before anyone asks who may give it.
+        if (!isOneForm(payload.answer))
+          return { t: "result", id, ok: false, reason: NOT_AN_ANSWER };
         const { turnId, requestId } = payload;
         const request =
           typeof turnId === "string" && typeof requestId === "string"
@@ -2452,8 +2459,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           typeof turnId === "string" && typeof requestId === "string"
             ? record.view((state) => state.request(turnId, requestId))
             : undefined;
-        const chosen = (payload.answer as { optionId?: unknown } | null)?.optionId;
-        const declines = typeof chosen === "string" && DECLINES.has(chosen);
+        const answer = request && answerOf(payload, request);
+        const declines = request !== undefined && answer !== undefined && isNo(answer, request);
         const approval = request?.kind === "approval";
         if (
           request?.status === "open" &&
@@ -2487,7 +2494,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           return { t: "result", id, ok: false, reason: role === "member" ? why : OWNER_ALLOWS };
         }
         // A yes or a no in someone else's chat brings no words into it.
-        if (request !== undefined && answersInWords(payload, request)) {
+        if (request !== undefined && answer !== undefined && isInWords(answer)) {
           const reason = record.view((state) =>
             cantWrite(state, viewer, request.taskId, names.own()),
           );

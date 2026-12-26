@@ -2930,6 +2930,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.ownerOnly === true ? { ownerOnly: true } : {}),
           ...(event.ruleAsked === true ? { ruleAsked: true } : {}),
           ...(event.secret === true ? { secret: true } : {}),
+          ...(event.several === true ? { several: true } : {}),
           ...(event.unanswered === true ? { unanswered: true } : {}),
         });
         return;

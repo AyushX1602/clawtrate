@@ -744,6 +744,8 @@ export interface RequestEvent {
   readonly ruleAsked?: true;
   /** A question the program says is answered with a secret, such as a key. */
   readonly secret?: true;
+  /** A question that takes several of its options. Its answer is one text, as the program reads it. */
+  readonly several?: true;
   /**
    * An approval its turn's end closed, so what it asked for never ran. None on one the program
    * took back itself: it may have settled that another way.

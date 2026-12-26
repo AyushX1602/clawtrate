@@ -2289,7 +2289,8 @@ export interface AgentRequest {
   /** open, answered, skipped, or closed when its turn ended first (an approval; a question stays open). */
   status: string;
   /**
-   * `{ optionId }` or `{ text }`. An approval's carries `always: true` when the person answered
+   * `{ optionId }` or `{ text }`; several options chosen are both, `{ text, optionIds }`, their
+   * labels as one text. An approval's carries `always: true` when the person answered
    * "Always allow", with `on`, the machine's id, for one given in a turn on a machine bots work on,
    * and `standing: true` when the engine answered it from such an answer before,
    * without asking: no card shows for that one.
@@ -2333,6 +2334,11 @@ export interface AgentRequest {
    * is typed for it nowhere. An older engine never says so, and an app from before it ignores it.
    */
   secret?: true;
+  /**
+   * A question that takes several of its options: answered with `{ optionIds }`, or like any other.
+   * An older engine never says so, and an app from before it takes one option.
+   */
+  several?: true;
   /** An approval nobody answered before its run ended, so what it asked for never ran. */
   unanswered?: true;
   /**
