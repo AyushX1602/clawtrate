@@ -2,6 +2,15 @@ import { test } from "@playwright/test";
 import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
 import { onEngine, OPEN } from "./link-chips-helpers.ts";
 
+type Hooks = { clawtrateFixture: { takeNoFile(why: "full" | "other"): void } };
+const picture = {
+  name: "beds.png",
+  mimeType: "image/png",
+  buffer: Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+    "base64",
+  ),
+};
 const files = ["schedule.txt", "notes.md", "agenda.txt"].map((name) => ({
   name,
   mimeType: "text/plain",
@@ -11,6 +20,40 @@ const files = ["schedule.txt", "notes.md", "agenda.txt"].map((name) => ({
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`draft files at ${size.name}`, () => {
     test.use(contextFor(size));
+
+    for (const [why, room] of [
+      ["full", " This computer is full."],
+      ["other", ""],
+    ] as const)
+      test(`#6134: a file that a restart would lose says so on its chip (${why})`, async ({
+        page,
+      }) => {
+        await openFixture(page, OPEN);
+        await onEngine(page);
+        await page.evaluate(
+          (why) => (window as unknown as Hooks).clawtrateFixture.takeNoFile(why),
+          why,
+        );
+        const chips = page.locator(".composer .attachments .chip");
+        await page.locator('.composer input[type="file"]').setInputFiles([files[0]!, picture]);
+        const note = `Won't be kept if Clawtrate closes.${room}`;
+        await expect(chips).toHaveText([`schedule.txt${note}`, `beds.png${note}`]);
+        // Whole, also where the box is narrow.
+        const box = (await page.locator(".composer .attachments").boundingBox())!;
+        for (const chip of await chips.all()) {
+          const { x, width } = (await chip.boundingBox())!;
+          expect(x).toBeGreaterThanOrEqual(box.x);
+          expect(x + width).toBeLessThanOrEqual(box.x + box.width);
+          const [shown, whole] = await chip.evaluate((each) => [
+            each.clientWidth,
+            each.scrollWidth,
+          ]);
+          expect(whole).toBeLessThanOrEqual(shown!);
+        }
+        await expect(page.getByTestId("send")).toBeEnabled();
+        await settle(page);
+        await expect(page).toHaveScreenshot(`draft-files-unkept-${why}-dark-${size.name}.png`);
+      });
 
     for (const [count, message] of [
       [1, "schedule.txt wasn't kept. Add it again, or send without it."],
