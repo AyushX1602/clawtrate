@@ -153,7 +153,9 @@ export function BriefProposal({
             })}
           </View>
           <Txt weight="medium">Time</Txt>
-          <Host matchContents colorScheme={scheme}>
+          {/* Unlike the editor's form, the chat's list passes the screen's safe area to the picker,
+          which the system would then draw lower than the space laid out for it. */}
+          <Host matchContents ignoreSafeArea="all" colorScheme={scheme}>
             <DatePicker
               testID="proposal-time"
               title="Time"

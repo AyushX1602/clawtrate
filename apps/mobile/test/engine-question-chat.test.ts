@@ -390,6 +390,8 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(picker().type).toBe("DatePicker");
     expect(picker().props.displayedComponents).toEqual(["hourAndMinute"]);
     expect(picker().props.title).toBe("Time");
+    // Drawn where its host was laid out, also where the chat runs under the screen's bars.
+    expect(picker().parent!.props.ignoreSafeArea).toBe("all");
     expect(textOf(renderer.root)).not.toContain("24-hour");
     expect(shown()).toEqual([8, 0]);
     // The picker gives back a moment in this device's zone; the brief keeps its hours and minutes.
