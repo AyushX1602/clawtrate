@@ -1321,15 +1321,13 @@ export function Chat({
       setAtEnd(true);
     }
   }, [obscured, unseenAt, transcriptFits, keyboardInset]);
-  const readingHere = useGatewayRead(
+  useGatewayRead(
     state.connection,
     task,
     taskOpen && !obscured && taskInSync(state, task.key),
     send,
+    onRead,
   );
-  useEffect(() => {
-    if (readingHere) onRead(task);
-  }, [readingHere, task, onRead]);
   const current = liveFlags(state, phase, task.key).current;
   // A step that ends at once keeps its running words for a moment, in its card and the live line.
   const quick = useQuickSteps(transcript?.runs ?? [], current);

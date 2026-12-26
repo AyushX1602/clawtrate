@@ -38,15 +38,17 @@ function set(
   unread: boolean,
   markedAt: number | null,
 ): void {
+  // Two devices may mark the same chat within one clock tick. An older read must not match both.
   if (person === null)
-    db.prepare("UPDATE tasks SET unread = ?, marked_unread_at = ? WHERE id = ?").run(
-      unread ? 1 : 0,
-      markedAt,
-      taskId,
-    );
+    db.prepare(
+      `UPDATE tasks SET unread = ?, marked_unread_at =
+         CASE WHEN marked_unread_at >= ? THEN marked_unread_at + 1 ELSE ? END WHERE id = ?`,
+    ).run(unread ? 1 : 0, markedAt, markedAt, taskId);
   else if (unread)
     db.prepare(
-      "INSERT OR REPLACE INTO unread_chats (person_id, task_id, marked_at) VALUES (?, ?, ?)",
+      `INSERT INTO unread_chats (person_id, task_id, marked_at) VALUES (?, ?, ?)
+       ON CONFLICT (person_id, task_id) DO UPDATE SET marked_at =
+         CASE WHEN marked_at >= excluded.marked_at THEN marked_at + 1 ELSE excluded.marked_at END`,
     ).run(person, taskId, markedAt);
   else
     db.prepare("DELETE FROM unread_chats WHERE person_id = ? AND task_id = ?").run(person, taskId);
