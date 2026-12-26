@@ -113,6 +113,24 @@ The image is Playwright's image for Ubuntu 24.04, by digest, which fixes Chromiu
 
 In CI a failed test runs once more. Each runner's summary on the run's page names every test that passed only on its retry; such a test still needs fixing. Whether the job passes or fails, its `visual-linux-results-<shard>` artifact holds what each failed check saw, `<name>-actual.aria.yml` among it. The required `check` job counts all selected runners as one job: it passes when every runner passed, or when the plan skipped them, as it does for a pull request that changes only documentation.
 
+### The docs page's pictures
+
+The pictures of the app on [the docs page](../../site/docs/index.html) are scenes of the screenshot tests. The [Mac download page](../../site/download/mac/index.html) shows the first of them too. Retake one when its screen changes.
+
+| Picture                                             | Scene                                         | Kept as                                      |
+| --------------------------------------------------- | --------------------------------------------- | -------------------------------------------- |
+| `site/shots/engine-launch-{dark,light}.webp`        | `bring-bots-over-first-run-{dark,light}-1440` | The welcome dialog, at twice its size        |
+| `site/shots/engine-choose-{dark,light}.webp`        | `bring-bots-over-choose-{dark,light}-1440`    | The import dialog, at twice its size         |
+| `site/docs/shots/computer-native-{dark,light}.webp` | `mac-view-dark-1440`                          | The whole window, 1440 by 900, in both files |
+
+The full-screen view of a computer is dark in both themes, so its two files are the same picture.
+
+```bash
+CLAWTRATE_VISUAL_PICTURES=capture pnpm visual:linux visual/bring-bots-over.visual.spec.ts visual/mac-computer.visual.spec.ts
+```
+
+The scenes land in `test-results/visual/pictures/`, at their own size. For twice the size, set `deviceScaleFactor: 2` in `contextFor` and `scale: "device"` in `shoot`, both in [`visual/fixture.ts`](../../visual/fixture.ts), for that run only, and don't commit them. Crop to the dialog, save as WebP under the same name, and correct its `width`, `height` and `alt` wherever a page shows it.
+
 ## End-to-end tests on the engine
 
 `pnpm e2e:engine` builds the web preview once and runs the specs under `e2e-engine/` with up to three local workers. Each worker starts with its own host, temporary engine home and scripted agent. A run with a spec path, a shard or CI uses one worker by default. Use `pnpm e2e:engine --workers=1` to run the whole suite in order. Failed runs save traces and screenshots in `test-results/`.
