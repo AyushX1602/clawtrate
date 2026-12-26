@@ -102,6 +102,8 @@ const REWORDED = "The answer has changed. Look at it again.";
 
 /** One person's linking, in memory: with the process it is over, at the service soon after. */
 interface Attempt {
+  /** What a Cancel names it by. */
+  id: string;
   service: ChatService;
   /** The device it began on: no other can finish it. */
   device: string | null;
@@ -1362,6 +1364,7 @@ export class ChatServices {
     const device = caller?.deviceId ?? null;
     this.#ended.delete(endedAt(personId, device));
     const attempt: Attempt = {
+      id: randomUUID(),
       service,
       device,
       request: "",
@@ -1678,12 +1681,21 @@ export class ChatServices {
     return { value: { linkId } };
   };
 
-  #cancel: DirectCall = async (_payload, _signal, caller) => {
+  /**
+   * Ends the one linking it was pressed beside, on the device that shows it. One that is being made
+   * goes on: only what comes of it says whether there is a link.
+   */
+  #cancel: DirectCall = async ({ linkingId }, _signal, caller) => {
     const who = this.#who(caller);
     if (who === undefined) return { refused: NOT_YOURS };
-    const attempt = this.#attempts.get(who.personId);
-    if (attempt) this.#give(who.personId, attempt, "cancelled");
-    this.#ended.delete(endedAt(who.personId, caller?.deviceId ?? null));
+    const { personId } = who;
+    const device = caller?.deviceId ?? null;
+    const attempt = this.#attempts.get(personId);
+    if (attempt?.id !== linkingId || attempt?.device !== device || !attempt.step)
+      return { refused: OVER };
+    if (attempt.step.step === "linking") return { value: null };
+    this.#give(personId, attempt, "cancelled");
+    this.#ended.delete(endedAt(personId, device));
     this.#options.changed();
     return { value: null };
   };
@@ -1892,6 +1904,8 @@ export class ChatServices {
         ];
       });
     const device = from?.device ?? null;
+    // Only where it began: no other device can go on with it.
+    const here = attempt?.device === device && attempt.step ? attempt : undefined;
     const offered = offeredServices(this.#options.config);
     // One this build no longer offers stays while a link to it does, so it can be unlinked.
     const kept = links.map(({ service }) => service).filter((each) => !offered.includes(each));
@@ -1904,11 +1918,8 @@ export class ChatServices {
         const why = this.chat.notLinkable(botId);
         return why === undefined ? [] : [{ botId, why }];
       }),
-      // Only where it began: no other device can go on with it.
-      linking:
-        (attempt?.device === device ? attempt.step : undefined) ??
-        this.#ended.get(endedAt(personId, device)) ??
-        null,
+      linking: here?.step ?? this.#ended.get(endedAt(personId, device)) ?? null,
+      ...(here && { linkingId: here.id }),
       waiting: this.chat
         .waits()
         .filter((each) => each.personId === personId)

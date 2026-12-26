@@ -23,7 +23,8 @@ const known = (service: ChatServiceName) => CHAT_SERVICES.includes(service);
  */
 export function serviceLinksOf(state: ClawtrateState, shell: Shell): ServiceLinksState | undefined {
   if (shell.serviceLinks === undefined) return undefined;
-  const { cannotLink, linking, links, offered, outdated, reachable } = shell.serviceLinks;
+  const { cannotLink, linking, linkingId, links, offered, outdated, reachable } =
+    shell.serviceLinks;
   const said = {
     offered: offered.filter(known),
     reachable,
@@ -31,6 +32,7 @@ export function serviceLinksOf(state: ClawtrateState, shell: Shell): ServiceLink
     links: links.filter(({ service }) => known(service)).slice(0, MAX_SERVICE_LINKS),
     cannotLink: cannotLink.slice(0, MAX_BOTS),
     linking: linking && known(linking.service) ? linking : null,
+    ...(linking && linkingId !== undefined && { linkingId }),
   };
   const { reviewed: _, ...held } = state.serviceLinks ?? { reviewed: 0 };
   return JSON.stringify(held) === JSON.stringify(said)
