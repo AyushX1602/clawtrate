@@ -935,6 +935,86 @@ describe("a visible sign", () => {
     expect(texts("chat.postMessage")).toHaveLength(2);
   });
 
+  it.each(["a new chat", "Stop"])(
+    "#5895: a working line still on its way to Slack goes with %s while the computer is away",
+    async (what) => {
+      const engine = await world.engine();
+      await world.link(engine);
+      const leaves = () => (engine.socket.close(), engine.closed);
+      if (what === "a new chat") await leaves();
+      world.slack.next("agents.sessions.setStatus", disabled);
+      const first = world.direct("first");
+      const release = world.slack.hold(first.ts);
+      await world.post(world.event(first));
+      await vi.waitFor(() => expect(texts("chat.postMessage")).toEqual([LINES.working("Otto")]));
+      if (what === "Stop") await leaves();
+      const { channel, ts: thread_ts } = first;
+      await world.post(
+        world.event(
+          what === "Stop"
+            ? { type: "agent_session_stopped", channel, user: ANA, thread_ts }
+            : world.direct("new chat", { thread_ts }),
+        ),
+      );
+      // Long enough that it would have looked for the line by now.
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(deleted()).toEqual([]);
+      release();
+      await world.host.settled();
+      const line = world.slack.of("chat.postMessage")[0]!.answer!;
+      expect(deleted()).toEqual([{ channel, ts: line.ts }]);
+      expect(world.host.inRooms()).not.toContain("waiting:");
+    },
+  );
+
+  it("#5895: a working line still on its way goes before the last unlinking ends the sign-in", async () => {
+    const engine = await world.engine();
+    const linkId = await world.link(engine);
+    world.slack.next("agents.sessions.setStatus", disabled);
+    const first = world.direct("first");
+    const release = world.slack.hold(first.ts);
+    await world.post(world.event(first));
+    await vi.waitFor(() => expect(texts("chat.postMessage")).toEqual([LINES.working("Otto")]));
+    const ended = engine.call({ kind: "end", linkId });
+    await vi.waitFor(() => expect(texts("chat.postMessage")).toContain(LINES.unlinked()));
+    expect(world.slack.of("auth.revoke")).toEqual([]);
+    release();
+    await ended;
+    await world.host.settled();
+    const line = world.slack.of("chat.postMessage")[0]!.answer!;
+    expect(deleted()).toEqual([{ channel: first.channel, ts: line.ts }]);
+    const last = world.slack.calls.map(({ method }) => method).slice(-2);
+    expect(last).toEqual(["chat.delete", "auth.revoke"]);
+    expect(world.host.inRooms()).not.toContain("waiting:");
+  });
+
+  it("#5895: a whole answer takes only its own question's working line away", async () => {
+    const engine = await world.engine();
+    const linkId = await world.link(engine);
+    world.slack.next("agents.sessions.setStatus", disabled, disabled);
+    const first = world.direct("first");
+    for (const message of [first, world.direct("second", { thread_ts: first.ts })]) {
+      await world.post(world.event(message));
+      await world.host.settled();
+    }
+    const [one, two] = world.slack.of("chat.postMessage").map(({ answer }) => answer!.ts);
+    const [asked] = engine.deliveries;
+    const says = (text: string, more: object = {}) =>
+      engine.call({
+        ...{ kind: "send", sendId: world.sendId(), linkId, threadId: first.ts, at: world.now() },
+        ...{ eventId: asked!.eventId, what: { as: "post", text }, ...more },
+      });
+    await says("Part one.");
+    await world.host.settled();
+    expect(deleted()).toEqual([]);
+    // Slack may refuse to take the line away. The answer is there all the same.
+    world.slack.next("chat.delete", { answer: { ok: false, error: "cant_delete_message" } });
+    expect(await says("Part two.", { last: true })).toMatchObject({ value: { outcome: "posted" } });
+    await world.host.settled();
+    expect(deleted()).toEqual([{ channel: first.channel, ts: one }]);
+    expect(world.host.inRooms()).toContain(String(two));
+  });
+
   it("#5895: a late refusal clears the working line in direct messages", async () => {
     const engine = await world.engine({ got: () => null });
     const linkId = await world.link(engine);
@@ -1087,6 +1167,26 @@ describe("a post", () => {
         channel: "D0ANA",
         thread_ts: threadId,
       });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#5895: the whole-answer notice is said once for a question, and not after the rest of its answer", async () => {
+    const { send } = await ready();
+    const notice = (eventId: string) => ({ ...kept, eventId });
+    world.slack.next("chat.postMessage", busy, busy, busy);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await send("first", "", notice("event-1"));
+      await send("second", "", notice("event-2"));
+      // Sent again in Clawtrate, and refused once more.
+      await send("third", "", notice("event-2"));
+      await send("rest", "The rest.", { eventId: "event-1", last: true });
+      expect(world.slack.refused).toHaveLength(3);
+      await advance(16_000);
+      await advance(MINUTE);
+      expect(texts("chat.postMessage")).toEqual(["The rest.", FAILED.kept("Otto")]);
     } finally {
       vi.useRealTimers();
     }

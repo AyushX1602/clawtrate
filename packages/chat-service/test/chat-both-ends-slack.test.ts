@@ -103,15 +103,16 @@ it("#5895: Stop removes the working message when Slack declines its own status",
   expect(ends.world.slack.of("chat.delete")).toHaveLength(1);
 });
 
-it.each(["kept", "ended"])(
-  "#5895: Slack gets the whole-answer notice only on a live link after two timed refusals (link %s)",
-  async (link) => {
+it.each(["kept", "ended", "sent again"] as const)(
+  "#5895: Slack gets the whole-answer notice only on a live link that still lacks the answer (%s)",
+  async (then) => {
     const ends = await bothEnds();
     const person = atSlack(ends);
     const { slack } = ends.world;
     const linkId = await ends.link(person, "own");
     const first = "A".repeat(2_000);
-    ends.answer = () => `${first}\n\n${"B".repeat(2_000)}`;
+    const second = "B".repeat(2_000);
+    ends.answer = () => `${first}\n\n${second}`;
     const busy = { status: 429, headers: { "retry-after": "15" } };
     slack.next(
       "chat.postMessage",
@@ -129,21 +130,19 @@ it.each(["kept", "ended"])(
     await ends.passes(10_000);
     expect(person.sees()).toEqual([first]);
     const notice = "Maple's whole answer is in Clawtrate.";
-    if (link === "ended") {
+    if (then === "ended") {
       await ends.engine.call("unlink", { linkId });
       await soon(() => expect(slack.of("auth.revoke")).toHaveLength(1));
     }
+    if (then === "sent again") await ends.engine.call("again", { seq: 1 });
     await ends.passes(6_000);
     expect(timer).toHaveBeenCalledWith(15_000, expect.any(Function));
     timer.mock.calls.find(([ms]) => ms === 15_000)![1]();
     await ends.world.host.settled();
     await ends.passes(MINUTE);
     const posts = slack.of("chat.postMessage").map(({ body }) => body.text);
-    expect(posts).toEqual(
-      link === "kept"
-        ? [first, notice]
-        : [first, "No bot is linked here anymore. Link one in Clawtrate › Settings › Connections."],
-    );
+    const gone = "No bot is linked here anymore. Link one in Clawtrate › Settings › Connections.";
+    expect(posts).toEqual([first, { kept: notice, ended: gone, "sent again": second }[then]]);
     expect(timer.mock.calls.filter(([ms]) => ms === 15_000)).toHaveLength(1);
   },
 );

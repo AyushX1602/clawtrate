@@ -475,6 +475,10 @@ export abstract class InstallationRoom implements InstallationPort {
   protected turn<T>(lane: string, work: () => Promise<T>): Promise<T> {
     return this.join(lane, (this.#lanes.get(lane) ?? Promise.resolve()).then(work));
   }
+  /** Once all that is under way in any lane is done. */
+  protected quiet(): Promise<unknown> {
+    return Promise.allSettled(this.#lanes.values());
+  }
   /** Whether it ended, or its place moved to another one, while something of it waited. */
   protected over(link: Link): boolean {
     return this.find(link.engineId, link.linkId) === undefined;
