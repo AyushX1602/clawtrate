@@ -44,7 +44,7 @@ export type BriefRead = { kind: (typeof BRIEF_READS)[number] };
 /** Where a brief goes: always its bot's chat, the routine's task; with `phone`, a notification too. */
 export type BriefDelivery = { chat: true; phone: boolean };
 /**
- * Why an engine skipped a run (`lastStatus: "skipped"`): `missed`, the engine wasn't running when it
+ * Why an engine skipped a run (`lastStatus: "skipped"`): `missed`, nothing ran it when it
  * was due; `busy`, its last run hadn't finished; `too-soon`, a bot's own routine ran too recently;
  * `no-subscription`, its bot has no subscription chosen on this machine; `away`, the machine its
  * bot works on wasn't connected; `run-limit`, its bot had used its runs for the day;
@@ -694,7 +694,8 @@ export type RoutineKeep =
   | { status: "unknown"; error: string };
 
 export type RoutineRunNow =
-  | { status: "started"; runId: string | null }
+  /** A retry can confirm a run that already finished before this press. */
+  | { status: "started"; runId: string | null; retried?: true }
   | { status: "already-running" }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   /** `weekLimit`: refused because its bot has used its tokens for the week. */

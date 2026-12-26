@@ -1819,12 +1819,12 @@ function BotRow({
             ? sameSkill(theirs, row.skill)
               ? W.hasSame
               : W.hasOwn(theirs.name)
-            : undefined;
+            : bot.theme;
   const look = { icon: <Avatar bot={bot} />, title: bot.name, testId: `skill-bot-${bot.id}` };
   // The bot whose own it is has it already: there is nothing to turn on or off.
   if (row.kind === "own" && row.skill.botId === bot.id)
     return (
-      <SettingsRow {...look}>
+      <SettingsRow {...look} line={bot.theme}>
         <span>{W.itsOwn}</span>
       </SettingsRow>
     );

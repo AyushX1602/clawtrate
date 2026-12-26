@@ -712,6 +712,18 @@ export const callSettleIdOf = (startId: string): string =>
 export const isCallSettleId = (id: unknown): id is string =>
   typeof id === "string" && /^call-settle:[0-9a-f]{32}$/.test(id);
 
+/**
+ * The same for a person's message: only one sent under such an id (`newSendId` in
+ * `@clawtrate/core`) can be settled, under its one matching id. Its `commandId` shows it to every
+ * app in the chat, so settling goes by who may write there, not by who knows the id.
+ */
+export const isMessageSendId = (id: unknown): id is string =>
+  typeof id === "string" && /^message-send:[0-9a-f]{32}$/.test(id);
+export const messageSettleIdOf = (sendId: string): string =>
+  `message-settle:${sendId.slice("message-send:".length)}`;
+export const isMessageSettleId = (id: unknown): id is string =>
+  typeof id === "string" && /^message-settle:[0-9a-f]{32}$/.test(id);
+
 /** A reaction is at most this many bytes in UTF-8. */
 /** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
 export const ITEM_INPUT_MAX_BYTES = 64 * 1024;
@@ -3494,11 +3506,14 @@ export interface T3CodeHere {
 export interface ShellTask extends Task {
   /** When its last message was stored; null when it has none. */
   lastMessageAt: number | null;
-  /** Its last message on one line, cut unless already a single plain system line. */
+  /**
+   * The last thing the person, the bot or another bot said, on one line and cut; empty when nobody
+   * said anything. No line of Clawtrate's own, except a routine's missed run, which is whole.
+   */
   preview: string;
   /** The complete literal line, including punctuation in the routine's name and zone. */
   previewPlain?: true;
-  /** When the last message records a missed run, the same facts the chat uses. */
+  /** When the preview is a missed run, the same facts the chat uses. */
   missedRun?: NonNullable<Message["missedRun"]> & { routineId: string };
   /** How many files `task.files` lists; absent from an engine before that read. */
   changedFiles?: number;
