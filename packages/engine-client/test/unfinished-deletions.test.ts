@@ -32,6 +32,7 @@ vi.mock("node:fs", async (load) => {
   return { ...fs, rmSync };
 });
 
+const UNLISTED = "It isn't on this list any more, and nothing was deleted.";
 const list = (me: Peer) => me.apply({ type: "listUnfinishedDeletions" });
 const finish = (me: Peer, id: string) => me.apply({ type: "finishDeletion", id });
 
@@ -276,6 +277,75 @@ it("#6133: dismissed, a deletion that failed before stays as it is and is listed
   expect(counted(home, "tasks")).toBe(1);
 });
 
+it("#6133: Delete on a row that another window dismissed is refused, and the bot isn't said to be gone", async () => {
+  const { first, home, me, botId, folder, again } = await setup();
+  await remove(me, botId, "Notes", false);
+  await first.close();
+  await before(home, [{ kind: "bot.purge", botId }]);
+  const { next, me: them } = await again();
+  const id = basename(folder);
+  expect(await list(them)).toMatchObject([{ id }]);
+  await them.apply({ type: "dismissDeletion", id });
+  await expect(finish(them, id)).rejects.toThrow(UNLISTED);
+  await next.close();
+  expect(existsSync(join(folder, "sheet.csv"))).toBe(true);
+  expect([counted(home, "bots"), counted(home, "tasks")]).toEqual([1, 1]);
+});
+
+it("#6133: Delete on a row that another bot's failed Undo took off the list is refused, and the bot isn't said to be gone", async () => {
+  const { first, home, me, botId, bots, again } = await setup();
+  first.clock.advance(1000);
+  const other = await bot(me, "Pens");
+  const folder = join(bots, ".removed", `${botId}-${first.clock.now()}`);
+  await remove(me, botId, "Notes", false);
+  first.clock.advance(1000);
+  await remove(me, other, "Pens", false);
+  await first.close();
+  await before(home, [{ kind: "bot.purge", botId }]);
+  const { next, me: them } = await again();
+  const id = basename(folder);
+  expect(await list(them)).toMatchObject([{ id }]);
+  await next.close();
+  await before(home, [{ kind: "bot.restore", botId: other }]);
+  const last = await again();
+  expect(await list(last.me)).toEqual([]);
+  await expect(finish(last.me, id)).rejects.toThrow(UNLISTED);
+  await last.next.close();
+  expect(existsSync(join(folder, "sheet.csv"))).toBe(true);
+  expect([counted(home, "bots"), counted(home, "tasks")]).toEqual([2, 2]);
+});
+
+it("#6133: Delete on a row while another app's own Delete for good of its bot runs is told so", async () => {
+  const { first, home, me, botId, folder, again } = await setup();
+  await remove(me, botId, "Notes", false);
+  await first.close();
+  await before(home, [{ kind: "bot.purge", botId }]);
+  const { me: them } = await again();
+  const id = basename(folder);
+  disk.held = folder;
+  await them.client.command("bot.purge", { botId });
+  expect(await list(them)).toEqual([]);
+  await expect(finish(them, id)).rejects.toThrow("It's being deleted.");
+  // It ends with the file still held, which the old row is told too.
+  await vi.waitFor(async () =>
+    expect(await list(them)).toMatchObject([{ name: "Notes", filesLeft: "busy" }]),
+  );
+  expect(await finish(them, id)).toEqual({ filesLeft: "busy" });
+});
+
+it("#6133: Delete on a row that another window's Delete finished is answered as finished", async () => {
+  const { first, home, me, botId, folder, again } = await setup();
+  await remove(me, botId, "Notes", false);
+  await first.close();
+  await before(home, [{ kind: "bot.purge", botId }]);
+  const { next, me: them } = await again();
+  expect(await finish(them, basename(folder))).toEqual({ folder: "deleted" });
+  expect(await finish(them, basename(folder))).toEqual({});
+  await next.close();
+  expect(existsSync(folder)).toBe(false);
+  expect([counted(home, "bots"), counted(home, "tasks")]).toEqual([0, 0]);
+});
+
 it("#6133: a failed Undo isn't taken for a deletion, nor one that any bot's Undo followed", async () => {
   const { first, home, me, botId, again } = await setup();
   first.clock.advance(1000);
@@ -408,7 +478,7 @@ for (const [name, late] of Object.entries(LATE)) {
     await before(home, [{ kind: "bot.purge", botId: other }], []);
     const { next, me: them } = await again();
     expect(await list(them)).toEqual([]);
-    expect(await finish(them, String(entry))).toEqual({});
+    await expect(finish(them, String(entry))).rejects.toThrow(UNLISTED);
     await next.close();
     expect(existsSync(folder)).toBe(false);
     expect(readFileSync(join(bots, ".removed", String(entry), "sheet.csv"), "utf8")).toBe("Mine");

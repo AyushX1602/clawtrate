@@ -11,11 +11,13 @@ import type { Payload } from "../types.ts";
 import type { BotPurged, UnfinishedDeletion } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { idAt } from "./files.ts";
+import { botWorkWaitingSql } from "./record.ts";
 import { dismissPurge, parentsGone, purgesLeft, type Result } from "./purge.ts";
 import { hasTrash, type TrashPlace } from "./trash.ts";
 
 const DISMISSED = "purge-dismissed:";
 const DELETING = "It's being deleted.";
+const UNLISTED = "It isn't on this list any more, and nothing was deleted.";
 
 /**
  * The removed bots whose permanent deletion failed. Only their Undo, that deletion or work that
@@ -51,6 +53,23 @@ export function failedPurges(db: DatabaseSync): { id: string; name: string; entr
     .map(({ id, name, entry }) => ({ id: String(id), name: String(name), entry: String(entry) }));
 }
 
+/** What became of a bot that isn't listed by `entry` any more; undefined once nothing is left. */
+export function unlisted(
+  db: DatabaseSync,
+  entry: string,
+): { value: Result } | { refused: string } | undefined {
+  const row = db
+    .prepare(
+      `SELECT ${botWorkWaitingSql("bots.id", "bot.purge")} AS deleting FROM bots
+       WHERE removed_entry = ?`,
+    )
+    .get(entry);
+  if (row !== undefined) return { refused: row.deleting === 1 ? DELETING : UNLISTED };
+  // Its bot went with another press, which left files under an id of their own.
+  const left = purgesLeft(db).find((each) => each.entry === entry);
+  return left && { value: { filesLeft: left.filesLeft } };
+}
+
 /**
  * Deletes one at the person's press. A bot still in the record goes as any other deleted for good,
  * and what is answered is what came of it.
@@ -62,7 +81,10 @@ export async function deleteUnfinished(
 ): Promise<{ value: Result } | { refused: string }> {
   const { record, botsRoot, trash, now } = options;
   const botId = record.unfinishedDeletions(botsRoot).find((each) => each.id === id)?.botId;
-  if (botId === undefined) return { value: await record.retryPurge(botsRoot, id, now, trash) };
+  if (botId === undefined) {
+    const became = record.unlistedDeletion(id);
+    return became ?? { value: await record.retryPurge(botsRoot, id, now, trash) };
+  }
   const { promise, resolve } = Promise.withResolvers<Result | "failed">();
   const stop = record.subscribe(({ kind, payload }) => {
     if (payload.botId !== botId) return;
