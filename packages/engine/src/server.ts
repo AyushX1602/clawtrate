@@ -3293,10 +3293,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.pendingBytes -= bytes;
       if ("pieces" in reply) {
         // A new follow gets its own replay. An old event would count as its answer.
-        if (
-          reply.eventsFor !== undefined &&
-          typeof connection.tasks.get(reply.eventsFor) !== "number"
-        )
+        if (reply.eventsFor !== undefined && Array.isArray(connection.tasks.get(reply.eventsFor)))
           continue;
         writeText(connection, reply.pieces, reply.out);
         continue;
@@ -4569,7 +4566,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         });
         texts.set(key, text);
       }
-      sendText(connection, text, undefined, event.kind === "task.deleted" ? undefined : taskId);
+      sendText(connection, text, undefined, taskId);
       // Nothing of a deleted task is sent after its deletion.
       if (event.kind === "task.deleted") unfollowTask(connection, event.taskId);
     }

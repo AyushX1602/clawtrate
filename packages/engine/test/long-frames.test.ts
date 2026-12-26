@@ -289,6 +289,23 @@ it("#5913: a queued live event cannot answer a later reopen of the same chat", a
   expect(await next()).toEqual({ t: "pong" });
 });
 
+it("#5913: deleting a running chat delivers its stop before its deletion while another opens", async () => {
+  const record = testRecord();
+  const a = chat(record, ...steps(1));
+  const b = chat(record);
+  const { app, next, drain, ping } = await stuck(record);
+  follow(app, a);
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: a });
+  follow(app, b);
+  await ping();
+  run(record, "task.delete", { taskId: a });
+  drain();
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: b });
+  expect(await next()).toEqual({ t: "pong" });
+  for (const kind of ["turn.stopping", "task.deleted"])
+    expect(await next()).toMatchObject({ t: "task.events", taskId: a, events: [{ kind }] });
+});
+
 it("#5913: a cursor in the future still gets a snapshot when the record catches up", async () => {
   const record = testRecord();
   const a = chat(record, ...steps(1));
