@@ -505,6 +505,36 @@ describe("a question whose computer can't be reached", () => {
     expect((await connects()).events).toEqual(["e1", "e2"]);
   });
 
+  it.each(["slack", "discord"] as const)(
+    "#5896: new chat ends only questions sent earlier in that chat on %s",
+    async (service) => {
+      const { connects, passes, room, told } = createRoom();
+      const sentAt = Date.now();
+      const threadId = service === "discord" ? "2" : "1";
+      await room.deliver(question("later", { service, threadId, sentAt: sentAt + 1 }));
+      await passes(SAY_MS);
+      expect(told).toContainEqual(["later", "held"]);
+      await passes(SECOND);
+      await room.deliver(question("earlier", { service, threadId, sentAt: sentAt - 1 }));
+      await room.deliver(question("tied", { service, threadId, sentAt }));
+      await room.deliver(question("other", { service, linkId: "link-2", sentAt: sentAt - 2 }));
+      if (service === "slack")
+        await room.deliver(question("beside", { service, threadId: "2", sentAt: sentAt - 3 }));
+      const reset = question("reset", { service, sentAt, text: "new chat", files: [] });
+      expect(await room.deliver(reset)).toBe("held");
+      const { events } = await connects((one) =>
+        one.eventId === "reset" ? "duplicate" : "running",
+      );
+      expect(events).toEqual([
+        ...(service === "slack" ? ["beside"] : []),
+        "other",
+        "tied",
+        "reset",
+        "later",
+      ]);
+    },
+  );
+
   it("#5721: is over with a Stop or a new chat in its own chat, and in no other", async () => {
     for (const [what, more] of [
       ["stop", { kind: "stop", text: undefined, files: undefined }],
@@ -514,15 +544,16 @@ describe("a question whose computer can't be reached", () => {
       const { connects, room } = createRoom();
       await room.deliver(question("e1"));
       await room.deliver(question("e2", { threadId: "2" }));
+      const last = question("e3", { ...more, sentAt: Date.now() + (what === "stop" ? -1 : 1) });
       const {
         files: _,
         text: _text,
         ...bare
-      } = question("e3", more) as unknown as {
+      } = last as unknown as {
         files?: unknown;
         text?: unknown;
       };
-      await room.deliver((what === "new chat" ? question("e3", more) : bare) as ChatDelivery);
+      await room.deliver((what === "new chat" ? last : bare) as ChatDelivery);
       const { events } = await connects();
       expect(events, what).toEqual(what === "new chat" ? ["e2", "e3"] : ["e2"]);
     }
