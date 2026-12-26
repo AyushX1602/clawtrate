@@ -314,6 +314,8 @@ test("#6374: over a person's own picture, the Context line stands on the date's 
   expect(context.ground).toBe(date.ground);
   expect(Math.abs(context.middle - date.middle)).toBeLessThanOrEqual(1);
   expect(context.bottom).toBeLessThan(date.top);
+  await page.mouse.move(0, 0);
+  await expect(page).toHaveScreenshot("own-picture-context-dark-1440.png");
 });
 
 test("setting a local picture enables Extended and one Undo restores both the theme and Colors only", async ({
