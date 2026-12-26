@@ -18,8 +18,9 @@ import {
   type ReadStamp,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
+import { botNotYet } from "./asks-not-yet.ts";
 import {
   elsewhereLine,
   copyUnavailable,
@@ -52,7 +53,7 @@ export function DuplicateBot({
 }: {
   bot: Pick<Bot, "id" | "name" | "worksOn">;
   /** The bots the app holds: whether the engine's refusal is of the name. */
-  bots: readonly Pick<Bot, "id" | "name" | "worksOn">[];
+  bots: readonly Pick<Bot, "id" | "name" | "worksOn" | "permissions">[];
   connection: ConnectionState;
   machines: readonly WorkMachine[] | undefined;
   /** `open`: the copy to open, once it is made. `said`: as for Import a bot. */
@@ -119,6 +120,13 @@ export function DuplicateBot({
 
   const sourceName = "source" in phase ? phase.source.name : bot.name;
   const busy = phase.at === "making";
+  const machine = machines?.find((each) => each.id === bot.worksOn);
+  const here = bots.find((each) => each.id === bot.id);
+  const notYet = useClawtrateSelector((state) =>
+    here && (here.permissions === "ask" || machine?.asksNotYet?.limited)
+      ? botNotYet(state, here)
+      : null,
+  );
 
   const halfWay = (source: BotCopySource, press: Press, why: HalfWayAt) => {
     if (live.current) setPhase({ at: "half-way", source, press, why });
@@ -208,7 +216,6 @@ export function DuplicateBot({
     </button>
   );
 
-  const here = bots.find((each) => each.id === bot.id);
   const why =
     !here || here.worksOn !== bot.worksOn
       ? `${bot.name} changed. Close this dialog and open Duplicate again.`
@@ -252,11 +259,11 @@ export function DuplicateBot({
     const making = phase.at === "making";
     const named = copyName(name);
     const nameRefused = phase.at === "form" && refused !== null;
-    const machine = machines?.find((each) => each.id === bot.worksOn);
     const canSend =
       !making &&
       !why &&
       !nameRefused &&
+      notYet === null &&
       named !== null &&
       sameStamp(gatewayStamp(connection), source.stamp) &&
       connection.connectedAt === source.stamp.connectedAt;
@@ -302,6 +309,11 @@ export function DuplicateBot({
         {!making && why && (
           <Note tone="warn">
             <p>{why}</p>
+          </Note>
+        )}
+        {!making && !why && notYet !== null && (
+          <Note tone="warn" testId="copy-not-yet">
+            <p>{notYet}</p>
           </Note>
         )}
         {/* What kept the copy from being made, above the press that asked. */}
@@ -353,7 +365,7 @@ export function DuplicateBot({
             needs={copyUnavailable(sourceName, "needs-admin")!}
             onFound={(copy) => onClose(copy, madeWords(phase.press.name))}
             onRefused={(message) => refusedNow(phase.source, message)}
-            cannotRetry={why}
+            cannotRetry={why ?? notYet}
             onRetry={(earlier) => send(phase.source, { ...phase.press, earlier })}
             onClose={() => close()}
             onSay={setSaid}
