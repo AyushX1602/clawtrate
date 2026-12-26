@@ -240,6 +240,7 @@ export interface BotView {
   folderChecks: FolderChecks;
   bot(id: string): BotRow | undefined;
   bots(): BotRow[];
+  wasPurged(id: string): boolean;
   /** The machine a bot still arriving comes from, by its session's id; undefined for any other. */
   arrivingFrom(id: string): string | undefined;
   /** Whether file work queued for the bot has not settled yet. */
@@ -525,6 +526,8 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
       return row === undefined ? undefined : toBot(row, botsRoot);
     },
     bots: () => listBotRows(db, botsRoot),
+    wasPurged: (id) =>
+      db.prepare("SELECT 1 FROM purged_picture_revs WHERE bot_id = ?").get(id) !== undefined,
     arrivingFrom(id) {
       const row = db.prepare(`SELECT source, ${ARRIVING} FROM bots WHERE id = ?`).get(id);
       if (row?.arriving !== 1) return undefined;
@@ -1307,7 +1310,7 @@ function newOn(state: StateView, { events, effects }: Exclude<Decision, { refuse
   const agents: unknown[] = [];
   const goes = events.find((event) => event.kind === "bot.relocated")?.payload;
   for (const { kind, payload } of events) {
-    if (kind === "bot.reserved") agents.push((payload.bot as Bot).agent);
+    if (kind === "bot.reserved" && goes?.worksOn == null) agents.push((payload.bot as Bot).agent);
     if (kind !== "bot.set") continue;
     const row = state.bot(String(payload.botId));
     // Work on another computer runs on that computer's agents.
@@ -1435,6 +1438,27 @@ export const heldToAsking =
       : { refused: asksNow(row.name, agent) };
   };
 
+type MachineAtPress = {
+  known?: boolean;
+  name?: string;
+  runs?: boolean;
+  two?: boolean;
+  connected?: boolean;
+  reported?: boolean;
+  ready?: string[];
+  tooOldToAsk?: Record<string, string[]>;
+};
+
+function cantAskThere(row: BotRow, agent: BotAgent, there: MachineAtPress) {
+  const tooOld = there.tooOldToAsk?.[agent] ?? [];
+  const unasked = leftToAsk(row.askFirst, row.rules?.deny ?? []).filter((pattern) =>
+    tooOld.includes(askKindOf(pattern)),
+  );
+  return unasked.length > 0
+    ? tooOldToAskLine(there.name ?? "that machine", unasked, row.name)
+    : undefined;
+}
+
 /**
  * What `bot.duplicate` does. `ownTurn`: the run a bot makes the copy in. When it copies itself, its
  * agent waits on the call there, so that run alone keeps no copy from being made.
@@ -1451,10 +1475,25 @@ export const duplicateBot = (
     if (source === undefined) return { refused: "That bot does not exist." };
     if (source.status === "creating") return { refused: "That bot is still being made." };
     if (source.status !== "ready") return { refused: `That bot is ${source.status}.` };
-    // A copy works on this computer: made of one that doesn't, it would move without a word.
-    if (source.worksOn !== null) {
-      const works = `${source.name} works on another computer`;
-      return { refused: `${works}, so Clawtrate can't duplicate it yet.` };
+    const { worksOn } = source;
+    if (worksOn !== null && command.payload.worksOn === undefined) {
+      return {
+        refused: `${source.name} works on another computer, so Clawtrate can't duplicate it yet.`,
+      };
+    }
+    if (worksOn !== (command.payload.worksOn ?? null))
+      return { refused: `${source.name} changed computers. Open Duplicate again.` };
+    if (worksOn !== null) {
+      const there = (command.payload.there ?? {}) as MachineAtPress;
+      if (!there.known) return { refused: MACHINE_GONE_LINE };
+      if (!there.runs) return { refused: REMOTE_TURNS_OFF };
+      if (there.two) return { refused: moveFromTwoLine(there.name) };
+      if (!there.connected || !there.reported || !there.ready?.includes(source.agent))
+        return {
+          refused: `${source.name} can't run on ${there.name ?? "that computer"} right now. Try again when it's connected and signed in.`,
+        };
+      const refused = cantAskThere(source, source.agent, there);
+      if (refused) return { refused };
     }
     // Its files are read as they are: never while its agent may be writing them.
     if (state.botActiveTurns(source.id).some((id) => id !== ownTurn))
@@ -1466,7 +1505,11 @@ export const duplicateBot = (
     // A bot a newer build made on an agent this one doesn't offer is never copied.
     if (!isOffered(agent)) return { refused: NOT_OFFERED_LINE };
     const bot: Bot = {
-      id: freeId((id) => idTaken(state, id), folderFor(name)),
+      // The other computer may still have the purged bot's working folder under its id.
+      id: freeId(
+        (id) => idTaken(state, id) || (worksOn !== null && state.wasPurged(id)),
+        folderFor(name),
+      ),
       name,
       ...withLabel(label),
       picture,
@@ -1497,6 +1540,9 @@ export const duplicateBot = (
             ...(!source.usesProfile && { usesProfile: false }),
           },
         },
+        ...(worksOn === null
+          ? []
+          : [{ kind: "bot.relocated", payload: { botId: bot.id, worksOn } }]),
         ...(closedTo === null
           ? []
           : [{ kind: "bot.closed", payload: { botId: bot.id, closedTo } }]),
@@ -1779,16 +1825,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.relocate": (state, command, newId) =>
     decide(() => {
       const { worksOn, subscription } = command.payload;
-      const there = (command.payload.there ?? {}) as {
-        known?: boolean;
-        name?: string;
-        runs?: boolean;
-        two?: boolean;
-        connected?: boolean;
-        reported?: boolean;
-        ready?: string[];
-        tooOldToAsk?: Record<string, string[]>;
-      };
+      const there = (command.payload.there ?? {}) as MachineAtPress;
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
       if (row.arriving) return { refused: STILL_ARRIVING };
@@ -1814,13 +1851,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (!(there.ready ?? []).includes(found.id)) {
         return { refused: signedOutThereLine(AGENT_NAMES[found.agent], there.name, row.name) };
       }
-      const tooOld = there.tooOldToAsk?.[found.agent] ?? [];
-      const unasked = leftToAsk(row.askFirst, row.rules?.deny ?? []).filter((pattern) =>
-        tooOld.includes(askKindOf(pattern)),
-      );
-      if (unasked.length > 0) {
-        return { refused: tooOldToAskLine(there.name ?? "that machine", unasked, row.name) };
-      }
+      const refused = cantAskThere(row, found.agent, there);
+      if (refused) return { refused };
       // Another agent starts on that agent's own default, as a new bot on it would.
       const other = found.agent === row.agent ? {} : { agent: found.agent, effort: null };
       const model =

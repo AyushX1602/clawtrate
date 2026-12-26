@@ -1345,6 +1345,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const sendsFiles = machines?.sendsFiles(machine.id);
       const modelsMark = machines?.allModels(machine.id)?.mark ?? undefined;
       const says = {
+        ...(machines && { canDuplicate: true as const }),
         ...(machines?.bringing(machine.id) === true && { bringing: true as const }),
         ...(sendsFiles !== undefined && { sendsFiles }),
         ...(modelsMark !== undefined && { modelsMark }),
@@ -2252,6 +2253,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     putBack = false,
     /** For the Undo of an app's own setting alone: whether it is this person's (`isTheirApp`). */
     theirs?: boolean,
+    looked = false,
   ): ServerFrame => {
     const { id, kind, payload } = frame;
     if (id.startsWith(REPORT_ID_PREFIX))
@@ -2479,8 +2481,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const given =
         kind === "call.start"
           ? { ...payload, startedBy: deviceId ?? null }
-          : kind === "bot.relocate"
-            ? { ...payload, there: thereNow(payload.worksOn) }
+          : kind === "bot.relocate" || (kind === "bot.duplicate" && payload.worksOn != null)
+            ? { ...payload, there: thereNow(payload.worksOn, kind === "bot.relocate" || looked) }
             : // Only the server knows whether the person's app has put a computer's name back.
               kind === "setting.undo"
               ? { ...payload, putBack }
@@ -2804,7 +2806,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * What a role is judged by for a command of `kind`: the Undo of what a bot did to its own skill is
    * for whoever may remove and put back that skill in its settings.
    */
-  const judgedAs = (kind: string, { changeId }: Payload): string => {
+  const judgedAs = (kind: string, { changeId, worksOn }: Payload): string => {
+    if (kind === "bot.duplicate" && worksOn != null) return "bot.relocate";
     if (kind !== "setting.undo" || typeof changeId !== "string") return kind;
     const change = record.view((state) => state.settingChange(changeId))?.change;
     return change !== undefined && isOwnSkillKey(change.setting) ? "bot.skill.undo" : kind;
@@ -3406,12 +3409,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * one sign-in a machine runs, with what Clawtrate there is too old to ask about (`tooOldToAsk`);
    * for this engine (null), its own signed-in subscriptions.
    */
-  const thereNow = (worksOn: unknown): Payload => {
+  const thereNow = (worksOn: unknown, reported = true): Payload => {
     if (worksOn === null) return { known: true, ready: readyHere() };
     const machine = devices.list(deviceConnected, "machines").find(({ id }) => id === worksOn);
     if (machine === undefined) return { known: false };
     const linked = machines?.linked(machine.id) === true;
-    const signIns = linked ? machines!.signIns(machine.id) : undefined;
+    const signIns = linked && reported ? machines!.signIns(machine.id) : undefined;
     const ready = Object.entries(signIns ?? {}).flatMap(([agent, state]) =>
       state === "ready" ? [agent] : [],
     );
@@ -3700,7 +3703,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // The Undo of an app's own setting goes by whose device that app is on.
         const own = frame.kind === "setting.undo" ? appChange(frame.payload) : undefined;
         const theirs = own && isTheirApp(connection, own);
-        const answer = (role: Standing | undefined, putBack = false): void => {
+        const answer = (role: Standing | undefined, putBack = false, looked = false): void => {
           if (role === "removed") return refuseRemoved(connection);
           const scopes = scopesFor(role, most);
           const local = isLocalOwner(connection, scopes, deviceId);
@@ -3713,6 +3716,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             viewerOf(connection),
             putBack,
             theirs,
+            looked,
           );
           // Which app a message came from, a new task's first one and an answer to a bot's question
           // too, so a bot's list of computers asks that one, and the app's own settings only that
@@ -3733,11 +3737,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // one signed out there since it last said is seen (#2534). Whose device asks is read again
         // after it, as at each request.
         const { worksOn } = frame.payload;
-        const onto =
-          frame.kind === "bot.relocate" && typeof worksOn === "string" ? worksOn : undefined;
-        const may =
-          scopes.includes("manage") &&
-          roleRefusal(role, judgedAs(frame.kind, frame.payload)) === undefined;
+        const kind = judgedAs(frame.kind, frame.payload);
+        const onto = kind === "bot.relocate" && typeof worksOn === "string" ? worksOn : undefined;
+        const may = scopes.includes("manage") && roleRefusal(role, kind) === undefined;
         // The Undo of a paired device's new name, or of what a bot did to its own skill: the server has
         // the name, or the folder, and puts it back.
         const back =
@@ -3771,8 +3773,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               ? askedAgain(frame.kind, frame.payload)
               : undefined;
         if (waits === undefined) return answer(role);
-        return void waits.then(() => {
-          if (!connection.gone.signal.aborted) answer(standing(most, deviceId));
+        return void waits.then((looked) => {
+          if (!connection.gone.signal.aborted)
+            answer(standing(most, deviceId), false, looked === true);
         });
       }
       case "read":

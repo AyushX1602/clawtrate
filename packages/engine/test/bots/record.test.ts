@@ -2582,7 +2582,61 @@ describe("a copy of a bot", () => {
     expect(readdirSync(w.root).sort()).toEqual([...folders, "later"].sort());
   });
 
-  it("refuses a source that works on another computer and leaves nothing, and copies it once it is back", async () => {
+  it("#6247: a copy works on the same computer from reservation, even on a retry", async () => {
+    const w = worked();
+    await w.source({ ...NOTES, instructions: "Keep it short.\n" });
+    const there = { known: true, runs: true, connected: true, reported: true, ready: ["codex"] };
+    const on = { botId: "notes", worksOn: "air", subscription: "codex", there };
+    expect(commit(w.record, "bot.relocate", on).receipt.status).toBe("accepted");
+    const copy = { botId: "notes", name: "Copy", worksOn: "air", there };
+    const first = commit(w.record, "bot.duplicate", copy, "copy-on-air");
+    expect(first.receipt.status).toBe("accepted");
+    const copied = () => w.record.view((state) => state.bot("copy"));
+    expect(copied()).toMatchObject({
+      worksOn: "air",
+      status: "creating",
+      subscriptionChosen: false,
+    });
+    await w.worker.drain();
+    expect(copied()).toMatchObject({ worksOn: "air", status: "ready", subscription: "codex" });
+    expect(readFileSync(join(w.root, "copy", "AGENTS.md"), "utf8")).toBe("Keep it short.\n");
+    const back = { ...on, worksOn: null };
+    expect(commit(w.record, "bot.relocate", back, "back").receipt.status).toBe("accepted");
+    expect(commit(w.record, "bot.duplicate", copy, "copy-on-air").receipt).toEqual(first.receipt);
+    expect(w.duplicate({ ...copy, name: "Late" }).receipt.status).toBe("refused");
+    expect(copied()?.worksOn).toBe("air");
+    expect(w.record.view((state) => state.bot("late"))).toBeUndefined();
+  });
+
+  it("#6247: a different or unavailable computer leaves no copy, task or folder", async () => {
+    const w = worked();
+    await w.source();
+    const there = { known: true, runs: true, connected: true, reported: true, ready: ["codex"] };
+    const on = { botId: "notes", worksOn: "air", subscription: "codex", there };
+    expect(commit(w.record, "bot.relocate", on).receipt.status).toBe("accepted");
+    const before = w.record.shell();
+    const folders = readdirSync(w.root).sort();
+    for (const change of [
+      { worksOn: "studio" },
+      { there: undefined },
+      ...[
+        { runs: false },
+        { connected: false },
+        { two: true },
+        { known: false },
+        { reported: false },
+        { ready: [] },
+      ].map((part) => ({ there: { ...there, ...part } })),
+    ]) {
+      expect(w.duplicate({ ...on, name: "Copy", ...change }).receipt.status).toBe("refused");
+    }
+    await w.worker.drain();
+    expect(w.record.shell().tasks).toEqual(before.tasks);
+    expect(w.record.shell().bots).toEqual(before.bots);
+    expect(readdirSync(w.root).sort()).toEqual(folders);
+  });
+
+  it("an older app never duplicates a bot on another computer and copies it once it is back", async () => {
     const w = worked();
     await w.source();
     const there = {

@@ -2052,28 +2052,35 @@ describe("#3617: what each role may ask for", () => {
       expect(e.said(id)).toEqual({ person: "sam", allowed: "operate" });
   });
 
-  it("#3617: a bot's move goes by the role its person has once the other computer has answered", async () => {
-    const e = engine();
-    addPerson(e.db, "noor", "owner");
-    const credential = deviceOf(e, "noor", DEVICES);
-    const looking = Promise.withResolvers<void>();
-    const looked = Promise.withResolvers<void>();
-    const machines = {
-      look: () => (looking.resolve(), looked.promise),
-      linked: () => false,
-      bringing: () => false,
-      signIns: () => undefined,
-      subscribe: () => () => {},
-    };
-    const server = await serve(e.record, { machines: machines as never });
-    const { peer } = await welcomed(server.port, { credential });
-    const move = { botId: e.ada, worksOn: "loft", subscription: "codex" };
-    const moved = request(peer, "command", "bot.relocate", move);
-    await looking.promise;
-    e.db.prepare("UPDATE people SET role = 'member' WHERE id = 'noor'").run();
-    looked.resolve();
-    expect(await moved).toMatchObject({ ok: false, reason: "not allowed" });
-  });
+  it.each(["bot.relocate", "bot.duplicate"])(
+    "#3617: %s goes by the person's role once the other computer has answered",
+    async (kind) => {
+      const e = engine();
+      addPerson(e.db, "noor", "owner");
+      const credential = deviceOf(e, "noor", DEVICES);
+      const looking = Promise.withResolvers<void>();
+      const looked = Promise.withResolvers<void>();
+      const machines = {
+        look: () => (looking.resolve(), looked.promise),
+        linked: () => false,
+        bringing: () => false,
+        signIns: () => undefined,
+        subscribe: () => () => {},
+      };
+      const server = await serve(e.record, { machines: machines as never });
+      const { peer } = await welcomed(server.port, { credential });
+      const move = {
+        botId: e.ada,
+        worksOn: "loft",
+        ...(kind === "bot.duplicate" ? { name: "Copy" } : { subscription: "codex" }),
+      };
+      const moved = request(peer, "command", kind, move);
+      await looking.promise;
+      e.db.prepare("UPDATE people SET role = 'member' WHERE id = 'noor'").run();
+      looked.resolve();
+      expect(await moved).toMatchObject({ ok: false, reason: "not allowed" });
+    },
+  );
 
   it("#3617: where this Mac isn't shared, only the owner's own app says no to its use, skipping its card too", async () => {
     const e = engine();

@@ -124,7 +124,7 @@ import {
 } from "../src/work.ts";
 import { memoryKeychain } from "../src/connections/keychain.ts";
 import type { ComputerHost } from "../src/computer.ts";
-import { FOLLOW_LOOK_MS } from "../src/agents/setup.ts";
+import { FOLLOW_LOOK_MS, LOOK_DEADLINE_MS } from "../src/agents/setup.ts";
 import { CANT_ASK_REFUSED } from "../src/devices/roles.ts";
 import { addPerson, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
@@ -912,6 +912,79 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     });
     expect((await call("read_task", { task_id: other })).text).toContain("Shipment report");
     expect((await call("start_brief")).text).toContain("Shipment report");
+  });
+
+  it("#6247: a computer that stops answering can't make a copy under its last sign-in", async () => {
+    const ready = { found: true, signedIn: true } as const;
+    const agent = Object.assign(scripted(), { look: async () => ready });
+    const at = await machineAndHome(agent);
+    await settle(async () => {
+      expect((await shellNow(at.me)).machines).toMatchObject([{ agents: [{ state: "ready" }] }]);
+    });
+    const asked = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<typeof ready>();
+    agent.look = () => (asked.resolve(), reply.promise);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const copy = command(at.me, "bot.duplicate", {
+        botId: at.botId,
+        worksOn: at.machineId,
+        name: "Twin",
+      });
+      await asked.promise;
+      vi.advanceTimersByTime(LOOK_DEADLINE_MS);
+      expect(await copy).toMatchObject({ ok: false, reason: expect.stringContaining("can't run") });
+    } finally {
+      vi.useRealTimers();
+      reply.resolve(ready);
+    }
+    expect(await botNow(at.me, "Twin")).toBeUndefined();
+  });
+
+  it("#6247: a copy starts on the source computer with a fresh folder even after a purge", async () => {
+    const agent = Object.assign(scripted([], []), {
+      look: async () => ({ found: true, signedIn: true }) as const,
+    });
+    const at = await machineAndHome(agent);
+    await settle(async () => {
+      expect((await shellNow(at.me)).machines).toMatchObject([{ agents: [{ state: "ready" }] }]);
+    });
+    const copy = async () => {
+      const result = await command(at.me, "bot.duplicate", {
+        botId: at.botId,
+        name: "Twin",
+        worksOn: at.machineId,
+      });
+      expect(result).toMatchObject({ ok: true });
+      const id = (result.made as string[])[0]!;
+      await settle(async () =>
+        expect(await botNow(at.me, "Twin")).toMatchObject({
+          id,
+          status: "ready",
+          worksOn: at.machineId,
+        }),
+      );
+      const main = (await shellNow(at.me)).tasks.find((task) => task.botId === id && task.isMain)!;
+      expect(
+        await command(at.me, "message.send", { taskId: main.id, text: "Hello" }),
+      ).toMatchObject({ ok: true });
+      await settle(async () =>
+        expect((await snapshot(at.me, main.id)).turns).toMatchObject([{ status: "finished" }]),
+      );
+      return id;
+    };
+    const botId = await copy();
+    writeFileSync(join(agent.opened[0]!.cwd, "previous.txt"), "A previous bot's note.");
+    expect(await command(at.me, "bot.remove", { botId })).toMatchObject({ ok: true });
+    await settle(async () =>
+      expect(await botNow(at.me, "Twin")).toMatchObject({ status: "removed" }),
+    );
+    expect(await command(at.me, "bot.purge", { botId })).toMatchObject({ ok: true });
+    await settle(async () => expect(await botNow(at.me, "Twin")).toBeUndefined());
+    await copy();
+    expect(agent.opened).toHaveLength(2);
+    expect(readdirSync(agent.opened[1]!.cwd)).not.toContain("previous.txt");
+    expect(at.atHome).toEqual([]);
   });
 
   it("#2531: a remote turn has no make_bot, so it can't make a bot that works at home for it", async () => {
