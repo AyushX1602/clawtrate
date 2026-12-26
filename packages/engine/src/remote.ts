@@ -149,9 +149,9 @@ export interface MachineHub {
    * Asks a linked machine that says its sign-ins to look at them again, and settles once it has
    * said them, or after `LOOK_DEADLINE_MS`, or once its link is gone: what it said is then
    * `signIns`. At once for a machine not linked or that says none. True only when it said them.
-   * With `first`, one linked that has said none yet is waited for too, as just after it linked.
+   * `first` also waits for a machine's first report. `fresh` needs a check begun after the request.
    */
-  look(machineId: string, first?: boolean): Promise<boolean>;
+  look(machineId: string, wait?: "first" | "fresh"): Promise<boolean>;
   /** Which agents' bots can't ask before changes there yet, as it last said, also while it is away. */
   asksNotYet(machineId: string): AsksNotYetThere | undefined;
   /** Drops what a machine said, once it no longer works for this engine. */
@@ -908,10 +908,9 @@ function finishLook(link: Link, said: boolean): void {
 }
 
 /** Asks a linked machine to look at its programs again, and settles as `MachineHub.look` says. */
-const looked = (link: Link, share = false): Promise<boolean> =>
+const looked = (link: Link, fresh = false): Promise<boolean> =>
   new Promise((resolve) => {
-    // Model lists can share the current check, including the first report on linking.
-    const batch = (share || !link.signIns) && link.checking ? link.checking.batch : link.looks;
+    const batch = !fresh && link.checking ? link.checking.batch : link.looks;
     const timer = setTimeout(() => {
       settle(false);
       if (link.checking?.batch === batch && !batch.size) {
@@ -1712,11 +1711,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     models: (machineId, agent) => listed.get(machineId)?.get(agent),
     allModels: (machineId) => shownLists.get(machineId),
     asksNotYet: (machineId) => options.asksNotYet?.(machineId),
-    look(machineId, first = false) {
+    look(machineId, wait) {
       const link = links.get(machineId);
-      if (link?.ready !== true || (link.signIns === undefined && !first))
+      if (link?.ready !== true || (link.signIns === undefined && wait !== "first"))
         return Promise.resolve(false);
-      return looked(link, first);
+      return looked(link, wait === "fresh");
     },
     forget(machineId) {
       for (const said of [sending, listed, shownLists]) said.delete(machineId);
