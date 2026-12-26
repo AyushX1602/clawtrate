@@ -1490,6 +1490,40 @@ describe("#6218: a run that began and waits again, when its person is removed or
     );
   });
 
+  it("#6218: a run its person had stopped isn't said to be stopped once more as they are removed", async () => {
+    const e = await engine();
+    e.team();
+    const { taskId, turnId } = e.running(e.chat(FROM.kit), FROM.kit);
+    e.done("turn.stop", { turnId }, FROM.kit);
+    e.done("person.remove", { personId: "kit" }, FROM.me);
+    const { messages } = e.record.snapshot(taskId);
+    expect(messages.filter(({ line }) => line?.kind === "run-stopped")).toHaveLength(1);
+  });
+
+  it.each([
+    ["with the person removed is kept as stopped", "person.remove", { personId: "kit" }, "stopped"],
+    [
+      "with its Manager made a Member goes in a run of its own, by their role then",
+      "person.role.set",
+      { personId: "kit", role: "member" },
+      "queued",
+    ],
+  ])("#6218: a message that comes back %s", async (_, kind, payload, status) => {
+    const e = await engine();
+    e.team();
+    const { taskId, turnId } = e.running(e.chat(FROM.kit), FROM.kit);
+    const [sent] = e.done("message.send", { taskId, text: "And then?" }, FROM.kit).events;
+    const { messageId } = sent!.payload;
+    e.done(kind, payload, FROM.me);
+    expect(e.record.snapshot(taskId).turns).toMatchObject([{ id: turnId, stopRequested: true }]);
+    e.done("turn.end", { turnId, status: "stopped" });
+    e.done("message.requeue", { messageId, refused: true });
+    expect(e.record.snapshot(taskId).turns).toMatchObject([
+      { id: turnId, status: "stopped" },
+      { messageId, status },
+    ]);
+  });
+
   it("#6218: a Manager made a Member keeps a run that waits again, which goes by their role then", async () => {
     const e = await engine();
     e.team();

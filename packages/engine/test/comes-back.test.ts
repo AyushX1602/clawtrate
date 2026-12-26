@@ -4,7 +4,7 @@
 // stand-in for the program.
 import { join } from "node:path";
 import { ScriptedAgent, type AgentAdapter, type AgentEvent } from "@clawtrate/agents";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
 import { PROGRAM_ENDED_WAIT_MS } from "../src/turns/recovery.ts";
@@ -13,8 +13,12 @@ import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 /** One start of the program: what its runs began with, and what the test has it do. */
 interface Program {
   readonly given: string[];
+  /** What it was sent while it ran, and never takes. */
+  readonly sent: string[];
   starts(): void;
   ends(): void;
+  /** Answers the Stop it was asked. */
+  stops(): void;
 }
 
 /** The program: each start waits for the test, or with `works` starts and answers by itself. */
@@ -29,12 +33,20 @@ function agent() {
       const emit = (event: AgentEvent) => listeners.forEach((listener) => listener(event));
       const started = Promise.withResolvers<void>();
       let over = false;
+      const onItsWay: (() => void)[] = [];
+      let stopped = () => {};
+      let asked = false;
+      const leaves = () => onItsWay.splice(0).forEach((left) => left());
       const program: Program = {
         given: [],
+        sent: [],
+        stops: () => stopped(),
         starts: () => started.resolve(),
         ends() {
           if (over) return;
           over = true;
+          if (asked) stopped();
+          leaves();
           emit({ type: "session", status: "closed" });
           started.resolve();
         },
@@ -49,13 +61,23 @@ function agent() {
         started: () => started.promise,
         async startTurn({ turnId, text }) {
           program.given.push(text.split("\n").at(-1)!);
+          stopped = () => {
+            leaves();
+            emit({ type: "turn_ended", turnId, outcome: "stopped" });
+          };
           emit({ type: "turn_started", turnId });
           if (at.works) emit({ type: "turn_ended", turnId, outcome: "finished" });
         },
-        async steerTurn() {
-          throw new Error("It takes nothing while it runs.");
+        async steerTurn({ text, written }) {
+          program.sent.push(text);
+          written?.();
+          await new Promise<void>((_, reject) =>
+            onItsWay.push(() => reject(new Error("It never took it."))),
+          );
         },
-        async interruptTurn() {},
+        async interruptTurn() {
+          asked = true;
+        },
         async respond() {},
         async close() {
           program.ends();
@@ -148,7 +170,17 @@ async function secondStarts() {
   await opens(2);
   await stand("First: process-ended", "Second: running");
   const given = () => at.programs.flatMap((program) => program.given);
-  return { at, botId, taskId, command, send, stand, opens, runOn, given };
+  /** Time passes, and no program opens. */
+  const startsNone = async () => {
+    const { length } = at.programs;
+    for (let i = 0; i < 4; i += 1) {
+      await settled();
+      clock.advance(PROGRAM_ENDED_WAIT_MS);
+    }
+    await settled();
+    expect(at.programs).toHaveLength(length);
+  };
+  return { at, botId, taskId, command, send, stand, opens, startsNone, runOn, given };
 }
 
 it.each([
@@ -174,3 +206,66 @@ it.each([
     expect(e.given()).toEqual(["First", "Extra"]);
   },
 );
+
+const GONE = {
+  "its chat is archived": {
+    ends: ["task.archive", "stop"],
+    back: "task.restore",
+  },
+  "its bot is deleted": {
+    ends: ["bot.remove", "stopWork"],
+    back: "bot.restore",
+  },
+} as const;
+
+describe.each(Object.entries(GONE))("#6218: a message that comes back once %s", (_, how) => {
+  const both = async () => {
+    const e = await secondStarts();
+    await e.send("Extra");
+    await e.stand("First: process-ended", "Second: running", "Extra: in another run");
+    const { botId, taskId } = e;
+    const which = how.back === "task.restore" ? { taskId } : { botId };
+    return {
+      ...e,
+      leaves: () => e.command(how.ends[0], { ...which, [how.ends[1]]: true }),
+      isBack: () => vi.waitFor(() => e.command(how.back, which)),
+    };
+  };
+
+  it.each([
+    ["before the program ended", true],
+    ["after that", false],
+  ])("#6218: starts no run, then or once it is back: %s", async (__, first) => {
+    const e = await both();
+    if (first) await e.leaves();
+    e.at.programs[1]!.ends();
+    if (!first) {
+      await e.stand("First: process-ended", "Second: queued", "Extra: queued");
+      await e.leaves();
+    }
+    e.at.works = true;
+    await e.startsNone();
+    await e.isBack();
+    await e.startsNone();
+    await e.stand("First: process-ended", "Second: stopped", "Extra: stopped");
+    expect(e.given()).toEqual(["First"]);
+  });
+
+  it.each([
+    ["before it is back", true],
+    ["after", false],
+  ])("#6218: starts no run, with the program's answer to the stop %s", async (__, first) => {
+    const e = await both();
+    e.at.programs[1]!.starts();
+    await vi.waitFor(() => expect(e.at.programs[1]!.sent).toEqual(["Extra"]));
+    await e.leaves();
+    await settled();
+    if (first) e.at.programs[1]!.stops();
+    await e.isBack();
+    e.at.programs[1]!.stops();
+    e.at.works = true;
+    await e.startsNone();
+    await e.stand("First: process-ended", "Second: stopped", "Extra: stopped");
+    expect(e.given()).toEqual(["First", "Second"]);
+  });
+});

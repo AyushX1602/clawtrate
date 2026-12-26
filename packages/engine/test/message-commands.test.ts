@@ -932,6 +932,40 @@ describe("#6218: Stop of a run whose program ended before it was given its messa
     return { messageId, turnId, isThere };
   };
 
+  it.each([
+    ["the run goes on", [], "stopped"],
+    ["the person had stopped it", ["stop"], "stopped"],
+    ["the run waits to go again", ["back"], "stopped"],
+    ["the bot may have it", [], "failed"],
+  ] as const)(
+    "#6218: a message sent into a run that comes back after an archive and a restore starts nothing, when %s",
+    (_, before, status) => {
+      const e = turnsRecord();
+      const { turnId } = e.send("Print this");
+      e.commit("turn.begin", { turnId, canSteer: true });
+      const { messageId } = e.commit("message.send", { taskId: e.taskId, text: "And this" })
+        .events[0]!.payload;
+      const steps = {
+        stop: () => e.commit("turn.stop", { turnId }),
+        back: () => e.commit("turn.requeue", { turnId }),
+      };
+      for (const step of before) expect(refusal(steps[step]())).toBe("accepted");
+      e.commit("task.archive", { taskId: e.taskId, stop: true });
+      e.commit("task.restore", { taskId: e.taskId });
+      e.commit("turn.end", { turnId, status: "stopped" });
+      // One the program was given and said nothing of asks to check first, as any does.
+      const unsaid = status === "failed";
+      if (unsaid) e.commit("message.hand", { messageId });
+      e.commit("message.requeue", { messageId, ...(!unsaid && { refused: true }) });
+      const { turns, messages } = e.record.snapshot(e.taskId);
+      expect(turns).toMatchObject([
+        { id: turnId, status: "stopped" },
+        { messageId, status },
+      ]);
+      expect(messages.map(({ text }) => text)).toEqual(["Print this", "And this"]);
+    },
+  );
+
   it("#6218: archiving the chat keeps a message behind it that never began, and a restore starts neither", () => {
     const e = begun();
     const { isThere } = behind(e);

@@ -994,7 +994,8 @@ function endWaiting(state: StateView, turn: Turn, at: number, newId: () => strin
 /**
  * Stops a turn, at `at`, as its chat is archived, its bot deleted or whoever sent its message removed:
  * as `stopRun`, but a person's message stays in the chat also when its turn never began, as nobody
- * took it back. An answer is set aside instead, its question kept answered (`setAside`).
+ * took it back. An answer is set aside instead, its question kept answered (`setAside`). `keepsSaid`
+ * on its `turn.stopping`: what was said into it and comes back is kept so too (`requeued`).
  */
 export function stopKeeping(
   state: StateView,
@@ -1002,13 +1003,31 @@ export function stopKeeping(
   at: number,
   newId: () => string,
 ): Decided {
+  if (turn.status === "running") {
+    const { id: turnId, taskId, handed } = turn;
+    const stopped = stopTurn(turn);
+    // Asked to stop already, it is only marked.
+    const again: NewEvent = { kind: "turn.stopping", taskId, payload: { turnId, handed } };
+    return keepingSaid(stopped.events.length > 0 ? stopped : { events: [again], effects: [] });
+  }
   if (turn.status !== "queued" || turn.retryOf !== undefined) return stopTurn(turn);
   if (state.message(turn.messageId)?.answers !== undefined)
     return { events: [setAside(turn)], effects: [] };
-  return state.personWrote(turn.messageId)
-    ? endWaiting(state, turn, at, newId)
-    : stopRun(state, turn, at, newId);
+  return keepingSaid(
+    state.personWrote(turn.messageId)
+      ? endWaiting(state, turn, at, newId)
+      : stopRun(state, turn, at, newId),
+  );
 }
+
+const keepingSaid = ({ events, effects }: Decided): Decided => ({
+  events: events.map((event) =>
+    event.kind === "turn.stopping"
+      ? { ...event, payload: { ...event.payload, keepsSaid: true } }
+      : event,
+  ),
+  effects,
+});
 
 /**
  * What a person's Stop of a running turn does to the runs its `message_bot` calls started: each
@@ -3004,6 +3023,8 @@ function inPlace(state: StateView, message: Message, own: Decided, now: boolean)
 /**
  * A steered message's turn of its own: written ended, with why, for one that has `failed` already or
  * a bot that can't run now. After an agent program that ended by itself it waits as the others do.
+ * One said into a run that ended with its archive, or as its bot was deleted, is kept as stopped, also
+ * once that is undone (`stopKeeping`).
  */
 function requeued(
   state: StateView,
@@ -3019,15 +3040,21 @@ function requeued(
     (leftItsMachine(state, message.turnId) ? LEFT_ITS_MACHINE : undefined);
   const given = state.given(message.id) || givenBefore;
   const queued = queueTurn(state, message.taskId, message.id, newId, given);
-  if (unrunnable === undefined && failed === undefined) {
+  const kept = failed === undefined && message.turnId !== null && state.keepsSaid(message.turnId);
+  if (unrunnable === undefined && failed === undefined && !kept) {
     const availableAt = waitsUntil(state.turn(message.turnId ?? ""));
     if (availableAt === undefined) return queued;
     return { ...queued, effects: queued.effects.map((effect) => ({ ...effect, availableAt })) };
   }
   const turnId = queued.events[0]?.payload.turnId;
+  const { taskId } = message;
+  if (kept) {
+    const payload = { turnId, status: "stopped", handed: given };
+    return { events: [...queued.events, { kind: "turn.ended", taskId, payload }], effects: [] };
+  }
   const ended = {
     kind: "turn.ended",
-    taskId: message.taskId,
+    taskId,
     payload: {
       turnId,
       status: "failed",

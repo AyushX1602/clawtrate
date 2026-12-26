@@ -429,6 +429,7 @@ type TurnView = Pick<
   | "didAnything"
   | "waitingMessages"
   | "stoppedUngiven"
+  | "keepsSaid"
   | "waitingTurns"
 >;
 
@@ -827,6 +828,14 @@ export function turnView(db: DatabaseSync): TurnView {
           .all(taskId)
           .map((row) => String(row.id)),
       ),
+    keepsSaid: (turnId) =>
+      db
+        .prepare(
+          `SELECT 1 FROM events WHERE task_id = (SELECT task_id FROM turns WHERE id = ?)
+             AND kind = 'turn.stopping' AND json_extract(payload_json, '$.turnId') = ?
+             AND json_extract(payload_json, '$.keepsSaid') = 1 LIMIT 1`,
+        )
+        .get(turnId, turnId) !== undefined,
     givingAtStop: () =>
       db
         .prepare(

@@ -604,6 +604,8 @@ export interface StateView
    * which has no run here, nor a bot's answer.
    */
   stoppedUngiven(taskId: string): Set<string>;
+  /** Whether the turn was stopped with all that was said into it (`stopKeeping`). */
+  keepsSaid(turnId: string): boolean;
   /**
    * The turns waiting in the task of `message`, for the computer its run was on, in the order they
    * go, but for one being started already. `later`: that turn's message was accepted after `message`. `now`: it came back from a run
