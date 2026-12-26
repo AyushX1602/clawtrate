@@ -46,6 +46,9 @@
     - button "Change"
     - term: Who sees the answers
     - definition: Only you
+    - term: Signed in as
+    - definition: Sky
+    - paragraph: Wrong account? Cancel, and switch accounts in your browser.
     - paragraph: Otto can answer from its own files.
     - button "Cancel"
     - button "Link"
