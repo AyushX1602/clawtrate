@@ -9,8 +9,10 @@ import { join } from "node:path";
 import { readBotBytes } from "../bots/index.ts";
 import type { EngineRecord } from "../record.ts";
 import type { CommitResult, Payload } from "../types.ts";
+import { keyKindNow } from "../key-files/index.ts";
 import { MAX_SENT_FILE_BYTES } from "../wire/frames.ts";
 import type { FileStore } from "./files.ts";
+import { othersGet } from "./key-review.ts";
 import { typeOf } from "./send-file.ts";
 
 /** The most files one reply hands. */
@@ -27,13 +29,15 @@ export interface ReplyFiles {
   /**
    * The reply's words with each link to a file in the bot's folder pointing at that file in the
    * task: one the bot already handed in it, or one handed now with `commit`. `before` runs once,
-   * before the first file is handed, so the reply has its place first.
+   * before the first file is handed, so the reply has its place first. A link asks nobody, so a file
+   * that looks like a key goes to no one but the owner by it: `heldBack` runs for each left out.
    */
   hand(
     taskId: string,
     text: string,
     commit: (kind: string, payload: Payload) => CommitResult | undefined,
     before: () => void,
+    heldBack: () => void,
   ): string;
 }
 
@@ -73,7 +77,7 @@ export function createReplyFiles(options: {
 }): ReplyFiles {
   const { record, botsRoot, files, sweep } = options;
   return {
-    hand(taskId, text, commit, before) {
+    hand(taskId, text, commit, before, heldBack) {
       const botId = record.view((state) => state.task(taskId)?.botId);
       if (botId === undefined || !text.includes("](")) return text;
       const folder = join(botsRoot, botId);
@@ -108,6 +112,13 @@ export function createReplyFiles(options: {
           if (handed !== undefined) {
             commit("file.link", { taskId, fileId: handed, path });
             return handed;
+          }
+          const shared = record.view(
+            (state) => othersGet(state, state.runningTurn(taskId)?.id) !== undefined,
+          );
+          if (shared && keyKindNow(path.split("/"), bytes) !== undefined) {
+            heldBack();
+            return null;
           }
           if (!ready) {
             before();

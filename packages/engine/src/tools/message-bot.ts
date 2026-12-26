@@ -6,7 +6,8 @@ import { cantPassOn, keptFromCall } from "../connections/google-models.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { answersReply, cameBack, MAX_TASK_CHAIN } from "./record.ts";
-import { type OutgoingFile, readOutgoing, takeOutgoing } from "./outgoing.ts";
+import { keysReviewed } from "./key-review.ts";
+import { type OutgoingFile, outgoingParts, readOutgoing, takeOutgoing } from "./outgoing.ts";
 import type { StoredEvent } from "../types.ts";
 import {
   defineTool,
@@ -225,6 +226,14 @@ export const messageBot = defineTool({
         const refused = why() === undefined ? undefined : why(await readOutgoing(context, paths));
         if (refused !== undefined) return refuse(refused);
         taken = await takeOutgoing(context, paths);
+        await keysReviewed(
+          context,
+          taken.files.map(({ hash, size }, at) => ({
+            parts: outgoingParts(context, paths[at]!),
+            bytes: context.files.read(hash, 0, size),
+          })),
+          target.name,
+        );
         // Reading them takes time: nothing goes out for a run that was stopped or ended meanwhile.
         if (context.signal.aborted || !goesOn(context)) return refuse(RUN_OVER);
       }

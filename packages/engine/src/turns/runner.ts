@@ -93,6 +93,7 @@ import {
   type GivenText,
 } from "./made-on.ts";
 import { refusedAccess } from "../tools/google.ts";
+import { hidesPaths } from "../tools/key-review.ts";
 import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
@@ -151,7 +152,13 @@ import { TaskAnswer } from "./task-result.ts";
 import type { ChatReadOf } from "@clawtrate/core/chat-service";
 import type { LimitedInput, LimitedTurn } from "../chat/limited.ts";
 import { withoutAsks } from "../chat/reading.ts";
-import { CANT_ONLY_ANSWER, CANT_WORK, ONLY_ANSWERS_HERE, WORK_OFF } from "../chat/work.ts";
+import {
+  CANT_ONLY_ANSWER,
+  CANT_WORK,
+  noteBlockedFile,
+  ONLY_ANSWERS_HERE,
+  WORK_OFF,
+} from "../chat/work.ts";
 import type { Live } from "./live.ts";
 import type { LoadingTasks } from "./loading.ts";
 import {
@@ -1320,6 +1327,8 @@ interface Running {
   readonly unwritten: Map<string, { write: () => void; cancel: () => void }>;
   /** The items whose call's input has been reported: it goes once, in the first report. */
   readonly inputs: Set<string>;
+  /** Its calls that name a file only the owner is told of (`hidesPaths`). */
+  readonly unnamed: Set<string>;
   /**
    * The calls of the engine's own tools its handler took this turn, by item: the tool, and what the
    * handler has told of the call since. The first proof for an item holds; another tool's is not taken.
@@ -1398,6 +1407,7 @@ function newRunning(id: string, taskId: string): Running {
     unwritten: new Map(),
     whole: new Set(),
     inputs: new Set(),
+    unnamed: new Set(),
     engine: new Map(),
     reported: new Map(),
     began: new Map(),
@@ -2468,6 +2478,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
               if (!turn.written.has(messageId))
                 report(turn, "turn.message", { messageId, text: event.text, whole: false });
             },
+            () => noteBlockedFile(record, turn.taskId, turn.id, clock.now()),
           );
     dropUnwritten(turn, messageId);
     turn.written.set(messageId, clock.now());
@@ -2855,12 +2866,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           const call = held.redeem?.(turn.id, event.engineReceipt, itemId);
           if (call !== undefined) markEngine(turn, { ...call, itemId }, false);
         }
+        // The call says a file's name to everyone before the owner is asked about the file.
+        const { path, files: sent } = (event.input ?? {}) as { path?: unknown; files?: unknown };
+        if (
+          kind === "tool_call" &&
+          /(?:send_file|message_bot)$/.test(turn.engine.get(itemId)?.tool ?? title) &&
+          record.view((state) => hidesPaths(state, [path, ...(Array.isArray(sent) ? sent : [])]))
+        )
+          turn.unnamed.add(itemId);
+        const unnamed = turn.unnamed.has(itemId);
         const shown: Payload = {
           itemId,
           kind,
           status,
           title,
-          detail: detail ?? null,
+          detail: unnamed ? null : (detail ?? null),
           ...changed,
           ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),
           ...engineFields(turn.engine.get(itemId)),
@@ -2872,7 +2892,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           if (thought) turn.written.set(itemId, clock.now());
           report(turn, "turn.item", {
             ...shown,
-            ...inputOf(turn, itemId, files ? undefined : event.input),
+            ...inputOf(turn, itemId, files || unnamed ? undefined : event.input),
           });
         };
         if (later) writeLater(turn, itemId, write);

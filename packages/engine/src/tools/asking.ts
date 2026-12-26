@@ -21,6 +21,7 @@ import type { ComputerRequests } from "../computer-requests.ts";
 import { COMPUTERS_WORDS } from "./computers.ts";
 import { accountOf, calendarAsked, draftAsked, refusedAccess, usedFor } from "./google.ts";
 import { botNamed } from "./message-bot.ts";
+import { hidesPaths } from "./key-review.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
 import type { OutgoingFile } from "./outgoing.ts";
 import { goesOn, refuse, runningTurn, type Tool, ToolRefusal, type ToolContext } from "./tool.ts";
@@ -169,6 +170,13 @@ export async function askPerson(
   }
   const approved = await tool.outgoing?.(input, context);
   const asked = approved === undefined ? context : { ...context, approved };
+  // Named as a key, a file is named to the owner alone, who is asked about it once more after this.
+  const { path, files: paths } = input;
+  const hidden =
+    approved !== undefined &&
+    record.view((state) =>
+      hidesPaths(state, [path, ...(Array.isArray(paths) ? paths : approved.map((f) => f.name))]),
+    );
   /** Checks all that must hold for the call to run, and gives its card's words and their meaning. */
   const checked = () => {
     if (signal.aborted || !goesOn(context)) return notRun(new NotAllowed(STOPPED));
@@ -180,7 +188,7 @@ export async function askPerson(
         state,
         botId,
         tool.name,
-        input,
+        hidden ? { ...input, path: undefined } : input,
         context.computers,
         // A bot it makes asks as it does itself, now or to the end of this run.
         state.bot(botId)?.permissions === "ask" || context.stillAsks?.(turnId) === true,
@@ -216,7 +224,7 @@ export async function askPerson(
     ...details,
     ...(draft !== undefined && { action: { kind: "access", draft } }),
     ...(ruleAsked && { ruleAsked }),
-    ...(tool.name === ADD_SUBSCRIPTION && record.view((state) => state.team())
+    ...(hidden || (tool.name === ADD_SUBSCRIPTION && record.view((state) => state.team()))
       ? { ownerOnly: true }
       : {}),
     ...(approved !== undefined && { files: approved.map(({ name, size }) => ({ name, size })) }),

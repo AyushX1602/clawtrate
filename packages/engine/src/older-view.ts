@@ -225,12 +225,14 @@ export const sentTo = (event: StoredEvent, view: View): boolean =>
 
 /**
  * A request, or its `request.changed` payload, with its `address` as the last line of its words for
- * `owners`, the owner's own devices; any other connection is sent none of it.
+ * `owners`, the owner's own devices; any other connection is sent none of it, nor the files of a card
+ * that only the owner may allow.
  */
-function withAddress<T extends { prompt?: unknown; address?: unknown }>(
-  request: T,
-  owners: boolean,
-): T {
+function withAddress<
+  T extends { prompt?: unknown; address?: unknown; ownerOnly?: unknown; files?: unknown },
+>(given: T, owners: boolean): T {
+  const { files: _files, ...unnamed } = given;
+  const request = !owners && given.ownerOnly === true ? (unnamed as unknown as T) : given;
   if (request.address === undefined) return request;
   const { address, ...rest } = request;
   if (!owners) return rest as unknown as T;
