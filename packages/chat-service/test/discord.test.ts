@@ -7,6 +7,7 @@ import {
 } from "@clawtrate/core";
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DiscordRoom } from "../src/discord-room.ts";
 import { toDiscordText } from "../src/discord.ts";
 import { MINUTE } from "../src/room.ts";
 import { LINES } from "../src/words.ts";
@@ -983,4 +984,43 @@ it("#5897: a server command confirms a new chat in the private original without 
   expect(answers()[1]?.body.components).toMatchObject([
     { components: [{ label: "Start a new chat" }] },
   ]);
+});
+
+it("#5897: Ask my bot names either person's file and keeps only the sender's own address", async () => {
+  const engine = await world.engine({}, own);
+  await link(engine);
+  const heard = vi.spyOn(DiscordRoom.prototype, "discordInteraction");
+  try {
+    for (const [author, id] of [
+      ["1", "81"],
+      [BEA, "82"],
+    ] as const) {
+      const file = {
+        id,
+        filename: "notes.txt",
+        size: 7,
+        url: "https://cdn.discordapp.com/attachments/1/2/notes.txt",
+      };
+      const message = { author: { id: author }, content: "Read this.", attachments: [file] };
+      await world.post(
+        command({
+          type: 3,
+          name: "Ask my bot",
+          target_id: "9",
+          resolved: { messages: { 9: message } },
+        }),
+      );
+      const mine = author === BEA;
+      expect(
+        await engine.seen("event", (one) => one.kind === "ask" && one.own === mine),
+      ).toMatchObject({ files: [{ id, name: file.filename }] });
+      await world.host.settled();
+      const room = heard.mock.contexts.at(-1) as DiscordRoom;
+      const source = await room.fileSource(own.id, "link-1", id);
+      expect(source?.url).toBe(mine ? file.url : undefined);
+      expect(world.host.everything().includes(`file:${id}`)).toBe(mine);
+    }
+  } finally {
+    heard.mockRestore();
+  }
 });
