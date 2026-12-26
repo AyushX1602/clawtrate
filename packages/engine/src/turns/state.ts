@@ -316,6 +316,7 @@ function keptDetails(
   | "address"
   | "ruleAsked"
   | "secret"
+  | "several"
   | "unanswered"
   | "byOwner"
   | "t3Code"
@@ -325,7 +326,7 @@ function keptDetails(
   if (json == null) return {};
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
   const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, secret, ...more } = kept;
-  const { unanswered, byOwner, t3Code, stopAsking, files, ...action } = more;
+  const { unanswered, byOwner, t3Code, stopAsking, files, several, ...action } = more;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -335,6 +336,7 @@ function keptDetails(
     ...(typeof address === "string" ? { address } : {}),
     ...(ruleAsked === true ? { ruleAsked: true as const } : {}),
     ...(secret === true ? { secret: true as const } : {}),
+    ...(several === true ? { several: true as const } : {}),
     ...(unanswered === true ? { unanswered: true as const } : {}),
     ...(byOwner === true ? { byOwner: true as const } : {}),
     ...(t3Code === "send" || t3Code === "start" ? { t3Code } : {}),
@@ -358,6 +360,7 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     address,
     ruleAsked: ruleAsked === true ? true : undefined,
     secret: payload.secret === true ? true : undefined,
+    several: payload.several === true ? true : undefined,
     unanswered: undefined,
     accountsClosed: undefined,
     t3Code,
@@ -1272,9 +1275,17 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   /**
    * The turn goes first: each turn `behind` keeps its id and its row and moves after it, in order.
-   * Their starts still waiting are cancelled; the event's command queues new ones behind.
+   * Their starts still waiting are cancelled; the event's command queues new ones behind. `now`: a
+   * person sent it now, which its own start keeps.
    */
   "turn.moved-first"(db, event) {
+    if (event.payload.now === true)
+      db.prepare(
+        `UPDATE effects
+         SET payload_json = json_set(payload_json, '$.now', json('true')), updated_at = ?
+         WHERE kind = 'turn.start' AND status = 'pending'
+           AND json_extract(payload_json, '$.turnId') = ?`,
+      ).run(event.occurredAt, value(event, "turnId"));
     for (const turnId of event.payload.behind as string[]) {
       // Deleting a turn to move it would also delete its attempts and let it reuse a begin receipt.
       db.prepare("UPDATE turns SET rowid = (SELECT MAX(rowid) + 1 FROM turns) WHERE id = ?").run(

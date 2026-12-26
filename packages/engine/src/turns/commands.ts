@@ -284,7 +284,8 @@ const fileUnsaidText = (bot: string, agent: string): string =>
 /** The option id the agents take as declining a request. */
 export const DECLINE = "decline";
 
-type Answer = { optionId: string } | { text: string };
+/** With `optionIds`, the text is the labels of those options, as the agent's program reads them. */
+type Answer = { optionId: string } | { text: string; optionIds?: string[] };
 type Decided = { events: NewEvent[]; effects: NewEffect[] };
 
 const NOTHING: Decided = { events: [], effects: [] };
@@ -598,10 +599,34 @@ const keepsItsOwn = (request: AgentRequest, optionId: unknown): boolean =>
   request.action?.computer === undefined &&
   ALLOW_LASTING.has(optionId as string);
 
-function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
+/** Several of a question's options, chosen together: in the question's order, whatever theirs was. */
+function chosenOf(request: AgentRequest, ids: unknown): Answer | undefined {
+  if (request.several !== true || !Array.isArray(ids)) return undefined;
+  const chosen = request.options.filter(({ id }) => id !== DECLINE && ids.includes(id));
+  if (chosen.length === 0 || chosen.length !== ids.length) return undefined;
+  if (chosen.length === 1) return { optionId: chosen[0]!.id };
+  // Claude Code reads the answers to one question as one text, with commas between them.
+  const text = chosen.map(({ label }) => label).join(", ");
+  return { text, optionIds: chosen.map(({ id }) => id) };
+}
+
+export const NOT_AN_ANSWER = "That is not an answer to the question.";
+/** Whether an answer has just one of its forms: an option, several of them, or words. */
+export function isOneForm(given: unknown): given is Record<string, unknown> {
+  if (typeof given !== "object" || given === null) return false;
+  const { optionId, optionIds, text: said } = given as Record<string, unknown>;
+  return [optionId, optionIds, said].filter((form) => form !== undefined).length === 1;
+}
+
+/**
+ * An answer as it is recorded, or undefined for none to the request. Who may give it is decided by
+ * this reading too (`request.answer` in `server.ts`), so the two never differ.
+ */
+export function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
   const given = payload.answer;
-  if (typeof given !== "object" || given === null) return undefined;
-  const { optionId, text: said } = given as Record<string, unknown>;
+  if (!isOneForm(given)) return undefined;
+  const { optionId, optionIds, text: said } = given;
+  if (optionIds !== undefined) return chosenOf(request, optionIds);
   // An email goes only as approved: Send names the exact email by its digest. Never in words.
   const mail = request.action?.mail;
   if (mail !== undefined) {
@@ -632,11 +657,19 @@ function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
   return typeof said === "string" && said.trim() !== "" ? { text: said } : undefined;
 }
 
-/** Whether an answer to the request would be kept as words, not as one of its options. */
-export function answersInWords(payload: Payload, request: AgentRequest): boolean {
-  const answer = answerOf(payload, request);
-  return answer !== undefined && "text" in answer;
+/**
+ * Whether an answer is a no. A question's is its own Decline alone: a bot can give an option any
+ * name, and one it named so too is an answer to it.
+ */
+export function isNo(answer: Answer, { kind, options }: AgentRequest): boolean {
+  if (!("optionId" in answer)) return false;
+  if (kind === "approval") return DECLINES.has(answer.optionId);
+  return answer.optionId === DECLINE && options.filter(({ id }) => id === DECLINE).length === 1;
 }
+
+/** Whether an answer is kept as words, not as what the request offers. */
+export const isInWords = (answer: Answer): boolean =>
+  "text" in answer && answer.optionIds === undefined;
 
 // The effects below have no task, so they never wait behind the running turn, and do not die with
 // the agent: run after a restart, they find no turn and fall back (a message gets its own turn, an
@@ -652,7 +685,10 @@ const respond = (
   answer: Answer,
 ): NewEffect => ({
   kind: "request.respond",
-  payload: { taskId: request.taskId, turnId: request.turnId, requestId: request.id, answer },
+  payload: {
+    ...{ taskId: request.taskId, turnId: request.turnId, requestId: request.id },
+    answer: "text" in answer ? { text: answer.text } : answer,
+  },
   ...diesOnMachine(state, request.turnId),
 });
 
@@ -1883,12 +1919,19 @@ const PERSON: Record<string, Decider> = {
     // its id and its order, and gets a new start behind this one's. One event, so a follower
     // never sees the turns half reordered.
     const queued = state.activeTurns(taskId).filter((each) => each.status === "queued");
-    if (queued[0]?.id === turn.id) return NOTHING;
-    const behind = queued.filter((each) => each.id !== turn.id);
-    const payload = { turnId: turn.id, behind: behind.map((each) => each.id) };
+    const first = queued[0]?.id === turn.id;
+    // Kept with its start (`now`): a message can still come back from the run before (`inPlace`).
+    const waiting = state.waitingTurns({ ...message, turnId: turn.id });
+    if (first && waiting.find((each) => each.id === turn.id)?.now !== false) return NOTHING;
+    const behind = first ? [] : queued.filter((each) => each.id !== turn.id);
+    const payload = { turnId: turn.id, behind: behind.map((each) => each.id), now: true };
     return {
       events: [{ kind: "turn.moved-first", taskId, payload }],
-      effects: behind.map((each) => startOf(taskId, each.id, each.messageId)),
+      effects: behind.map((each) => {
+        const start = startOf(taskId, each.id, each.messageId);
+        const now = waiting.find(({ id }) => id === each.id)?.now === true;
+        return now ? { ...start, payload: { ...start.payload, now } } : start;
+      }),
     };
   },
 
@@ -1911,8 +1954,7 @@ const PERSON: Record<string, Decider> = {
     if (refused !== undefined) return { refused };
     if (request.stopAsking !== undefined) {
       const given = answerOf(command.payload, request);
-      if (given === undefined || !("optionId" in given))
-        return { refused: "That is not an answer to the question." };
+      if (given === undefined || !("optionId" in given)) return { refused: NOT_AN_ANSWER };
       if ((command.payload.answer as { always?: unknown }).always !== undefined)
         return { refused: NOT_FOR_GOOD };
       return answeredStopAsking(state, command, request, given, newId);
@@ -1923,7 +1965,7 @@ const PERSON: Record<string, Decider> = {
       if (sends && command.payload.digest !== mail.digest) return { refused: MAIL_CHANGED };
     }
     const answer = answerOf(command.payload, request);
-    if (answer === undefined) return { refused: "That is not an answer to the question." };
+    if (answer === undefined) return { refused: NOT_AN_ANSWER };
     const given = command.payload.answer as { optionId?: unknown; always?: unknown };
     // With a Member's words in the turn, or in real work, never one its program would go on using.
     if (
@@ -2460,6 +2502,7 @@ const RUNNER: Record<string, Decider> = {
       ...(ownerOnly === true && typeof address === "string" && { address }),
       ...(command.payload.ruleAsked === true && { ruleAsked: true }),
       ...(kind === "question" && command.payload.secret === true && { secret: true }),
+      ...(kind === "question" && command.payload.several === true && { several: true }),
       ...(status === "dismissed" && command.payload.unanswered === true && { unanswered: true }),
       ...(byOwner === true && { byOwner }),
       ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),

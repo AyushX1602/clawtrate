@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
-import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD, DECLINES } from "@clawtrate/agents";
+import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD } from "@clawtrate/agents";
 import { FOLLOW_LOOK_MS, type AgentWork } from "./agents/setup.ts";
 import {
   appSettingChange,
@@ -28,12 +28,14 @@ import {
   type WaitForYes,
 } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
+import { type CantAskYet, forOthers, notYetLine } from "./bots/ask-words.ts";
 import { askedOnce } from "./bots/can-ask.ts";
 import { botChangers, botChanges, isOwnersLine } from "./bots/changes.ts";
 import { deletedBots } from "./bots/deleted.ts";
 import { asMessage, BotError, FILE_HELD, FILE_MAY_BE_HELD } from "./bots/files.ts";
 import { sameSaveBot, type SaveCheck, SETTINGS_UNVERIFIED, withSaveCheck } from "./memory/index.ts";
 import type { DiskNames } from "./bots/index.ts";
+import { nameInLine } from "./bots/make.ts";
 import type { OwnSkills } from "./bots/own-skills.ts";
 import { isOwnSkillKey, putSkillBack } from "./bots/skill-changes.ts";
 import {
@@ -66,6 +68,7 @@ import {
   movedFor,
   isToldApart,
   lineFor,
+  failureFor,
   movedLineFor,
   namesComputer,
   cantWrite,
@@ -152,6 +155,7 @@ import {
 } from "./older-view.ts";
 import type { FollowResult, Payload, Snapshot, StateView, StoredEvent } from "./types.ts";
 import {
+  AGENT_NAMES,
   AGENTS,
   ANSWER_TOO_LARGE,
   CALL_DROP_MS,
@@ -174,11 +178,15 @@ import { CALL_NOT_SETTLEABLE, CALL_NOT_YOURS, callNamed } from "./calls/record.t
 import { shownGoogle } from "./connections/google-models.ts";
 import { connectedAccounts } from "./connections/record.ts";
 import {
-  answersInWords,
+  answerOf,
   arrivingAwayLine,
   arrivingFromTwoLine,
   DECLINE,
+  isInWords,
+  isNo,
+  isOneForm,
   MAIL_SEND,
+  NOT_AN_ANSWER,
   STILL_ARRIVING,
 } from "./turns/commands.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
@@ -244,6 +252,11 @@ import { REPORT_ID_PREFIX } from "./worker.ts";
  * follows again from its cursor. One frame, however large, never closes it by itself.
  */
 export const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
+/**
+ * A frame longer than this goes in pieces of as many characters to an app that joins them
+ * (`connection.understands` with `parts`): each is a sign that the engine is still there.
+ */
+export const PART_CHARS = 64 * 1024;
 /** A `task.live` piece for a socket with more than this waiting is dropped; the stored text follows. */
 export const MAX_LIVE_BUFFERED_BYTES = 64 * 1024;
 /** Until `hello` is accepted, `ws` closes the socket (1009) on a frame longer than this. */
@@ -415,6 +428,8 @@ export interface EngineServerOptions {
    * (`knownToAskEveryTime` in `agents/setup.ts`); absent, any can.
    */
   canAskEveryTime?(agent: string): boolean | "needs-update" | undefined;
+  /** Whether a bot's agent can't ask before changes where it works yet. */
+  cantAskYet?: CantAskYet;
   /** The same of its program as it is now in the bot's folder, asked again unless it was a yes. */
   canAskEveryTimeNow?(agent: string, botId: string): Promise<boolean>;
   /** What each bot can be made to ask about first, for one shell (`bots/can-ask.ts`). */
@@ -622,6 +637,8 @@ interface Connection {
   unseen: Set<string>;
   /** The task whose chat it said somebody is at (`task.present`), and until when that holds. */
   present: { taskId: string; until: number } | undefined;
+  /** It said it joins the pieces of a long frame (`connection.understands` with `parts`). */
+  parts: boolean;
   /** The size of the last frame sent while nothing was waiting: it may still be going out. */
   inFlight: number;
   /** A shell is on its way out, and whether something changed since: then the newest goes next. */
@@ -757,6 +774,21 @@ function raisePayloadLimit(socket: WebSocket): void {
     throw new Error("This version of ws keeps its payload limit elsewhere.");
   }
   receiver._maxPayload = HARD_FRAME_BYTES;
+}
+
+/** The pieces of a long frame, for an app that joins them. */
+function inParts(text: string): string[] {
+  const pieces: string[] = [];
+  for (let at = 0; at < text.length; at += PART_CHARS) {
+    const last = at + PART_CHARS >= text.length;
+    const part: ServerFrame = {
+      t: "part",
+      text: text.slice(at, at + PART_CHARS),
+      ...(last && { last }),
+    };
+    pieces.push(JSON.stringify(part));
+  }
+  return pieces;
 }
 
 /**
@@ -1076,10 +1108,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const sendText = (connection: Connection, text: string, out?: () => void): void => {
     const { socket } = connection;
     if (socket.readyState !== WebSocket.OPEN) return;
+    const pieces = connection.parts && text.length > PART_CHARS ? inParts(text) : [text];
     const waiting = bufferedAmount(socket);
-    if (waiting === 0) connection.inFlight = Buffer.byteLength(text);
+    if (waiting === 0)
+      connection.inFlight = pieces.reduce((sum, piece) => sum + Buffer.byteLength(piece), 0);
     else if (waiting - connection.inFlight > MAX_BUFFERED_BYTES) return void socket.terminate();
-    socket.send(text, out);
+    const last = pieces.pop()!;
+    for (const piece of pieces) socket.send(piece);
+    socket.send(last, out);
   };
   const send = (connection: Connection, frame: ServerFrame): void =>
     sendText(connection, JSON.stringify(frame));
@@ -1178,7 +1214,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           : bots.map(({ worksOn, allowedOn: _, ...bot }) => ({
               ...bot,
               ...(member &&
-                cant({ id: bot.id, agent: bot.agent, worksOn }) && { cantChat: true as const }),
+                cant({ id: bot.id, agent: bot.agent, worksOn }) && {
+                  cantChat: true as const,
+                  ...cantChatWhy({ ...bot, worksOn }),
+                }),
               ...(member && { cantStartMain: true as const }),
             })),
         tasks: chatsFor(
@@ -1311,14 +1350,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /**
    * Each machine bots work on, with its agents' own sign-ins while its link says them, whether it
-   * brings its own engine's bots here now, whether a bot there can send a file, and the mark of the
-   * models its programs list.
+   * brings its own engine's bots here now, whether a bot there can send a file, which agents' bots
+   * can't ask before changes there yet, and the mark of the models its programs list.
    */
   const shellMachines = (kinds: ReadonlySet<string>): ShellMachine[] =>
     devices.list(deviceConnected, "machines").map((machine) => {
       const sendsFiles = machines?.sendsFiles(machine.id);
       const modelsMark = machines?.allModels(machine.id)?.mark ?? undefined;
+      const cant = machines?.asksNotYet(machine.id);
+      const asksNotYet = cant && {
+        ...cant,
+        agents: cant.agents.filter((agent) => kinds.has(agent)),
+      };
       const says = {
+        ...(asksNotYet && asksNotYet.agents.length > 0 && { asksNotYet }),
         ...(machines?.bringing(machine.id) === true && { bringing: true as const }),
         ...(sendsFiles !== undefined && { sendsFiles }),
         ...(modelsMark !== undefined && { modelsMark }),
@@ -1329,7 +1374,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         .filter(([agent]) => kinds.has(agent) && isOffered(agent))
         .map(([agent, state]) => {
           const cant = tooOldToAsk(machine.id, agent);
-          return { agent: agent as BotAgent, state, ...(cant.length > 0 && { tooOldToAsk: cant }) };
+          return {
+            agent: agent as BotAgent,
+            state,
+            ...(cant.length > 0 && { tooOldToAsk: cant }),
+          };
         });
       return { ...machine, agents, ...says };
     });
@@ -1443,6 +1492,27 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       void asksFirstNow(bot);
     }
     return true;
+  };
+  /** Why a bot that asks before changes runs for nobody yet, as a Member reads it: undefined for any other. */
+  const runsForNobody = ({
+    agent,
+    worksOn,
+    permissions,
+    name,
+  }: Pick<ShellBot, "agent" | "permissions" | "name"> & WhereItRuns): string | undefined => {
+    const cant = options.cantAskYet?.(agent, worksOn ?? null);
+    return cant === "limited" || (cant && permissions === "ask")
+      ? forOthers(notYetLine(cant, AGENT_NAMES[agent], nameInLine(name)))
+      : undefined;
+  };
+  const cantChatWhy = (bot: Parameters<typeof runsForNobody>[0]) => {
+    const why = runsForNobody(bot);
+    return why !== undefined && { cantChatWhy: why };
+  };
+  /** Why their message or answer goes to no bot whose program can't ask (`cantAsk`). */
+  const cantAskWhy = (state: StateView, botId: unknown): string => {
+    const bot = state.bot(String(botId));
+    return (bot && runsForNobody(bot)) ?? CANT_ASK_REFUSED;
   };
   /** Whether a Member's message to the bot is refused: not known is a no, but for one that waits. */
   const cantAsk = (state: StateView, botId: unknown): boolean => {
@@ -1765,6 +1835,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const labels = record.view((state) => whoseMessages(state, said, viewer));
     const held = {
       ...all,
+      ...(all.turns && { turns: all.turns.map((turn) => failureFor(turn, sees)) }),
       messages: lines.map((message) => ({
         ...movedLineFor(message, sees),
         ...labels.get(message.id),
@@ -1901,7 +1972,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const change = seen.kind === "message.sent" ? seen.payload.change : undefined;
     const event =
       seen.kind !== "message.sent"
-        ? seen
+        ? seen.kind === "turn.ended"
+          ? { ...seen, payload: failureFor(seen.payload, seesMachines(to)) }
+          : seen
         : {
             ...seen,
             payload: {
@@ -1990,7 +2063,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return {
         ...run,
         turn: {
-          ...turn,
+          ...failureFor(turn, machines),
           ...(waits && theirs.has(run.turnId) && { waiting: waits }),
           ...(waitsFor !== undefined && machines && { waitsFor }),
         },
@@ -2288,8 +2361,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (reason !== undefined) return { t: "result", id, ok: false, reason };
     // Refused before it is kept, so the words stay where they were written.
     if (role === "member" && (kind === "message.settle" || saysWords(kind, payload))) {
-      const never = record.view((state) => cantAsk(state, messagedBot(state, kind, payload)));
-      if (never) return { t: "result", id, ok: false, reason: CANT_ASK_REFUSED };
+      const never = record.view((state) => {
+        const botId = messagedBot(state, kind, payload);
+        return cantAsk(state, botId) ? cantAskWhy(state, botId) : undefined;
+      });
+      if (never !== undefined) return { t: "result", id, ok: false, reason: never };
     }
     // Asked of every settle before its receipt is looked for, so a repeat is held to it too.
     if (kind === "message.settle" && !record.view((state) => mayBeSettled(state, id, payload)))
@@ -2315,6 +2391,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // person who connected this particular account. Declining or skipping sends nothing.
       let approved: (() => void) | undefined;
       if (kind === "request.answer") {
+        // One of an answer's forms at a time, before anyone asks who may give it.
+        if (!isOneForm(payload.answer))
+          return { t: "result", id, ok: false, reason: NOT_AN_ANSWER };
         const { turnId, requestId } = payload;
         const request =
           typeof turnId === "string" && typeof requestId === "string"
@@ -2380,8 +2459,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           typeof turnId === "string" && typeof requestId === "string"
             ? record.view((state) => state.request(turnId, requestId))
             : undefined;
-        const chosen = (payload.answer as { optionId?: unknown } | null)?.optionId;
-        const declines = typeof chosen === "string" && DECLINES.has(chosen);
+        const answer = request && answerOf(payload, request);
+        const declines = request !== undefined && answer !== undefined && isNo(answer, request);
         const approval = request?.kind === "approval";
         if (
           request?.status === "open" &&
@@ -2397,7 +2476,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             record.view(
               (state) => maySettle(state, role, request, person) && cantAskNow(state, role, of),
             );
-          if (unable) return { t: "result", id, ok: false, reason: CANT_ASK_REFUSED };
+          if (unable) {
+            const reason = record.view((state) => cantAskWhy(state, lateBot(state, of)));
+            return { t: "result", id, ok: false, reason };
+          }
           if (!approval) {
             const reason = record.view((state) => whyNotSettled(state, request, viewer));
             return { t: "result", id, ok: false, reason };
@@ -2412,7 +2494,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           return { t: "result", id, ok: false, reason: role === "member" ? why : OWNER_ALLOWS };
         }
         // A yes or a no in someone else's chat brings no words into it.
-        if (request !== undefined && answersInWords(payload, request)) {
+        if (request !== undefined && answer !== undefined && isInWords(answer)) {
           const reason = record.view((state) =>
             cantWrite(state, viewer, request.taskId, names.own()),
           );
@@ -2873,6 +2955,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.drafts !== undefined && typeof payload.drafts !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.parts !== undefined && typeof payload.parts !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (payload.computers !== undefined && typeof payload.computers !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
@@ -2932,6 +3017,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.drafts !== undefined) {
       connection.drafts = payload.drafts;
     }
+    if (payload.parts !== undefined) connection.parts = payload.parts;
     if (payload.markCode !== undefined && connection.deviceId !== undefined) {
       if (devices.setMarkCode(connection.deviceId, payload.markCode)) queueEnded();
     }
@@ -2968,6 +3054,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.dailyNotRun === undefined ? {} : { dailyNotRun: connection.dailyNotRun }),
         ...(payload.t3Code === undefined ? {} : { t3Code: connection.t3Code }),
         ...(payload.drafts === undefined ? {} : { drafts: connection.drafts }),
+        ...(payload.parts === undefined ? {} : { parts: connection.parts }),
         ...(payload.computers === undefined || computerRequests === undefined
           ? {}
           : { computers: connection.carrier !== undefined && isCarrier(connection) }),
@@ -3119,18 +3206,32 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       send(connection, { t: "task.events", taskId, events: sent });
       // A device marked, or no longer, while it was away: no event says so, so its open email
       // or card for the owner alone does, with a team any about a connected account, and to anyone a
-      // line that names a device.
+      // line that names a device. So does what the chat says in other words since its person's role
+      // changed.
       const closed = accountsClosed(connection);
+      const { deviceId } = connection;
+      const person = deviceId === undefined ? null : devices.person(deviceId);
+      const byRole = record.view((state) =>
+        person !== null && state.team() && state.roleChangedSince(person, frame.after ?? 0)
+          ? state.saidByRole(taskId)
+          : [],
+      );
       const waits = (state: StateView) =>
         state.endedByDevice(taskId) !== undefined ||
+        byRole.length > 0 ||
         (connection.deviceId !== undefined &&
           (state.unansweredMail().some((each) => each.taskId === taskId) ||
             state.ownersCards().includes(taskId) ||
             (state.team() &&
               state.openRequests(taskId).some((each) => cardAsked(state, each) !== undefined)))) ||
         (closed && events.some((event) => settlesAccounts(state, event)));
-      if (record.view(waits))
-        sendSnapshot(connection, taskId, record.snapshot(taskId, limit), true);
+      if (record.view(waits)) {
+        const now = record.snapshot(taskId, limit);
+        // Older pages the app has loaded stay as they are, unless they say it as their old role read it.
+        const sent = new Set([...now.messages, ...now.turns].map(({ id }) => id));
+        const older = byRole.some((id) => !sent.has(id));
+        sendSnapshot(connection, taskId, now, !older);
+      }
       return;
     }
     sendSnapshot(connection, taskId, result.snapshot);
@@ -3908,13 +4009,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (frame.body.kind !== "agents") return connection.work?.receive(frame.body);
         // Its agents' sign-ins there are in the shell's machines: sent again only once they change,
         // and the hub takes only so many lists a minute. Nothing with remote turns off.
-        // So is whether a bot there can be held to ask first, whether it can send a file, and the
+        // So is whether a bot there can be held to ask first or can't ask yet, whether it can send a file, and the
         // mark of its models.
         const says = () =>
           JSON.stringify([
             machines?.signIns(deviceId!),
             machines?.sendsFiles(deviceId!),
             machines?.allModels(deviceId!)?.mark,
+            machines?.asksNotYet(deviceId!),
             AGENTS.map((agent) => machines?.canAskEveryTime(deviceId!, agent)),
           ]);
         const said = says();
@@ -3946,6 +4048,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       live: new Map(),
       unseen: new Set(),
       present: undefined,
+      parts: false,
       inFlight: 0,
       shellOut: "no",
       gone: new AbortController(),
@@ -4359,12 +4462,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const closed = saysAccounts(event) && accountsClosed(connection);
       const key = `${closed}:${addressed}:${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}:${connection.progress}:${connection.mailFiles}:${connection.t3Code}:${connection.drafts}:${JSON.stringify(viewer)}`;
       // A call's start, and a change of an app's own setting, say whether it is each person's own. A
-      // moved bot's line, and a page of a moved chat, go by who reads them, which the key hasn't got.
+      // moved bot's line, a page of a moved chat, and why a run didn't start go by who reads them,
+      // which the key hasn't got.
       const change = event.payload.change as SettingChange | undefined;
       const own =
         event.kind === "call.started" ||
         event.kind === "import.messages" ||
         namesComputer(event.payload.line) ||
+        failureFor(event.payload, false) !== event.payload ||
         (change !== undefined && isAppSettingKey(change.setting));
       let text = own ? undefined : texts.get(key);
       if (text === undefined) {
