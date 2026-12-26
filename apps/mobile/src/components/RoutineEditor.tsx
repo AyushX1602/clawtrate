@@ -98,7 +98,7 @@ import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
 import { allTimeZones, othersRoutine } from "../presentation/routines.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { useTheme } from "../theme/index.ts";
 import { RoutineTime } from "./RoutineTime.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { VerticalBarHost } from "./VerticalBar.tsx";
@@ -515,13 +515,6 @@ export function RoutineEditor({
   const autoZone = `Auto-detect (${zoneCity(viewerZone())})`;
   const zoneWords = (zone: string) => `${zoneCity(zone)} (${zone})`;
 
-  const normalizeTime = () => {
-    setDraft((each) => {
-      const match = /^(\d):(\d{2})$/u.exec(each.time.trim());
-      return match ? { ...each, time: `0${match[1]}:${match[2]}` } : each;
-    });
-  };
-
   // What was typed is never dropped by a stray Cancel or swipe: a changed draft asks first, in the
   // desktop's words (#5864). While a save is on its way nothing closes, as the Cancel it disables.
   const asks = admin && !deleted && JSON.stringify(draft) !== JSON.stringify(opened);
@@ -812,17 +805,6 @@ export function RoutineEditor({
                   editable={!saving}
                   value={draft.time}
                   onChangeText={(time) => set({ time })}
-                  onBlur={normalizeTime}
-                  style={{
-                    minHeight: TOUCH.large,
-                    paddingHorizontal: S["space-3"],
-                    paddingVertical: S["space-3"],
-                    borderRadius: S["radius-md"],
-                    backgroundColor: c["bg-inset"],
-                    color: c.text,
-                    fontFamily: FONTS.regular,
-                    fontSize: TOUCH.bodyText,
-                  }}
                 />
               </GestureHandlerRootView>
             </RNHostView>

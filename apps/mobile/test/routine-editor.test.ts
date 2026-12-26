@@ -74,12 +74,7 @@ vi.mock("react-native-gesture-handler", () => ({
 }));
 vi.mock("react-native-reanimated", async (load) => ({
   ...(await load<object>()),
-  default: { View: "View", createAnimatedComponent: (component: unknown) => component },
-  useAnimatedProps: (read: () => { text: string }) => ({
-    get text() {
-      return read().text;
-    },
-  }),
+  default: { View: "View" },
   clamp: (value: number, min: number, max: number) => Math.max(min, Math.min(value, max)),
 }));
 vi.mock("../src/components/RoutineHarbour.tsx", () => ({ RoutineHarbour: "RoutineHarbour" }));
@@ -218,14 +213,20 @@ const press = async (testID: string) =>
     );
     await node.props.onPress({ nativeEvent: {} });
   });
-// Typing puts the words in the system field, then tells the editor. The time is React Native's.
+// Typing puts the words in the system field, then tells the editor.
 const typeText = async (testID: string, value: string) =>
   act(async () => {
     const field = byId(testID);
-    if (field.props.onChangeText) return field.props.onChangeText(value);
     field.props.text.set(value);
     field.props.onTextChange(value);
   });
+// The system's time picker gives back a moment in this device's zone, as the phone does.
+const pickTime = async (hour: number, minute: number) =>
+  act(async () => byId("routine-time").props.onDateChange(new Date(2000, 0, 1, hour, minute)));
+const pickerTime = () => {
+  const at = byId("routine-time").props.selection as Date;
+  return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+};
 const fieldText = (testID: string) => byId(testID).props.text.value;
 const pick = async (testID: string, value: unknown) =>
   act(async () => byId(testID).props.onSelectionChange(value));
@@ -405,7 +406,7 @@ it("F-189: a refused save explains why, scrubs secrets, and keeps everything typ
   await typeText("routine-name", "Keep this name");
   await typeText("routine-instruction", "Keep this instruction too.");
   await pick("routine-when", "daily");
-  await typeText("routine-time", "09:30");
+  await pickTime(9, 30);
   await press("routine-editor-save");
 
   expect(allById("routine-editor")).toHaveLength(1);
@@ -417,7 +418,7 @@ it("F-189: a refused save explains why, scrubs secrets, and keeps everything typ
   // Everything typed stays in the form.
   expect(fieldText("routine-name")).toBe("Keep this name");
   expect(fieldText("routine-instruction")).toBe("Keep this instruction too.");
-  expect(byId("routine-time").props.value).toBe("09:30");
+  expect(pickerTime()).toBe("09:30");
 });
 
 it("F-189: keeps a locked schedule untouched while editing name and instruction, and surfaces a conflict", async () => {
@@ -558,7 +559,7 @@ it("#3473: New and Edit open as a system sheet with its own bar, titled for what
   expect(byId("routine-name").props.placeholder).toBe("Morning check-in");
   expect(byId("routine-instruction").props.placeholder).toBe("What should Alder do each time?");
   expect(byId("routine-when").props.selection).toBe("weekdays");
-  expect(byId("routine-time").props.accessibilityLabel).toBe("At");
+  expect(byId("routine-time").props.title).toBe("At");
   expect(byId("routine-time-scale").props.accessibilityLabel).toBe("Time of day");
   expect(byId("routine-tz-picker").props.value).toBe("zones");
   expect(byId("routine-more").props.label).toBe("More");
@@ -577,7 +578,7 @@ it("#3473: New and Edit open as a system sheet with its own bar, titled for what
   expect(tree()).toContain("To run it on another bot, make a new routine.");
   expect(fieldText("routine-name")).toBe("Morning notes");
   expect(byId("routine-when").props.selection).toBe("weekdays");
-  expect(byId("routine-time").props.value).toBe("08:00");
+  expect(pickerTime()).toBe("08:00");
 });
 
 it("#3473: Cancel closes the sheet and sends nothing", async () => {
@@ -638,41 +639,67 @@ it("#3473: Save waits until the routine can be saved, then sends what it sent be
   ]);
 });
 
+it("#6387: the system's time picker shows a routine's time and saves the one picked as the same HH:MM", async () => {
+  send.mockImplementation(async (command) =>
+    command.type === "updateRoutine" ? { status: "saved", routine: initialRoutine } : EMPTY_RUNS,
+  );
+  await render(fixture(), initialRoutine.id);
+  await press("routine-edit");
+  const picker = () => byId("routine-time");
+  // The phone's own picker, in its 12- or 24-hour clock, its label kept for VoiceOver.
+  expect(picker().type).toBe(nativeType("DatePicker"));
+  expect(picker().props.displayedComponents).toEqual(["hourAndMinute"]);
+  expect(picker().props.modifiers).toContainEqual({ modifier: "labelsHidden", args: [] });
+  expect(tree()).not.toContain("24-hour");
+  expect(pickerTime()).toBe("08:00");
+  await pickTime(7, 5);
+  expect(pickerTime()).toBe("07:05");
+  expect(byId("routine-time-scale").props.accessibilityValue.text).toBe("07:05");
+  await press("routine-editor-save");
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "updateRoutine",
+      edit: expect.objectContaining({
+        schedule: expect.objectContaining({ expr: "5 7 * * 1-5", tz: "America/New_York" }),
+      }),
+    }),
+  );
+});
+
 it("#3293: sliding previews a time, cancel restores the exact minute and VoiceOver adjusts it by a quarter hour", async () => {
   send.mockImplementation(async (command) =>
     command.type === "updateRoutine" ? { status: "saved", routine: initialRoutine } : EMPTY_RUNS,
   );
   await render(fixture(), initialRoutine.id);
   await press("routine-edit");
-  await typeText("routine-time", "8:17");
-  await act(async () => byId("routine-time").props.onBlur());
+  await pickTime(8, 17);
   const scale = () => byId("routine-time-scale").props;
-  const time = () => byId("routine-time").props.value;
+  const time = () => scale().accessibilityValue.text;
   const adjust = (actionName: string) =>
     act(async () => scale().onAccessibilityAction({ nativeEvent: { actionName } }));
   await act(async () => scale().onLayout({ nativeEvent: { layout: { width: 352 } } }));
-  expect(scale().accessibilityValue.text).toBe("08:17");
   expect(time()).toBe("08:17");
+  expect(pickerTime()).toBe("08:17");
   const { pan, tap } = view!.root.findByType(nativeType("GestureDetector")).props.gesture;
   vi.mocked(selectionAsync).mockClear();
   const preview = textOf(byId("routine-preview"));
   await act(async () => pan.onActivate({ x: 176 }));
-  expect(byId("routine-time").props.animatedProps.text).toBe("12:00");
+  expect(pickerTime()).toBe("12:00");
   expect(time()).toBe("08:17");
   expect(textOf(byId("routine-preview"))).toBe(preview);
   await act(async () => pan.onUpdate({ x: 177 }));
   expect(selectionAsync).toHaveBeenCalledTimes(1);
   for (let step = 0; step < 96; step++) {
-    pan.onUpdate({ x: 16 + (320 * step) / 96 });
+    await act(async () => pan.onUpdate({ x: 16 + (320 * step) / 96 }));
     const minutes = step * 15;
     const expected = new Date(minutes * 60_000).toISOString().slice(11, 16);
-    expect(byId("routine-time").props.animatedProps.text).toBe(expected);
+    expect(pickerTime()).toBe(expected);
   }
   await act(async () => pan.onDeactivate({ canceled: true }));
-  expect(byId("routine-time").props.animatedProps.text).toBe("08:17");
+  expect(pickerTime()).toBe("08:17");
   await adjust("increment");
   expect(time()).toBe("08:30");
-  await typeText("routine-time", "08:17");
+  await pickTime(8, 17);
   await adjust("decrement");
   expect(time()).toBe("08:15");
   await act(async () => tap.onActivate({ x: 0 }));
@@ -683,7 +710,7 @@ it("#3293: sliding previews a time, cancel restores the exact minute and VoiceOv
     pan.onDeactivate({ x: 400, canceled: false });
   });
   expect(time()).toBe("23:45");
-  await typeText("routine-time", "23:59");
+  await pickTime(23, 59);
   await adjust("increment");
   expect(time()).toBe("23:59");
   await adjust("decrement");
