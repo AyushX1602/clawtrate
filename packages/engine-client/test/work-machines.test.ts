@@ -7,7 +7,7 @@ import { initialState, MAX_MACHINE_MODELS, NO_FAST_MODE } from "@clawtrate/core"
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { WORK_MACHINE_COMMANDS } from "../src/commands/work-machines.ts";
-import { EngineRefusal } from "../src/index.ts";
+import { EngineRefusal, RETRY_FIRST_MS } from "../src/index.ts";
 import { foldShell } from "../src/fold/shell.ts";
 import { createModelsThere } from "../src/machine-models.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
@@ -160,13 +160,56 @@ describe("#4240: the models of a computer that runs bots", () => {
     if (made.kind !== "made") throw new Error(JSON.stringify(made));
     expect(me.client.bot(made.plan.botId)?.worksOn).toBe(machine.id);
     expect(machine.canDuplicate).toBe(true);
+    const once = vi.spyOn(me.client, "commandOnce");
+    const { commandId: _id, ...noId } = press;
+    expect(await me.apply({ ...noId, name: "Twin" })).toMatchObject({ kind: "made" });
+    expect(once).toHaveBeenCalledWith(
+      "bot.duplicate",
+      expect.anything(),
+      expect.any(String),
+      expect.anything(),
+    );
     await me.client.command("bot.relocate", { botId, worksOn: null, subscription: "codex" });
     await until(me.client, () => !me.client.bot(botId)?.worksOn);
     expect(await me.apply(press)).toMatchObject({ kind: "made", plan: { botId: made.plan.botId } });
     expect(
       await me.apply({ ...press, name: "Another copy", commandId: "second-copy" }),
     ).toMatchObject({ kind: "not-sent" });
-    expect(me.client.state.bots).toHaveLength(2);
+    expect(me.client.state.bots).toHaveLength(3);
+  });
+
+  it("#6247: a reconnect never carries permission to duplicate to an older engine", async () => {
+    const { address } = await engine([], { remoteTurns: true });
+    const me = await peer(address);
+    const botId = await bot(me);
+    await linked(me, address, { models: [] });
+    const machine = await until(me.client, (state) =>
+      state.workMachines?.find((each) => each.canDuplicate),
+    );
+    const { stamp } = await me.apply({ type: "readBotCopy", botId });
+    const copy = {
+      type: "duplicateBot" as const,
+      botId,
+      stamp,
+      name: "Ada copy",
+      copy: [],
+      job: "",
+      worksOn: machine.id,
+    };
+    // The second engine has welcomed this app but has yet to say what it supports.
+    me.hold.when = (frame) => frame.t === "shell";
+    me.sockets[0]!.socket.terminate();
+    await until(me.client, (state) => state.connection.status !== "connected");
+    me.clock.advance(RETRY_FIRST_MS);
+    await connected(me.client);
+    const waiting = me.sockets.at(-1)!.sent;
+    const result = await me.apply({
+      ...copy,
+      commandId: "retry",
+      stamp: { ...stamp, connectedAt: me.client.state.connection.connectedAt },
+    });
+    expect(waiting.filter((frame) => frame.kind === "bot.duplicate")).toEqual([]);
+    expect(result).toMatchObject({ kind: "not-sent" });
   });
 
   it("#6247: an engine that no longer understands the computer never gets a remote retry", async () => {

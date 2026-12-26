@@ -504,6 +504,8 @@ export interface EngineClient extends HostClient {
   hideOwnExcerpt(text: string): string;
   /** A bot as the engine's latest shell has it, whatever its status. */
   bot(botId: string): ShellBot | undefined;
+  /** Only this connection can say whether its engine respects a copy's destination. */
+  canDuplicateOn(machineId: string): boolean;
   /** The subscriptions as the engine's latest shell has them; null before its first. */
   subscriptions(): readonly ShellSubscription[] | null;
   /** The engine's own key, as its welcome on this connection named it; null when it named none. */
@@ -2415,6 +2417,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     hideOwnExcerpt,
     bot: (botId) => bots.find((bot) => bot.id === botId),
+    canDuplicateOn: (machineId) =>
+      ready &&
+      !shellRead &&
+      store.get().workMachines?.some((each) => each.id === machineId && each.canDuplicate) === true,
     subscriptions: () => subscriptions,
     toldLimits: () => toldLimits(bots),
     offers: (value): value is BotAgent => offered(value),

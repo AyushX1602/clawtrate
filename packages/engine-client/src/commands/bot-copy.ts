@@ -21,6 +21,7 @@ import {
   NEEDS_A_JOB,
   pictureDimensions,
   pictureProblem,
+  randomId,
   rasterType,
   readBotFile,
   sameStamp,
@@ -426,10 +427,7 @@ export const BOT_COPY_COMMANDS = {
     // On a retry the engine may have changed. An older one ignores worksOn altogether.
     if (
       !sameRead(client, command.stamp) ||
-      (command.worksOn !== undefined &&
-        !client.state.workMachines?.some(
-          (each) => each.id === command.worksOn && each.canDuplicate,
-        ))
+      (command.worksOn !== undefined && !client.canDuplicateOn(command.worksOn))
     )
       return { kind: "not-sent", message: CHANGED_WHILE_CHOOSING, why: "unsent" };
     const name = copyName(command.name);
@@ -451,7 +449,8 @@ export const BOT_COPY_COMMANDS = {
         "bot.duplicate",
         { botId, name, ...(command.worksOn !== undefined && { worksOn: command.worksOn }) },
         plan,
-        command.commandId,
+        // A copy on another computer must never replay before we've checked the new connection.
+        command.commandId ?? (command.worksOn === undefined ? undefined : randomId()),
         (copyId) => {
           const why = failed.get(copyId);
           return why && copyFailed(why, source);
