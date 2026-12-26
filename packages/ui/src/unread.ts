@@ -7,6 +7,7 @@ import {
   seenThroughUpdateNotice,
   updateNoticeScope,
   waitsForPerson,
+  type Bot,
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
@@ -22,6 +23,31 @@ export function isUnread(task: Task, seen: SeenMap): boolean {
   if (!task.unread) return false;
   const lastSeen = seen[task.key];
   return lastSeen === undefined || (task.updatedAt ?? 0) > lastSeen;
+}
+
+/** Oldest listed activity first. A completed task can still have a post waiting in Needs you. */
+export function unreadReplies(
+  bots: readonly Bot[],
+  tasksByBot: Record<string, Task[]>,
+  seen: SeenMap,
+  onScreenKey: string | null,
+): { bot: Bot; task: Task }[] {
+  const replies = [];
+  for (const bot of bots) {
+    for (const task of tasksByBot[bot.id] ?? []) {
+      if (
+        task.key === onScreenKey ||
+        !isUnread(task, seen) ||
+        (task.unreadMarker == null && (task.status !== "done" || task.noMessages)) ||
+        task.cantWrite ||
+        task.waitsForOthers ||
+        waitsForPerson(task)
+      )
+        continue;
+      replies.push({ bot, task });
+    }
+  }
+  return replies.sort((a, b) => (a.task.updatedAt ?? Infinity) - (b.task.updatedAt ?? Infinity));
 }
 
 /** Record that the viewer has read a task as of its current activity. */

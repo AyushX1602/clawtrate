@@ -16,12 +16,14 @@
 import {
   applySidebarChange,
   movedIn,
+  type Bot,
   type ConnectionState,
   type SidebarChange,
   type SidebarPrefs,
   type SidebarState,
 } from "@clawtrate/core";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useBridge } from "./bridge.tsx";
 import { readPreference, writePreference } from "./preferences.ts";
 
 import { fromSidebar, SORT_ORDERS, type RosterPrefs, type SortOrder } from "./arrangement.ts";
@@ -146,25 +148,18 @@ function applyLocal(prefs: RosterPrefs, change: SidebarChange): RosterPrefs {
   }
 }
 
-/** How the rail reaches the gateway's arrangement. */
-export type RosterSync = {
-  sidebar: SidebarState | undefined;
-  /** The connection writes: a change goes to the gateway. */
-  interactive: boolean;
-  change: (change: SidebarChange, base: SidebarPrefs | null) => Promise<void>;
-};
-
-/**
- * The rail's arrangement for one gateway. `scope` is from `rosterScope`;
- * `fallback` is the gateway's address scope, whose arrangement moves to `scope`
- * the first time. With `sync`, the gateway's arrangement is shown once it holds
- * one, and a writing connection changes it there.
- */
 export function useRoster(
-  scope: string | null,
-  fallback: string | null = null,
-  sync: RosterSync | null = null,
+  connection: ConnectionState,
+  bots: Bot[],
+  sidebar: SidebarState | undefined,
+  interactive: boolean,
 ) {
+  const bridge = useBridge();
+  // The gateway's identity arrives with its bots.
+  const scope = bots.length > 0 ? rosterScope(connection) : null;
+  const fallback = connection.gatewayUrl
+    ? rosterScope({ gatewayId: null, gatewayUrl: connection.gatewayUrl })
+    : null;
   const [held, setHeld] = useState(() => ({ scope, prefs: readRoster(scope, fallback) }));
   let current = held;
   // Another gateway: its own arrangement.
@@ -179,22 +174,22 @@ export function useRoster(
       return { scope: now.scope, prefs: next };
     });
   }, []);
-  const gateway = sync?.sidebar?.status === "ok" ? sync.sidebar : null;
+  const gateway = sidebar?.status === "ok" ? sidebar : null;
   /** Where the arrangement lives: the gateway once it holds one, or once a writing connection would start it. */
-  const synced = gateway !== null && (gateway.prefs !== null || sync!.interactive);
+  const synced = gateway !== null && (gateway.prefs !== null || interactive);
   const prefs = gateway?.prefs ? fromSidebar(gateway.prefs, current.prefs.sort) : current.prefs;
-  const latest = useRef({ sync, synced, local: current.prefs });
+  const latest = useRef({ bridge, interactive, synced, local: current.prefs });
   useLayoutEffect(() => {
-    latest.current = { sync, synced, local: current.prefs };
+    latest.current = { bridge, interactive, synced, local: current.prefs };
   });
 
   /** Apply a change where the arrangement lives. Read-only, on the gateway's: nothing to do. */
   const apply = useCallback(
     async (change: SidebarChange): Promise<void> => {
-      const { sync, synced, local } = latest.current;
+      const { bridge, interactive, synced, local } = latest.current;
       if (!synced) return update((p) => applyLocal(p, change));
-      if (!sync?.interactive) return;
-      await sync.change(change, toSidebar(local));
+      if (!interactive) return;
+      await bridge.invoke({ type: "changeSidebar", change, base: toSidebar(local) });
     },
     [update],
   );
@@ -204,7 +199,7 @@ export function useRoster(
     /** The arrangement is the gateway's, shared by the user's devices. */
     synced,
     /** This connection may change the arrangement: always for its own, only when it writes for the gateway's. */
-    editable: !synced || sync?.interactive === true,
+    editable: !synced || interactive,
     setSort: useCallback((sort: SortOrder) => update((p) => ({ ...p, sort })), [update]),
     togglePin: useCallback(
       (id: string) => apply({ op: "pin", botId: id, pinned: !prefs.pinned.includes(id) }),

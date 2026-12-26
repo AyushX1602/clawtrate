@@ -40,7 +40,7 @@ import { Avatar } from "../Avatar.tsx";
 import { letsPhonesIn } from "../access.ts";
 import { useBridge } from "../bridge.tsx";
 import { useSpokenReplies } from "../call-offered.ts";
-import { gatewayLabel, rowTime } from "../format.ts";
+import { gatewayLabel, rowTime, stampTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { offersLanguage, useLanguages } from "../speech-languages.ts";
 import { useSpeechServices } from "../speech-services.ts";
@@ -422,6 +422,7 @@ const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | null =>
 
 export function SearchPalette({
   state,
+  unread,
   kept = null,
   themesFirst = false,
   term = "",
@@ -430,6 +431,7 @@ export function SearchPalette({
   onClose,
 }: {
   state: ClawtrateState;
+  unread?: { bot: Bot; task: Task }[] | null;
   /** The words typed when a result was last opened: Search opens with them, selected. */
   term?: string;
   /** The gateway's own bot the person keeps open: listed, as in the sidebar (F-562). */
@@ -469,11 +471,21 @@ export function SearchPalette({
   const [themeFilter, setThemeFilter] = useState<string | null>(themesFirst ? "" : null);
   const choosing = themeFilter !== null;
   const query = choosing ? "" : text.trim();
+  const [showUnread, setShowUnread] = useState(false);
+  const unreadButton = useRef<HTMLButtonElement>(null);
+  const available = !choosing && !query && !!unread?.length;
+  if (showUnread && !available) setShowUnread(false);
+  const expanded = choosing || !!query || showUnread;
   const appearance = useAppearance();
   const side = appearanceStore().shownMode();
   const current = appearance[side];
   const shortcut = mac ? "⇧⌘Y" : "Ctrl+Shift+Y";
   const back = () => {
+    if (showUnread) {
+      setShowUnread(false);
+      fieldRef.current?.focus();
+      return;
+    }
     if (!choosing || themesFirst) return onClose();
     setThemeFilter(null);
     fieldRef.current?.focus();
@@ -917,6 +929,7 @@ export function SearchPalette({
   useEffect(() => {
     if (lastConnection.current === connectionKey) return;
     lastConnection.current = connectionKey;
+    setShowUnread(false);
     const gen = restart(latest.current.query, latest.current.connected, true);
     if (!latest.current.connected) return;
     const now = latest.current.state.connection.gatewayId;
@@ -1203,6 +1216,7 @@ export function SearchPalette({
   const phones = letsPhonesIn(state.connection);
   const aboutYou = useAboutYou(state.connection, false)[0] !== null;
   const runs = runsBots(state);
+  const unreadState = showUnread ? state : null;
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {
       const filter = themeFilter.trim();
@@ -1227,6 +1241,42 @@ export function SearchPalette({
         {
           id: "themes",
           name: "Change theme",
+          count: rows.length,
+          lines: [],
+          sections: [{ line: null, rows }],
+          actions: [],
+          searching: false,
+        },
+      ];
+    }
+    if (unreadState && unread) {
+      const rows = unread.map(({ bot, task }): Row => {
+        const title = railTaskTitle(task);
+        const when = task.routine ? stampTime(task.routine.at) : rowTime(task.updatedAt);
+        return {
+          key: JSON.stringify([
+            "unread",
+            unreadState.botHomeId,
+            task.key,
+            task.sessionId,
+            task.unreadMarker,
+            task.updatedAt,
+          ]),
+          kind: "task",
+          name: taskRowName(title, bot.name, when),
+          lead: <Avatar bot={bot} />,
+          first: title,
+          second: when ? `${bot.name} · ${when}` : bot.name,
+          open: () => {
+            if (bridge.getState() !== unreadState) return;
+            onOpen({ kind: "task", botId: bot.id, key: task.key });
+          },
+        };
+      });
+      return [
+        {
+          id: "tasks",
+          name: "Unread",
           count: rows.length,
           lines: [],
           sections: [{ line: null, rows }],
@@ -1788,6 +1838,9 @@ export function SearchPalette({
     }
   }, [
     query,
+    unreadState,
+    unread,
+    bridge,
     themeFilter,
     appearance.saved,
     current,
@@ -1807,8 +1860,6 @@ export function SearchPalette({
     t3CodeShown,
     phones,
     aboutYou,
-    bridge.notifications,
-    bridge.speech?.choice,
     replies,
     languages,
     dictationOff,
@@ -1968,7 +2019,10 @@ export function SearchPalette({
 
   const options = view.options;
   const preferred = choosing ? `theme:${current}` : null;
-  const active = options.find((row) => row.key === (activeKey ?? preferred)) ?? options[0] ?? null;
+  // A vanished unread task must never hand Enter to a different conversation.
+  const active =
+    options.find((row) => row.key === (activeKey ?? preferred)) ??
+    (showUnread ? null : (options[0] ?? null));
   // The active row is held by identity, so a group filling in above it does not move it; only an
   // exact match arriving first takes its place, until the person moves it themselves.
   const first = options[0];
@@ -2064,7 +2118,8 @@ export function SearchPalette({
     if (event.nativeEvent.isComposing || event.target !== fieldRef.current) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      move(index + 1);
+      if (unreadButton.current) unreadButton.current.focus();
+      else move(index + 1);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       move(index - 1);
@@ -2078,14 +2133,18 @@ export function SearchPalette({
       if (previous !== undefined) move(previous);
     } else if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      if (!active) return;
+      if (!active || (showUnread && event.repeat)) return;
       pick(active.key);
       active.open();
     } else if (event.key === "Enter") {
       // Shift+Enter hands a link to the browser only once the link confirmation exists (#71).
       event.preventDefault();
-    } else if (event.key === "Tab" && !cancelRef.current?.checkVisibility()) {
-      // The field is the palette's one stop; where Cancel shows (the phone), Tab reaches it.
+    } else if (
+      event.key === "Tab" &&
+      !unreadButton.current &&
+      !cancelRef.current?.checkVisibility()
+    ) {
+      // Keep Tab here only when the field is the only stop.
       event.preventDefault();
     }
   };
@@ -2210,10 +2269,10 @@ export function SearchPalette({
             type="text"
             role="combobox"
             aria-label={choosing ? "Filter themes" : "Search"}
-            aria-expanded={choosing || query !== ""}
+            aria-expanded={expanded}
             aria-controls="s-results"
             aria-autocomplete="list"
-            aria-activedescendant={choosing || query ? activeId : undefined}
+            aria-activedescendant={expanded ? activeId : undefined}
             placeholder={
               choosing
                 ? "Filter themes"
@@ -2232,6 +2291,20 @@ export function SearchPalette({
               } else setText(event.target.value);
             }}
           />
+          {available && !showUnread && (
+            <button
+              ref={unreadButton}
+              type="button"
+              className="button s-unread"
+              onClick={() => {
+                setActiveKey(null);
+                setShowUnread(true);
+                fieldRef.current?.focus();
+              }}
+            >
+              Unread
+            </button>
+          )}
           <button
             ref={cancelRef}
             type="button"
@@ -2239,10 +2312,10 @@ export function SearchPalette({
             data-variant="quiet"
             onClick={back}
           >
-            {choosing && !themesFirst ? "Back" : "Cancel"}
+            {showUnread || (choosing && !themesFirst) ? "Back" : "Cancel"}
           </button>
         </div>
-        {choosing || query !== "" ? (
+        {expanded ? (
           <div
             className="s-body"
             ref={listRef}
@@ -2319,7 +2392,7 @@ export function SearchPalette({
         )}
         <p className="s-foot">
           ↑↓ Move · ↵ {choosing ? "Choose" : "Open"} · Esc{" "}
-          {choosing && !themesFirst ? "Back" : "Close"}
+          {showUnread || (choosing && !themesFirst) ? "Back" : "Close"}
         </p>
         <p
           className="visually-hidden"
@@ -2327,11 +2400,13 @@ export function SearchPalette({
           aria-live="polite"
           data-testid="search-announcer"
         >
-          {choosing
-            ? found
-              ? `${found} ${found === 1 ? "theme" : "themes"}`
-              : "No themes found."
-            : said}
+          {showUnread
+            ? `${found} unread ${found === 1 ? "task" : "tasks"}`
+            : choosing
+              ? found
+                ? `${found} ${found === 1 ? "theme" : "themes"}`
+                : "No themes found."
+              : said}
         </p>
       </div>
     </dialog>

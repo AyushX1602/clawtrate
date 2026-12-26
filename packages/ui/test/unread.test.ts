@@ -1,6 +1,6 @@
 import type { Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { badgeCount, isUnread, markSeen } from "../src/unread.ts";
+import { badgeCount, isUnread, markSeen, unreadReplies } from "../src/unread.ts";
 
 const task = (updatedAt: number, unread = true): Task => ({
   key: "agent:otto:backup-check",
@@ -11,6 +11,33 @@ const task = (updatedAt: number, unread = true): Task => ({
   updatedAt,
   status: "done",
   unread,
+});
+
+it("#6366: Unread skips read-only chats and decisions, including a post on a finished chat", () => {
+  const bot = {
+    id: "otto",
+    name: "Otto",
+    emoji: null,
+    avatarUrl: null,
+    theme: null,
+    model: null,
+    isDefault: false,
+  };
+  const other = { ...task(1), cantWrite: true as const };
+  const mine = { ...task(2), key: "agent:otto:mine" };
+  const post: Task = {
+    ...task(3),
+    key: "agent:otto:post",
+    serviceWaits: [{ seq: 1, stands: "post", service: "slack", place: null, at: 3 }],
+  };
+  const empty = { ...task(4), key: "agent:otto:empty", noMessages: true as const };
+  const marked = { ...empty, key: "agent:otto:marked", unreadMarker: 4 };
+  const tasks = { otto: [marked, empty, other, mine, post] };
+  expect(unreadReplies([bot], tasks, {}, null)).toEqual([
+    { bot, task: mine },
+    { bot, task: marked },
+  ]);
+  expect(unreadReplies([bot], tasks, {}, mine.key)).toEqual([{ bot, task: marked }]);
 });
 
 describe("unread dots (C7)", () => {

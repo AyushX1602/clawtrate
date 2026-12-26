@@ -6,7 +6,6 @@ import type {
   DiscoveryState,
   Routine,
   RoutineGroup,
-  SidebarState,
   Task,
 } from "@clawtrate/core";
 import {
@@ -129,7 +128,7 @@ import {
 } from "./RailParts.tsx";
 import { useNamesFirst } from "./rail-width.ts";
 import { fromSidebar, type Arrangement } from "./arrangement.ts";
-import { arrange, readRoster, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
+import { arrange, readRoster, SORT_ORDERS, type useRoster } from "./roster.ts";
 import { edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
 import {
   holdRowPlaces,
@@ -1153,7 +1152,7 @@ export const Rail = memo(function Rail({
   onImportBot = null,
   inert,
   interactive = false,
-  sidebar,
+  roster,
   newTaskHint = "⌘T",
   routines = [],
   showRoutineRuns = false,
@@ -1229,8 +1228,7 @@ export const Rail = memo(function Rail({
   inert: boolean;
   /** The connection writes: the rail offers New task and every task and arrangement action. */
   interactive?: boolean;
-  /** The arrangement as the gateway keeps it. */
-  sidebar?: SidebarState | undefined;
+  roster: ReturnType<typeof useRoster>;
   /** The New task shortcut as this host takes it: ⌘T in the desktop app, ⌥T in a browser. */
   newTaskHint?: string;
   /** The gateway's routines: a bot works while one of its routines runs (F-024), and each run shows under it (F-193). */
@@ -1270,19 +1268,6 @@ export const Rail = memo(function Rail({
     recentRoutineRuns(bot, routines, now).filter(
       (each) => showRoutineRuns || (each.runningAt === null && lastFailed(each)),
     );
-  // The arrangement belongs to the gateway. Its identity arrives with its bots,
-  // so the scope is settled only once there are bots.
-  const roster = useRoster(
-    bots.length > 0 ? rosterScope(connection) : null,
-    connection.gatewayUrl
-      ? rosterScope({ gatewayId: null, gatewayUrl: connection.gatewayUrl })
-      : null,
-    {
-      sidebar,
-      interactive,
-      change: (change, base) => bridge.invoke({ type: "changeSidebar", change, base }),
-    },
-  );
   const [tip, setTip] = useState<Tip | null>(null);
   // Whether the person last acted with keys: a task row's title tip opens for their own keys or
   // pointer, never for focus the app moved itself (the list shown again on one pane).

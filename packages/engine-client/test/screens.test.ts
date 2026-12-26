@@ -15,6 +15,7 @@ import { CardScope, TrailingCards } from "../../ui/src/cards/TranscriptCards.tsx
 import { statusLineFor } from "../../ui/src/live.ts";
 import { RunReply } from "../../ui/src/LiveTurn.tsx";
 import { Rail } from "../../ui/src/Rail.tsx";
+import { useRoster } from "../../ui/src/roster.ts";
 import { useSelection } from "../../ui/src/selection.ts";
 import { bot, engine, peer, until } from "./engine.ts";
 
@@ -95,6 +96,7 @@ describe("the UI's screens on the engine's state", () => {
         connection: state.connection,
         catchingUp: false,
         selection: useSelection(state, true),
+        roster: useRoster(state.connection, state.bots, state.sidebar, true),
         onePane: false,
         onOpen: nothing,
         onShowList: nothing,

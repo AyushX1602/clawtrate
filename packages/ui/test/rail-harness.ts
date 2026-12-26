@@ -7,6 +7,7 @@ import { afterAll, beforeAll } from "vitest";
 import type { BridgeCommand, ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { Rail } from "../src/Rail.tsx";
+import { useRoster } from "../src/roster.ts";
 import { useSelection } from "../src/selection.ts";
 import type { Peer } from "../../engine-client/test/engine.ts";
 
@@ -160,9 +161,9 @@ export function bridgeFor(me: Peer): ClawtrateBridge {
   } as unknown as ClawtrateBridge;
 }
 
-type RailProps = Partial<Parameters<typeof Rail>[0]>;
+type RailProps = Partial<Parameters<typeof Rail>[0]> & Pick<ClawtrateState, "sidebar">;
 
-function RailHarness(props: RailProps) {
+function RailHarness({ sidebar, ...props }: RailProps) {
   const state = useClawtrateState();
   const selection = useSelection(state, true);
   return createElement(Rail, {
@@ -181,7 +182,12 @@ function RailHarness(props: RailProps) {
     onNewBot: () => {},
     inert: false,
     interactive: true,
-    sidebar: state.sidebar,
+    roster: useRoster(
+      state.connection,
+      selection.listed,
+      sidebar ?? state.sidebar,
+      props.interactive ?? true,
+    ),
     ...props,
   });
 }

@@ -417,9 +417,21 @@
     padding: 12px 12px 10px;
     gap: 8px;
   }
+  .s-head:has(.s-unread) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .s-unread {
+    grid-row: 2;
+    justify-self: start;
+  }
   .s-glass {
     position: absolute;
     left: 26px;
+  }
+  .s-head:has(.s-unread) .s-glass {
+    top: 34px;
+    translate: 0 -50%;
   }
   .s-field {
     min-height: 44px;

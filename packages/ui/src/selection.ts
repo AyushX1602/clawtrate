@@ -14,6 +14,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useMemo, useState, type SetStateAction } from "react";
+import { taskInSync } from "./live-flags.ts";
 import { readIdSet, readPreference, writeIdSet, writePreference } from "./preferences.ts";
 import { rosterScope } from "./roster.ts";
 import { isUnread, markSeen, unreadSeenOf, type SeenMap } from "./unread.ts";
@@ -297,6 +298,7 @@ export function useSelection(
   state: ClawtrateState,
   gatewayOwnsUnread = false,
   conversationVisible = true,
+  heldKey: string | null = null,
 ) {
   const home = state.botHomeId ?? "";
   const [openingHome, setOpeningHome] = useState<string | null>(null);
@@ -482,16 +484,19 @@ export function useSelection(
     setOpened(new Map(opened).set(openedUnder, [task.key, ...before].slice(0, MAX_OPENED)));
   }
 
-  // Leaving a task marks it read as of its latest activity, so its dot only
-  // returns for activity that happens after this viewer saw it.
+  // An engine can refuse a chat or still be loading it when the person moves on.
+  const readingChat =
+    conversationVisible &&
+    (!connection.engine ||
+      (connection.status === "connected" && task?.key === heldKey && taskInSync(state, heldKey)));
   const markRead = useCallback(() => {
-    if (!conversationVisible || !task || openingHome === home || keptUnread.has(task.key)) return;
+    if (!readingChat || !task || openingHome === home || keptUnread.has(task.key)) return;
     setSeen((current) => {
       const next = markSeen(current, task);
       if (next !== current) writePreference(seenKey, JSON.stringify(next));
       return next;
     });
-  }, [task, keptUnread, conversationVisible, setSeen, seenKey, openingHome, home]);
+  }, [task, keptUnread, readingChat, setSeen, seenKey, openingHome, home]);
 
   /**
    * A read the gateway refused or that failed: this viewer forgets having read
@@ -704,6 +709,7 @@ export function useSelection(
       kept,
       tasks,
       task,
+      readingChat,
       seen,
       unreadSeen,
       showAll,
@@ -728,6 +734,7 @@ export function useSelection(
       kept,
       tasks,
       task,
+      readingChat,
       seen,
       unreadSeen,
       showAll,

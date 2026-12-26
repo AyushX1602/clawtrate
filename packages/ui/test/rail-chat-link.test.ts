@@ -20,6 +20,7 @@ import { LINK_WORDS } from "../src/chat-links.ts";
 import { onLinkWords, takeLinkWords } from "../src/link-words.ts";
 import { OtherComputerSheetProvider } from "../src/OtherComputer.tsx";
 import { Rail } from "../src/Rail.tsx";
+import { useRoster } from "../src/roster.ts";
 import { useSelection } from "../src/selection.ts";
 import { IDENTITY_WAIT_MS } from "../src/stamp.ts";
 import type { NeedsYouRow } from "../src/needs-you/words.ts";
@@ -227,7 +228,7 @@ function RailOnState() {
     onNewBot: () => {},
     inert: railInert,
     interactive: railInteractive,
-    sidebar: state.sidebar,
+    roster: useRoster(state.connection, selection.listed, state.sidebar, railInteractive),
   });
 }
 

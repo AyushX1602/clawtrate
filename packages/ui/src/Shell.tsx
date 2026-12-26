@@ -66,6 +66,7 @@ import {
 import { useRailFold } from "./rail-fold.ts";
 import { readPreference, writePreference } from "./preferences.ts";
 import { Rail } from "./Rail.tsx";
+import { useRoster } from "./roster.ts";
 import { summarize, useSelection } from "./selection.ts";
 import {
   emptyVisits,
@@ -80,7 +81,7 @@ import {
   type Swipe,
 } from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
-import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
+import { badgeCount, quietOnCall, unreadReplies, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import { useChatCovered } from "./open-over-window.ts";
 import type { NeedsYouRow } from "./needs-you/words.ts";
@@ -172,7 +173,7 @@ import "./bots/bots.css";
 import { RoutinesView } from "./routines/RoutinesView.tsx";
 import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { BriefShellContext, type BriefShell } from "./brief/BriefReply.tsx";
-import { botListStamp, shownStamp } from "./stamp.ts";
+import { botListStamp, sameShown, shownStamp } from "./stamp.ts";
 import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
 import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
@@ -387,7 +388,9 @@ export function Shell({
   }, []);
   const windowShown = useWindowShown() || info.kind === "web";
   const conversationVisible = windowShown && routines === null && !conversationFailed;
-  const selection = useSelection(state, interactive, conversationVisible);
+  const [heldChat, setHeldChat] = useState<{ home: typeof botHomeId; key: string } | null>(null);
+  const heldKey = heldChat && heldChat.home === botHomeId ? heldChat.key : null;
+  const selection = useSelection(state, interactive, conversationVisible, heldKey);
   const { bot, task } = selection;
   const [panelOpen, setPanelOpen] = useState(() => readPreference("panel") === "open");
   // Whether the pane has the whole window (a handed-over file's view asks for it).
@@ -608,6 +611,7 @@ export function Shell({
   const [shortcuts, setShortcuts] = useState(false);
   // The search palette (search.md): ⌘K or Ctrl+K anywhere, unless another dialog is open.
   const [palette, setPalette] = useState<"search" | "themes" | null>(null);
+  const [canLeave, setCanLeave] = useState(false);
   const searchOpen = palette !== null;
   const themeEditor = useRef<ThemeEditorHandle>(null);
   const themeNotice = useActionRunner(setChatNote);
@@ -615,6 +619,7 @@ export function Shell({
   const openPalette = useCallback((view: "search" | "themes" = "search") => {
     const active = document.activeElement as HTMLElement | null;
     searchOpener.current = canFocus(active) ? active : null;
+    setCanLeave(!leavingLoses(document));
     setPalette(view);
   }, []);
   const closePalette = useCallback((refocus: boolean) => {
@@ -723,6 +728,7 @@ export function Shell({
     setOpenedHome(botHomeId);
     setRefusals(new Map());
   }
+  const shown = useRef<string | null>(null);
   const opens = useRef({ count: 0, latest: new Map<string, number>() });
   const setRefusal = useCallback((key: string, error: string | null) => {
     setRefusals((now) => {
@@ -742,6 +748,8 @@ export function Shell({
           return;
         // Settled: any answer still to come is to an earlier open, and is ignored without it.
         opens.current.latest.delete(key);
+        if (!preview && shown.current === key)
+          setHeldChat(error === null ? { home: botHomeId, key } : null);
         setRefusal(key, error);
       };
       return send({
@@ -755,7 +763,6 @@ export function Shell({
     },
     [send, setRefusal, bridge, botHomeId],
   );
-  const shown = useRef<string | null>(null);
   // Known before the effect below closes the chat a result was opened from.
   const leftKey = left && left.task.key !== left.at ? left.task.key : null;
   const heldOpen = useRef<string | null>(null);
@@ -1320,6 +1327,7 @@ export function Shell({
     void open(taskKey);
     return () => {
       shown.current = null;
+      setHeldChat(null);
       if (bridge.getState().botHomeId === botHomeId) doneWith(taskKey);
     };
   }, [taskKey, doneWith, open, bridge, botHomeId]);
@@ -1428,7 +1436,10 @@ export function Shell({
   useEffect(
     () =>
       bridge.onReopenRefused?.((key, error) => {
-        if (shown.current === key && !opens.current.latest.has(key)) setRefusal(key, error);
+        if (shown.current === key && !opens.current.latest.has(key)) {
+          setHeldChat(null);
+          setRefusal(key, error);
+        }
       }),
     [bridge, setRefusal],
   );
@@ -1442,6 +1453,8 @@ export function Shell({
   // The view kept of the machine reads nothing there: what it shows wasn't seen live.
   const savedView = state.connection.saved !== undefined;
   const savedRef = useRef(savedView);
+  const { readingChat } = selection;
+  const readingRef = useRef(readingChat);
   const taskUnread = task?.unread === true;
   const marker = task?.unreadMarker ?? null;
   // Each listed task's explicit marker, as it was, for the read made on leaving it.
@@ -1449,6 +1462,7 @@ export function Shell({
   useEffect(() => {
     keptRef.current = selection.keptUnread;
     savedRef.current = savedView;
+    readingRef.current = readingChat;
     markersRef.current = Object.fromEntries(
       Object.values(state.tasksByBot)
         .flat()
@@ -1485,10 +1499,10 @@ export function Shell({
   );
   // One effect, so opening a task makes one read however its row changes meanwhile: the
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
-  const openedKey = useRef<string | null>(null);
+  const openedChat = useRef<{ key: string; marker: number | null; read: boolean } | null>(null);
   useEffect(() => {
     // Covered by Routines, it is not open: coming back opens it again.
-    if (!conversationVisible) openedKey.current = null;
+    if (!conversationVisible) openedChat.current = null;
     if (
       !taskKey ||
       !connectedNow ||
@@ -1497,11 +1511,24 @@ export function Shell({
       conversationFailedRef.current
     )
       return;
-    if (openedKey.current !== taskKey) {
-      openedKey.current = taskKey;
-      readTask(taskKey, true);
+    // A mark another device added while history loaded is newer than this opening.
+    if (openedChat.current?.key !== taskKey)
+      openedChat.current = { key: taskKey, marker, read: false };
+    if (!readingChat) return;
+    if (!openedChat.current.read) {
+      openedChat.current.read = true;
+      readTask(taskKey, marker === openedChat.current.marker);
     } else if (taskUnread && marker === null) readTask(taskKey, false);
-  }, [taskKey, taskUnread, marker, connectedNow, savedView, readTask, conversationVisible]);
+  }, [
+    taskKey,
+    taskUnread,
+    marker,
+    connectedNow,
+    savedView,
+    readTask,
+    conversationVisible,
+    readingChat,
+  ]);
   // The engine leaves a task some window holds open as it is read. The chat left for a result is
   // held open unseen, so what arrives there marks it unread; going back reads it. Not another
   // person's chat: what is new there is unread for them alone.
@@ -1535,15 +1562,11 @@ export function Shell({
       stamp: gatewayStamp(connection),
     }).catch(() => {});
   }, [leftKey, previewKey, newsNow, send, bridge]);
-  const visibleRef = useRef(conversationVisible);
-  useEffect(() => {
-    visibleRef.current = conversationVisible;
-  }, [conversationVisible]);
   useEffect(() => {
     if (!taskKey) return;
     return () => {
-      openedKey.current = null;
-      if (visibleRef.current) readTask(taskKey, false);
+      openedChat.current = null;
+      if (readingRef.current) readTask(taskKey, false);
     };
   }, [taskKey, readTask]);
 
@@ -2343,6 +2366,7 @@ export function Shell({
   // tasks of the bots the sidebar lists, each with its bot's face.
   const tasksRead = state.discovery.tasksRead;
   const { selectTask, listed } = selection;
+  const roster = useRoster(state.connection, listed, state.sidebar, interactive);
   const threadLinks = useMemo<ThreadLinks>(
     () => ({
       gatewayId: (tasksRead ?? shownStamp(state.connection)).gatewayId,
@@ -2644,7 +2668,31 @@ export function Shell({
   const behind = useRef<Behind | null>(null);
   const { gatewayId: behindGateway } = state.connection;
   const behindChat = selection.bot ? `${selection.bot.id}\u0000${taskKey ?? ""}` : null;
-  const botsListed = botListStamp(state.connection, state.discovery) !== null;
+  const listStamp = botListStamp(state.connection, state.discovery);
+  const botsListed = listStamp !== null;
+  const unread =
+    palette === "search" &&
+    canLeave &&
+    conversationVisible &&
+    !settingsShown &&
+    !calling &&
+    !opening &&
+    !savedView &&
+    !catchingUp &&
+    state.connection.engine &&
+    state.connection.scopes.includes("read") &&
+    (!botHomes || botHomes.some((home) => home.current && home.connected)) &&
+    discovery.status === "ready" &&
+    listStamp &&
+    tasksRead &&
+    sameShown(listStamp, tasksRead)
+      ? unreadReplies(
+          listed.filter((bot) => !roster.prefs.hidden.includes(bot.id)),
+          state.tasksByBot,
+          selection.unreadSeen,
+          taskKey,
+        )
+      : null;
   const { openedHere } = selection;
   const routinesShown = routines !== null;
   useEffect(() => {
@@ -2761,7 +2809,7 @@ export function Shell({
           paletteKeys={mac ? "⌘K" : "Ctrl+K"}
           inert={drawerOpen || inert || searchOpen || wideShown}
           interactive={interactive}
-          sidebar={state.sidebar}
+          roster={roster}
           newTaskHint={info.kind === "desktop" ? "⌘T" : "⌥T"}
           settingsSlot={settingsShown ? setSettingsNav : null}
           onCloseSettings={onCloseSettings}
@@ -3025,6 +3073,7 @@ export function Shell({
         <ThemePanel onSaved={sayInAppearance} />
         {searchOpen && (
           <SearchPalette
+            unread={unread}
             themesFirst={palette === "themes"}
             term={palette === "search" ? searchTerm : ""}
             state={state}
