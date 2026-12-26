@@ -320,6 +320,98 @@ it("#5898: Ask my bot works in every Slack channel only with your own live direc
   expect(line()).toContain(SERVICE_WORDS.askLine.discord);
 });
 
+it.each(["slack", "discord"] as const)(
+  "#5898: the first %s link offers the computer update once and clears it on the next attempt",
+  async (service) => {
+    const computer = "Devbox";
+    const engine = { computer, version: "0.0.9", app: "0.1.0" };
+    const browser = { step: "browser", service } as const;
+    const ended = { step: "ended", service, why: "outdated" } as const;
+    const at = await shows(
+      { linking: browser },
+      { asked: { service }, first: null, engine },
+      {
+        connection: { ...initialState.connection, status: "connected", engine: true, computer },
+        engineUpdate: { phase: "available", current: "0.0.9", newest: "0.1.0" },
+      },
+    );
+    await at.says({ linking: ended, reachable: false });
+    const name = service === "slack" ? "Slack" : "Discord";
+    const line = `Clawtrate on Devbox needs an update before you can link ${name}.`;
+    expect(words(tree!.root).split(line)).toHaveLength(2);
+    expect(words(tree!.root)).not.toMatch(/again|Nothing was linked|Couldn't link|Try again/);
+    expect(alerts()).toEqual([]);
+    const update = tree!.root
+      .findAllByType("button")
+      .find((each) => words(each) === "Update Clawtrate on Devbox")!;
+    await act(() => (update.props.onClick as (event: object) => void)({}));
+    expect(at.invoke.mock.calls).toEqual([[{ type: "updateEngine" }]]);
+    await at.says({ linking: browser });
+    expect(words(tree!.root)).not.toContain(line);
+    await at.says({ linking: { ...ended, why: "refused" } });
+    expect(words(tree!.root)).not.toContain("Update Clawtrate");
+    await at.says({ linking: { ...ended, service: service === "slack" ? "discord" : "slack" } });
+    expect(words(tree!.root)).not.toContain("needs an update");
+    await at.says({ linking: null });
+    expect(words(tree!.root)).not.toContain("needs an update");
+  },
+);
+
+it("#5898: the first link can lead to Updates even when the browser step and refusal arrive together", async () => {
+  const openUpdates = vi.fn();
+  const ended = { step: "ended", service: "slack", why: "outdated" } as const;
+  const at = await shows(
+    { linking: ended },
+    { asked: { service: "slack" }, first: null, openUpdates },
+    {
+      connection: {
+        ...initialState.connection,
+        status: "connected",
+        engine: true,
+        computer: "this Mac",
+      },
+    },
+  );
+  expect(words(tree!.root)).not.toContain("Open Updates");
+  at.invoke.mockRejectedValueOnce(new Error("Nothing was linked."));
+  await press({ "data-add": "slack" });
+  await at.says({ linking: ended, reachable: false });
+  expect(alerts()).toEqual([]);
+  const button = tree!.root.findAllByType("button").find((each) => words(each) === "Open Updates")!;
+  await act(() => (button.props.onClick as () => void)());
+  expect(openUpdates).toHaveBeenCalledTimes(1);
+});
+
+it("#5898: a first link offers no update action while checking or to someone who cannot update the computer", async () => {
+  const computer = "Devbox";
+  for (const checking of [true, false]) {
+    const engine = { computer, version: "0.0.9", app: "0.1.0" };
+    const at = await shows(
+      { linking: { step: "browser", service: "slack" } },
+      { asked: { service: "slack" }, first: null, engine },
+      {
+        connection: {
+          ...initialState.connection,
+          status: "connected",
+          engine: true,
+          computer,
+          ...(!checking && { cantRunComputer: true }),
+        },
+        engineUpdate: checking
+          ? { phase: "checking" }
+          : { phase: "available", current: "0.0.9", newest: "0.1.0" },
+      },
+    );
+    await at.says({ linking: { step: "ended", service: "slack", why: "outdated" } });
+    expect(words(tree!.root)).toContain("before you can link Slack.");
+    expect(tree!.root.findAllByType("button").map(words)).not.toContainEqual(
+      expect.stringMatching(/Update|Try again/),
+    );
+    await act(() => tree!.unmount());
+    tree = null;
+  }
+});
+
 /** The page of Slack or Discord, with the engine too old for the channel service. */
 async function outdated(
   {

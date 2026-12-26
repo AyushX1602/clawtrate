@@ -439,7 +439,11 @@ export type ServiceLinking =
   | { step: "linking"; service: ChatService; botId: string }
   /** `appId`: the app's own id at the service, when the person signed in there for this link. */
   | { step: "linked"; service: ChatService; linkId: string; appId?: string }
-  | { step: "ended"; service: ChatService; why: "cancelled" | "expired" | "admin" | "refused" };
+  | {
+      step: "ended";
+      service: ChatService;
+      why: "cancelled" | "expired" | "admin" | "refused" | "outdated";
+    };
 
 /** Slack and Discord, to the original owner and an Owner, on an engine whose build offers them. */
 export interface ShellServiceLinks {

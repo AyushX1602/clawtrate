@@ -1287,7 +1287,7 @@ export class ChatServices {
   #give(
     personId: string,
     attempt: Attempt,
-    why: "cancelled" | "expired" | "admin" | "refused",
+    why: "cancelled" | "expired" | "admin" | "refused" | "outdated",
   ): void {
     if (this.#attempts.get(personId) !== attempt) return;
     attempt.stop();
@@ -1419,6 +1419,11 @@ export class ChatServices {
       if (typeof request === "string") this.#socket.call({ kind: "cancel", request }, () => {});
       this.#give(personId, attempt, "cancelled");
       return { refused: OVER };
+    }
+    // Ending the only attempt also ends the connection that reported the version.
+    if (!reached && !attempt.reads && this.#socket.outdated) {
+      this.#give(personId, attempt, "outdated");
+      return { refused: REFUSED };
     }
     // Only an address of the service's own is ever opened.
     if (
