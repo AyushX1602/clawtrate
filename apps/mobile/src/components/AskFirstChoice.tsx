@@ -37,7 +37,7 @@ export function RadioRow({
       accessibilityLabel={[title, under, detail].filter(Boolean).join(", ")}
       accessibilityState={{ checked, disabled }}
       disabled={disabled}
-      onPress={onPress}
+      onPress={() => onPress()}
       style={{
         minHeight: 44,
         flexDirection: "row",
