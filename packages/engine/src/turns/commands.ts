@@ -1783,12 +1783,19 @@ const PERSON: Record<string, Decider> = {
     // its id and its order, and gets a new start behind this one's. One event, so a follower
     // never sees the turns half reordered.
     const queued = state.activeTurns(taskId).filter((each) => each.status === "queued");
-    if (queued[0]?.id === turn.id) return NOTHING;
-    const behind = queued.filter((each) => each.id !== turn.id);
-    const payload = { turnId: turn.id, behind: behind.map((each) => each.id) };
+    const first = queued[0]?.id === turn.id;
+    // Kept with its start (`now`): a message can still come back from the run before (`inPlace`).
+    const waiting = state.waitingTurns({ ...message, turnId: turn.id });
+    if (first && waiting.find((each) => each.id === turn.id)?.now !== false) return NOTHING;
+    const behind = first ? [] : queued.filter((each) => each.id !== turn.id);
+    const payload = { turnId: turn.id, behind: behind.map((each) => each.id), now: true };
     return {
       events: [{ kind: "turn.moved-first", taskId, payload }],
-      effects: behind.map((each) => startOf(taskId, each.id, each.messageId)),
+      effects: behind.map((each) => {
+        const start = startOf(taskId, each.id, each.messageId);
+        const now = waiting.find(({ id }) => id === each.id)?.now === true;
+        return now ? { ...start, payload: { ...start.payload, now } } : start;
+      }),
     };
   },
 
