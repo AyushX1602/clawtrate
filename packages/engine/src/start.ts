@@ -25,7 +25,7 @@ import { keepBefore, keepChanges, keepCutOff, lookAt, lookOutside } from "./bots
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
-import { canAsk } from "./bots/can-ask.ts";
+import { type AskingBot, askStatus, canAsk } from "./bots/can-ask.ts";
 import {
   botCreate,
   botUpdate,
@@ -597,13 +597,18 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   /** A port only suggested, given way to a free one when a closed start found it taken. */
   let suggested = options.port;
   const folderReads = new Map<AbortSignal, Promise<unknown>>();
-  let closeFolderReads: (() => Promise<void>) | undefined;
+  let closeFolderReads: Awaited<ReturnType<typeof prepareFolderReads>> | undefined;
 
+  const folderChecks = new AbortController();
   const shutDown = async (): Promise<void> => {
+    folderChecks.abort();
     running = false;
     stopLooking();
     stopWaiting();
     asked?.close();
+    // From here no folder read waits for a helper to start.
+    const rest = Promise.withResolvers<void>();
+    const folderReadsClosed = closeFolderReads?.(rest.promise);
     try {
       // No check-in fires once the close has begun.
       scheduler?.stop();
@@ -650,7 +655,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       await Promise.race([stopped, giveUp]);
       cancel();
     } finally {
-      if (closeFolderReads) await closeFolderReads();
+      rest.resolve();
+      await folderReadsClosed;
       record?.close();
       homeLock?.release();
     }
@@ -659,18 +665,25 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   try {
     const { botsRoot } = prepareHome(folder);
     if (process.platform === "win32") closeFolderReads = await prepareFolderReads();
+    const checkFolders = (record: EngineRecord) => {
+      const checks = checkBots({ record, botsRoot, at: clock.now(), signal: folderChecks.signal });
+      void checks?.catch(() => log?.("Some bot folders could not be checked at startup."));
+    };
     const says = (agent: string) => agents.get(agent)?.capabilities?.();
     const reachesT3 = options.t3Code !== undefined || options.setUp !== undefined;
     /** Whether a bot that works there can send a file from there, as that computer last said. */
     const sendsFiles = (machine: string | null | undefined): boolean | undefined =>
       machine == null ? undefined : (machines || undefined)?.sendsFiles(machine);
-    // What `bot.update` takes and the shell offers.
-    const canAskOf = canAsk({
+    const asking = {
       here: says,
-      there: (worksOn, { id, agent }) =>
+      there: (worksOn: string, { id, agent }: AskingBot) =>
         (machines || undefined)
           ?.adapter(worksOn, { botId: id, agent, subscription: agent })
           ?.capabilities(),
+    };
+    // What `bot.update` takes and the shell offers.
+    const canAskOf = canAsk({
+      ...asking,
       notGiven: ({ agent, rules, worksOn }, here) =>
         // One that hasn't said counts as one that can, as an agent there does (`there`).
         notGivenTo(here, reachesT3)(agent, rules, worksOn != null, sendsFiles(worksOn) !== false),
@@ -732,7 +745,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       let probe: NetServer | undefined;
       try {
         // Its start checks first, which change only the record.
-        checkBots({ record, botsRoot, at: clock.now() });
+        checkFolders(record);
         checkMainTasks(record, clock.now());
         checkImports({ record, at: clock.now() });
         // Its port bound, refusing every connection: a port another program holds fails here.
@@ -765,6 +778,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         markOpened(opened.db, SCHEMA_VERSION);
         options.committed?.();
       } catch (error) {
+        folderChecks.abort();
         await closedControl?.close();
         await closeServer(probe);
         record.close();
@@ -1130,6 +1144,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       programs,
       canAskEveryTime: (agent) => knownToAskEveryTime(agents, agent),
       canAsk: canAskOf,
+      askStatus: askStatus(asking),
       canAskEveryTimeNow: (agent, botId) =>
         canAskEveryTimeNow(agents, agent, { env, cwd: join(botsRoot, botId) }),
       runsOnItsOwn: options.runsOnItsOwn === true,
@@ -1197,7 +1212,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       // First, before anything here writes to a bot's folder.
       keepCutOff(record, botsRoot);
       removeHalfMade(botsRoot);
-      if (!checked) checkBots({ record, botsRoot, at: clock.now() });
+      if (!checked) checkFolders(record);
       retireGatewayGuides(record, botsRoot, clock.now());
       // Nothing it meets stops a start: what it left, the next one tries again.
       try {
@@ -1259,7 +1274,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           sweep: () => sweepUnused(held, files),
         }),
         skills: {
-          link: (botId, signal) => linkBotSkills(botsRoot, botId, {}, signal),
+          link: (botId, signal, incomplete) =>
+            linkBotSkills(botsRoot, botId, { incomplete }, signal, () => shared.waiting(botId)),
           ended: (botId, signal) => skillLinksEnded(botsRoot, botId, signal),
           read: (botId) => readSkills(botsRoot, botId),
           place: shared.place,
