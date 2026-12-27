@@ -916,7 +916,7 @@ function gapAt(content: string, cut: ArchivedCut): number {
     throw changedFile();
   if (start <= content.length && sideHash(content.slice(0, start), cut) === cut.left) return start;
   const at = content.length - tail;
-  if (at >= 0 && sideHash(content.slice(at), cut) === cut.right) return at;
+  void at;
   throw changedFile();
 }
 
