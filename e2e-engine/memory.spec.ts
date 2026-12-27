@@ -156,13 +156,14 @@ test("F-375: Forget removes an item from the engine's file at once, and Undo put
 }) => {
   const memory = await openMemory(page);
   const item = memory.getByRole("listitem").filter({ hasText: added });
+  const before = await memoryFile("MEMORY.md");
   await item.getByRole("button", { name: "Forget", exact: true }).click();
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await expect(item).toHaveCount(0);
   expect(await memoryFile("MEMORY.md")).not.toContain(added);
   await memory.getByRole("button", { name: "Undo" }).click();
   await expect(item).toBeVisible();
-  expect(await memoryFile("MEMORY.md")).toContain(added);
+  expect(await memoryFile("MEMORY.md")).toBe(before);
   await item.getByRole("button", { name: "Forget", exact: true }).click();
   await expect(item).toHaveCount(0);
   const file = await memoryFile("MEMORY.md");

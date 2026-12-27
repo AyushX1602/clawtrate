@@ -207,7 +207,7 @@ type Open =
 /** A file's Remove card keeps the file as it was listed when the card opened. */
 type Confirm =
   | { kind: "file"; name: string; addedAt: number; missing: boolean }
-  | { kind: "memory"; id: string; from: ReferenceOrigin }
+  | { kind: "memory"; row: string; id: string; revision: string | undefined; from: ReferenceOrigin }
   | { kind: "steps"; name: string };
 
 /** Whether the file listed now is the one a Remove card was opened for. */
@@ -534,13 +534,22 @@ export function KnowledgePage({
           setOpen(null);
         }
       } else if (what.kind === "memory") {
-        await bridge.invoke({
-          type: "changeMemoryItem",
-          botId,
-          id: what.id,
-          text: null,
-          stamp: await stamp(),
-        });
+        const { id, revision } = what;
+        await (revision === undefined
+          ? bridge.invoke({
+              type: "changeMemoryItem",
+              botId,
+              id,
+              text: null,
+              stamp: await stamp(),
+            })
+          : bridge.invoke({
+              type: "removeMemoryItem",
+              botId,
+              id,
+              revision,
+              stamp: await stamp(),
+            }));
       } else {
         await bridge.invoke({
           type: "removeBotSkill",
@@ -1014,7 +1023,9 @@ export function KnowledgePage({
               );
             })}
             {memory.map((each) => {
-              const key = `memory:${each.id}`;
+              // Two that read the same share an id, not a revision (#6390).
+              const alike = memory.filter((other) => other.id === each.id).length > 1;
+              const key = `memory:${alike ? each.revision : each.id}`;
               const fromFile = each.from.kind === "file" ? each.from.name : null;
               // Said only of the bot's own memory: an About you item may name another bot's file.
               const gone =
@@ -1042,7 +1053,15 @@ export function KnowledgePage({
                         type="button"
                         className="button"
                         data-size="sm"
-                        onClick={() => askRemove({ kind: "memory", id: each.id, from: each.from })}
+                        onClick={() =>
+                          askRemove({
+                            kind: "memory",
+                            row: key,
+                            id: each.id,
+                            revision: each.revision,
+                            from: each.from,
+                          })
+                        }
                       >
                         <TrashIcon aria-hidden="true" />
                         {REMOVE}
@@ -1050,10 +1069,11 @@ export function KnowledgePage({
                     </div>
                   )}
                   {confirm?.kind === "memory" &&
-                    confirm.id === each.id &&
+                    confirm.row === key &&
                     confirmCard(
                       key,
-                      confirm,
+                      // As listed now: its file may have changed elsewhere since the card opened.
+                      { ...confirm, revision: each.revision },
                       REMOVE_THIS_MEMORY,
                       removeMemoryLine(
                         name,

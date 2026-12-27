@@ -275,6 +275,9 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory.item": "manage",
   // One item's source changed, only while its file is as it was listed (#6382).
   "bot.memory.edit": "manage",
+  // One item removed as it was listed, and its Undo (#6390).
+  "bot.memory.remove": "manage",
+  "bot.memory.put-back": "manage",
   // An item a bot forgot, put back from its archive as the bot saved it.
   "bot.memory.restore": "manage",
   // An item a bot replaced, put back as it was while it still reads what the bot replaced it with.
@@ -284,6 +287,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // One item of the person's profile changed or removed, or added, with no bot named.
   "profile.memory.item": "manage",
   "profile.memory.edit": "manage",
+  "profile.memory.remove": "manage",
+  "profile.memory.put-back": "manage",
   "profile.memory.add": "manage",
   // A file of the person's given to a bot to use, or taken out of its files again (#3857).
   "bot.reference.add": "manage",

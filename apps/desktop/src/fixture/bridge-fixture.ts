@@ -1242,6 +1242,8 @@ export function createFixtureBridge(
       command.type === "changeMemoryItem" ||
       command.type === "readMemoryItemSource" ||
       command.type === "editMemoryItemSource" ||
+      command.type === "removeMemoryItem" ||
+      command.type === "putMemoryItemBack" ||
       command.type === "addMemoryItem" ||
       command.type === "listProfileItems" ||
       command.type === "changeProfileItem" ||
