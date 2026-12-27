@@ -51,6 +51,7 @@ export function unreadReplies(
         (task.unreadMarker == null && (!replied || task.noMessages)) ||
         (task.cantWrite && (!task.whose || task.unreadMarker == null)) ||
         task.waitsForOthers ||
+        task.openRequests?.length ||
         waitsForPerson(task)
       )
         continue;

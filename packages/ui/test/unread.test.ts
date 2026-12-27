@@ -33,7 +33,9 @@ it("#6366: Unread includes my marks in shared chats and keeps decisions separate
   const empty = { ...task(4), key: "agent:otto:empty", noMessages: true as const };
   const marked = { ...empty, key: "agent:otto:marked", unreadMarker: 4 };
   const shared = { ...other, key: "shared", whose: { name: "Robin" }, unreadMarker: 5 };
-  const tasks = { otto: [marked, empty, other, mine, post, shared] };
+  const asking: Task = { ...marked, key: "asking", status: "running", openRequests: ["ask"] };
+  const queued: Task = { ...asking, key: "queued", status: "queued" };
+  const tasks = { otto: [marked, empty, other, mine, post, shared, asking, queued] };
   expect(unreadReplies([bot], tasks, {}, null)).toEqual([
     { bot, task: shared },
     { bot, task: mine },
