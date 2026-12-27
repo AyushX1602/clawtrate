@@ -288,6 +288,16 @@ describe("comparing drafts", () => {
     ).toBe(1);
   });
 
+  it("#6511: points out changed line endings alongside changed words", async () => {
+    await show({
+      ...drafts,
+      items: [reply("one", "Sam", "One\r\nTwo"), reply("two", "Sam", "One\nThree")],
+    });
+    await open();
+    expect(drawn((p) => p["data-testid"] === "compare-lines")).toBe(1);
+    expect(drawn((p) => p.children === "Line endings also differ.")).toBe(1);
+  });
+
   it("#6511: distinguishes a name with a handle from the same words in a name", async () => {
     await show(drafts);
     await open();

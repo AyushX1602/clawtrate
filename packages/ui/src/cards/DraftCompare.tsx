@@ -144,7 +144,12 @@ const Difference = memo(function Difference({
   from: number;
   to: number;
 }) {
-  const result = compareTexts(first.replaceAll("\r\n", "\n"), second.replaceAll("\r\n", "\n"));
+  const a = first.replaceAll("\r\n", "\n");
+  const b = second.replaceAll("\r\n", "\n");
+  const result = compareTexts(a, b);
+  const endingsDiffer =
+    (a !== first || b !== second) &&
+    first.replace(/[^\r\n]+/g, "") !== second.replace(/[^\r\n]+/g, "");
   const left = `Draft ${from}`;
   const right = `Draft ${to}`;
   return (
@@ -162,6 +167,7 @@ const Difference = memo(function Difference({
       </div>
       {result.status === "compared" ? (
         <>
+          {endingsDiffer && <p>Line endings also differ.</p>}
           {result.marksCut && <p>Some changes are marked by line only.</p>}
           <CompareLines rows={result.rows} sides={{ removed: `${left}: `, added: `${right}: ` }} />
         </>
