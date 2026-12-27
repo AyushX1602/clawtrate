@@ -320,11 +320,42 @@ it.each([
   expect(command.buttons).toEqual(["allow-once", "allow-always", "deny"]);
   expect(command.lines).toEqual([]);
   await command.close();
-  const mac = await shown(request({ ...MAC, ...says }), OWNER);
+  const mac = await shown(
+    request({
+      ...MAC,
+      ...says,
+      options: [
+        { id: "allow_once", label: "Allow for this task" },
+        { id: "always_allow", label: "Always allow" },
+      ],
+    }),
+    OWNER,
+  );
   expect(mac).toMatchObject({
     words: ["Allow for this task", "Always allow", "Don't allow"],
     lines: [],
   });
+  await mac.close();
+});
+
+it.each([
+  ["one person", {}],
+  ["an owner on a team", { you: BOTH }],
+])("#6456: a one-run request offers %s only that run and a refusal", async (_, says) => {
+  const mac = await shown(
+    request({
+      ...MAC,
+      ...says,
+      options: [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Don't allow" },
+      ],
+    }),
+    OWNER,
+  );
+  expect(mac.words).toEqual(["Allow for this run", "Don't allow"]);
+  await mac.pressWord("Allow for this run");
+  expect(mac.sent).toEqual(["allow-once"]);
   await mac.close();
 });
 
