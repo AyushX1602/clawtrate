@@ -270,6 +270,27 @@ it.each([
   }
 });
 
+it.each([
+  ["still in its chat isn't there a second time", ["m2"], 0],
+  ["out of its chat stands there", [], 1],
+])(
+  "#6428: a message whose Edit nobody confirmed in two minutes that is %s",
+  async (_, inChat, count) => {
+    vi.useFakeTimers({ toFake: [...TIMERS], shouldAdvanceTime: true });
+    try {
+      const engine = engineId();
+      waits(engine, { said: undefined as never, edit: "m2" });
+      const at = await rows(engine, () => new Promise(() => {}), { box: false, inChat });
+      await act(async () => void (await vi.advanceTimersByTimeAsync(125_000)));
+      expect(sendings()[0]!.said).toBeDefined();
+      expect(at.count()).toBe(count);
+      await at.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 it("#5884: in a chat with no box, a message Edit took out as the app closed stands there with Copy and Delete", async () => {
   const engine = engineId();
   waits(engine, { said: undefined as never, edit: "m2" });
@@ -296,6 +317,21 @@ it("#5884: with no room to keep why it is back, the message still stands there, 
   room = () => true;
   const at = await there();
   expect(sendings()[0]!.said?.title).toBe("Message taken back.");
+  await at.press("Delete");
+  expect([at.count(), sendings()]).toEqual([0, []]);
+  await at.close();
+});
+
+it("#5884: with no room to keep why it is back, Delete ends it at once also in a chat opened again", async () => {
+  const engine = engineId();
+  waits(engine, { said: undefined as never, edit: "m2" });
+  room = (value) => !value.includes("Message taken back.");
+  const first = await rows(engine, () => ({ found: "taken-back", reason: "" }), { box: false });
+  await first.close();
+  // Its engine would be long in saying it a second time.
+  const at = await rows(engine, () => new Promise(() => {}), { box: false });
+  expect(at.sent).toEqual([]);
+  expect(at.has("Message taken back.")).toBe(true);
   await at.press("Delete");
   expect([at.count(), sendings()]).toEqual([0, []]);
   await at.close();

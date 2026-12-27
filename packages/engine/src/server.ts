@@ -2657,6 +2657,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "answer", id, ok: false, reason: "not allowed" };
     if (!peopleManaged && PEOPLE_REQUESTS.has(kind))
       return { t: "answer", id, ok: false, reason: PEOPLE_OFF };
+    if (frame.t === "read" && kind === "task.waiting" && caller.cantWrite?.(String(payload.taskId)))
+      return { t: "answer", id, ok: true, value: { count: 0, last: null } };
     // A copy kept for an email's card opens only for its person, in an app that is sent the email
     // whole.
     if (
@@ -3629,7 +3631,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           google: { groups: [...options.google.groups], disconnect: options.google.disconnect },
         }),
       replyQuotes: true,
+      ...(Object.hasOwn(callers, "agent.sign-in.away.stop") && { signInAttempts: true as const }),
       pushKinds: true,
+      pushBotCode: true,
       routineRestore: true,
       sendsAtReset: true,
       ...(callsOn && { calls: true as const }),
