@@ -1931,9 +1931,10 @@ describe("the iOS app", () => {
           see({ id: "routine-name", text: lit(initialName) }),
           ...pickWhen("Weekdays"),
           scrollTo({ id: "routine-time-scale" }, "DOWN"),
-          // A tap at the centre selects noon at any screen width.
+          // A tap at the centre selects noon at any screen width. The picker's time is the text
+          // of the element inside it: its own label is "At".
           tap({ id: "routine-time-scale" }),
-          waitFor({ id: "routine-time", text: ".*12:00.*" }),
+          waitFor({ text: "12:00.*", childOf: { id: "routine-time" } }),
         ]);
         // Putting the keyboard away keeps the Time zone page and what was searched there.
         await steps("engine-routine-zone-search", [
