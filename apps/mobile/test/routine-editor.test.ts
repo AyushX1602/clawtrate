@@ -459,6 +459,39 @@ it("F-189: keeps a locked schedule untouched while editing name and instruction,
   expect(fieldText("routine-name")).toBe("Monthly audit");
 });
 
+it("#6427: what the person typed stays under Your version through two changes made elsewhere, with what they typed on the version shown", async () => {
+  const at = (minute: number, change: string) => ({
+    ...makeRoutine({
+      schedule: { kind: "cron", expr: `${minute} 8 * * *`, tz: "America/New_York" },
+    }),
+    change,
+  });
+  const [first, second, third] = [at(25, "c1"), at(30, "c2"), at(47, "c3")];
+  send.mockImplementation(async (command) =>
+    command.type === "updateRoutine" ? { status: "conflict", current: second } : EMPTY_RUNS,
+  );
+  await render(fixture({ admin: true, routines: [first] }), first.id);
+  await press("routine-edit");
+  await typeText("routine-time", "08:40");
+  await press("routine-editor-save");
+  await render(fixture({ admin: true, routines: [second] }), first.id);
+  await press("routine-editor-show-theirs");
+  expect(byId("routine-time").props.value).toBe("08:30");
+  await typeText("routine-name", "Morning notes, mine");
+
+  // Changed again elsewhere, and shown again.
+  await render(fixture({ admin: true, routines: [third] }), first.id);
+  await press("routine-editor-show-theirs");
+  expect(byId("routine-time").props.value).toBe("08:47");
+  expect(fieldText("routine-name")).toBe("Morning notes");
+  await expand("routine-your-version");
+  expect(textOf(byId("routine-your-version"))).toContain("Morning notes, mine");
+  expect(textOf(byId("routine-your-version"))).toContain("8:40");
+  await press("routine-use-mine");
+  expect(byId("routine-time").props.value).toBe("08:40");
+  expect(fieldText("routine-name")).toBe("Morning notes, mine");
+});
+
 it("F-352: deleting a routine asks first, cancels cleanly, and deletes on confirmation", async () => {
   send.mockImplementation(async (command) => {
     if (command.type === "removeRoutine") return { status: "removed" };

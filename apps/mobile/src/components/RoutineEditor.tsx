@@ -79,6 +79,7 @@ import {
   forBot,
   MAX_NAME_CHARS,
   mineOver,
+  mineSince,
   openingDraft,
   problems,
   SCHEDULE_KINDS,
@@ -478,7 +479,8 @@ export function RoutineEditor({
   };
 
   const showTheirs = (current: Routine) => {
-    setMine({ draft, base: original ?? fieldsOfDraft(draft) });
+    const shown = { draft, base: original ?? fieldsOfDraft(draft) };
+    setMine(mine ? mineSince(mine, shown) : shown);
     setDraft(draftOf(current, now));
     setWritten((each) => each + 1);
     setOriginal(fieldsOf(current));

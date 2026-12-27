@@ -455,6 +455,42 @@ test("F-189: another viewer's change while the editor is open is shown before sa
   });
 });
 
+test("#6427: what the person typed stays under Your version through two changes made elsewhere, with what they typed on the version shown", async ({
+  page,
+}) => {
+  const at = (minute: number) => schedule({ kind: "cron", expr: `${minute} 8 * * *`, tz: NY });
+  const botId = await seedBot(url(), "Sorrel");
+  const made = await seedRoutine(url(), { botId, name: "Sorrel twice", schedule: at(25) });
+  await openPage(page, made.name);
+  await view(page).getByRole("button", { name: "Edit", exact: true }).click();
+  const time = editor(page).getByLabel("Time", { exact: true });
+  await time.fill("08:40");
+  const note = editor(page).getByTestId("editor-changed");
+  await change(made, { schedule: at(30) });
+  await note.getByRole("button", { name: "Show the new version" }).click();
+  await expect(time).toHaveValue("08:30");
+  await editor(page).getByLabel("Name").fill("Sorrel twice, mine");
+
+  // Changed again elsewhere, and shown again.
+  await change((await readBack(made.id))!, { schedule: at(47) });
+  await note.getByRole("button", { name: "Show the new version" }).click();
+  await expect(time).toHaveValue("08:47");
+  await expect(editor(page).getByLabel("Name")).toHaveValue(made.name);
+  const mine = editor(page).getByTestId("your-version");
+  await mine.getByText("Your version").click();
+  await expect(mine).toContainText("Sorrel twice, mine");
+  await expect(mine).toContainText("8:40");
+  await mine.getByRole("button", { name: "Use my version" }).click();
+  await expect(time).toHaveValue("08:40");
+  await expect(editor(page).getByLabel("Name")).toHaveValue("Sorrel twice, mine");
+  await save(page).click();
+  await expect(editor(page)).toHaveCount(0);
+  expect(await readBack(made.id)).toMatchObject({
+    name: "Sorrel twice, mine",
+    schedule: { kind: "cron", expr: "40 8 * * *" },
+  });
+});
+
 test("F-189: accepting a conflict saves only fields edited from the original", async ({ page }) => {
   const botId = await seedBot(url(), "Pine");
   const made = await seedRoutine(url(), { botId, name: "Pine overwrite", schedule: HOURLY });
