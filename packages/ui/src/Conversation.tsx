@@ -3106,7 +3106,12 @@ export function Conversation({
   const whyHere = useWhyBack(whyKey);
   // The chat's own draft, and its stand-in's: what came back to either may wait for the box.
   const draftKeys = [whyKey, ...(standIn === null ? [] : [`${draftScope ?? ""}|${standIn}`])];
-  const waitingSends = useWaitingSends(draftKeys);
+  const waitingSends = useWaitingSends(
+    draftKeys,
+    (id) =>
+      transcript?.outbox.some((message) => message.id === id) === true ||
+      transcript?.items.some((item) => item.messageId === id) === true,
+  );
   const addNotice = useCallback(
     ({ back, ...notice }: Omit<Notice, "id">) => {
       if (!taskKey) return;
@@ -3689,7 +3694,7 @@ export function Conversation({
         (operates || saved || reconnecting !== null || awayFromOwn) &&
         // Where both hold, only why the bot can't be used: a new chat with it couldn't be either.
         (closed ? (
-          <ClosedChat key={task.key} {...inPlace} />
+          <ClosedChat key={task.key} why={bot.cantChatWhy} {...inPlace} />
         ) : (
           <OthersChat
             key={task.key}

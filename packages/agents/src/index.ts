@@ -1,5 +1,6 @@
 export type * from "./adapter.ts";
 export {
+  asksNotYet,
   COULD_NOT_LOOK,
   ASK_PARTS,
   FOLDER_PARTS,
@@ -12,7 +13,7 @@ export type { Clock } from "./clock.ts";
 export type { AgentTransport, ProgramExit } from "./transport.ts";
 export { OpenWork } from "./settle.ts";
 export { MODELS_READ_MS } from "./models.ts";
-export { cleanText, graphemes } from "./text.ts";
+export { cleanText, fromHome, graphemes } from "./text.ts";
 export { addTokens, lessTokens, NO_TOKENS, tokensUsed, usageCount } from "./usage.ts";
 export {
   agentCommands,
@@ -67,6 +68,7 @@ export {
   unusedSkills,
 } from "./claude/plain.ts";
 export {
+  AsksNotYetError,
   CantAnswerOnlyError,
   CantAskEveryTimeError,
   RULES_NOT_TAKEN,
