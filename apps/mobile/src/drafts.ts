@@ -96,9 +96,16 @@ export type Held = {
 
 /**
  * A file kept with a draft: its copy's name in the app's own folder (`Pickers.keep`), as chosen,
- * and when it was kept.
+ * and when it was kept. With `engine`, `copy` is the engine's id of a file it keeps for the draft.
  */
-export type KeptFile = { copy: string; name: string; mimeType: string; bytes: number; at: number };
+export type KeptFile = {
+  copy: string;
+  name: string;
+  mimeType: string;
+  bytes: number;
+  at: number;
+  engine?: true;
+};
 
 /** What a Send was pressed with: the words apart from their chip, the chip, and the reply's quote. */
 export type Pressed = {
@@ -191,6 +198,11 @@ export type Drafts = {
   /** What the message `id`, still held here, was pressed with (`hold`); null when not known. */
   pressed(id: string): Pressed | null;
   /**
+   * A message taken back from the engine, as a send that came back: its words first in the draft,
+   * and the tasks it links ahead of the draft's own.
+   */
+  putBack(key: string, text: string, taskKeys: readonly string[]): void;
+  /**
    * A deleted task's draft (`draftKey`) and the words held from it go: none is sent or brought back
    * on a later launch.
    */
@@ -279,7 +291,7 @@ const keysOf = (value: unknown): string[] =>
 /** A kept file as `KeptFile` has it, or none: its copy's name is one name, never a path. */
 const keptFileOf = (value: unknown): KeptFile[] => {
   if (!Array.isArray(value)) return [];
-  const [copy, name, mimeType, bytes, at] = value as unknown[];
+  const [copy, name, mimeType, bytes, at, engine] = value as unknown[];
   return words(copy) &&
     /^\w[\w.-]*$/.test(copy) &&
     words(name) &&
@@ -289,7 +301,7 @@ const keptFileOf = (value: unknown): KeptFile[] => {
     bytes >= 0 &&
     typeof at === "number" &&
     Number.isFinite(at)
-    ? [{ copy, name, mimeType, bytes, at }]
+    ? [{ copy, name, mimeType, bytes, at, ...(engine === 1 && { engine: true as const }) }]
     : [];
 };
 
@@ -508,12 +520,13 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
                     files: Object.fromEntries(
                       keptFiles.map(([key, list]) => [
                         key,
-                        list.map(({ copy, name, mimeType, bytes, at }) => [
+                        list.map(({ copy, name, mimeType, bytes, at, engine }) => [
                           copy,
                           name,
                           mimeType,
                           bytes,
                           at,
+                          ...(engine ? [1] : []),
                         ]),
                       ]),
                     ),
@@ -749,7 +762,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
    * Held words back in the draft `key`, first in the field, with their chip (`returnedDraft`). Over
    * words typed for a secret they go first in what the answer set aside instead (#5923).
    */
-  const bringBack = (each: Holding, key: string) => {
+  const bringBack = (
+    each: Pick<Holding, "text" | "chip" | "taskKeys" | "drafted">,
+    key: string,
+  ) => {
     const answering = answerOf(answers.get(key));
     if (answering?.secret) {
       const aside = [bodyOf(each.chip, each.text), answering.aside ?? ""]
@@ -980,6 +996,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         quote: each.quote,
         ...(each.taskKeys.length > 0 ? { taskKeys: each.taskKeys } : {}),
       };
+    },
+    putBack: (key, text, taskKeys) => {
+      bringBack({ text, chip: null, taskKeys, drafted: NO_TASKS }, key);
+      if (named(key)) void write();
+      notify();
     },
     lostFiles: (key) => lost.has(key),
     files: () => (read ? files : null),

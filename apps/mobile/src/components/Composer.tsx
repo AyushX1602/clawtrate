@@ -1039,7 +1039,7 @@ export function Composer({
         const links = before ? linkedBody(token, words, taken.length > 0) : null;
         if (links) held.linked(links.keys, links.body);
         // The files leave the draft with the words, and come back with them if refused.
-        const { messageId } = await attached.send(where, async (attachmentIds) => {
+        const { messageId } = await attached.send(where, async (attachmentIds, engineFiles) => {
           // Behind the last one: once it was handed over, and only to wait, never into its turn.
           if (before && (!(await before.handed) || before.back)) throw new CameBack();
           // Files take a moment to read: they go only if core says Send still goes now, to the
@@ -1059,6 +1059,7 @@ export function Composer({
             text: body,
             mode: how.mode,
             attachmentIds,
+            ...(engineFiles.length > 0 && { engineFiles }),
             ...(replyTo ? { replyToId: replyTo } : {}),
             ...(replies.length > 0 && { quotes: replies }),
             ...linksOf(keys),

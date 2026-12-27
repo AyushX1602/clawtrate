@@ -11,8 +11,9 @@
 import "./row-gestures.ts";
 import { REGENERATE_FAILED } from "@clawtrate/core";
 import type { Task } from "@clawtrate/core";
-import { OutcomeUnknownError } from "@clawtrate/engine-client";
+import { NotAvailable, OutcomeUnknownError } from "@clawtrate/engine-client";
 import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
+import { quotesAt } from "../../../packages/ui/src/quotes.ts";
 import { isActive } from "../../../packages/ui/src/task-menu.ts";
 import { act, createElement, Fragment } from "react";
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
@@ -21,6 +22,7 @@ import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, peer, stamp, type Peer } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
+import { draftKey } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASK_ACTION_WORDS as W } from "../src/presentation/task-actions.ts";
 import type { Runtime } from "../src/runtime.ts";
@@ -224,7 +226,7 @@ async function listed(
     { runtime },
   );
   const title = () => chat.task().title;
-  return { chat, renderer, title };
+  return { chat, renderer, title, runtime };
 }
 
 function textOf(node: ReactTestInstance | string): string {
@@ -530,7 +532,8 @@ describe("Archive and Restore on the engine (F-277)", () => {
       "Ends anything running in this task.",
     );
     await choose(sheet, "Stop and settle…");
-    // Asked at once, as the desktop asks, before anything is asked of the engine.
+    // Asked as the desktop asks, once the engine said what waits, before anything is settled.
+    await settle(() => native.alerts.length === 1);
     expect(chat.sent("task.archive")).toEqual([]);
     expect(native.alerts).toEqual([
       {
@@ -549,6 +552,7 @@ describe("Archive and Restore on the engine (F-277)", () => {
     expect(chat.sent("turn.stop")).toEqual([]);
 
     await choose(await hold(renderer, chat.key), "Stop and settle…");
+    await settle(() => native.alerts.length === 2);
     await answer("Stop and settle");
     await settle(() => all(renderer, `task-${chat.key}`).length === 0);
     expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
@@ -701,6 +705,7 @@ describe("Delete and Stop and archive act on the task as the engine lists it now
     await act(() => working(chat));
     await settle(() => chat.task().status === "running");
     await choose(await hold(renderer, chat.key), "Stop and settle…");
+    await settle(() => native.alerts.length === 1);
     await act(async () => {
       const pressed = answerAsItChanges(chat, "Stop and settle", (task) => !isActive(task));
       await pace.next();
@@ -729,9 +734,159 @@ describe("Delete and Stop and archive act on the task as the engine lists it now
     await act(() => working(chat));
     await settle(() => chat.task().status === "running");
     await choose(await hold(renderer, chat.key), "Stop and settle…");
+    await settle(() => native.alerts.length === 1);
     await answer("Stop and settle");
     await settle(() => all(renderer, `task-${chat.key}`).length === 0);
     expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
+  });
+});
+
+describe("#6319: Stop and settle puts your waiting messages back in the box", () => {
+  const REPLY: ScriptStep[] = [{ type: "say", pieces: ["About 40 GB is free."] }];
+
+  /**
+   * Otto replied, then works on "Check the disk", and the person's own `texts` wait behind it: the
+   * first with a file, a linked task and a quote of the reply. The box holds "Typed since".
+   */
+  async function waiting(...texts: string[]) {
+    const pace = paced();
+    const at = await listed({ turns: [REPLY, WORKING, [], [], [], []], pace });
+    const { chat, runtime } = at;
+    const { session, botId, key } = chat;
+    await talk(chat);
+    const reply = chat.me.client.state.transcripts[key]!.items.find(
+      (item) => item.role === "assistant",
+    )!.messageId!;
+    await act(() => working(chat));
+    await settle(() => chat.task().status === "running");
+    const other = await act(() => session.apply({ type: "newTask", botId, label: "Trail map" }));
+    const file = chat.files.add({ fileName: "notes.txt", mimeType: "text/plain" }, 5, () =>
+      Buffer.from("notes").toString("base64"),
+    ).id;
+    for (const [index, text] of texts.entries())
+      await queue(chat, text, {
+        ...(index === 0 && {
+          attachmentIds: [file],
+          linkKeys: [other.key],
+          quotes: [{ messageId: reply, at: 0, text: "About 40 GB", comment: "Is it enough?" }],
+        }),
+      });
+    const draft = draftKey(chat.me.client.state.connection, key);
+    await act(async () => runtime.drafts.set(draft, "Typed since"));
+    const box = () => ({
+      text: runtime.drafts.get(draft),
+      links: runtime.drafts.taskKeys(draft),
+      files: runtime.attached.get(draft).map((chip) => [chip.name, chip.engine?.id]),
+      quotes: quotesAt({ gatewayId: chat.me.client.state.connection.gatewayId, taskKey: key }).map(
+        (quote) => [quote.text, quote.reply?.comment],
+      ),
+    });
+    const engineFile = () =>
+      chat.me.client.record(key)?.messages.find((each) => each.text === texts[0])?.files[0]?.id;
+    return { ...at, other, box, engineFile: engineFile() };
+  }
+  /** One of the person's own messages, waiting behind the run. */
+  async function queue(chat: EngineChat, text: string, more: object = {}) {
+    const { messageId } = await act(() =>
+      chat.session.apply({
+        type: "sendMessage",
+        key: chat.key,
+        text,
+        mode: "queue",
+        attachmentIds: [],
+        ...more,
+      }),
+    );
+    await settle(() => !!chat.me.client.record(chat.key)?.messages.some((m) => m.id === messageId));
+  }
+  /** Stop and settle chosen from the row, and the question it asks once the engine said what waits. */
+  async function stopAndSettle(renderer: ReactTestRenderer, key: string) {
+    const before = native.alerts.length;
+    await choose(await hold(renderer, key), "Stop and settle…");
+    await settle(() => native.alerts.length > before);
+    return native.alerts.at(-1)!;
+  }
+
+  it("#6319: the question counts them; after yes they are in the box in the order sent, with the file, linked task and quote, above what was typed since, and the task settles", async () => {
+    const { chat, renderer, other, box, engineFile } = await waiting("First of all", "And this");
+    const asked = await stopAndSettle(renderer, chat.key);
+    expect(asked.message).toBe(
+      "Otto is still working on this task. Settling it will stop this run.\n\n" +
+        "Your 2 waiting messages go back into this chat's message box.",
+    );
+    await answer("Stop and settle");
+    await settle(() => all(renderer, `task-${chat.key}`).length === 0);
+    expect(box()).toEqual({
+      text: "First of all\nAnd this\nTyped since",
+      links: [other.key],
+      files: [["notes.txt", engineFile]],
+      quotes: [["About 40 GB", "Is it enough?"]],
+    });
+    expect(chat.sent("queued.take-back")).toHaveLength(2);
+    expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
+    expect(all(renderer, "task-notice-text").map(textOf)).not.toContainEqual(
+      expect.stringContaining("Couldn't"),
+    );
+  });
+
+  it("#6319: one that can't be taken back leaves the task as it is, says why, and asks again", async () => {
+    const { chat, renderer, box } = await waiting("First of all");
+    const asked = await stopAndSettle(renderer, chat.key);
+    expect(asked.message).toContain("Your waiting message goes back into this chat's message box.");
+    chat.held.rewrite = (frame) => {
+      if (frame.kind !== "queued.take-back") return;
+      chat.held.rewrite = null;
+      (frame.payload as Record<string, unknown>).messageId = "no-such-message";
+    };
+    await answer("Stop and settle");
+    await settle(
+      () => native.alerts.length === 2 && all(renderer, "task-notice-text").length === 1,
+    );
+    expect(notice(renderer)).toBe("Couldn't settle Disk space. That message is not waiting.");
+    expect(native.alerts[1]!.message).toContain(
+      "Your waiting message goes back into this chat's message box.",
+    );
+    expect(chat.sent("task.archive")).toEqual([]);
+    expect(box().text).toBe("Typed since");
+    expect(all(renderer, `task-${chat.key}`)).toHaveLength(1);
+
+    await answer("Stop and settle");
+    await settle(() => all(renderer, `task-${chat.key}`).length === 0);
+    expect(box().text).toBe("First of all\nTyped since");
+    expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
+  });
+
+  it("#6319: one that arrives after the question leaves the task as it is and asks again, counting it", async () => {
+    const { chat, renderer, box } = await waiting("First of all");
+    await stopAndSettle(renderer, chat.key);
+    await queue(chat, "One more thing");
+    await answer("Stop and settle");
+    await settle(() => native.alerts.length === 2);
+    expect(native.alerts[1]!.message).toContain(
+      "Your 2 waiting messages go back into this chat's message box.",
+    );
+    expect(chat.sent("task.archive")).toEqual([]);
+    expect(all(renderer, `task-${chat.key}`)).toHaveLength(1);
+
+    await answer("Stop and settle");
+    await settle(() => all(renderer, `task-${chat.key}`).length === 0);
+    expect(box().text).toBe("First of all\nOne more thing\nTyped since");
+  });
+
+  it("#6319: an engine from before the read asks as before and takes nothing back", async () => {
+    const { chat, renderer, box } = await waiting("First of all");
+    const read = chat.me.client.read.bind(chat.me.client);
+    chat.me.client.read = (kind, payload) =>
+      kind === "task.waiting" ? Promise.reject(new NotAvailable()) : read(kind, payload);
+    const asked = await stopAndSettle(renderer, chat.key);
+    expect(asked.message).toBe(
+      "Otto is still working on this task. Settling it will stop this run.",
+    );
+    await answer("Stop and settle");
+    await settle(() => chat.sent("task.archive").length === 1);
+    expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
+    expect(chat.sent("queued.take-back")).toEqual([]);
+    expect(box().text).toBe("Typed since");
   });
 });
 
