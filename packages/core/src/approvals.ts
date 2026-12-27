@@ -133,6 +133,16 @@ export type ApprovalAction = {
    * it may: an answer alone doesn't.
    */
   macControl?: "asked" | "given";
+  /** Why the bot couldn't start using its Mac. A yes looks once more and allows nothing. */
+  macBlocked?:
+    | "locked"
+    | "display"
+    | "absent"
+    | "old"
+    | "copies"
+    | "outside"
+    | "unopened"
+    | "unknown";
   mail?: ApprovalMail;
   installClawtrate?: true;
   macAccess?: "checking" | "granted";

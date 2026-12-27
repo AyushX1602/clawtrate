@@ -406,7 +406,9 @@ The [upgrade check](../apps/desktop/packaging/mac/retire-host.h) runs each time 
 
 The connection requires one installed copy of Clawtrate. A service bot uses the same app even when its window is open on a different engine. If it has quit, an approved request starts it hidden. Only one engine can use the display at a time. Starting the service alone never opens the app.
 
-A paired manager receives both `macComputer` and `macAccessOnly` in the welcome. The existing card and bot switch work. Neither end offers a viewer or remote input. A missing app stops the request. The service has no installer.
+A paired manager receives both `macComputer` and `macAccessOnly` in the welcome. The existing card and bot switch work. Neither end offers a viewer or remote input. The service has no installer, so a missing app is one of the states below.
+
+When a person's own message needs the Mac and the Mac isn't ready, the call waits in the running turn on a request with `macBlocked`. It names what the engine found: `locked`, `display`, `absent`, `old`, `copies`, `outside`, `unopened` or `unknown`. An app from before the field shows the request's prompt and options. Check again looks once more and grants nothing, so the card for access still follows. Nothing looks again without a press, a reconnect included. Not now ends the use of the Mac for that turn, and the bot is told why. Whoever may allow the Mac's use may press Check again. The call waits only before the bot's first picture. After `unopened`, a press opens a new connection. Stop leaves the app closed. A routine or another bot's message gets the reason at once, with no request. An engine with no way to reach a screen makes none either, because looking again can't help.
 
 Once the bot starts using the display, the app keeps a small ScreenCaptureKit stream open for the system Stop control. The helper discards samples without encoding them. Only the bot’s driver returns requested screenshots. Stop from the menu bar, Stop from macOS and unexpected loss of that stream all end input, even with no viewer. The service bot’s Stop stays on the menu when the window is showing the app’s own engine.
 

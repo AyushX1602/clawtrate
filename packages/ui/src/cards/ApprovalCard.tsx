@@ -34,6 +34,8 @@ import {
   type RawContent,
 } from "./parts.tsx";
 import { SaveDraftCardView, DraftLetter } from "./SaveDraftCard.tsx";
+import { MacBlockedCard } from "./MacBlockedCard.tsx";
+import { macAwayLine, macBlockOf } from "./mac-blocked-words.ts";
 import { MAIL_TITLES, mailLineForOthers } from "./mail-words.ts";
 import { MailCardView } from "./MailCard.tsx";
 import { MessageFiles } from "./MessageFiles.tsx";
@@ -225,7 +227,7 @@ function SentWhole({ view }: { view: ApprovalView }) {
   );
 }
 
-function macResult(card: Approval, machine: string, checking: boolean): string | null {
+function macResult(card: Approval, machine: string, checking: boolean, bot: string): string | null {
   if (card.action?.computer !== "consent") return null;
   const { macAccess, reinstallFor } = card.action;
   // A yes to a bot on View only is one to looking.
@@ -240,6 +242,8 @@ function macResult(card: Approval, machine: string, checking: boolean): string |
     if (card.status !== "allowed" || macAccess !== "granted") return null;
     return `Clawtrate is installed on ${machine}. ${reinstallFor} can still ${looks ? "see" : "use"} it in every task.`;
   }
+  if (card.status === "denied")
+    return `Access to ${machine} wasn't allowed. To change that, ask ${bot} again here.`;
   if (card.status !== "allowed") return "Mac access closed";
   const allowed = looks ? "View only Mac access allowed" : "Mac access allowed";
   return card.decision === "allow-always" ? allowed : `${allowed} for this task`;
@@ -362,6 +366,19 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
       />
     );
 
+  const block = macBlockOf(card.action);
+  if (block)
+    return (
+      <MacBlockedCard
+        card={card}
+        block={block}
+        domId={domId}
+        section={section}
+        track={track}
+        resultRef={resolvedLine}
+      />
+    );
+
   if (card.action?.computer) {
     const mac = availableMac(env.connection);
     const remote = !env.connection.scopes.includes("owner") ? mac : undefined;
@@ -371,7 +388,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
     const machine = mac ?? machineName(env.connection);
     if (card.status !== "pending") {
       const checking = env.connected && (run?.state === "running" || run?.state === "waiting");
-      const result = macResult(card, machine, checking);
+      const result = macResult(card, machine, checking, env.bot?.name ?? "the bot");
       if (!result) return null;
       return (
         <p
@@ -417,10 +434,15 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
             Allow installs Clawtrate on it again.
           </p>
         )}
-        {remote && !consent && (
-          <p className="request-summary mac-away">
-            Use Screen Sharing if you’re away from {remote}.
-          </p>
+        {remote && !env.connected ? (
+          <p className="request-summary mac-away">{macAwayLine(remote)}</p>
+        ) : (
+          remote &&
+          !consent && (
+            <p className="request-summary mac-away">
+              Use Screen Sharing if you’re away from {remote}.
+            </p>
+          )
         )}
         {card.you?.answer === false ? (
           <>
@@ -599,6 +621,11 @@ function ComputerActions({
             onClick={() => void send(reinstall ? "deny" : "allow-always")}
           >
             {reinstall ? "Stop" : "Always allow"}
+          </button>
+        )}
+        {consent && !reinstall && (
+          <button type="button" className="button" {...off} onClick={() => void send("deny")}>
+            Don't allow
           </button>
         )}
       </div>

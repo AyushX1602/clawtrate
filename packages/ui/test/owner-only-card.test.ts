@@ -284,6 +284,11 @@ it.each([
     expect(whoAllows({ action, canAnswer: second }, "studio")).toBe(
       "Only an Owner can allow this.",
     );
+    // One more look at it is the same people's, and allows nothing.
+    const look = { kind: "access", macBlocked: "locked" } as const;
+    expect(whoAllows({ action: look, canAnswer: second }, "studio")).toBe(
+      "Only an Owner can check again.",
+    );
     // A Manager can allow anything else, and is named by their role.
     expect(whoAllows({ canAnswer: second }, "studio")).toBe(ROLES);
     // One for the owner alone names them, however many Owners there are.
@@ -316,7 +321,10 @@ it.each([
   expect(command.lines).toEqual([]);
   await command.close();
   const mac = await shown(request({ ...MAC, ...says }), OWNER);
-  expect(mac).toMatchObject({ words: ["Allow for this task", "Always allow"], lines: [] });
+  expect(mac).toMatchObject({
+    words: ["Allow for this task", "Always allow", "Don't allow"],
+    lines: [],
+  });
   await mac.close();
 });
 

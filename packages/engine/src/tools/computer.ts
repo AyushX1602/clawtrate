@@ -4,11 +4,11 @@ import type { Payload } from "../types.ts";
 import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import { macLevelOf } from "../bots/mac-access.ts";
-import type { MacLevel } from "../wire/frames.ts";
+import type { MacBlock, MacLevel } from "../wire/frames.ts";
 import { input, actionOf, VIEW_ONLY_ACTIONS } from "./computer-actions.ts";
 import { computerActivity } from "./computer-activity.ts";
 import { computerView } from "./computer-view.ts";
-import { computerWords, type ComputerWords } from "./computer-words.ts";
+import { computerWords, macBlockedPrompt, type ComputerWords } from "./computer-words.ts";
 import {
   characters,
   macTime,
@@ -184,6 +184,66 @@ async function ask(
   return { optionId: answer.optionId, requestId: request.requestId };
 }
 
+/** What the Mac said that a person there can change, as the card on it records it. */
+const BLOCKS: Partial<Record<string, MacBlock>> = {
+  locked: "locked",
+  display: "display",
+  absent: "absent",
+  old: "old",
+  copies: "copies",
+  outside: "outside",
+  failed: "unknown",
+};
+
+/**
+ * Whether a person's own message began the turn. Only then does the call wait for the Mac: a routine
+ * or another bot's message is told why at once, with nobody there to answer.
+ */
+const fromPerson = ({ record }: Pick<ToolContext, "record">, messageId: string): boolean =>
+  record.view((state) => {
+    const message = state.message(messageId);
+    return message?.role === "person" && message.checkInId === null && message.fromBot === null;
+  });
+
+/**
+ * Keeps the call open on why the Mac can't be used yet. True once the person asks for one more look:
+ * nothing looks again by itself, and the yes gives the bot no access.
+ */
+async function askToCheck(
+  context: ToolContext,
+  turnId: string,
+  block: MacBlock,
+  host: string | undefined,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const requestId = `computer-check-${randomUUID()}`;
+  const request = {
+    turnId,
+    requestId,
+    kind: "approval",
+    action: { kind: "access", macBlocked: block },
+    prompt: macBlockedPrompt(block, host),
+    options: [
+      { id: "allow_once", label: "Check again" },
+      { id: DECLINE, label: "Not now" },
+    ],
+  };
+  const card = openCard(context, request, signal);
+  const answer = await context
+    .awaitAnswer(turnId, requestId, card.open, signal)
+    .catch((error: unknown) => {
+      if (!(error instanceof RuledOut)) throw error;
+      return refuse(RULED_OUT);
+    })
+    .finally(() => card.finish());
+  return (
+    !signal.aborted &&
+    answer !== undefined &&
+    "optionId" in answer &&
+    answer.optionId === "allow_once"
+  );
+}
+
 /** The yes its card asked for: nothing is granted once the bot's level is no longer `level`. */
 function grant(context: ToolContext, optionId: string, level: MacLevel) {
   return (
@@ -199,14 +259,15 @@ function grant(context: ToolContext, optionId: string, level: MacLevel) {
 async function inspect(
   installation: NonNullable<ComputerHost["installation"]>,
   signal: AbortSignal,
-  stop: AbortController,
+  blocked: (block: MacBlock, reason: string) => Promise<void>,
   words: ComputerWords,
 ) {
-  const status = await inspectInstallation(installation, signal);
-  if (signal.aborted) return refuse(stopped);
-  if (status === "ready" || status === "missing") return status;
-  stop.abort();
-  return refuse(status === "failed" ? words.noHost : words[status]);
+  for (;;) {
+    const status = await inspectInstallation(installation, signal);
+    if (signal.aborted) return refuse(stopped);
+    if (status === "ready" || status === "missing") return status;
+    await blocked(BLOCKS[status]!, status === "failed" ? words.noHost : words[status]);
+  }
 }
 
 async function confirmApp(
@@ -214,12 +275,13 @@ async function confirmApp(
   offeredInstall: boolean,
   signal: AbortSignal,
   stop: AbortController,
+  blocked: (block: MacBlock, reason: string) => Promise<void>,
   words: ComputerWords,
   ruledOut: () => boolean,
 ) {
   // Recheck after any wait. The Mac may have locked, the app may have changed,
   // or a viewer may have used the previous launch while the card was open.
-  if ((await inspect(installation, signal, stop, words)) === "ready") return;
+  if ((await inspect(installation, signal, blocked, words)) === "ready") return;
   if (!offeredInstall || !installation.install) {
     stop.abort();
     return refuse(words.noHost);
@@ -232,7 +294,7 @@ async function confirmApp(
     stop.abort();
     return refuse(words.noHost);
   }
-  if ((await inspect(installation, signal, stop, words)) !== "ready") {
+  if ((await inspect(installation, signal, blocked, words)) !== "ready") {
     stop.abort();
     return refuse(words.noHost);
   }
@@ -399,6 +461,22 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     owner = undefined;
     host?.close();
   };
+  type Run = NonNullable<typeof owner>;
+  const begin = (of: Pick<Run, "botId" | "taskId" | "turnId" | "asks" | "yes">): Run => {
+    const stop = new AbortController();
+    const ended = () => {
+      activity?.bot(undefined);
+      session.set(undefined);
+    };
+    stop.signal.addEventListener("abort", ended, { once: true });
+    const { botId, taskId, turnId, asks, yes } = of;
+    return (owner = {
+      ...{ botId, taskId, turnId, asks, stop },
+      ...(yes !== undefined && { yes }),
+      busy: false,
+      needsPicture: view.held() ? "control" : "setup",
+    });
+  };
   const tool: Tool = defineTool({
     name: "computer",
     ownCard: true,
@@ -427,24 +505,12 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       if (tooMuch()) return refuse(words.viewOnly);
       /** Why a call that was cut off did nothing more. */
       const cutOff = () => (tooMuch() && !context.signal.aborted ? words.viewOnly : stopped);
-      if (!owner) {
-        const stop = new AbortController();
-        const ended = () => {
-          activity?.bot(undefined);
-          session.set(undefined);
-        };
-        stop.signal.addEventListener("abort", ended, { once: true });
-        owner = {
-          botId,
-          taskId,
-          turnId: turn.id,
+      const run =
+        owner ??
+        begin({
+          ...{ botId, taskId, turnId: turn.id },
           asks: record.view((state) => startedByOwn(state, turn)),
-          stop,
-          busy: false,
-          needsPicture: view.held() ? "control" : "setup",
-        };
-      }
-      const run = owner;
+        });
       if (run.turnId !== turn.id) return refuse(words.inUse);
       if (run.stopReason) return run.stopReason;
       if (run.stop.signal.aborted) return refuse(stopped);
@@ -455,6 +521,14 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       );
       if (others) run.yes ??= false;
       const signal = AbortSignal.any([context.signal, run.stop.signal]);
+      const waits = fromPerson(context, turn.messageId);
+      /** Returns once the person asks for one more look. Otherwise the run ends with `reason`. */
+      const blocked = async (block: MacBlock, reason: string): Promise<void> => {
+        if (waits && (await askToCheck(context, turn.id, block, name?.(), signal))) return;
+        if (signal.aborted) return refuse(cutOff());
+        run.stop.abort();
+        return refuse(reason);
+      };
       try {
         const allowed = () => mayUse(context, run);
         const onThisMac = () =>
@@ -476,7 +550,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             if (tooMuch()) return refuse(words.viewOnly);
             const installation = !run.inspected ? host.installation : undefined;
             const missingApp =
-              installation && (await inspect(installation, signal, run.stop, words)) === "missing";
+              installation && (await inspect(installation, signal, blocked, words)) === "missing";
             if (!missingApp && allowed()) return undefined;
             // An installed app may already be reporting a missing Mac grant. A check on
             // a closed link uses the passive probe and cannot launch the desktop.
@@ -494,8 +568,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
               state?.status === "old" ||
               state?.status === "failed"
             ) {
-              run.stop.abort();
-              resultOf(state, words);
+              await blocked(BLOCKS[state.status]!, words[state.status]);
+              continue;
             }
             const asked = level();
             if (tooMuch()) return refuse(words.viewOnly);
@@ -524,7 +598,15 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
                 let verified = false;
                 const ruledOut = () => context.ruledOut?.() === true;
                 try {
-                  await confirmApp(installation, !!missingApp, signal, run.stop, words, ruledOut);
+                  await confirmApp(
+                    installation,
+                    !!missingApp,
+                    signal,
+                    run.stop,
+                    blocked,
+                    words,
+                    ruledOut,
+                  );
                   if (ruledOut()) return refuse(RULED_OUT);
                   verified = !signal.aborted;
                 } finally {
@@ -638,13 +720,43 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           }
           // Asking again after a grant would type the first part twice.
           if (result.typed) break;
+          // Before its first picture nothing was done on the Mac, so the call can wait for it.
+          if (
+            waits &&
+            run.needsPicture === "setup" &&
+            (result.status === "locked" || result.status === "display")
+          ) {
+            await blocked(result.status, words[result.status]);
+            result = await host.perform({ action: "check" }, signal);
+            continue;
+          }
           if (result.status !== "accessibility" && result.status !== "recording") break;
           missing = result.status;
           result = await waitForGrant(context, turn.id, missing, signal);
         }
         // Losing an app that never opened ends the run too, but nobody pressed Stop.
-        if (result.status === "unopened" && !context.signal.aborted)
-          return (run.stopReason = words.unopened);
+        if (result.status === "unopened" && !context.signal.aborted) {
+          run.stopReason = words.unopened;
+          // A viewer's Stop covers the turn. Nor does one wait that had the Mac, or has lost it.
+          if (
+            !waits ||
+            run.needsPicture !== "setup" ||
+            owner !== run ||
+            view.stopped(taskId, turn.id)
+          )
+            return run.stopReason;
+          // Its connection never opens again. A new one opens only at the person's press.
+          const next = begin(run);
+          next.busy = true;
+          const live = AbortSignal.any([context.signal, next.stop.signal]);
+          const again = await askToCheck(context, turn.id, "unopened", name?.(), live);
+          next.busy = false;
+          if (live.aborted) return refuse(cutOff());
+          if (again) return await tool.run(args, context);
+          next.stopReason = words.unopened;
+          next.stop.abort();
+          return next.stopReason;
+        }
         const typed = typedSoFar(action, result);
         if (signal.aborted) return refuse(tooMuch() ? typed + cutOff() : stopped);
         if (

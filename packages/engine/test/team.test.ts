@@ -543,6 +543,8 @@ describe("#3617: what each role may ask for", () => {
     const look = { kind: "access", computer: "consent", macLevel: "view" };
     expect(who({ action: look })).toEqual(noManager);
     expect(who({ action: { kind: "access", macControl: "asked" } })).toEqual(noManager);
+    // And one more look at it, which the same people may have the bot take.
+    expect(who({ action: { kind: "access", macBlocked: "locked" } })).toEqual(noManager);
   });
 
   it("#3617: a Member can't delete a chat, and a Manager can", async () => {

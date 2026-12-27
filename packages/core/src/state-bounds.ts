@@ -1975,6 +1975,7 @@ const task = flagged<Task>()({
       computer: ENUM,
       macLevel: ENUM,
       macControl: ENUM,
+      macBlocked: ENUM,
       command: text(MAX_ASKING_CALL_CHARS),
       paths: list(4, text(MAX_ASKING_CALL_CHARS)),
       tool: text(MAX_ASKING_CALL_CHARS),

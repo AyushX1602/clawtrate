@@ -144,6 +144,22 @@ describe("#3783: a row of what needs you", () => {
     });
   });
 
+  it("#3348: a request that waits for its Mac says what the Mac needs, by name on another device", () => {
+    const words = (on?: string) =>
+      needsYouWords(
+        row(
+          asking("a", "approval", "studio is locked. Check again?", {
+            action: { kind: "access", macBlocked: "locked" },
+          }),
+        ),
+        false,
+        on,
+      );
+    const change = "Fern waits until someone checks again.";
+    expect(words()).toMatchObject({ decision: "This Mac is locked", change });
+    expect(words("studio")).toMatchObject({ decision: "studio is locked", change });
+  });
+
   it("#4299: an approval only the owner may allow says, on another device, where to allow it", () => {
     const change = (more: Partial<TaskAsking>, on?: string) =>
       needsYouWords(row(asking("a", "approval", "Open the page?", more)), false, on).change;

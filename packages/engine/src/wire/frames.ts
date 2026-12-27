@@ -2184,6 +2184,21 @@ export interface ReferenceNow {
 export type MacLevel = "control" | "view";
 
 /**
+ * Why a bot couldn't start using its engine's Mac, as the engine found it there. With Clawtrate's app:
+ * `absent`, `old`, `copies` or `outside` Applications, or `unopened` when it never answered. `unknown`:
+ * the look itself failed, which says nothing of why.
+ */
+export type MacBlock =
+  | "locked"
+  | "display"
+  | "absent"
+  | "old"
+  | "copies"
+  | "outside"
+  | "unopened"
+  | "unknown";
+
+/**
  * What an approval asks to do, as its agent's call showed it: a command and its text, a change and
  * its files, a tool and its name, or more access.
  */
@@ -2193,6 +2208,11 @@ export interface RequestAction {
   macLevel?: "view";
   /** A bot that may only look asks for control: `given` once the level went up with a yes to it. */
   macControl?: "asked" | "given";
+  /**
+   * The Mac couldn't be used yet, for this reason, and the call waits. A yes looks once more and
+   * grants nothing. Its kind is `access`.
+   */
+  macBlocked?: MacBlock;
   /** An email a bot asks to send from a connected account (`send_gmail`). Its kind is `access`. */
   mail?: MailSend;
   /** A draft a bot asks to save in Gmail (`save_gmail_draft`). Its kind is `access`. */

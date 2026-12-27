@@ -56,3 +56,45 @@ test("#3873: a bot goes to View only and back to asking before it uses the Mac a
     await engine.remove();
   }
 });
+
+test("#3348: a Mac that is locked is named on another device, one press looks again, and a no to the card after it gives no access", async ({
+  page,
+}) => {
+  let found: "locked" | "ready" = "locked";
+  const looks: string[] = [];
+  const performed: string[] = [];
+  const engine = await startAccountsEngine(
+    { claude: true, codex: true },
+    {
+      mac: {
+        installation: {
+          async inspect() {
+            looks.push(found);
+            return found;
+          },
+        },
+        async perform({ action }) {
+          performed.push(action);
+          return { status: "ready" };
+        },
+        close() {},
+      },
+    },
+  );
+  try {
+    const { ask, card, transcript } = await askingPip(page, engine, { paired: true });
+    await ask(["computer", { action: "screenshot" }]);
+    await expect(card.getByRole("heading")).toHaveText("studio is locked");
+    found = "ready";
+    expect(looks).toEqual(["locked"]);
+    await card.getByRole("button", { name: "Check again" }).click();
+    await expect(card.getByRole("heading")).toHaveText("Pip wants to use studio");
+    expect(looks).toEqual(["locked", "ready"]);
+    await card.getByRole("button", { name: "Don't allow" }).click();
+    await expect(transcript.getByText("Access to studio wasn't allowed.")).toBeVisible();
+    await expect(card).toHaveCount(0);
+    expect(performed).toEqual([]);
+  } finally {
+    await engine.remove();
+  }
+});

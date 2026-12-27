@@ -13,6 +13,7 @@ import {
 } from "@clawtrate/core";
 import { questionStart } from "@clawtrate/engine/question-words";
 import { BOTS_COMPUTER } from "../bots-computer.ts";
+import { macBlockedWords, macBlockOf } from "../cards/mac-blocked-words.ts";
 import { macControlTitle } from "../cards/mac-control-words.ts";
 import { stopAskingTitle } from "../cards/stop-asking-words.ts";
 import { SERVICE_NAMES } from "../connections/service-words.ts";
@@ -56,6 +57,7 @@ function allowing(asking: TaskAsking, bot: string, on: string | undefined): stri
   const action = asking.action;
   if (asking.stopAsking) return `Allowing gives ${bot} more access.`;
   if (action === undefined) return `${bot} waits until you allow or decline it.`;
+  if (action.macBlocked !== undefined) return `${bot} waits until someone checks again.`;
   if (action.computer !== undefined || action.macControl !== undefined) {
     const does = action.macControl ? "control" : action.macLevel === "view" ? "see" : "use";
     return `Allowing lets ${bot} ${does} ${on === undefined ? "this computer" : itsOwn(on)}.`;
@@ -117,11 +119,15 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
   const kind = asking.kind === "approval" ? "Approval" : "Question";
   // The engine's own question: the question, then what a yes allows.
   const [question, ...allows] = ownersLines(asking, asking.prompt);
-  const prompt = asking.stopAsking
-    ? stopAskingTitle(botName)
-    : asking.action?.macControl
-      ? macControlTitle(botName, on === undefined ? undefined : itsOwn(on))
-      : oneLine(question ?? asksWords(asking, settled));
+  const block = macBlockOf(asking.action);
+  const prompt = block
+    ? macBlockedWords(block, botName, on === undefined ? "this Mac" : itsOwn(on), on === undefined)
+        .title
+    : asking.stopAsking
+      ? stopAskingTitle(botName)
+      : asking.action?.macControl
+        ? macControlTitle(botName, on === undefined ? undefined : itsOwn(on))
+        : oneLine(question ?? asksWords(asking, settled));
   const asked = aboutItsMac(asking) ? macAsk(prompt, on) : prompt;
   const decision = asked || (asking.kind === "approval" ? "Allow this?" : "");
   const change = row.service

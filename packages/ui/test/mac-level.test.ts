@@ -346,10 +346,10 @@ const request = (more: Partial<AgentRequest>): AgentRequest => ({
 });
 
 describe("#4657: the card of a View only bot", () => {
-  it("#4657: it asks to see the Mac, with the buttons it had, and says nothing of using or controlling it", async () => {
+  it("#4657: it asks to see the Mac, with the same buttons as any such card, and says nothing of using or controlling it", async () => {
     const shown = await card(request({}));
     expect(shown.text).toContain("Ada wants to see this Mac");
-    expect(shown.buttons).toEqual(["Allow for this task", "Always allow"]);
+    expect(shown.buttons).toEqual(["Allow for this task", "Always allow", "Don't allow"]);
     expect(shown.text).not.toMatch(/\b(?:use|control|click|type)\b/u);
   });
 
