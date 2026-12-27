@@ -309,6 +309,11 @@ it("#6512: More saves exact answers for another client to read and remove in Sea
   await draw(viewer.client.state);
   await settle();
   expect(rows()).toHaveLength(0);
+  const empty = () => textOf(tree!.root.findAllByProps({ className: "s-status" })[0]!);
+  expect(empty()).toContain("Choose Save answer");
+  const live = viewer.client.state;
+  await draw({ ...live, connection: { ...live.connection, canOperate: false, scopes: ["read"] } });
+  expect(empty()).toBe("No saved answers yet.");
   expect(agent.started).toHaveLength(3);
 });
 
@@ -432,6 +437,23 @@ async function savedList(count: number, archive = false, text = "Water daily.") 
     settle,
   };
 }
+
+it("#6512: opening a reply while page two loads keeps refreshes to the one page read", async () => {
+  const list = await savedList(22, true);
+  const page = Promise.withResolvers<never>();
+  list.reads.mockReturnValueOnce(page.promise);
+  await list.click(list.rows().at(-1)!);
+  await list.click(list.rows()[1]!);
+  await list.settle();
+  page.reject(new Error("Page no longer needed"));
+  expect(textOf(list.article()!)).toContain("Bed 21 ");
+  list.reads.mockClear();
+  await list.deleteNewest();
+  await list.settle();
+  await list.settle();
+  expect(textOf(list.article()!)).toContain("Bed 21 ");
+  expect(list.reads).toHaveBeenCalledTimes(1);
+});
 
 it("#6512: deleting a settled task on another device clears its open saved answer and snippet", async () => {
   const list = await savedList(22, true);

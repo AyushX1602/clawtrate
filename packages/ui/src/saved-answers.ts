@@ -78,7 +78,7 @@ export function useSavedAnswers(state: ClawtrateState, idle: boolean) {
     const readPages = async () => {
       const answers = [...list.answers];
       let next = list.next;
-      const wanted = busy === "refreshing" ? list.pages : 1;
+      const wanted = busy === "refreshing" ? Math.max(1, list.pages) : 1;
       let kept: Answer | undefined;
       // A new save can push the open answer onto the next page. Look one page past
       // the list, without scanning the rest of the person's saves for a deleted answer.
@@ -92,7 +92,7 @@ export function useSavedAnswers(state: ClawtrateState, idle: boolean) {
         if (selected && page.answers.some((answer) => answer.saveId === selected.saveId))
           kept = selected;
         if (i === wanted && !kept) break;
-        if (busy === "refreshing") list.pages = i + 1;
+        list.pages = busy === "refreshing" ? i + 1 : list.pages + 1;
         // A private preview lives only in this list, outside the folded cards' cache.
         for (const answer of page.answers) {
           const line = wordsOf(answer.text) || answer.text.trim().split("\n", 1)[0]!.trim();
@@ -106,7 +106,7 @@ export function useSavedAnswers(state: ClawtrateState, idle: boolean) {
       );
     };
     void readPages().catch(() => {
-      const pages = busy === "listing" ? list.pages - 1 : 0;
+      const pages = busy === "listing" ? view.pages : 0;
       if (current)
         setView((now) =>
           now === view ? { ...list, pages, error: "Couldn't load saved answers." } : now,
@@ -121,14 +121,14 @@ export function useSavedAnswers(state: ClawtrateState, idle: boolean) {
   if (view?.stamp !== stamp)
     return {
       open: () =>
-        setView({ stamp, deletion, listed, answers: [], next: null, pages: 1, busy: "listing" }),
+        setView({ stamp, deletion, listed, answers: [], next: null, pages: 0, busy: "listing" }),
     };
   const { answers, next, selected, pages } = view;
   const list = { stamp, deletion, listed, pages, answers, next };
   const read = (messageId?: string, more?: Answer) => {
     if (view.busy === "removing") return;
     if (!messageId) {
-      if (!view.busy) setView({ ...list, pages: pages + 1, busy: "listing" });
+      if (!view.busy) setView({ ...list, busy: "listing" });
       return;
     }
     const pending: Saved = {

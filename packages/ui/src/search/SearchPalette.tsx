@@ -1924,7 +1924,9 @@ export function SearchPalette({
       ? [
           saved.busy
             ? "Loading saved answers…"
-            : "No saved answers yet. Choose Save answer from a reply’s More menu.",
+            : state.connection.canOperate
+              ? "No saved answers yet. Choose Save answer from a reply’s More menu."
+              : "No saved answers yet.",
         ]
       : choosing
         ? found
