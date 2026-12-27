@@ -353,6 +353,9 @@ export const TASK_COMMANDS = {
     };
     if (command.look) return back;
     const { editId } = command;
+    // Under an id it always goes as from an app that keeps quotes: one that doesn't is told before.
+    if (editId !== undefined && message.quotes?.length && !command.replyQuotes)
+      throw new Error(QUOTES_KEPT);
     if (editId === undefined)
       await client.command("queued.take-back", {
         messageId: message.id,
