@@ -111,6 +111,7 @@ async function rows(
     sent,
     announced,
     count: () => all().length,
+    fileNotes: () => tree.root.findAllByProps({ className: "sent-file-note" }).map(textOf),
     has: (words: string) =>
       JSON.stringify((tree as unknown as { toJSON(): unknown }).toJSON()).includes(words),
     offers: () => buttons().map(({ name }) => name),
@@ -366,14 +367,22 @@ it("#5864: Delete ends one that waits, and lets go of its files", async () => {
   await at.close();
 });
 
-it("#6134: a file that a restart would lose says so there too", async () => {
-  const engine = engineId();
-  const { info: held, ...plan } = file("a1", "plan.pdf");
-  waits(engine, { files: [{ ...plan, info: null, held, unkept: "full" }] });
-  const at = await rows(engine);
-  expect(at.has("Won't be kept if Clawtrate closes. This computer is full.")).toBe(true);
-  await at.close();
-});
+it.each([
+  ["MacIntel", "This Mac is full."],
+  ["Win32", "This PC is full."],
+  ["Linux x86_64", "This computer is full."],
+])(
+  "#6449 #6134: a file that a restart would lose says so in the waiting message on %s",
+  async (platform, warning) => {
+    vi.stubGlobal("navigator", { platform });
+    const engine = engineId();
+    const { info: held, ...plan } = file("a1", "plan.pdf");
+    waits(engine, { files: [{ ...plan, info: null, held, unkept: "full" }] });
+    const at = await rows(engine);
+    expect(at.fileNotes()).toEqual([`Won't be kept if Clawtrate closes. ${warning}`]);
+    await at.close();
+  },
+);
 
 it("#6134: a file this device has isn't said to be lost there, and goes with Delete", async () => {
   const engine = engineId();

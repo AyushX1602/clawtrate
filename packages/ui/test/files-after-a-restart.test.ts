@@ -98,9 +98,9 @@ function asking(secret: boolean): object {
 }
 
 /** The app as it starts on `dir`, null for a disk that takes no file, with the storage as it is. */
-async function start(engine: string, dir: string | null) {
+async function start(engine: string, dir: string | null, platform = globalThis.navigator.platform) {
   vi.resetModules();
-  const { platform, userAgent, language, languages } = globalThis.navigator;
+  const { userAgent, language, languages } = globalThis.navigator;
   const locks = locksOfAPage();
   vi.stubGlobal("navigator", { platform, userAgent, language, languages, locks });
   const { BridgeProvider } = await import("../src/bridge.tsx");
@@ -794,19 +794,21 @@ function refusing(why: "full" | "other") {
   return { takes: () => void spy.mockImplementation(store) };
 }
 
-for (const [why, note] of [
-  ["full", `${CLOSES} This computer is full.`],
-  ["other", CLOSES],
+for (const [why, platform, note] of [
+  ["full", "MacIntel", `${CLOSES} This Mac is full.`],
+  ["full", "Win32", `${CLOSES} This PC is full.`],
+  ["full", "Linux x86_64", `${CLOSES} This computer is full.`],
+  ["other", "MacIntel", CLOSES],
 ] as const)
   it.each(FILES)(
-    `#6134: %s that can't be kept says so on its chip and can be sent (${why}), and no more once it is`,
+    `#6449 #6134: %s that can't be kept says so on its chip and can be sent (${why}, ${platform}), and no more once it is`,
     async (_, name, type) => {
       const minute = minutes();
-      const app = await start(engineId(), folder());
+      const app = await start(engineId(), folder(), platform);
       const at = await app.chat();
       const disk = refusing(why);
       await at.add(name, "Rows one to four", type, false);
-      await waitUntil(() => at.chips()[0]?.includes(note) === true, "why it isn't kept");
+      await waitUntil(() => at.chips()[0]?.includes(CLOSES) === true, "why it isn't kept");
       expect(at.chips()[0]).toBe(`${name}${note}`);
       expect(at.loses()).toBe(1);
       // Still so a minute later, and then there is room.
