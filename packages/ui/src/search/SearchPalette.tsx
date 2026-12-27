@@ -47,7 +47,6 @@ import { useSpeechServices } from "../speech-services.ts";
 import { withoutSaidErrors } from "../live.ts";
 import { Markdown } from "../Markdown.tsx";
 import { MessageBoundary } from "../MessageBoundary.tsx";
-import { replyPageStart } from "../reply-markup.ts";
 import { useSavedAnswers } from "../saved-answers.ts";
 import { railAge, railClock } from "../railTime.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
@@ -2349,13 +2348,7 @@ export function SearchPalette({
               {source.first}
             </h2>
             <MessageBoundary shows={answer.text}>
-              {replyPageStart(answer.text) ? (
-                <div className="md">
-                  <pre className="md-plain">{answer.text}</pre>
-                </div>
-              ) : (
-                <Markdown text={answer.text} />
-              )}
+              <Markdown text={answer.text} reply="saved" />
             </MessageBoundary>
             {saved.error && <p role="status">{saved.error}</p>}
             {answer.nextOffset && (

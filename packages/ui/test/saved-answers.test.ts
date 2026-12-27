@@ -563,6 +563,7 @@ it("#6512: a second settled answer stays readable after a different saved task i
 
 it("#6512: saved HTML and SVG replies show their exact source without live content or actions", async () => {
   for (const text of [
+    "<div>Garden</div>",
     '<!doctype html>\n<html><body><img src="https://example.invalid/photo">Garden</body></html>',
     '<svg>\n<image href="https://example.invalid/photo"/><text>Garden</text>\n</svg>',
   ]) {
@@ -570,13 +571,24 @@ it("#6512: saved HTML and SVG replies show their exact source without live conte
     await list.click(list.rows()[0]!);
     await list.settle();
     const article = list.article()!;
-    expect.soft(textOf(article)).toContain(text);
+    expect.soft(article.findAll((node) => node.type === "pre").map(textOf)).toContain(text);
     expect(
       article.findAll((node) =>
         ["html", "img", "svg", "image", "iframe", "a", "button"].includes(String(node.type)),
       ),
     ).toHaveLength(0);
   }
+});
+
+it("#6512: a saved reply keeps an HTML sample between paragraphs without drawing it", async () => {
+  const sample = '<section><img src="https://example.invalid/photo">Garden</section>';
+  const list = await savedList(1, false, "**Today**\n\n" + sample + "\n\nTomorrow");
+  await list.click(list.rows()[0]!);
+  await list.settle();
+  const article = list.article()!;
+  expect(article.findAll((node) => node.type === "pre").map(textOf)).toContain(sample);
+  expect(article.findAll((node) => node.type === "strong").map(textOf)).toContain("Today");
+  expect(article.findAll((node) => node.type === "img" || node.type === "iframe")).toHaveLength(0);
 });
 
 it("#6512: an empty last page after removal on another device selects the last saved answer", async () => {

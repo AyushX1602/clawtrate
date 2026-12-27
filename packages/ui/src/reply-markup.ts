@@ -35,17 +35,17 @@ function decorations(children: PhrasingContent[]): PhrasingContent[] {
   return out;
 }
 
-export const replyPageStart = (source: string) =>
-  /^\s*(?:<!doctype\s+html\s*>\s*)?<(html|svg)\b/i.exec(source)?.[1]?.toLowerCase();
-
 /** Keep an unfenced HTML block as code. The host Markdown tree never contains live HTML.
  * CommonMark splits a complete raw document on blank lines, so keep that case together. */
 export function replyMarkup() {
   return (tree: Root, file: { value: string | Uint8Array }) => {
     const source = String(file.value);
-    const whole = replyPageStart(source);
-    if (whole && /<\/(html|svg)>\s*$/i.exec(source)?.[1]?.toLowerCase() === whole) {
-      tree.children = [{ type: "code", lang: whole, value: source }];
+    const whole = /^\s*(?:<!doctype\s+html\s*>\s*)?<(html|svg)\b/i.exec(source);
+    if (
+      whole &&
+      /<\/(html|svg)>\s*$/i.exec(source)?.[1]?.toLowerCase() === whole[1]!.toLowerCase()
+    ) {
+      tree.children = [{ type: "code", lang: whole[1]!.toLowerCase(), value: source }];
       return;
     }
     const visit = (parent: Root | RootContent) => {

@@ -164,7 +164,8 @@ export class DiagramBoundary extends Component<
 const textOf = (node: Node): string =>
   node.type === "text" ? (node.value ?? "") : (node.children ?? []).map(textOf).join("");
 
-const componentsFor = (reply: boolean): Components => ({
+type Reply = boolean | "saved";
+const componentsFor = (reply: Reply): Components => ({
   // A thread's link is the thread (`ThreadLink.tsx`). Other links leave the app; hosts open them
   // in the system browser.
   a: ({ href, children, node }) => {
@@ -181,7 +182,7 @@ const componentsFor = (reply: boolean): Components => ({
         ? ((node as Node).properties!.dataAfter as string)
         : "";
     if (isFileLink(href))
-      return reply ? (
+      return reply === true ? (
         <ReplyFileLink url={href} label={label} after={after}>
           {children}
         </ReplyFileLink>
@@ -242,9 +243,9 @@ const componentsFor = (reply: boolean): Components => ({
     }
     const language = named.slice("language-".length);
     const text = textOf(code);
-    const page = reply
-      ? replyPageOf(language, text.endsWith("\n") ? text.slice(0, -1) : text, code.data?.meta)
-      : undefined;
+    const source = text.endsWith("\n") ? text.slice(0, -1) : text;
+    const page = reply ? replyPageOf(language, source, code.data?.meta) : undefined;
+    if (reply === "saved" && page) return <pre className="md-plain">{source}</pre>;
     return <ReplyCodeBlock text={text} language={language} preview={previewOf} page={page} />;
   },
   // Transcripts are untrusted; never load remote images from them.
@@ -253,6 +254,7 @@ const componentsFor = (reply: boolean): Components => ({
 
 const plainComponents = componentsFor(false);
 const replyComponents = componentsFor(true);
+const savedComponents = componentsFor("saved");
 
 /** Markdown's Preview in a reply's block: the source drawn as a reply's words are, its links no cards. */
 const previewOf = (source: string) => (
@@ -443,12 +445,14 @@ export const Markdown = memo(function Markdown({
   reply = false,
 }: {
   text: string;
-  reply?: boolean;
+  reply?: Reply;
   tree?: Root | undefined;
 }) {
   useCleanCopy();
-  const cache = useContext(ReplyCache);
-  const parsed = tree ?? (reply ? cache?.read(text) : undefined);
+  // Saved answers can come from a different chat. Keep them out of this chat's cache.
+  const current = useContext(ReplyCache);
+  const cache = reply === true ? current : null;
+  const parsed = tree ?? cache?.read(text);
   if (!parsed && nestingOf(text) > MAX_MARKDOWN_NESTING)
     return (
       <div className="md" data-markdown="">
@@ -459,7 +463,7 @@ export const Markdown = memo(function Markdown({
     <div
       className="md"
       data-markdown=""
-      data-reply={reply ? (text.length >= 280 ? "long" : "short") : undefined}
+      data-reply={reply === true ? (text.length >= 280 ? "long" : "short") : undefined}
     >
       <ReactMarkdown
         remarkPlugins={
@@ -470,7 +474,7 @@ export const Markdown = memo(function Markdown({
               : PLAIN_REMARK_PLUGINS
         }
         rehypePlugins={REHYPE_PLUGINS}
-        components={reply ? replyComponents : plainComponents}
+        components={reply === "saved" ? savedComponents : reply ? replyComponents : plainComponents}
         urlTransform={keepLinks}
         skipHtml
       >
