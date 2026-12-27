@@ -2148,6 +2148,7 @@ const catalogModel = object<CatalogModel>()({
   defaultLevel: ENUM,
   supportsFast: FLAG,
   today: NAME,
+  startingModelId: ID,
   note: NAME,
   noGoogle: FLAG,
 });

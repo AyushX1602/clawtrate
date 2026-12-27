@@ -1092,7 +1092,7 @@ export type BridgeCommand =
   /** Its program there, too old for a bot, is updated where it is (`EngineAgent.canUpdate`). */
   | { type: "updateAgent"; agent: EngineAgentKind }
   /** Its bots may use OpenCode's free models: the person's choice, once told what that means. */
-  | { type: "useFreeModels" }
+  | { type: "useFreeModels"; stamp?: GatewayStamp }
   /** Ask again for new bots on the computer this page showed. Existing bots stay as they were. */
   | { type: "resetFreeModels"; stamp: GatewayStamp }
   /**
@@ -4438,8 +4438,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "findAccounts":
     case "recheckSignIn":
-    case "useFreeModels":
       return { type: command.type };
+    case "useFreeModels":
+      return {
+        type: command.type,
+        ...(command.stamp !== undefined && { stamp: gatewayStampOf(command.stamp) }),
+      };
     case "installAgent":
     case "updateAgent": {
       const { agent } = command;

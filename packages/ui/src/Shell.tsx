@@ -3082,6 +3082,8 @@ export function Shell({
               computer={state.connection.computer ?? "this computer"}
               away={!state.connection.scopes.includes("owner")}
               hello={state.connection.hello}
+              stamp={gatewayStamp(state.connection)}
+              fromNewBot={!!agentsPage && agentsPage.from === "new-bot"}
               first={firstRunOn}
               opened={agentsPage ? agentsPage.open : null}
               machine={

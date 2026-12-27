@@ -13,6 +13,8 @@ import type {
   ReadStamp,
 } from "@clawtrate/core";
 import {
+  DEFAULT_MODEL,
+  gatewayStamp,
   cleanJob,
   firstChoice,
   isProposalRefused,
@@ -35,6 +37,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { useBridge } from "../bridge.tsx";
+import { runsComputer } from "../access.ts";
 import { sameShown } from "../stamp.ts";
 import { BackIcon, CloseIcon, LockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
@@ -144,7 +147,7 @@ type Draft = {
   model: string | null;
   effort: string | null;
   /** The model and effort the person last chose, for a subscription chosen again that lists it. */
-  picked?: { provider: string; model: string; effort: string | null } | undefined;
+  picked?: { provider: string; model: string; effort: string | null; typed?: boolean } | undefined;
   /** Unset: it asks before changes. */
   permissions?: "full" | "ask";
   /** New bot's optional first request, kept as typed: sent only by Create and ask. */
@@ -214,6 +217,57 @@ function firstDraftFor(connection: ConnectionState): FirstDraft | null {
       (kept.target === connection.target && kept.url === connection.gatewayUrl))
     ? kept
     : null;
+}
+
+/** Consent belongs to this computer. It never doubles as a press on Create. */
+function EnableFreeModels({
+  connection,
+  owner,
+  disabled,
+}: {
+  connection: ConnectionState;
+  owner: boolean;
+  disabled: boolean;
+}) {
+  const bridge = useBridge();
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const enable = async () => {
+    if (!owner || disabled || pending) return;
+    setFailed(false);
+    setPending(true);
+    try {
+      await bridge.invoke({ type: "useFreeModels", stamp: gatewayStamp(connection) });
+    } catch {
+      setFailed(true);
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <div className="b-free-choice" data-testid="free-model-permission">
+      <p className="b-hint" role="status">
+        {owner
+          ? `This enables free models for any bot on ${connection.computer ?? "this computer"}. Don’t send anything private.`
+          : "Only the owner can enable free models. Choose another model or ask the owner."}
+      </p>
+      {owner && (
+        <button
+          type="button"
+          className="button"
+          onClick={() => void enable()}
+          disabled={disabled || pending}
+        >
+          {pending ? "Enabling…" : "Enable free models"}
+        </button>
+      )}
+      {failed && (
+        <p className="b-field-error" role="alert">
+          Couldn’t enable free models. Check the connection and try again.
+        </p>
+      )}
+    </div>
+  );
 }
 
 export function NewBot({
@@ -591,9 +645,22 @@ export function NewBot({
   // is made with stay as sent. A change meanwhile would leave the Create's answer with nothing to
   // finish: the bot made, and its request never sent.
   const holding = held || (preparing && connection.engine === true);
+  // Keep the named OpenCode model on the same computer through a reconnect. The new
+  // subscription list must confirm it again before either Create button can be used.
+  const keepOpenCode =
+    draft.account === "opencode:opencode" &&
+    draft.model !== null &&
+    draft.model !== DEFAULT_MODEL &&
+    homeId === opening.homeId &&
+    draft.chosenOn?.gatewayId === openedOn &&
+    openedOn !== null &&
+    (!showAccounts ||
+      (connection.gatewayId === openedOn &&
+        accounts.accounts.some((row) => row.id === draft.account)));
   // Never while a Create is held: a reconnect or a read since changes nothing it was sent with.
   if (
     draft.chosenOn &&
+    !keepOpenCode &&
     !held &&
     !preparing &&
     (!showAccounts ||
@@ -670,7 +737,44 @@ export function NewBot({
     connection,
     !first && step === "account",
   );
-  const shownEffort = effortFor(rowFor(offered, provider, draft.model), draft.effort);
+  const model = first ? (firstChoice?.model ?? null) : draft.model;
+  const modelRow = rowFor(offered, provider, model);
+  const shownEffort = effortFor(modelRow, draft.effort);
+  // OpenCode can change its pick from a paid model to a free one, or back again.
+  // Remember the actual model shown here and submit that same id.
+  const openCode = connection.engine === true && provider === "opencode";
+  const startId = openCode ? rowFor(offered, provider, DEFAULT_MODEL)?.startingModelId : undefined;
+  const named = model === DEFAULT_MODEL && startId ? startId : model;
+  const selected = named === model ? modelRow : rowFor(offered, provider, named);
+  const typed =
+    draft.picked?.model === model && draft.picked?.provider === provider && draft.picked?.typed;
+  const modelGone =
+    openCode &&
+    !first &&
+    !held &&
+    !typed &&
+    named !== null &&
+    named !== DEFAULT_MODEL &&
+    accounts.modelsStatus === "ready" &&
+    !selected?.available;
+  const permissionNeeded =
+    openCode &&
+    !held &&
+    selected?.note !== undefined &&
+    state.freeModelChoice === undefined &&
+    !accounts.accounts.some(
+      (row) =>
+        row.id === (first ? firstChoice?.account.id : draft.account) &&
+        row.freeModels === "offered",
+    );
+  const permission = permissionNeeded && (
+    <EnableFreeModels
+      key={`${openedOn}-${target}`}
+      connection={connection}
+      owner={admin && canSetUp && runsComputer(connection)}
+      disabled={!canSubmitHere || holding}
+    />
+  );
   // On an agent that decides by itself when it asks, a line says so in the choice's place.
   const canAskFirst = !decidesItself(state.engineAgents, provider);
   // The agent, where its bots can't ask before changes yet: then it is the person's to choose, and
@@ -696,8 +800,12 @@ export function NewBot({
         picked?.provider === nextProvider && rowFor(next, nextProvider, picked.model)?.available
           ? picked
           : null;
-      const model =
+      const pick =
         back?.model ?? keepModel ?? (nextProvider ? firstModel(next, nextProvider) : null);
+      const model =
+        nextProvider === "opencode" && connection.engine
+          ? (rowFor(next, nextProvider, pick)?.startingModelId ?? pick)
+          : pick;
       const effort = back?.effort ?? was.effort;
       return {
         ...was,
@@ -712,10 +820,14 @@ export function NewBot({
   // An account chosen before its provider's rows arrived gets its first model when they do.
   // A model the person chose is never null, so it is never replaced.
   const lateModel =
-    draft.account && provider && !draft.model ? firstModel(offered, provider) : null;
-  if (lateModel && provider)
+    !first && !held && draft.account && provider && !draft.model
+      ? firstModel(offered, provider)
+      : !first && !held && draft.model === DEFAULT_MODEL
+        ? startId
+        : null;
+  if (lateModel && lateModel !== draft.model && provider)
     setDraft((was) =>
-      was.model === null && was.account === draft.account
+      was.model === draft.model && was.account === draft.account
         ? {
             ...was,
             model: lateModel,
@@ -777,8 +889,8 @@ export function NewBot({
       ...(permitted !== undefined && { permissions: permitted }),
       name,
       account: firstChoice?.account.id ?? null,
-      model: firstChoice?.model ?? null,
-      effort: provider ? firstEffort(offered, provider, firstChoice?.model ?? null) : null,
+      model: named,
+      effort: provider ? firstEffort(offered, provider, named) : null,
     };
   };
   /**
@@ -809,7 +921,7 @@ export function NewBot({
           }
         : null;
     const choices = heldChoices ?? pressed;
-    if (!choices) return;
+    if (!choices || permissionNeeded || modelGone) return;
     if (heldChoices ? !heldUsable : !(first || listedChoice) || cantAsk !== null) return;
     if (!first && !heldChoices && !jobGiven(sent.job)) return;
     // One Create at a time, for this opening of the dialog and the connection it was opened on.
@@ -1273,6 +1385,7 @@ export function NewBot({
       preparing ||
       !canSubmitHere ||
       !admin ||
+      permissionNeeded ||
       (held ? !heldUsable : !firstChoice || cantAsk !== null);
     head = (
       <header className="b-head">
@@ -1322,6 +1435,12 @@ export function NewBot({
               now={now}
               engine={{ computer, onSetUp }}
             />
+            {permissionNeeded && (
+              <p className="b-hint">
+                {selected?.name} · {selected?.note}
+              </p>
+            )}
+            {permission}
             {notYet !== null && askFirstChoice(preparing || held)}
             {accounts.accounts.length > 0 && (
               <FirstRequestField
@@ -1634,6 +1753,7 @@ export function NewBot({
             <h4 className="b-group">Model</h4>
             <ModelPair
               accounts={offered}
+              choiceOnly={!!startId}
               provider={provider}
               announce={announce}
               model={draft.model}
@@ -1643,7 +1763,12 @@ export function NewBot({
               onModel={(model, row) =>
                 setDraft((was) => {
                   const effort = effortFor(row, was.effort);
-                  return { ...was, model, effort, picked: { provider, model, effort } };
+                  return {
+                    ...was,
+                    model,
+                    effort,
+                    picked: { provider, model, effort, typed: row === undefined },
+                  };
                 })
               }
               onEffort={(effort) =>
@@ -1654,12 +1779,18 @@ export function NewBot({
                     picked !== undefined &&
                     (picked.provider !== provider || picked.model !== model);
                   if (!model || other) return { ...was, effort };
-                  return { ...was, effort, picked: { provider, model, effort } };
+                  return { ...was, effort, picked: { ...picked, provider, model, effort } };
                 })
               }
             />
           </>
         )}
+        {modelGone && (
+          <p className="b-field-error" role="status">
+            OpenCode no longer lists this model. Choose another model.
+          </p>
+        )}
+        {permission}
         {provider && !canAskFirst && <DecidesItselfRow agent={provider} />}
         {provider && canAskFirst && (
           <>
@@ -1747,6 +1878,8 @@ export function NewBot({
     const createOff =
       preparing ||
       !canSubmitHere ||
+      permissionNeeded ||
+      modelGone ||
       (held
         ? !heldUsable
         : !draft.account ||

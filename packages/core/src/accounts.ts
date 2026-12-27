@@ -261,6 +261,8 @@ export type CatalogModel = {
   supportsFast?: boolean;
   /** On the engine, its agent's default: the name of the model the agent marks as its default. */
   today?: string;
+  /** For OpenCode's own pick, the exact model a new bot would start on at this reading. */
+  startingModelId?: string;
   /** On the engine, a line to read before choosing it, shown under its name. */
   note?: string;
   /** On the engine, a bot on it can't use a Google account: not for one held to that (`Bot.google`). */

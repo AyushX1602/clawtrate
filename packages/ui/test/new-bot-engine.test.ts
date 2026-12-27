@@ -133,6 +133,9 @@ function draw(
     botHomes?: BotHome[];
     botHomeId?: string;
     canSetUp?: boolean;
+    choice?: ClawtrateState["freeModelChoice"];
+    model?: string;
+    request?: string;
     engineAgents?: EngineAgent[];
   } = {},
 ) {
@@ -152,7 +155,8 @@ function draw(
         job: "Keeps my reading list.",
         picture: null,
         account: chosen,
-        model: chosen ? "default" : null,
+        model: chosen ? (more.model ?? "default") : null,
+        request: more.request,
         effort: null,
         ...(permissions && { permissions }),
       },
@@ -168,6 +172,7 @@ function draw(
     ...(more.homes && { botHomeId: more.homes[0]!.id, botHomes: more.homes }),
     ...(botHomes && { botHomes }),
     ...(botHomeId && { botHomeId }),
+    ...(more.choice && { freeModelChoice: more.choice }),
     ...(engineAgents && { engineAgents }),
   };
   return renderToStaticMarkup(
@@ -308,6 +313,64 @@ describe("New bot on the engine", () => {
         expect(html).not.toContain(">Set up<");
       }
       expect(radios(draw({ engine: true, first: true }, [open], models))[0]?.checked).toBe(true);
+    });
+  });
+
+  describe("a connected OpenCode that also lists free models", () => {
+    const open = account("opencode:opencode", { title: "OpenCode", status: "ok" });
+    const free = {
+      ...model("opencode", "Demo Free"),
+      id: "opencode/demo-free",
+      note: "Free. Its maker may use your chats.",
+    };
+    const standard = { ...model("opencode", "Studio Standard"), id: "studio/standard" };
+    const form = (options: Parameters<typeof draw>[2] = {}, starts: { id: string } = free) =>
+      draw({ engine: true, chosen: open.id }, [open], {
+        canSetUp: true,
+        accounts: {
+          models: [
+            { ...model("opencode", "OpenCode picks"), startingModelId: starts.id },
+            standard,
+            free,
+          ],
+        },
+        ...options,
+      });
+
+    it("#6461: creation and the first request wait for permission when the default is free", () => {
+      const html = form({ request: "Plan my trip." });
+      expect(html).toContain("Demo Free");
+      expect(html).toContain("may use your chats");
+      expect(html).toContain("on this Mac");
+      expect(html).toContain(">Enable free models</button>");
+      expect(create(html)).toContain("disabled");
+      expect(html).toMatch(/<button[^>]*disabled[^>]*>Create and ask<\/button>/);
+      expect(html).toContain("Plan my trip.");
+      expect(create(form({ choice: "chosen" }))).not.toContain("disabled");
+      expect(create(form({ choice: "legacy" }))).not.toContain("disabled");
+    });
+
+    it("#6461: naming a free model also waits, and someone who cannot enable it can still choose another", () => {
+      const html = form({ model: free.id, canSetUp: false }, standard);
+      expect(html).toContain("Only the owner");
+      expect(html).not.toContain(">Enable free models</button>");
+      expect(create(html)).toContain("disabled");
+      const member = form({ model: free.id, connection: { cantRunComputer: true } }, standard);
+      expect(member).not.toContain(">Enable free models</button>");
+      expect(create(member)).toContain("disabled");
+      const connected = form({ model: standard.id });
+      expect(connected).toContain("Studio Standard");
+      expect(connected).not.toContain(">Enable free models</button>");
+      expect(create(connected)).not.toContain("disabled");
+    });
+
+    it("#6461: a model chosen before reconnect stays selected, or asks for another if it has gone", () => {
+      const html = form({ model: "studio/former" });
+      expect(html).toContain("Choose another model");
+      expect(create(html)).toContain("disabled");
+      const ready = form({}, standard);
+      expect(ready).toContain("Studio Standard");
+      expect(create(ready)).not.toContain("disabled");
     });
   });
 

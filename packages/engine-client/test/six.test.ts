@@ -39,7 +39,11 @@ const earlier = (me: Peer) => ({
 describe("OpenCode's free models, on the engine", () => {
   it("#6461: the computer remembers a choice and can be asked again only from a screen of that computer", async () => {
     const { me } = await task();
-    await me.apply({ type: "useFreeModels" });
+    await expect(me.apply({ type: "useFreeModels", stamp: earlier(me) })).rejects.toThrow(
+      CHANGED_WHILE_CHOOSING,
+    );
+    expect(frames(me, "settings.set")).toHaveLength(0);
+    await me.apply({ type: "useFreeModels", stamp: stamp(me.client) });
     await until(me.client, (state) => state.freeModelChoice === "chosen");
     await expect(me.apply({ type: "resetFreeModels", stamp: earlier(me) })).rejects.toThrow(
       CHANGED_WHILE_CHOOSING,

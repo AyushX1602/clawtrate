@@ -5,6 +5,7 @@
 // is open at a time; after Set up both, the next opens once the first is Ready.
 import {
   defaultAvatar,
+  type GatewayStamp,
   type AgentInstallEnd,
   type AgentSignInStart,
   type ClawtrateBridge,
@@ -1131,6 +1132,8 @@ export function FirstRun({
   computer,
   away = false,
   hello = 0,
+  stamp,
+  fromNewBot = false,
   first = true,
   opened = null,
   machine = null,
@@ -1150,6 +1153,10 @@ export function FirstRun({
   away?: boolean;
   /** The connection's hello: a new one restarts a sign-in by code. */
   hello?: number;
+  /** The computer shown on this page. */
+  stamp?: GatewayStamp;
+  /** Closing setup returns to the subscription already selected for a new bot. */
+  fromNewBot?: boolean;
   /** The first run, whose end is Start; opened again later, it ends with Done. */
   first?: boolean;
   /** The row open as the page opens: a chat's agent that couldn't answer. */
@@ -1304,7 +1311,7 @@ export function FirstRun({
   };
   const chooseFreeModels = (agent: EngineAgentKind) => {
     mark(agent, { freeModels: "pending" });
-    bridge.invoke({ type: "useFreeModels" }).then(
+    bridge.invoke({ type: "useFreeModels", ...(stamp && { stamp }) }).then(
       () => mark(agent, { freeModels: undefined }),
       (failure) => mark(agent, { freeModels: { line: messageOf(failure) } }),
     );
@@ -1537,6 +1544,12 @@ export function FirstRun({
       const refused = typeof mine.freeModels === "object" && mine.freeModels.line;
       second = (
         <Step n={2} at="now" title={W.useFreeModels} line={W.freeModelsLine}>
+          {fromNewBot && (
+            <p className="fr-line">
+              Free models will be available to all bots on {computer}. To use one for this bot,
+              choose OpenCode when you return to Runs on.
+            </p>
+          )}
           {refused && (
             <p className="fr-line" role="alert">
               {refused}
@@ -1548,7 +1561,7 @@ export function FirstRun({
               disabled={mine.freeModels === "pending"}
               onClick={() => chooseFreeModels(agent)}
             >
-              {W.useFreeModels}
+              {fromNewBot ? "Enable free models" : W.useFreeModels}
             </Button>
           </div>
           {ownSignIn(
