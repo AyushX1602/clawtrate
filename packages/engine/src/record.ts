@@ -445,13 +445,14 @@ export class EngineRecord {
       offset > 0x7fffffff
     )
       return { refused: "Bad read." };
-    // Even fully escaped text must fit the web bridge. SQLite counts Unicode code points.
+    // Even fully escaped text must fit the web bridge. SQLite's text substr stops at NUL,
+    // so take enough bytes for whole code points, plus one to tell if more follow.
     const chars = detail ? 32768 : 200;
     const who = person ?? readMeta(this.#db, LOCAL_PERSON) ?? null;
     const rows = this.#db
       .prepare(
         `SELECT a.messageId, a.taskId, a.botId, a.archivedTitle, s.saved_at AS savedAt, s.save_id AS saveId,
-                substr(a.text, ?, ?) AS text, substr(a.text, ?, 1) <> '' AS truncated
+                substr(CAST(a.text AS BLOB), ?, ?) AS chunk
          FROM saved_answers s JOIN (${ANSWERS}) a ON a.messageId = s.message_id
          WHERE s.person_id = ? ${detail ? "AND s.message_id = ?" : ""}
            AND (? IS NULL OR s.saved_at < ? OR (s.saved_at = ? AND s.message_id < ?))
@@ -459,24 +460,28 @@ export class EngineRecord {
       )
       .all(
         offset + 1,
-        chars,
-        offset + chars + 1,
+        4 * chars + 1,
         JSON.stringify([...kinds]),
         who,
         ...(detail ? [String(messageId)] : []),
         ...afterValues(pages.after),
         pages.limit + 1,
       );
-    const answers = rows.slice(0, pages.limit).map((row) => ({
-      messageId: String(row.messageId),
-      taskId: String(row.taskId),
-      botId: String(row.botId),
-      savedAt: Number(row.savedAt),
-      saveId: String(row.saveId),
-      ...(row.archivedTitle !== null && { archivedTitle: String(row.archivedTitle) }),
-      text: String(row.text),
-      ...(row.truncated === 1 && { nextOffset: offset + chars }),
-    }));
+    const answers = rows.slice(0, pages.limit).map((row) => {
+      const chunk = row.chunk as Uint8Array;
+      const text = Array.from(Buffer.from(chunk).toString("utf8")).slice(0, chars).join("");
+      const size = Buffer.byteLength(text);
+      return {
+        messageId: String(row.messageId),
+        taskId: String(row.taskId),
+        botId: String(row.botId),
+        savedAt: Number(row.savedAt),
+        saveId: String(row.saveId),
+        ...(row.archivedTitle !== null && { archivedTitle: String(row.archivedTitle) }),
+        text,
+        ...(size < chunk.byteLength && { nextOffset: offset + size }),
+      };
+    });
     const last = answers.at(-1);
     const next =
       rows.length > pages.limit && last ? { at: last.savedAt, id: last.messageId } : null;

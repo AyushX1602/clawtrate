@@ -176,19 +176,22 @@ it("#6512: saved answers exclude running, stopped and progress messages and boun
   const note = e.say(turnId);
   e.done("turn.progress", { turnId, messageIds: [note], progress: true });
   const messageId = randomUUID();
-  const text = "x".repeat(199) + "𐐀" + "\t".repeat(32567) + "𐐀Last line.";
+  const text = "A\u0000B" + "x".repeat(196) + "𐐀" + "\t".repeat(32567) + "𐐀Last line.";
   e.done("turn.message", { turnId, messageId, text, whole: true });
   e.end(turnId);
   expect(await save(note)).toMatchObject({ ok: false });
   expect(await save(messageId)).toMatchObject({ ok: true });
   const read = (payload: Frame) => request(me, "messages.saved", payload, "read");
+  const preview = text.slice(0, 201);
   expect(await read({ limit: 200 })).toMatchObject({
-    value: { answers: [{ messageId, text: text.slice(0, 201), nextOffset: 200 }] },
+    value: { answers: [{ messageId, text: preview, nextOffset: Buffer.byteLength(preview) }] },
   });
+  const first = text.slice(0, -10);
+  const offset = Buffer.byteLength(first);
   expect(await read({ messageId })).toMatchObject({
-    value: { answers: [{ messageId, text: text.slice(0, -10), nextOffset: 32768 }] },
+    value: { answers: [{ messageId, text: first, nextOffset: offset }] },
   });
-  const rest = await read({ messageId, offset: 32768 });
+  const rest = await read({ messageId, offset });
   expect(rest).toMatchObject({ value: { answers: [{ messageId, text: "Last line." }] } });
   expect(rest).not.toHaveProperty("value.answers.0.nextOffset");
   for (const offset of [-1, 0.5, null, "1"]) {
