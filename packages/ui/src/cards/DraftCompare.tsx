@@ -61,7 +61,6 @@ export function DraftCompare({ choices, children }: { choices: Choices; children
       type="button"
       className="button"
       data-size="sm"
-      data-variant="quiet"
       aria-label="Compare drafts"
       aria-haspopup="dialog"
       onClick={() => pick(choices.size === 2 ? [...choices.keys()] : [])}
