@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { Dialog } from "../bots/Dialog.tsx";
-import { compareTexts, visibleText } from "../work/compare.ts";
+import { compareTexts, visibleText, type Row } from "../work/compare.ts";
 import { CompareLines } from "../work/CompareLines.tsx";
 import { Announcer, CopyButton } from "./parts.tsx";
 
@@ -84,7 +84,6 @@ export function DraftCompare({ choices, children }: { choices: Choices; children
               <Difference
                 first={words(left.draft)}
                 second={words(right.draft)}
-                endingsDiffer={differentEndings(left.draft.body, right.draft.body)}
                 from={left.number}
                 to={right.number}
               />
@@ -132,11 +131,15 @@ export function DraftCompare({ choices, children }: { choices: Choices; children
   );
 }
 
-function differentEndings(first: string, second: string) {
+function differentEndings(first: string, second: string, rows: Row[]) {
   if (!first.includes("\r") && !second.includes("\r")) return false;
   const left = first.match(/\r?\n/g) ?? [];
   const right = second.match(/\r?\n/g) ?? [];
-  return left.some((end, i) => i < right.length && end !== right[i]);
+  // A line inserted on just one side must not shift the rest of the comparison.
+  const paired = rows.filter((row) => row.kind === "same" || row.parts);
+  const a = paired.filter((row) => row.kind !== "added").map((row) => left[row.left - 1]);
+  const b = paired.filter((row) => row.kind !== "removed").map((row) => right[row.right - 1]);
+  return a.some((end, i) => end && b[i] && end !== b[i]);
 }
 
 const focusComparison = (node: HTMLDivElement | null) => node?.focus();
@@ -144,13 +147,11 @@ const focusComparison = (node: HTMLDivElement | null) => node?.focus();
 const Difference = memo(function Difference({
   first,
   second,
-  endingsDiffer,
   from,
   to,
 }: {
   first: string;
   second: string;
-  endingsDiffer: boolean;
   from: number;
   to: number;
 }) {
@@ -172,7 +173,7 @@ const Difference = memo(function Difference({
       </div>
       {result.status === "compared" ? (
         <>
-          {endingsDiffer && <p>Line endings also differ.</p>}
+          {differentEndings(first, second, result.rows) && <p>Line endings also differ.</p>}
           {result.marksCut && <p>Some changes are marked by line only.</p>}
           <CompareLines rows={result.rows} sides={{ removed: `${left}: `, added: `${right}: ` }} />
         </>

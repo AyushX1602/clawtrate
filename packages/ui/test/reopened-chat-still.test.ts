@@ -289,14 +289,16 @@ describe("comparing drafts", () => {
   });
 
   it.each([
-    ["One\nThree", 1],
-    ["One\r\nTwo\r\nThree", 0],
+    ["One\r\nTwo", "One\nThree", 1],
+    ["One\r\nTwo", "One\r\nTwo\r\nThree", 0],
+    ["A\r\nB\nC", "X\r\nA\r\nB\nC", 0],
+    ["One\r\nTwo", "New\nWords", 1],
   ] as const)(
-    "#6511: notes a change of line endings, not extra lines, in %j",
-    async (body, notices) => {
+    "#6511: checks line endings on matching lines of %j and %j",
+    async (before, body, notices) => {
       await show({
         ...drafts,
-        items: [reply("one", "Sam", "One\r\nTwo"), reply("two", "Sam", body)],
+        items: [reply("one", "Sam", before), reply("two", "Sam", body)],
       });
       await open();
       expect(drawn((p) => p["data-testid"] === "compare-lines")).toBe(1);
