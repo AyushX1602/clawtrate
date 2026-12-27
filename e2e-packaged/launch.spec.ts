@@ -1520,19 +1520,20 @@ async function withCopy(
         })
         .toBe("Clawtrate");
     await check(shown, copy.pid!);
-    // Ended below, as a person's Force Quit does.
-    if (forced) return;
-    const quit = await quitWithin(
-      () => {
-        if (WINDOWS) expect(askToClose(copy.pid!), "asking the copy to close").toBeNull();
-        else copy.kill("SIGTERM");
-      },
-      () => exited,
-      async () => view?.close(),
-      15_000,
-    );
-    expect(quit, "the copy quits within 15 seconds").toBe(true);
-    expect(copy.exitCode, "the copy's exit code").toBe(0);
+    // With `forced` it is ended below, as a person's Force Quit does.
+    if (!forced) {
+      const quit = await quitWithin(
+        () => {
+          if (WINDOWS) expect(askToClose(copy.pid!), "asking the copy to close").toBeNull();
+          else copy.kill("SIGTERM");
+        },
+        () => exited,
+        async () => view?.close(),
+        15_000,
+      );
+      expect(quit, "the copy quits within 15 seconds").toBe(true);
+      expect(copy.exitCode, "the copy's exit code").toBe(0);
+    }
   } finally {
     // Whatever is left is ended by PID: nothing outlives the test.
     if (copy.exitCode === null && copy.signalCode === null) {

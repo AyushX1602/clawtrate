@@ -35,7 +35,7 @@ import { PersonText } from "./whole-text.tsx";
 
 /**
  * What waits in the chat of the drafts `keys`, the first pressed first. One that Edit was taking
- * out isn't drawn a second time while it is asked for and `inChat` finds it there.
+ * out isn't drawn a second time while `inChat` finds it there.
  */
 export function useWaitingSends(
   keys: readonly string[],
@@ -44,7 +44,7 @@ export function useWaitingSends(
   const version = useSyncExternalStore(onKeptSends, keptSendsVersion, keptSendsVersion);
   const names = keys.join("\n");
   const all = useMemo(() => (version < 0 ? [] : waitingSends(names.split("\n"))), [names, version]);
-  return all.filter(({ asked, send: { edit } }) => !asked || edit === undefined || !inChat(edit));
+  return all.filter(({ send: { edit } }) => edit === undefined || !inChat(edit));
 }
 
 const chipsOf = ({ chips }: KeptSend) => chips.map((chip) => ({ ...chip, description: null }));
