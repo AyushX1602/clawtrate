@@ -36,7 +36,7 @@ export function isUnread(task: Task, seen: SeenMap): boolean {
 /** Oldest listed activity first. A completed task can still have a post waiting in Needs you. */
 export function unreadReplies(
   bots: readonly Bot[],
-  tasksByBot: Record<string, Task[]>,
+  { tasksByBot, transcripts }: Pick<ClawtrateState, "tasksByBot" | "transcripts">,
   seen: SeenMap,
   onScreenKey: string | null,
 ): { bot: Bot; task: Task }[] {
@@ -55,6 +55,14 @@ export function unreadReplies(
         waitsForPerson(task)
       )
         continue;
+      if (task.status === "running" || task.status === "queued") {
+        // An older engine or a long list can omit openRequests. Wait for the chat in that case.
+        const chat = transcripts[task.key];
+        if (chat?.status === "ready") {
+          if ([...chat.questions, ...chat.approvals].some((card) => card.status === "pending"))
+            continue;
+        } else if (!task.openRequests) continue;
+      }
       replies.push({ bot, task });
     }
   }

@@ -2709,7 +2709,7 @@ export function Shell({
     sameShown(listStamp, tasksRead)
       ? unreadReplies(
           listed.filter((bot) => !roster.prefs.hidden.includes(bot.id)),
-          state.tasksByBot,
+          state,
           selection.unreadSeen,
           conversationVisible ? taskKey : null,
         )
