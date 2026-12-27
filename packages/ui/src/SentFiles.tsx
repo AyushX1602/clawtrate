@@ -41,8 +41,10 @@ export const SENT_PICTURE_LINES = {
 } as const;
 
 /** The text a picture you sent is read out as. */
-export const sentPictureAlt = (file: SentAttachment, place?: string) =>
-  `Your picture: ${file.fileName}${place ? `, ${messageFileDetail(file.sizeBytes, place)}` : ""}`;
+export const sentPictureAlt = (file: SentAttachment, place?: string) => {
+  const base = `Your picture: ${file.fileName}`;
+  return place ? `${base}, ${messageFileDetail(file.sizeBytes, place)}` : base;
+};
 
 /** One picture you sent, in each of its states. */
 export function SentPictureView({
