@@ -539,12 +539,8 @@ export const BOT_COMMANDS = {
   },
   async undoForgottenMemory(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, turnId, text } = command;
-    await client.call("bot.memory.restore", { botId, turnId, text }).catch((error: unknown) => {
-      throw error instanceof EngineRefusal && error.reason === STALE
-        ? new Error(CHANGED_SINCE_READ)
-        : error;
-    });
+    const { botId, turnId, itemId, text } = command;
+    await client.call("bot.memory.restore", { botId, turnId, itemId, text }).catch(asChanged);
   },
   async readMemoryChange(command, { client }) {
     const { botId, turnId, itemId, text } = command;

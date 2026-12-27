@@ -774,7 +774,7 @@ const payloadText = (payload: Payload, key: string): string => {
   return value;
 };
 
-/** Which replacement of a bot a request is about: its turn, its call's work item, and its text. */
+/** Which memory change a request is about: its turn, its call's work item, and its text. */
 const changeRef = (payload: Payload): ChangeRef => {
   const { itemId } = payload;
   if (itemId !== undefined && typeof itemId !== "string") {
@@ -1476,7 +1476,8 @@ export function botCallers(options: {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
       const place = placeFor(options, caller);
-      restore(place, botId, payloadText(payload, "turnId"), payloadText(payload, "text"));
+      const { turnId, title, itemId } = changeRef(payload);
+      restore(place, botId, turnId, title, itemId);
       return {};
     }),
     // Undo of a bot's `replace_memory`: refused, with what it reads now, once it changed since.

@@ -1689,13 +1689,14 @@ export type BridgeCommand =
   | { type: "dismissBotName"; botId: string; run: string; stamp: GatewayStamp }
   /**
    * On the engine: put back an item the bot forgot in its turn `turnId`, from its archive, where it
-   * was and as whoever saved it. `text` is the item's text, or its start, as its row has it.
+   * was and as whoever saved it. `itemId` is the call's work item. Older apps send only its title.
    * Refused once the item is back, or its entry is gone from the archive.
    */
   | {
       type: "undoForgottenMemory";
       botId: string;
       turnId: string;
+      itemId?: string;
       text: string;
       stamp: GatewayStamp;
     }
@@ -4789,6 +4790,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoForgottenMemory",
         botId: botId(command.botId),
         turnId: id(command.turnId, "turn"),
+        ...(command.itemId === undefined ? {} : { itemId: id(command.itemId, "item id") }),
         text: shortText(command.text, MAX_MEMORY_BYTES, "memory"),
         stamp: gatewayStampOf(command.stamp),
       };

@@ -232,9 +232,15 @@ export function notOneItem(
  */
 export function cutMemoryItem(content: string, item: MemoryItem): string | undefined {
   const next = changeMemoryItem(content, item, null);
-  const cut = content.length - next.length;
-  const rest = memoryItems(content).filter((each) => each.start !== item.start);
-  const after = memoryItems(next);
+  return sameExcept(memoryItems(content), item, next, content.length - next.length)
+    ? next
+    : undefined;
+}
+
+/** In either direction, the other notes must still stand in order, shifted only by the gap. */
+function sameExcept(whole: MemoryItem[], item: MemoryItem, without: string, cut: number): boolean {
+  const rest = whole.filter((each) => each.start !== item.start);
+  const after = memoryItems(without);
   const same = rest.every((was, index) => {
     const now = after[index];
     const by = was.start > item.start ? cut : 0;
@@ -245,7 +251,31 @@ export function cutMemoryItem(content: string, item: MemoryItem): string | undef
       now.text === was.text
     );
   });
-  return same && after.length === rest.length ? next : undefined;
+  return same && after.length === rest.length;
+}
+
+/** Put one archived block in the gap. A former last line can now need a line ending. */
+export function insertMemoryItem(
+  content: string,
+  at: number,
+  block: string,
+  text: string,
+): string | undefined {
+  const left = content.slice(0, at);
+  const right = content.slice(at);
+  const newline = content.includes("\r\n") ? "\r\n" : "\n";
+  const before = left && !left.endsWith("\n") ? newline : "";
+  const after = right && !block.endsWith("\n") && !/^\r?\n/.test(right) ? newline : "";
+  const next = left + before + block + after + right;
+  const whole = memoryItems(next);
+  const item = whole.find((each) => each.start === at + before.length);
+  if (
+    !item ||
+    item.text !== text ||
+    next.slice(item.start, item.end) !== block.replace(/\r?\n$/, "")
+  )
+    return undefined;
+  return sameExcept(whole, item, content, next.length - content.length) ? next : undefined;
 }
 
 /** What sets a new item at the file's end apart from what is there. */
