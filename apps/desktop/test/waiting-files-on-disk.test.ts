@@ -23,7 +23,7 @@ import { answerWaitingFiles, KEPT_FILE_MS, WindowFiles } from "../src/host/waiti
 /**
  * A disk with no room left (`full`): a file is begun there and its bytes aren't taken. `held`: what
  * another program holds, by the end of its path: it can't be opened (`open`), read whole (`read`),
- * listed (`list`) or asked about (`stat`), with this error.
+ * listed (`list`), renamed (`rename`) or asked about (`stat`), with this error.
  */
 const disk = vi.hoisted(() => ({
   full: false,
@@ -42,6 +42,7 @@ vi.mock("node:fs", async (importOriginal) => {
   return {
     ...real,
     openSync: unless("open", real.openSync),
+    renameSync: unless("rename", real.renameSync),
     readFileSync: unless("read", real.readFileSync as (...given: unknown[]) => unknown),
     readdirSync: unless("list", real.readdirSync as (...given: unknown[]) => unknown),
     statSync: unless("stat", real.statSync as (...given: unknown[]) => unknown),
@@ -377,6 +378,22 @@ it.each(["truncated", "changed", "wrong id"])(
     expect(after.missing([id])).toEqual([id]);
   },
 );
+
+it("#6448: a blocked rename keeps the right copy with each draft until it is sent or discarded", async () => {
+  const dir = folder();
+  const id = await kept(start(dir), "notes.txt");
+  const other = await kept(start(dir), "report.txt");
+  renameSync(join(dir, id), join(dir, id + ".part"));
+  disk.held = { path: id + ".part", from: ["rename"], code: "EBUSY" };
+  const after = start(dir);
+  expect(inFolder(dir).sort()).toEqual([id + ".part", other].sort());
+  after.sweepDisk([id, other]);
+  expect(bytesOf(after, id)).toEqual(NOTES);
+  after.release([id]);
+  expect(inFolder(dir)).toEqual([other]);
+  disk.held = null;
+  expect(bytesOf(start(dir), other)).toEqual(NOTES);
+});
 
 it("#6448: a temporary read error at restart lets the draft try its complete copy later", async () => {
   const dir = folder();

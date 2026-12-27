@@ -87,10 +87,9 @@ const isFull = (error: unknown) =>
 
 /** The files kept in the folder `dir`, each whole under its id, with those there from before. */
 function filesIn(dir: string) {
-  const stored = new Map<string, { bytes: number; at: number; name?: string }>();
   // A temporary lock can keep a complete copy under its first name until the next start.
-  const interrupted = new Set<string>();
-  const nameOnDisk = (id: string) => (interrupted.has(id) ? id + PART : id);
+  const stored = new Map<string, { bytes: number; at: number; name?: string; part?: true }>();
+  const nameOnDisk = (id: string) => (stored.get(id)?.part ? id + PART : id);
   /** The one being written; null once it was let go meanwhile. */
   let writes: string | null = null;
   const remove = (name: string) => {
@@ -102,9 +101,8 @@ function filesIn(dir: string) {
   };
   const forget = (id: string) => {
     if (writes === id) writes = null;
-    stored.delete(id);
     if (NAME.test(id)) remove(nameOnDisk(id));
-    interrupted.delete(id);
+    stored.delete(id);
   };
   /** The folder holds no more than waits in memory at most. */
   const hasRoom = (bytes: number) => {
@@ -113,26 +111,23 @@ function filesIn(dir: string) {
     return stored.size < MAX_PENDING_ATTACHMENTS && used <= ENGINE_ATTACHMENTS.maxTotalBytes;
   };
   /** What one from before takes up and when it was written; null for one that is damaged or gone. */
-  const sizeUp = (id: string) => {
-    const path = join(dir, nameOnDisk(id));
+  const sizeUp = (id: string, part = false) => {
+    const path = join(dir, part ? id + PART : id);
     try {
-      const part = interrupted.has(id);
       if (part && !lstatSync(path).isFile()) return null;
       const head = (part ? wholeFile(path, id) : headOf(path, id))?.head;
-      if (part && head) {
-        renameSync(path, join(dir, id));
-        interrupted.delete(id);
-      }
+      if (part && head) renameSync(path, join(dir, id));
       return head ? { bytes: head.info.sizeBytes, at: head.at, name: head.info.fileName } : null;
     } catch (error) {
       if (isGone(error)) return null;
     }
-    // Not to be read just now, it is there all the same.
+    // Keep the original disk name while a read or rename is blocked.
+    const pending = part ? { part: true as const } : {};
     try {
       const { size, mtimeMs } = statSync(path);
-      return { bytes: size, at: mtimeMs };
+      return { bytes: size, at: mtimeMs, ...pending };
     } catch (error) {
-      return isGone(error) ? null : { bytes: 0, at: Date.now() };
+      return isGone(error) ? null : { bytes: 0, at: Date.now(), ...pending };
     }
   };
   /** Whether the folder was read for those from before. */
@@ -156,10 +151,9 @@ function filesIn(dir: string) {
         continue;
       }
       if (stored.has(id)) continue;
-      if (part) interrupted.add(id);
-      const there = sizeUp(id);
+      const there = sizeUp(id, part);
       if (there) stored.set(id, there);
-      else forget(id);
+      else remove(name);
     }
   };
   look();
