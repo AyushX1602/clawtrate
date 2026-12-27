@@ -75,21 +75,38 @@ const TRAIL = /(?:…|\.\.\.)?\s*$/u;
 
 export function createSecrets(): Secrets {
   const known = new Set<string>();
+  /** The codes of engines' links, upper case as `parseEngineLink` gives them. */
+  const codes = new Set<string>();
   let generation = 0;
-  /** Each credential as written and as JSON text writes it. */
-  const forms = () => [
-    ...new Set([...known].flatMap((secret) => [secret, JSON.stringify(secret).slice(1, -1)])),
-  ];
-  const redact = (text: string) => scrubHeld(text, forms(), REDACTED);
+  /**
+   * Each credential as written and as JSON text writes it, and each code as `text` spells it: a
+   * code reads the same in any case, so a person may type it in any.
+   */
+  const forms = (text = "") => {
+    // Only ASCII letters change case here, so each place in `upper` is the same place in `text`.
+    const upper = text.replace(/[a-z]+/g, (letters) => letters.toUpperCase());
+    const spelled: string[] = [];
+    for (const code of codes)
+      for (let at = upper.indexOf(code); at >= 0; at = upper.indexOf(code, at + 1))
+        spelled.push(text.slice(at, at + code.length));
+    return [
+      ...new Set([
+        ...[...known].flatMap((secret) => [secret, JSON.stringify(secret).slice(1, -1)]),
+        ...spelled,
+      ]),
+    ];
+  };
+  const redact = (text: string) => scrubHeld(text, forms(text), REDACTED);
   /** The longest piece of a credential, at least `PIECE_CHARS` long, that `fits` the edge. */
-  const piece = (fits: (form: string, length: number) => boolean) => {
+  const piece = (held: string[], fits: (form: string, length: number) => boolean) => {
     let longest = 0;
-    for (const form of forms())
+    for (const form of held)
       for (let length = form.length - 1; length >= PIECE_CHARS && length > longest; length -= 1)
         if (fits(form, length)) longest = length;
     return longest;
   };
   const excerpt = (text: string) => {
+    const held = forms(text);
     const lead = LEAD.exec(text)![0].length;
     const body = text.slice(lead, text.length - TRAIL.exec(text.slice(lead))![0].length);
     // The end of a credential where the excerpt starts, and its start where the excerpt ends,
@@ -98,7 +115,7 @@ export function createSecrets(): Secrets {
     // credential with a space in it may have been cut there.
     const edges: [number, number][] = [];
     for (const space of new Set([/^\s*/u.exec(body)![0].length, 0])) {
-      const start = piece((form, length) =>
+      const start = piece(held, (form, length) =>
         body.startsWith(form.slice(form.length - length), space),
       );
       if (!start) continue;
@@ -107,17 +124,18 @@ export function createSecrets(): Secrets {
     }
     for (const space of new Set([/\s*$/u.exec(body)![0].length, 0])) {
       const stop = body.length - space;
-      const end = piece((form, length) => body.endsWith(form.slice(0, length), stop));
+      const end = piece(held, (form, length) => body.endsWith(form.slice(0, length), stop));
       if (!end) continue;
       edges.push([lead + stop - end, lead + stop]);
       break;
     }
-    return scrubHeld(text, forms(), REDACTED, edges);
+    return scrubHeld(text, held, REDACTED, edges);
   };
   generations.set(redact, () => generation);
   return {
     learn(key, value) {
       if (value === null) return;
+      if (key === ENGINE_CODE && value !== "") codes.add(value);
       for (const token of tokensIn(key, value))
         if (token !== "" && !known.has(token)) {
           known.add(token);

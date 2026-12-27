@@ -344,11 +344,17 @@ function createRuntime(
       ended = true;
       dials(0);
       keepMachine(READS_STORE, scope!, null);
-      void ios.engineSessions.forget(joined).catch(() => {});
+      // A session the Keychain kept stays listed: its ended screen's Forget deletes it again, and
+      // says so if that fails too.
+      void ios.engineSessions
+        .forget(joined)
+        .then(() => {
+          if (machines.get().length > 1) removeMachine(ios, shown);
+        })
+        .catch(() => {});
       void drafts.forget().catch(() => {});
       attached.forget();
       forgetKept(client.state.connection.gatewayId ?? joined.engineId ?? null);
-      if (machines.get().length > 1) removeMachine(ios, shown);
     });
   // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`), and
   // a Wi-Fi session's way there with each welcome (`keepWay`).

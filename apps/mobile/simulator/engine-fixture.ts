@@ -1212,8 +1212,11 @@ export async function serveEngine() {
       url: `ws://127.0.0.1:${engine.port}/ws`,
       credential,
       close: async () => {
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
+        try {
+          await engine.close();
+        } finally {
+          rmSync(home, { recursive: true, force: true });
+        }
       },
     };
   } catch (error) {
@@ -1263,8 +1266,11 @@ export async function serveBehindEngine() {
       finishUpdate: finish.resolve,
       close: async () => {
         finish.resolve();
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
+        try {
+          await engine.close();
+        } finally {
+          rmSync(home, { recursive: true, force: true });
+        }
       },
     };
   } catch (error) {
@@ -1312,8 +1318,11 @@ export async function serveSignedOutEngine() {
         await asOwner(url, credential, (client) => client.call("agents.look", { fresh: true }));
       },
       close: async () => {
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
+        try {
+          await engine.close();
+        } finally {
+          rmSync(home, { recursive: true, force: true });
+        }
       },
     };
   } catch (error) {
@@ -1396,8 +1405,11 @@ export async function serveKiroEngine() {
         for (const end of underWay.splice(0)) end();
       },
       close: async () => {
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
+        try {
+          await engine.close();
+        } finally {
+          rmSync(home, { recursive: true, force: true });
+        }
       },
     };
   } catch (error) {
@@ -1451,8 +1463,11 @@ export async function serveFreeModelsEngine() {
           }),
         ),
       close: async () => {
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
+        try {
+          await engine.close();
+        } finally {
+          rmSync(home, { recursive: true, force: true });
+        }
       },
     };
   } catch (error) {
@@ -1548,9 +1563,12 @@ export async function serveMachineEngine({ kiro = false } = {}) {
       remove: () =>
         asOwner(url, credential, (client) => client.call("machine.remove", { machineId })),
       close: async () => {
-        await drop();
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
+        try {
+          await drop();
+          await engine.close();
+        } finally {
+          rmSync(home, { recursive: true, force: true });
+        }
       },
     };
   } catch (error) {
@@ -1629,8 +1647,11 @@ export async function serveJoinEngine() {
       join: async (name: string) => (await device(name)).welcomed,
       close: async () => {
         for (const client of clients) client.stop();
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
+        try {
+          await engine.close();
+        } finally {
+          rmSync(home, { recursive: true, force: true });
+        }
       },
     };
   } catch (error) {

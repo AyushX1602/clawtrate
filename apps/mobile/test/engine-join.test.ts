@@ -26,6 +26,7 @@ import {
   connected,
   engine as scriptedEngine,
   peer,
+  type Peer,
 } from "../../../packages/engine-client/test/engine.ts";
 import { startEngine, type Engine } from "../../../packages/engine/src/index.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
@@ -433,6 +434,17 @@ describe("an engine's link", () => {
     const secrets = createSecrets();
     secrets.learn(ENGINE_CODE, CODE);
     expect(secrets.redact(`refused ${CODE}`)).toBe("refused •••");
+  });
+
+  it("#2074: scrubs the code it read in whatever case it shows", () => {
+    const secrets = createSecrets();
+    const { setup } = codes({ learn: (code) => secrets.learn(ENGINE_CODE, code) });
+    const typed = "abcdEFGHijklMNOPqrst";
+    setup.inspect(pairLink("127.0.0.1:4410", typed));
+    for (const shown of [typed, CODE, CODE.toLowerCase()]) {
+      expect(secrets.redact(`refused ${shown}, then ${shown}.`)).toBe("refused •••, then •••.");
+      expect(secrets.excerpt(`… sent ${shown} …`)).toBe("… sent ••• …");
+    }
   });
 
   it("gives the engine its model's name, and iPhone for a model it doesn't know", () => {
@@ -1018,6 +1030,78 @@ describe("joining an engine by its link", () => {
       expect(ios.engineSessions.read()).toEqual([]);
     } finally {
       for (const phone of app.shownRuntime.get().machines?.get() ?? []) phone.client.stop();
+      ios.engineSessions = before;
+      host.keychain.clear();
+      host.settings.clear();
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it("#2074: keeps listing a machine whose ended session the Keychain kept, until Forget deletes it", async () => {
+    vi.resetModules();
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const before = ios.engineSessions;
+    let kept: string | null = null;
+    let refused = 0;
+    let refuses = false;
+    const write = async (value: string | null) => {
+      if (refuses) {
+        refused += 1;
+        throw new Error("The Keychain refused the write.");
+      }
+      kept = value;
+    };
+    ios.engineSessions = createEngineSessions(
+      {
+        getItem: () => kept,
+        setItemAsync: (_, value) => write(value),
+        deleteItemAsync: () => write(null),
+      },
+      7,
+      ios.secrets.learn,
+      settings(),
+    );
+    const app = await import("../src/runtime.ts");
+    let phone = app.startRuntime();
+    try {
+      const owners: Peer[] = [];
+      for (let made = 0; made < 2; made += 1) {
+        const { address } = await scriptedEngine([]);
+        const owner = await peer(address);
+        await connected(owner.client);
+        const host = new URL(address).host;
+        const { code } = (await owner.client.call("device.code.create", { host })) as {
+          code: string;
+        };
+        expect(await redeem(phone.setupCodes!, pairLink(host, code))).toBe("paired");
+        phone = app.shownRuntime.get();
+        await whenState(phone.client.store, (state) => state.connection.status === "connected");
+        owners.push(owner);
+      }
+      const [first, second] = phone.machines!.get();
+      const saved = ios.engineSessions.read();
+      expect(saved).toHaveLength(2);
+
+      refuses = true;
+      await owners[0]!.client.call("device.revoke", { deviceId: saved[0]!.id });
+      await whenState(
+        first!.client.store,
+        (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+      );
+      await vi.waitFor(() => expect(refused).toBe(1));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // Still listed, on the screen whose Forget deletes it and says when that fails.
+      expect(phone.machines!.get()).toEqual([first, second]);
+      expect(ios.engineSessions.read()).toEqual(saved);
+
+      refuses = false;
+      await first!.engineSession!.forget();
+      expect(ios.engineSessions.read()).toEqual([saved[1]]);
+      expect(phone.machines!.get()).toEqual([second]);
+    } finally {
+      for (const each of app.shownRuntime.get().machines?.get() ?? []) each.client.stop();
+      phone.client.stop();
       ios.engineSessions = before;
       host.keychain.clear();
       host.settings.clear();
