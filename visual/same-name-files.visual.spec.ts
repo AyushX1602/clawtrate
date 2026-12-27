@@ -72,6 +72,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test.describe(`files of one name at ${size.name}, ${theme}`, () => {
       test.use(contextFor(size, theme));
 
+      test("#6484: Send keeps equal-size copies in order with exact sizes after removing the middle copy", async ({
+        page,
+      }) => {
+        await open(page, theme);
+        const name = "trail-map-for-the-west-ridge-and-all-the-lakes-around-the-old-camp.txt";
+        const first = text(name, "West");
+        const last = text(name, "East");
+        await attach(page, [first, text(name, "Skip"), text("one.txt", "x"), last]);
+        await held(page);
+        await remove(page, `${name}, 2 of 3`).click();
+        await page.getByTestId("send").click();
+        const rows = page.getByTestId("outgoing").getByTestId("sent-file");
+        await expect(rows).toHaveText([`${name}1 of 2 · 4 B`, "one.txt1 B", `${name}2 of 2 · 4 B`]);
+        expect(await sentBytes(page)).toEqual([first.bytes, [120], last.bytes]);
+        for (const row of await rows.all()) {
+          expect(await row.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+        }
+      });
+
       test("#6484: two files of one name and size say which is which, small ones their exact bytes, and Send carries the one that stays", async ({
         page,
       }) => {
@@ -112,6 +131,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
         await page.getByTestId("send").click();
         await expect(chips(page)).toHaveCount(0);
+        await expect(page.getByTestId("outgoing").getByTestId("sent-file")).toHaveText([
+          "map.txt15 B",
+          ...others,
+        ]);
         expect((await sentBytes(page))[0]).toEqual(EAST.bytes);
         expect((await sentBytes(page)).map((bytes) => bytes!.length)).toEqual([15, 0, 1023, 1024]);
       });

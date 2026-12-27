@@ -1,5 +1,6 @@
 // What tells apart the files of one name in the message box (#6484). Two can also be of one size,
 // so each says its place among them, and when it was changed.
+import { attachedSize } from "./file-limits.ts";
 import { clockTime, daysAgo, exactDate, fullDate } from "./format.ts";
 
 /**
@@ -27,4 +28,16 @@ export function toldApartFiles(
         : minute;
     return { place, changed: `Changed ${at}` };
   });
+}
+
+/** Sent files have no change time. Count each position, even when two entries are the same object. */
+export function messageFilePlaces(files: readonly ({ fileName: string } | { name: string })[]) {
+  return toldApartFiles(
+    files.map((file) => ({ name: "fileName" in file ? file.fileName : file.name })),
+  ).map((twin) => twin?.place);
+}
+
+/** The size as it was in the box, with the copy's place when names repeat. */
+export function messageFileDetail(bytes: number | null, place?: string): string {
+  return [place, bytes === null ? "" : attachedSize(bytes)].filter(Boolean).join(" · ");
 }

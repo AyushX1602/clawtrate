@@ -398,3 +398,16 @@ it("#5864: in a chat with no box, one on its way as the app ended stands there w
   expect(at.offers()).toEqual(["Copy", "Delete"]);
   await at.close();
 });
+
+it("#6484: a returned message keeps the sizes and order of its identical names after restart", async () => {
+  const engine = engineId();
+  const files = [file("second", "plan.pdf"), file("first", "plan.pdf")];
+  waits(engine, { files });
+  for (const _start of ["first", "second"]) {
+    const at = await rows(engine);
+    expect(at.has("1 of 2 · 9 B")).toBe(true);
+    expect(at.has("2 of 2 · 9 B")).toBe(true);
+    expect(sendings()[0]!.files).toEqual(files);
+    await at.close();
+  }
+});
