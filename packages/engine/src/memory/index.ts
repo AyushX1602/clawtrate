@@ -943,7 +943,7 @@ export function restore(
     )
       return false;
     if (itemId !== undefined && (entry.id !== undefined || entry.cut !== undefined))
-      return entry.row === itemId;
+      return entry.row !== undefined && rowTitle(entry.text) === rowTitle(wanted);
     return (
       wanted !== "" && (rowTitle(entry.text) === wanted || oneLine(entry.text).startsWith(wanted))
     );
