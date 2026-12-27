@@ -239,9 +239,11 @@ export const toRun = (row: Row): CheckInRun => ({
   reason: orNull(row.reason, String),
 });
 
+type Scheduled = Pick<CheckIn, "id" | "schedule" | "skipAt" | "skipThrough" | "movedThrough">;
+
 export interface CheckInView {
   checkIn(id: string): CheckIn | undefined;
-  nextCheckInRun(checkIn: CheckIn, after: number): number | null;
+  nextCheckInRun(checkIn: Scheduled, after: number): number | null;
   /** Who made or last changed the routine, as recorded; nulls where nothing was (`turns/speaker.ts`). */
   checkInSpeaker(id: string): Speaker;
   /**
@@ -302,7 +304,7 @@ export function skippedThrough({ skipAt, skipThrough, movedThrough }: CheckIn): 
   return Math.max(skipAt ?? 0, skipThrough ?? 0, movedThrough ?? 0);
 }
 
-function nextCheckInRun(db: DatabaseSync, checkIn: CheckIn, after: number): number | null {
+function nextCheckInRun(db: DatabaseSync, checkIn: Scheduled, after: number): number | null {
   const { schedule, skipAt, skipThrough, movedThrough } = checkIn;
   const from = Math.max(after, movedThrough ?? after);
   let next = nextRun(schedule, from, skipAt ?? skipThrough ?? movedThrough);
