@@ -126,8 +126,8 @@ export const computerUseWords = {
       "Screen Recording lets a bot see the screen. Accessibility lets it click and type.",
     ],
     [
-      "3. Approve a task",
-      "When a bot asks, allow one run, the whole task or always. You can watch, take control or stop.",
+      "3. Approve access",
+      "Choose how long to allow access from the options shown. You can watch, take control or stop.",
     ],
   ],
   readGuide: "Read the guide",

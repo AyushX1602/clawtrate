@@ -359,7 +359,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           await expect(sheet.locator(".sp-title")).toHaveText([
             "1. Choose what a bot may do",
             "2. Set up the Mac",
-            "3. Approve a task",
+            "3. Approve access",
           ]);
           await expect(sheet.getByRole("link", { name: "Read the guide" })).toHaveAttribute(
             "href",
@@ -370,6 +370,31 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           await sheet.getByRole("button", { name: "Done" }).click();
           await expect(sheet).toHaveCount(0);
           await expect(opener).toBeFocused();
+        }
+      });
+
+      test("#6463: How it works says the same of an engine from before the yes for one run, and names no option", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "&mac-permissions=");
+        for (const macTaskAccess of [true, false]) {
+          await page.evaluate((macTaskAccess) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              connection: { ...state.connection, macTaskAccess },
+            }));
+          }, macTaskAccess);
+          await section.getByRole("button", { name: "How it works", exact: true }).click();
+          const sheet = page.getByRole("dialog", { name: "Computer use" });
+          await expect(
+            sheet.getByText(
+              "Choose how long to allow access from the options shown. You can watch, take control or stop.",
+              { exact: true },
+            ),
+          ).toBeVisible();
+          await expect(sheet).not.toContainText(/one run|whole task|always/iu);
+          await sheet.getByRole("button", { name: "Done" }).click();
         }
       });
 

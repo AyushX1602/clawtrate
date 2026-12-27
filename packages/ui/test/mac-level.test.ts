@@ -739,6 +739,32 @@ describe("#6463: how long a yes to the Mac lasts", () => {
     ]);
   });
 
+  const ONE_RUN = [
+    { id: "allow_once", label: "Allow" },
+    { id: "decline", label: "Don't allow" },
+  ];
+  it.each([
+    [
+      "a current engine",
+      CHOICES,
+      ["Allow for this run", "Allow for this task", "Always allow", "Don't allow"],
+    ],
+    ["an older engine", CHOICES.slice(1), ["Allow for this task", "Always allow", "Don't allow"]],
+    ["a card for one run", ONE_RUN, ["Allow for this run", "Don't allow"]],
+  ])(
+    "#6463: with %s, How it works sends the person to the card's own options and names none",
+    async (_, options, buttons) => {
+      expect((await card(wants({ options }))).buttons).toEqual(buttons);
+      const [title, line] = computerUseWords.steps[2]!;
+      expect(title).toBe("3. Approve access");
+      expect(line).toBe(
+        "Choose how long to allow access from the options shown. " +
+          "You can watch, take control or stop.",
+      );
+      expect(`${title} ${line}`).not.toMatch(/\btask\b|\balways\b|\brun\b/iu);
+    },
+  );
+
   it("#6463: only the Mac's own card has a yes for one run", () => {
     const other = wants({ action: { kind: "command", command: "ls" } });
     expect(approvalCard(other, "ada").allowedDecisions).not.toContain("allow-run");
