@@ -421,7 +421,7 @@ export function useMemoryItems({
             >
               Edit
             </button>
-            {!item.tooLarge && (
+            {
               <button
                 type="button"
                 className="button"
@@ -431,7 +431,7 @@ export function useMemoryItems({
               >
                 Forget
               </button>
-            )}
+            }
           </div>
         )}
         {canEdit && !item.cantChange && item.tooLarge && (

@@ -1867,7 +1867,7 @@ const isTooLarge = (content: string, next: string, start: number): boolean => {
   // JSON writes a character in six bytes at most.
   return (
     length * 6 + 2 > CUT_MAX_BYTES &&
-    Buffer.byteLength(JSON.stringify(content.slice(start, start + length))) > CUT_MAX_BYTES
+    JSON.stringify(content.slice(start, start + length)).length > CUT_MAX_BYTES
   );
 };
 
