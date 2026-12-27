@@ -64,6 +64,8 @@ function setUp() {
     write: (scope: Scope, text: string) =>
       ask("bot.memory.write", { scope, text, ...(scope === "task" ? { taskId: TASK } : {}) }),
     source: ({ id, revision }: MemoryEntry) => ask("bot.memory.source", { id, revision }),
+    edit: ({ id, revision }: MemoryEntry, text: string) =>
+      ask("bot.memory.edit", { id, revision, text }),
     put: (scope: Scope, content: string | Uint8Array) => {
       mkdirSync(dirname(at(scope)), { recursive: true });
       writeFileSync(at(scope), content);
@@ -140,6 +142,53 @@ describe("#6451: a new note keeps what the person typed", () => {
     const e = setUp();
     expect(e.write("personal", "\n \nOak shelf.\r\nLeft side.\r\n\r\n")).toEqual({ value: {} });
     expect(e.file("personal")).toBe("- Oak shelf.\nLeft side.\n");
+  });
+
+  it.each(
+    SCOPES.flatMap((scope) => [
+      {
+        scope,
+        end: "a line break",
+        around: "# Notes\r\n\r\n- Likes tea.\r\n* Runs  on Fridays.\r\n",
+      },
+      { scope, end: "no line break", around: "# Notes\r\n\r\n- Likes tea.\r\n* Runs  on Fridays." },
+    ]),
+  )(
+    "#6451: a CRLF file with $end at its end stays CRLF in $scope, and a new line can be added to a note there",
+    ({ scope, around }) => {
+      const e = setUp();
+      e.put(scope, around);
+      const before = `${around}${around.endsWith("\n") ? "" : "\r\n"}\r\n`;
+      expect(e.write(scope, "Oak shelf.")).toEqual({ value: {} });
+      expect(e.file(scope)).toBe(`${before}- Oak shelf.\r\n`);
+      expect(e.write(scope, NOTE)).toEqual({ value: {} });
+      expect(e.write(scope, FENCE)).toEqual({ value: {} });
+      const rest = `\r\n- ${NOTE}\n\n${FENCE}\n`.replace(/\r?\n/g, "\r\n");
+      expect(e.file(scope)).toBe(`${before}- Oak shelf.\r\n${rest}`);
+      // The very same note is still known by its words, whatever ends its lines.
+      expect(e.write(scope, NOTE)).toEqual({ value: {} });
+      expect(e.file(scope)).toBe(`${before}- Oak shelf.\r\n${rest}`);
+
+      // One line becomes two, in the note just added and in one that was there.
+      expect(e.edit(e.notes(scope)[2]!, "Oak shelf.\n  Left side.")).toMatchObject({ value: {} });
+      expect(e.edit(e.notes(scope)[0]!, "Likes tea.\nNo milk.")).toMatchObject({ value: {} });
+      expect(e.file(scope)).toBe(
+        `${before.replace("tea.", "tea.\r\nNo milk.")}- Oak shelf.\r\n  Left side.\r\n${rest}`,
+      );
+    },
+  );
+
+  it("#6451: a file with both kinds of line break gets no third way, and its one-line notes stay guarded", () => {
+    const e = setUp();
+    const mixed = "- Likes tea.\r\n- Runs on Fridays.\n";
+    e.put("bot", mixed);
+    expect(e.write("bot", "Oak shelf.\nLeft side.")).toEqual({ value: {} });
+    const added = `${mixed}\n- Oak shelf.\nLeft side.\n`;
+    expect(e.file("bot")).toBe(added);
+    expect(e.edit(e.notes("bot")[0]!, "Likes tea.\nNo milk.")).toEqual({
+      refused: "This note can't be edited here. Ask Planner to change it.",
+    });
+    expect(e.file("bot")).toBe(added);
   });
 
   it("#6451: the very same note again writes nothing, and a new line break is a new note", () => {

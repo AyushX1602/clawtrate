@@ -279,8 +279,12 @@ export function insertMemoryItem(
 }
 
 /** What sets a new item at the file's end apart from what is there. */
-const gapAfter = (content: string): string =>
-  (content && !content.endsWith("\n") ? "\n" : "") + (content.trim() ? "\n" : "");
+const gapAfter = (content: string, newline = "\n"): string =>
+  (content && !content.endsWith("\n") ? newline : "") + (content.trim() ? newline : "");
+
+/** The line break a new item gets: CRLF only where the file has no other. */
+const newlineOf = (content: string): string =>
+  content.includes("\r\n") && !/[\r\n]/.test(content.replaceAll("\r\n", "")) ? "\r\n" : "\n";
 
 /** The file with a new item at its end; what is already there stays as it was. */
 export function addMemoryItem(content: string, text: string): string {
@@ -288,20 +292,24 @@ export function addMemoryItem(content: string, text: string): string {
 }
 
 /**
- * The file with `body` as one new item at its end, every character of it kept (#6451): after a list
- * mark, or without one where the mark would break it, as before a fenced block. Otherwise why not:
- * it would be several notes or none, or the file's end hides whatever comes after it (`hidden`).
+ * The file with `typed` as one new item at its end, every character of it kept (#6451) but its line
+ * breaks, which are the file's own: after a list mark, or without one where the mark would break it,
+ * as before a fenced block. Otherwise why not: it would be several notes or none, or the file's end
+ * hides whatever comes after it (`hidden`).
  */
 export function addTypedItem(
   content: string,
-  body: string,
+  typed: string,
 ): { next: string } | { refused: "several" | "none" | "hidden" } {
-  const start = content.length + gapAfter(content).length;
+  const newline = newlineOf(content);
+  const body = typed.replaceAll("\n", newline);
+  const gap = gapAfter(content, newline);
+  const start = content.length + gap.length;
   const before = memoryItems(content);
   const probe = "\n- x\n";
   if (memoryItems(content + probe).length !== before.length + 1) return { refused: "hidden" };
   for (const lead of ["- ", ""]) {
-    const next = content + gapAfter(content) + lead + body + "\n";
+    const next = content + gap + lead + body + newline;
     // With one more after it, which an open fence or comment in `body` would take in.
     const after = memoryItems(next + probe);
     const added = after.at(-2);
