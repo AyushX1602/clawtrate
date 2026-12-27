@@ -3449,6 +3449,48 @@ describe("the iOS app", () => {
         );
 
         const taskTitle = new RegExp(`^${lit(title)}`);
+        const updatedAt = (await engineTasks(engine.url, engine.credential, linnet!, 2)).find(
+          (task) => task.key === key,
+        )!.updatedAt;
+        const timeIds = [`bot-tasks-${linnet}`, `task-title-${key}`, `task-time-${key}`];
+        // The row's label names its time whether or not the time is drawn (#1939), so read the
+        // drawn time: the engine's, inside the list, after the title on the title's line. The
+        // title's height, which `sized` takes, says when a new text size has taken effect.
+        const timeBeside = (size: string, sized: (height: number) => boolean) => {
+          const earliest = Date.now() - 30_000;
+          return waitForLayout(
+            `the task's time beside its title at ${size}`,
+            (at) => {
+              const [list, name, time] = timeIds.map((id) => at.get(id)?.[0]);
+              if (!list || !name || !time || !sized(name.y2 - name.y1)) return null;
+              const times = [earliest, Date.now()].map((now) =>
+                rowTime(updatedAt, now).replace(/\s+/g, " "),
+              );
+              const drawn =
+                times.includes(time.text.replace(/\s+/g, " ")) &&
+                time.x1 >= name.x2 &&
+                time.y1 < name.y2 &&
+                time.y2 > name.y1 &&
+                time.x2 <= list.x2 &&
+                time.y1 >= list.y1 &&
+                time.y2 <= list.y2;
+              return drawn ? name.y2 - name.y1 : null;
+            },
+            { describe: (at) => JSON.stringify(timeIds.map((id) => at.get(id)?.[0] ?? id)) },
+          );
+        };
+        // Also at the largest size before rows stack, where the title leaves the time least room.
+        const drawnTime = async () => {
+          const large = await timeBeside("large", () => true);
+          let larger = 0;
+          textSize("extra-extra-large");
+          try {
+            larger = await timeBeside("extra-extra-large", (height) => height > large);
+          } finally {
+            await reset(() => textSize("large"));
+          }
+          await timeBeside("large again", (height) => height < larger);
+        };
         await open(
           "bot-tasks",
           [
@@ -3460,8 +3502,10 @@ describe("the iOS app", () => {
           ],
           async () => {
             if (duoTouchTool) await waitForDuoLabels(taskTitle, emptyChat);
+            await drawnTime();
           },
         );
+        await drawnTime();
         await open(
           "new-task",
           [
