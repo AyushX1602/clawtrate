@@ -120,6 +120,8 @@ async function start(engine: string, dir: string | null) {
     answer: async (): Promise<unknown> => ({ messageId: "m2" }),
     /** What it says became of one that an app which ended had on its way. */
     found: "not-sent",
+    /** Whether the app is told what the disk has. */
+    diskAnswers: true,
     forget: {
       chat: () => forgetWords(engine, "t1"),
       bot: () => forgetBot(engine, "ada", ["t1"]),
@@ -129,6 +131,7 @@ async function start(engine: string, dir: string | null) {
     quit,
   };
   const invoke = async (command: BridgeCommand): Promise<unknown> => {
+    if (command.type === "storeAttachments" && !app.diskAnswers) return new Promise(none);
     const waiting = answerWaitingFiles(command, files, () => false);
     if (waiting) return waiting.answer;
     switch (command.type) {
@@ -335,6 +338,33 @@ it.each(FILES)(
     await last.quit();
   },
 );
+
+it("#6428: a file that came back with its message is there after another restart, however soon that was", async () => {
+  const [engine, dir] = [engineId(), folder()];
+  const first = await start(engine, dir);
+  first.answer = () => new Promise(none);
+  const at = await first.chat();
+  await at.add("plan.txt", "Rows one to four");
+  await at.type("Water the beds");
+  await at.press();
+  await first.quit();
+
+  // It ends before the disk said that it has the file.
+  const next = await start(engine, dir);
+  next.diskAnswers = false;
+  expect((await next.chat()).chips()).toHaveLength(1);
+  await next.quit();
+
+  const last = await start(engine, dir);
+  const back = await last.chat();
+  expect(back.words()).toBe("Water the beds");
+  expect(back.chips()).toHaveLength(1);
+  expect(back.chips()[0]).not.toContain(LOST);
+  await back.press();
+  expect(last.sent).toEqual([{ text: "Water the beds", files: ["Rows one to four"] }]);
+  expect(inFolder(dir)).toEqual([]);
+  await last.quit();
+});
 
 it("#6134: a file is let go once the engine says it has the message of the app that ended", async () => {
   const [engine, dir] = [engineId(), folder()];
