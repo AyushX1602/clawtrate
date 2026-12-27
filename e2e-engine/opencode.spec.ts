@@ -162,6 +162,18 @@ test("F-753: not on the computer, Set up installs OpenCode, and it is Ready only
   }
 });
 
+/** Enabling free models on the computer and choosing one in New bot are separate decisions. */
+async function freeModelsFromNewBot(page: Page) {
+  const row = page.getByTestId("first-run").locator('[data-agent="opencode"]');
+  await expect(row).toContainText("Don't send anything private.");
+  await expect(row).toContainText("Free models will be available to all bots on this Mac.");
+  await expect(row).toContainText("choose OpenCode when you return to Runs on.");
+  const enable = row.getByRole("button", { name: "Enable free models", exact: true });
+  await expect(enable).toBeVisible();
+  await expect(enable).toBeEnabled();
+  return enable;
+}
+
 test("#6461: after the owner asks again, existing bots keep their chats and the next bot waits for consent on both screens", async ({
   page,
   context,
@@ -203,10 +215,7 @@ test("#6461: after the owner asks again, existing bots keep their chats and the 
     await dialog.getByRole("button", { name: "Next" }).click();
     await expect(dialog.locator('[data-value="opencode:opencode"]')).toBeDisabled();
     await dialog.getByRole("button", { name: "Set up OpenCode" }).click();
-    await expect(
-      other.getByTestId("first-run").getByRole("button", { name: "Use free models" }),
-    ).toBeVisible();
-    await expect(other.getByTestId("first-run")).toContainText("Don't send anything private.");
+    await freeModelsFromNewBot(other);
     await expect(page.getByTestId("bot-list")).not.toContainText("Finch");
   } finally {
     await engine.close();
@@ -230,11 +239,15 @@ test("#5467: with only its free models, New bot's OpenCode row leads to their ch
     await expect(choice).toBeDisabled();
     await dialog.getByRole("button", { name: "Set up OpenCode" }).click();
     const first = page.getByTestId("first-run");
-    await first.getByRole("button", { name: "Use free models" }).click();
+    const enable = await freeModelsFromNewBot(page);
+    await enable.click();
     await expect(first.locator('[data-agent="opencode"]').getByRole("status")).toHaveText("Ready");
     await first.getByRole("button", { name: "Done" }).click();
     // Back at New bot, with what was typed kept.
     await expect(dialog).toContainText("Otto");
+    await expect(choice).toBeEnabled();
+    await expect(choice).not.toBeChecked();
+    await expect(page.getByTestId("bot-list")).not.toContainText("Otto");
     await choice.click();
     await expect(choice).toBeChecked();
     await dialog.getByTestId("create").click();
