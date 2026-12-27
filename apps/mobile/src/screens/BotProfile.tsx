@@ -59,6 +59,7 @@ import {
   askFirstLine,
   EFFORT_LABEL,
   levelWord,
+  unusedLine,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { botNotYet } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
 import {
@@ -603,6 +604,11 @@ export function BotProfile({
   const [skills, retrySkills] = useKeyedRead(scope, () =>
     ask("skills", () => client.readProfileSkills(bot.id, stamp)),
   );
+  // As on the Mac, a look that fails says nothing.
+  const [unused, retryUnused] = useKeyedRead(
+    engine && bot.permissions === "ask" ? scope : null,
+    () => ask("unused-skills", () => send({ type: "listUnusedSkills", botId: bot.id })),
+  );
   // Read again after each change made here, so the page shows the engine's items and sources.
   const [memorySaves, setMemorySaves] = useState(0);
   const itemsKey = engine && scope !== null ? JSON.stringify([scope, memorySaves]) : null;
@@ -678,6 +684,7 @@ export function BotProfile({
       retryMemory,
       retryRoots,
       retrySkills,
+      retryUnused,
       ...(engine ? [retryMemoryItems] : []),
     ])
       retry();
@@ -1296,11 +1303,17 @@ export function BotProfile({
                                 : row.enabled
                                   ? "On"
                                   : "Off";
+                            const asksFirst =
+                              unused.status === "ready" && unused.value.names.includes(row.key)
+                                ? unusedLine(name)
+                                : null;
                             return (
                               <OpenRow
                                 key={row.key}
                                 name={title}
-                                detail={[status, description].filter(Boolean).join(" · ")}
+                                detail={[status, description, asksFirst]
+                                  .filter(Boolean)
+                                  .join(" · ")}
                                 onPress={() => setDetail({ kind: "skill", key: row.key })}
                               />
                             );
