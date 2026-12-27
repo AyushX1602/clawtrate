@@ -16,6 +16,7 @@ import {
   onlyOthers,
   randomId,
   ROUTINE_FAILURES,
+  sameSchedule,
   sameStamp,
   savedAs,
   type BriefDelivery,
@@ -77,6 +78,7 @@ export interface CheckIn {
   pausedReason: "person" | "imported" | "bot-removed" | null;
   nextRunAt: number | null;
   skipAt?: number;
+  skipAction?: Routine["skipAction"];
   lastRunAt: number | null;
   lastStatus: string | null;
   lastError: string | null;
@@ -246,6 +248,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     deliveryChannel: null,
     nextRunAt: checkIn.nextRunAt,
     ...(checkIn.skipAt === undefined ? {} : { skipAt: checkIn.skipAt }),
+    ...(checkIn.skipAction && { skipAction: checkIn.skipAction }),
     lastRunAt: checkIn.lastRunAt,
     lastStatus: failed ? "error" : lastOf(checkIn.lastStatus),
     ...(failed ? {} : skipOf(checkIn.lastStatus, checkIn.lastError)),
@@ -868,7 +871,10 @@ export const ROUTINE_COMMANDS = {
       const current = await readOne(client, command.id);
       if (current === null) return { status: "deleted" };
       const routine = routineOf(current);
-      const changed = changedFields(command.original, command.edit);
+      // The same interval saved elsewhere already has an anchor. Sending it again resets the clock.
+      const changed = changedFields(command.original, command.edit).filter(
+        (key) => key !== "schedule" || !sameSchedule(routine.schedule, command.edit.schedule),
+      );
       const ifChange = changed.includes("schedule") ? command.ifChange : undefined;
       if (
         !sameFields(fieldsOf(routine), command.expected) ||
