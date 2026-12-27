@@ -1340,6 +1340,8 @@ export type TranscriptItem = {
    * marked them.
    */
   progress?: true;
+  /** For a reply with a run, Save answer must still wait for the run to finish. */
+  answerToSave?: true;
   /**
    * On the engine, a brief a brief routine's run published, kept on its bot's reply beside the
    * reply's words (a whole markdown brief, which is what an app that reads no brief shows). Absent

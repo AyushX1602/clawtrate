@@ -326,6 +326,8 @@ export interface Message {
    * doesn't ask for it (`connection.understands` with `progress`).
    */
   progress?: true;
+  /** Imported bot messages have no original run outcome or progress marks. */
+  importedReply?: true;
   /**
    * On a bot's reply that `publish_brief` wrote, in a brief routine's run or a turn that called
    * `start_brief`: its sections, rows, checked sources and read summary. Absent on every other

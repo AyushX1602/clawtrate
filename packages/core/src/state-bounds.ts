@@ -1482,6 +1482,7 @@ const item = flagged<TranscriptItem>()({
   callId: ID,
   heardUpTo: NUMBER,
   progress: FLAG,
+  answerToSave: FLAG,
   routineBrief,
   // Its ids are the engine's own, as a proposed brief's are.
   handedTo: object<HandedTo>()({

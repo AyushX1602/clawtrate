@@ -85,10 +85,12 @@ import { createWorker, reportCommandId, type Worker, type WorkerOptions } from "
 const ANSWERS = `SELECT m.id AS messageId, m.task_id AS taskId, t.bot_id AS botId, m.text,
   CASE WHEN t.archived_at IS NOT NULL THEN t.title END AS archivedTitle
   FROM messages m JOIN tasks t ON t.id = m.task_id
-  JOIN turns r ON r.id = m.turn_id AND r.task_id = t.id AND r.status = 'finished'
+  LEFT JOIN turns r ON r.id = m.turn_id AND r.task_id = t.id
   JOIN bots b ON b.id = t.bot_id AND b.status IN ('ready', 'failed')
     AND b.agent IN (SELECT value FROM json_each(?))
-  WHERE m.role = 'bot' AND m.status = 'whole' AND m.progress IS NOT 1 AND m.text <> ''`;
+  WHERE m.role = 'bot' AND m.status = 'whole' AND m.progress IS NOT 1 AND m.text <> ''
+    AND m.source IS NULL AND m.file_json IS NULL
+    AND (r.status = 'finished' OR (m.turn_id IS NULL AND m.from_task IS NOT NULL))`;
 
 export interface RecordOptions {
   botsRoot?: string;
