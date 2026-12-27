@@ -100,8 +100,8 @@ describe("a message sent straight to another bot (#4324)", () => {
       state.tasksByBot[ada]?.find((task) => task.key === key && task.unread),
     );
     expect(row).toMatchObject({ status: "idle", preview: REPLY });
-    const { bots, tasksByBot } = me.client.state;
-    expect(unreadReplies(bots, tasksByBot, {}, null).map(({ task }) => task.key)).toContain(key);
+    const state = me.client.state;
+    expect(unreadReplies(state.bots, state, {}, null).map(({ task }) => task.key)).toContain(key);
   });
 
   it("#4324: it goes to that bot, and this task shows it once, with which message answered it and no run of its own bot", async () => {
