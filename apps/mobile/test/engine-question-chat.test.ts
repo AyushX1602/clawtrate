@@ -127,6 +127,7 @@ const ASKING: ScriptStep[] = [
 const AFTER: ScriptStep[] = [{ type: "say", pieces: ["Noted."] }];
 
 beforeEach(() => {
+  listHeight = 700;
   vi.mocked(notificationAsync).mockClear();
   native.sheets = [];
   native.opened = [];
@@ -137,12 +138,14 @@ afterEach(() => vi.unstubAllGlobals());
 const focus = vi.fn();
 const scrollToEnd = vi.fn();
 const scrollTo = vi.fn();
+/** The list's height as drawn, which can change before its layout says so. */
+let listHeight = 700;
 const createNodeMock = (element: ReactElement) =>
   element.type === "ScrollView"
     ? {
         scrollTo,
         scrollToEnd,
-        measureInWindow: (done: (...at: number[]) => void) => done(0, 0, 390, 700),
+        measureInWindow: (done: (...at: number[]) => void) => done(0, 0, 390, listHeight),
       }
     : element.type === "TextInput"
       ? { focus }
@@ -919,6 +922,82 @@ describe("a bot's question card in a chat on the engine", () => {
       await scrolled(450, 336);
     });
     expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  /** The chat laid out 700 points tall over 1000 of content, the card's row at 550, `height` tall. */
+  async function laidOut(renderer: ReactTestRenderer, height: number) {
+    const transcript = one(renderer, "transcript");
+    let row = one(renderer, "question-card").parent!;
+    while (!row.props.onLayout) row = row.parent!;
+    await act(async () => {
+      transcript.props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+      transcript.props.onContentSizeChange(390, 1000);
+      row.props.onLayout({ nativeEvent: { layout: { x: 0, y: 550, width: 358, height } } });
+    });
+    await settle(() => scrollTo.mock.calls.some(([options]) => options.animated === false));
+    const scrolled = (y: number, inset?: number) =>
+      act(async () =>
+        transcript.props.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentInset: { bottom: inset },
+            contentSize: { height: 1000 },
+            layoutMeasurement: { height: 700 },
+          },
+        }),
+      );
+    const keyboard = (event: string) =>
+      act(async () => {
+        for (const heard of native.keyboard)
+          if (heard.event === event) heard.run({ endCoordinates: { height: 336 } });
+      });
+    return { scrolled, keyboard };
+  }
+  /** Where each scroll since `scrollTo` was cleared went. */
+  const scrolledTo = () => scrollTo.mock.calls.map(([options]) => (options as { y: number }).y);
+
+  it("#6442: with the keyboard already up, Own answer and Answer bring the question's top into view from the end", async () => {
+    const { renderer } = await asked();
+    const { scrolled, keyboard } = await laidOut(renderer, 450);
+    await focusField(renderer);
+    await keyboard("keyboardWillShow");
+    await keyboard("keyboardDidShow");
+    // The waiting jump leaves the chat at its end, the keyboard over its foot: only the card's
+    // choices show.
+    await scrolled(636, 336);
+    scrollTo.mockClear();
+    await press(one(renderer, "question-own"));
+    // Taller than the room left, the card shows from its top.
+    await settle(() => scrollTo.mock.calls.length > 0);
+    expect(scrolledTo()).toEqual([542]);
+    await scrolled(636, 336);
+    await press(one(renderer, "answer-clear"));
+    scrollTo.mockClear();
+    await press(one(renderer, "answer-resume"));
+    await settle(() => scrollTo.mock.calls.length > 0);
+    expect(scrolledTo()).toEqual([542]);
+    // Only a press moves the chat: the reader's own place above stays as the field takes the focus.
+    await scrolled(300, 336);
+    scrollTo.mockClear();
+    await focusField(renderer);
+    await sleep(5);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("#6442: the answer bar that comes with the field's focus counts in the room the question is brought into", async () => {
+    const { renderer } = await asked();
+    const { scrolled, keyboard } = await laidOut(renderer, 280);
+    await scrolled(300);
+    await press(one(renderer, "question-own"));
+    // The bar takes 48 points of the list before its layout says so.
+    listHeight = 652;
+    scrollTo.mockClear();
+    await keyboard("keyboardWillShow");
+    await scrolled(300, 336);
+    await keyboard("keyboardDidShow");
+    await settle(() => scrollTo.mock.calls.length > 0);
+    // The whole card, 8 points clear of the bar: 550 + 280 + 8 - (652 - 336).
+    expect(scrolledTo()).toEqual([522]);
   });
 
   it("a hold on a message above the card offers the message's actions, no Reply, and leaves the card as it is", async () => {
