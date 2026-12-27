@@ -12,7 +12,7 @@ import {
   type ApprovalDecision,
 } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { useCardEnv, useMinuteClock } from "./context.tsx";
+import { useCardEnv, useMinuteClock, type CardEnv } from "./context.tsx";
 import {
   allowLabel,
   approvalLine,
@@ -41,10 +41,10 @@ import { MailCardView } from "./MailCard.tsx";
 import { MessageFiles } from "./MessageFiles.tsx";
 import { settlingRaw } from "./raw.ts";
 import { copyWhat } from "./raw-format.ts";
-import { allowedOn, availableMac, engineMachine, machineName } from "../format.ts";
+import { allowedOn, atStart, availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { aboutItsMac, macAsk } from "../needs-you/words.ts";
-import { unmarkedAllowWords } from "../others-chat-words.ts";
+import { nameOf, unmarkedAllowWords } from "../others-chat-words.ts";
 import { alwaysAllowedLine } from "../bots/rule-words.ts";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
@@ -227,11 +227,30 @@ function SentWhole({ view }: { view: ApprovalView }) {
   );
 }
 
-function macResult(card: Approval, machine: string, checking: boolean, bot: string): string | null {
+/** Who may ask the bot again after a no to its Mac card, and where: never this reader where they can't write. */
+function askAgain(env: CardEnv, bot: string): string {
+  const { scopes, onlyReads } = env.connection;
+  if (!env.othersChat && !onlyReads && scopes.includes("operate")) return `ask ${bot} again here`;
+  return env.whose
+    ? `${nameOf(env.whose)} can ask ${bot} again here, or you can start a new chat`
+    : `someone who can write here can ask ${bot} again`;
+}
+
+/**
+ * How the card for a bot's Mac ended: what was decided, for which bot, on which Mac and for how
+ * long. It says "in Clawtrate", as macOS gives its own permissions apart from this one.
+ */
+function macResult(
+  card: Approval,
+  machine: string,
+  checking: boolean,
+  env: CardEnv,
+): string | null {
   if (card.action?.computer !== "consent") return null;
   const { macAccess, reinstallFor } = card.action;
+  const bot = env.bot?.name ?? "the bot";
   // A yes to a bot on View only is one to looking.
-  const looks = card.action.macLevel === "view";
+  const use = card.action.macLevel === "view" ? "see" : "use";
   // Allow can precede installation or the final Mac check. Neither has succeeded yet. A restart
   // leaves such a card as it is for good, so the line shows only while its turn can still be
   // running the check.
@@ -240,16 +259,15 @@ function macResult(card: Approval, machine: string, checking: boolean, bot: stri
   if (reinstallFor !== undefined) {
     if (card.status === "denied") return "Computer use stopped.";
     if (card.status !== "allowed" || macAccess !== "granted") return null;
-    return `Clawtrate is installed on ${machine}. ${reinstallFor} can still ${looks ? "see" : "use"} it in every task.`;
+    return `Clawtrate is installed on ${machine}. ${reinstallFor} can still ${use} it in every task.`;
   }
   if (card.status === "denied")
-    return `Access to ${machine} wasn't allowed. To change that, ask ${bot} again here.`;
-  if (card.status !== "allowed") return "Mac access closed";
-  const allowed = looks ? "View only Mac access allowed" : "Mac access allowed";
-  if (card.decision === "allow-always") return allowed;
+    return `Access to ${machine} wasn't allowed. To change that, ${askAgain(env, bot)}.`;
+  if (card.status !== "allowed") return `${atStart(bot)}'s request to ${use} ${machine} is closed.`;
   const forTask = card.decision === "allow-once" && card.allowedDecisions.includes("allow-always");
-  const scope = forTask ? "this task" : "this run";
-  return `${allowed} for ${scope}`;
+  const long =
+    card.decision === "allow-always" ? "in every task" : forTask ? "for this task" : "for this run";
+  return `${atStart(bot)} was allowed in Clawtrate to ${use} ${machine} ${long}.`;
 }
 
 /** The card with the bot's Mac named as this device knows it (`macAsk`). */
@@ -391,7 +409,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
     const machine = mac ?? machineName(env.connection);
     if (card.status !== "pending") {
       const checking = env.connected && (run?.state === "running" || run?.state === "waiting");
-      const result = macResult(card, machine, checking, env.bot?.name ?? "the bot");
+      const result = macResult(card, machine, checking, env);
       if (!result) return null;
       return (
         <p

@@ -579,10 +579,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         });
       await expect(card).toHaveCount(0);
       const request = held.requests[0]!;
-      const success = transcript(page).getByText("Mac access allowed for this task", {
+      const success = transcript(page).getByText(
+        "Otto was allowed in Clawtrate to use Studio Mac for this task.",
+        { exact: true },
+      );
+      const closed = transcript(page).getByText("Otto's request to use Studio Mac is closed.", {
         exact: true,
       });
-      const closed = transcript(page).getByText("Mac access closed", { exact: true });
       const ready = transcript(page).getByText("Getting Studio Mac ready…", { exact: true });
       // The answer can arrive well before a download or final inspection finishes.
       for (const status of ["answered", "closed"] as const) {
@@ -659,7 +662,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(line("Getting this Mac ready…")).toBeFocused();
       const granted = { ...answered, action: { ...request.action!, macAccess: "granted" } };
       await turnIs(page, { ...held, requests: [granted as typeof request] });
-      await expect(line("Mac access allowed for this task")).toBeFocused();
+      await expect(
+        line("Otto was allowed in Clawtrate to use this Mac for this task."),
+      ).toBeFocused();
     });
 
     test("#3348: reinstalling on a Mac preserves access and waits for confirmation", async ({
@@ -1023,6 +1028,84 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         ),
       ).toBeVisible();
     });
+
+    for (const mac of ["this Mac", "Studio Mac"]) {
+      const where = mac === "this Mac" ? "local" : "paired";
+      test(`#6456: on ${mac} a yes names its bot and how long above what macOS still needs, and a no in Rae's chat sends no one else to write there`, async ({
+        page,
+      }) => {
+        const held = record(false);
+        held.items = [];
+        held.messages = [
+          message({ id: "asked", role: "person", text: "Write a note in TextEdit." }),
+        ];
+        const request = (id: string, prompt: string, computer: "consent" | "accessibility") => ({
+          ...{ id, taskId: TASK, turnId: "turn-1", kind: "approval" as const, prompt },
+          ...{ status: "open" as const, createdAt: AT, answer: null },
+          action: { kind: "access" as const, computer },
+          options: [
+            { id: "allow_run", label: "Allow for this run" },
+            { id: "allow_once", label: "Allow for this task" },
+            { id: "always_allow", label: "Always allow" },
+          ],
+        });
+        const consent = request("consent", "Otto wants to use this Mac", "consent");
+        const setup = {
+          ...request("setup", "Allow Accessibility for Clawtrate", "accessibility"),
+          options: [{ id: "allow_once", label: "Open System Settings" }],
+        };
+        await openFixture(page, OPEN);
+        await onEngine(page);
+        await page.evaluate(() => {
+          const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+          fixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, scopes: ["read", "manage", "operate", "owner"] },
+          }));
+        });
+        if (where === "paired") await pairedMac(page);
+        await turnIs(page, {
+          ...held,
+          requests: [{ ...consent, status: "answered", answer: { optionId: "allow_run" } }, setup],
+        });
+        const shown = transcript(page);
+        const said = shown.getByText(`Otto was allowed in Clawtrate to use ${mac} for this run.`, {
+          exact: true,
+        });
+        await expect(said).toBeVisible();
+        const card = shown.getByTestId("approval-card");
+        await expect(card.getByRole("heading")).toHaveText("Allow Accessibility for Clawtrate");
+        await settle(page);
+        await picture(page, `mac-${where}-allowed-setup-dark-${size.name}.png`);
+
+        // Rae's chat: whoever may answer its card can't write there.
+        await page.evaluate((task) => {
+          const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+          const theirs = { cantWrite: true as const, whose: { name: "Rae" } };
+          fixture.setState((state) => ({
+            ...state,
+            tasksByBot: {
+              ...state.tasksByBot,
+              otto: state.tasksByBot.otto!.map((each) =>
+                each.key === task ? { ...each, ...theirs } : each,
+              ),
+            },
+          }));
+        }, TASK);
+        await turnIs(page, { ...held, requests: [{ ...consent, status: "skipped" }] });
+        await expect(
+          shown.getByText(
+            `Access to ${mac} wasn't allowed. To change that, Rae can ask Otto again here, or you can start a new chat.`,
+            { exact: true },
+          ),
+        ).toBeVisible();
+        const bar = page.getByTestId("others-chat");
+        await expect(bar).toContainText("Only Rae can write here.");
+        await expect(bar.getByRole("button", { name: "New chat" })).toBeVisible();
+        await settle(page);
+        await picture(page, `mac-${where}-others-no-dark-${size.name}.png`);
+      });
+    }
 
     test("#4730: opened while the turn runs, it stays open where it is, under the reply, as the turn ends", async ({
       page,

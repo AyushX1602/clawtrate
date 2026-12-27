@@ -52,6 +52,10 @@ export const aboutItsMac = (of: { action?: { computer?: string }; setting?: stri
 export const macAsk = (words: string, on: string | undefined): string =>
   on === undefined ? words : words.replace(/this Mac(?!.*this Mac)/su, () => itsOwn(on));
 
+/** A macOS permission Clawtrate waits for on the bot's Mac: setup there, not a yes to the bot. */
+const isMacSetup = ({ action }: TaskAsking): boolean =>
+  action?.computer === "accessibility" || action?.computer === "recording";
+
 /** What allowing an approval does, from what the engine says it asks to do. */
 function allowing(asking: TaskAsking, bot: string, on: string | undefined): string {
   const action = asking.action;
@@ -116,7 +120,8 @@ const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
  */
 export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
   const { asking, botName } = row;
-  const kind = asking.kind === "approval" ? "Approval" : "Question";
+  const setup = isMacSetup(asking);
+  const kind = setup ? "Mac setup" : asking.kind === "approval" ? "Approval" : "Question";
   // The engine's own question: the question, then what a yes allows.
   const [question, ...allows] = ownersLines(asking, asking.prompt);
   const block = macBlockOf(asking.action);
@@ -134,11 +139,13 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
     ? serviceChange(row.service, botName)
     : asking.kind !== "approval"
       ? `Your answer lets ${botName} go on.`
-      : asking.ownerOnly && on !== undefined
-        ? `${botName} waits until you allow it on ${on}.`
-        : allows.length > 0
-          ? oneLine(allows.join(" "))
-          : allowing(asking, botName, on);
+      : setup
+        ? `macOS has to allow this on ${on === undefined ? "this Mac" : itsOwn(on)} before ${botName} can go on.`
+        : asking.ownerOnly && on !== undefined
+          ? `${botName} waits until you allow it on ${on}.`
+          : allows.length > 0
+            ? oneLine(allows.join(" "))
+            : allowing(asking, botName, on);
   const from = `${botName} · ${row.taskTitle}`;
   return {
     kind: settled ? NO_LONGER_WAITING : kind,

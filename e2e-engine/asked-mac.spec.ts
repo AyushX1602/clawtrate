@@ -119,7 +119,11 @@ for (const paired of [false, true]) {
       },
     );
     try {
-      const { ask, card, said, botId } = await askingPip(page, engine, { paired });
+      const { ask, card, said, botId, transcript } = await askingPip(page, engine, { paired });
+      const allowedFor = (long: string) =>
+        transcript.getByText(`Pip was allowed in Clawtrate to use ${mac} ${long}.`, {
+          exact: true,
+        });
       const tasks = () =>
         engine.owner.state.tasksByBot[botId]!.filter((each) => each.mayUseMac === true).length;
       const look = ["computer", { action: "screenshot" }] as const;
@@ -138,8 +142,10 @@ for (const paired of [false, true]) {
       await ask(look);
       await asks("Allow for this run");
       await expect(saw).toHaveCount(1);
+      await expect(allowedFor("for this run")).toBeVisible();
       await ask(look);
       await asks("Allow for this task");
+      await expect(allowedFor("for this task")).toBeVisible();
       await expect(saw).toHaveCount(2);
       // The task's own yes: nothing asks in the run after it.
       await ask(look);
@@ -166,6 +172,53 @@ for (const paired of [false, true]) {
       await asks("Allow for this run");
       await expect(saw).toHaveCount(4);
       expect(tasks()).toBe(0);
+    } finally {
+      await engine.remove();
+    }
+  });
+}
+
+for (const paired of [false, true]) {
+  const mac = paired ? "studio" : "this Mac";
+  test(`#6456: with Accessibility missing on ${paired ? "a paired Mac" : "this Mac"}, a yes in the chat stays apart from what macOS still has to allow`, async ({
+    page,
+  }) => {
+    let missing = true;
+    const performed: string[] = [];
+    const engine = await startAccountsEngine(
+      { claude: true, codex: true },
+      {
+        mac: {
+          ...(paired && { installation: { inspect: async () => "ready" as const } }),
+          perform: async ({ action }) => {
+            if (missing) return { status: "accessibility" };
+            if (action !== "screenshot") return { status: "ready" };
+            performed.push(action);
+            return { status: "picture", width: 160, height: 90, png: "AAAA" };
+          },
+          close() {},
+        },
+      },
+    );
+    try {
+      const { ask, card, said, transcript } = await askingPip(page, engine, { paired });
+      await ask(["computer", { action: "screenshot" }]);
+      await expect(card.getByRole("heading")).toHaveText(`Pip wants to use ${mac}`);
+      await card.getByRole("button", { name: "Allow for this run" }).click();
+      const receipt = `Pip was allowed in Clawtrate to use ${mac} for this run.`;
+      await expect(transcript.getByText(receipt, { exact: true })).toBeVisible();
+      await expect(card.getByRole("heading")).toHaveText("Allow Accessibility for Clawtrate");
+      const waits = page.getByTestId("rail-need");
+      await expect(waits).toHaveCount(1);
+      await expect(waits).toHaveAccessibleName(
+        "Mac setup: Allow Accessibility for Clawtrate macOS has to allow this on " +
+          `${mac} before Pip can go on. From Pip · Main. Opens the task to answer.`,
+      );
+      expect(performed).toEqual([]);
+      missing = false;
+      await expect(said("Screenshot, 160 by 90 pixels.")).toBeVisible();
+      await expect(card).toHaveCount(0);
+      await expect(transcript.getByText(receipt, { exact: true })).toBeVisible();
     } finally {
       await engine.remove();
     }

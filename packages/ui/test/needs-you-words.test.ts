@@ -409,6 +409,25 @@ describe("#3783: a row of what needs you", () => {
     expect(needsYouWords(listed, false, allowedOn(connection)).decision).toBe(title);
   });
 
+  it.each([
+    ["accessibility", "Allow Accessibility for Clawtrate"],
+    ["recording", "Allow Screen Recording for Clawtrate"],
+  ])("#6456: a wait for %s is setup in macOS, not a yes to the bot", (computer, prompt) => {
+    const listed = row(asking("a", "approval", prompt, { action: { kind: "access", computer } }));
+    for (const [on, mac] of [
+      [undefined, "this Mac"],
+      ["studio", "studio"],
+    ] as const) {
+      const words = needsYouWords(listed, false, on);
+      expect(words).toMatchObject({
+        ...{ kind: "Mac setup", decision: prompt },
+        change: `macOS has to allow this on ${mac} before Fern can go on.`,
+      });
+      expect(words.label).toContain(`Mac setup: ${prompt} macOS has to allow this on ${mac}`);
+      expect(words.label).not.toContain("Allowing lets");
+    }
+  });
+
   it("settled, it is quiet: no longer waiting, with no line of what answering would change", () => {
     const words = needsYouWords(row(asking("q1", "question", "Which bed?")), true);
     expect(words.kind).toBe(NO_LONGER_WAITING);

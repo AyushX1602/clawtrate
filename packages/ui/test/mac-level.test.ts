@@ -289,8 +289,13 @@ describe("#4657: the choice in a bot's own settings", () => {
   });
 });
 
-/** The card of `asked` on a connection with `scopes`. */
-async function card(asked: AgentRequest, scopes = OWNER, sharesMac = false) {
+/** The card of `asked` on a connection with `scopes`; `more` is what its chat says of itself. */
+async function card(
+  asked: AgentRequest,
+  scopes = OWNER,
+  sharesMac = false,
+  more: Partial<CardEnv> = {},
+) {
   const decisions: Extract<BridgeCommand, { type: "resolveApproval" }>[] = [];
   const env = {
     taskKey: "task-1",
@@ -309,6 +314,7 @@ async function card(asked: AgentRequest, scopes = OWNER, sharesMac = false) {
     connected: true,
     runOf: () => undefined,
     invoke: async (command: (typeof decisions)[number]) => void decisions.push(command),
+    ...more,
   } as unknown as CardEnv;
   await act(() => {
     tree = create(
@@ -405,7 +411,7 @@ it("#6456: the settled View only request records access for this run alone", asy
   const shown = await card(
     request({ options: oneRun, status: "answered", answer: { optionId: "allow_once" } }),
   );
-  expect(shown.text).toBe("View only Mac access allowed for this run");
+  expect(shown.text).toBe("Ada was allowed in Clawtrate to see this Mac for this run.");
   expect(shown.buttons).toEqual([]);
 });
 
@@ -424,7 +430,7 @@ it("#6456: after the Mac check, the one-run card reports only the access granted
       answer: { optionId: "allow_once" },
     }),
   );
-  expect(shown.text).toBe("Mac access allowed for this run");
+  expect(shown.text).toBe("Ada was allowed in Clawtrate to use this Mac for this run.");
 });
 
 describe("#4657: the card of a View only bot", () => {
@@ -436,8 +442,8 @@ describe("#4657: the card of a View only bot", () => {
   });
 
   it.each([
-    ["allow_once", "View only Mac access allowed for this task"],
-    ["always_allow", "View only Mac access allowed"],
+    ["allow_once", "Ada was allowed in Clawtrate to see this Mac for this task."],
+    ["always_allow", "Ada was allowed in Clawtrate to see this Mac in every task."],
   ])("#4657: settled with %s it says what was allowed: looking", async (optionId, words) => {
     const action = { ...request({}).action!, macAccess: "granted" } as const;
     const shown = await card(request({ status: "answered", answer: { optionId }, action }));
@@ -716,11 +722,11 @@ describe("#6463: how long a yes to the Mac lasts", () => {
   );
 
   it.each([
-    ["allow_run", "Mac access allowed for this run"],
-    ["allow_once", "Mac access allowed for this task"],
-    ["always_allow", "Mac access allowed"],
+    ["allow_run", "for this run"],
+    ["allow_once", "for this task"],
+    ["always_allow", "in every task"],
   ])("#6463: settled with %s the card names what was allowed", async (optionId, words) => {
-    expect((await card(wants({ status: "answered", answer: { optionId } }))).text).toBe(words);
+    expect((await card(wants({ status: "answered", answer: { optionId } }))).text).toContain(words);
   });
 
   it("#6463: an engine from before it offers no run, and its yes still names the task", async () => {
@@ -736,5 +742,73 @@ describe("#6463: how long a yes to the Mac lasts", () => {
   it("#6463: only the Mac's own card has a yes for one run", () => {
     const other = wants({ action: { kind: "command", command: "ls" } });
     expect(approvalCard(other, "ada").allowedDecisions).not.toContain("allow-run");
+  });
+});
+
+describe("#6456: what a settled Mac card says", () => {
+  const DEVICES = [
+    ["this Mac", OWNER, "this Mac"],
+    ["a paired Mac", ["read", "operate", "manage"], "studio"],
+  ] as const;
+  const told = async (scopes: readonly string[], more: object, env: Partial<CardEnv> = {}) =>
+    (await card(wants(more as Partial<AgentRequest>), [...scopes], scopes !== OWNER, env)).text;
+
+  it.each(DEVICES)(
+    "#6456: on %s it names the bot, the Mac and how long, and that Clawtrate allowed it, not macOS",
+    async (_, scopes, mac) => {
+      for (const [optionId, long] of [
+        ["allow_run", "for this run"],
+        ["allow_once", "for this task"],
+        ["always_allow", "in every task"],
+      ])
+        expect(await told(scopes, { status: "answered", answer: { optionId } })).toBe(
+          `Ada was allowed in Clawtrate to use ${mac} ${long}.`,
+        );
+      // A team's card is for its run alone, whatever its button's id.
+      const once = [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Don't allow" },
+      ];
+      expect(
+        await told(scopes, {
+          ...{ options: once, status: "answered", answer: { optionId: "allow_once" } },
+        }),
+      ).toBe(`Ada was allowed in Clawtrate to use ${mac} for this run.`);
+    },
+  );
+
+  it.each(DEVICES)(
+    "#6456: on %s one that closed without a known answer says only that",
+    async (_, scopes, mac) => {
+      expect(await told(scopes, { status: "closed" })).toBe(
+        `Ada's request to use ${mac} is closed.`,
+      );
+    },
+  );
+
+  it.each(DEVICES)(
+    "#6456: on %s a no in another person's chat never sends the reader to write there",
+    async (_, scopes, mac) => {
+      const no = { status: "skipped" };
+      const start = `Access to ${mac} wasn't allowed. To change that, `;
+      expect(await told(scopes, no)).toBe(`${start}ask Ada again here.`);
+      const others = { othersChat: true };
+      expect(await told(scopes, no, { ...others, whose: { name: "Rae" } })).toBe(
+        `${start}Rae can ask Ada again here, or you can start a new chat.`,
+      );
+      expect(await told(scopes, no, { ...others, whose: { owner: true } })).toBe(
+        `${start}the owner can ask Ada again here, or you can start a new chat.`,
+      );
+      // A device that is nobody's starts no chat either.
+      expect(await told(scopes, no, others)).toBe(
+        `${start}someone who can write here can ask Ada again.`,
+      );
+    },
+  );
+
+  it("#6456: a device that only reads isn't told to ask there", async () => {
+    expect(await told(["read"], { status: "skipped" })).toBe(
+      "Access to studio wasn't allowed. To change that, someone who can write here can ask Ada again.",
+    );
   });
 });
