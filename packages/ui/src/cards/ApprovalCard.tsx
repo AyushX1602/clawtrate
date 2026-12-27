@@ -246,7 +246,9 @@ function macResult(card: Approval, machine: string, checking: boolean, bot: stri
     return `Access to ${machine} wasn't allowed. To change that, ask ${bot} again here.`;
   if (card.status !== "allowed") return "Mac access closed";
   const allowed = looks ? "View only Mac access allowed" : "Mac access allowed";
-  return card.decision === "allow-always" ? allowed : `${allowed} for this task`;
+  if (card.decision === "allow-always") return allowed;
+  const scope = card.allowedDecisions.includes("allow-always") ? "this task" : "this run";
+  return `${allowed} for ${scope}`;
 }
 
 /** The card with the bot's Mac named as this device knows it (`macAsk`). */
@@ -593,10 +595,13 @@ function ComputerActions({
   };
   const consent = card.action?.computer === "consent";
   const reinstall = installsAgain(card);
+  // Only a card that offers Always allow can grant access beyond the run (computer.confirm).
+  const always = card.allowedDecisions.includes("allow-always");
+  const allow = always ? "Allow for this task" : "Allow for this run";
   return (
     <>
       <div className="request-actions">
-        {!stopOnly && (
+        {!stopOnly && card.allowedDecisions.includes("allow-once") && (
           <button
             type="button"
             className="button"
@@ -607,25 +612,25 @@ function ComputerActions({
             {reinstall
               ? "Allow"
               : consent
-                ? "Allow for this task"
+                ? allow
                 : remote
                   ? `Open Settings on ${remote}`
                   : "Open System Settings"}
           </button>
         )}
-        {consent && (
+        {consent && !reinstall && always && (
           <button
             type="button"
             className="button"
             {...off}
-            onClick={() => void send(reinstall ? "deny" : "allow-always")}
+            onClick={() => void send("allow-always")}
           >
-            {reinstall ? "Stop" : "Always allow"}
+            Always allow
           </button>
         )}
-        {consent && !reinstall && (
+        {consent && card.you?.decline !== false && (
           <button type="button" className="button" {...off} onClick={() => void send("deny")}>
-            Don't allow
+            {reinstall ? "Stop" : "Don't allow"}
           </button>
         )}
       </div>

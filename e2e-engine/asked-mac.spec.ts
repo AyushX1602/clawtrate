@@ -57,7 +57,7 @@ test("#3873: a bot goes to View only and back to asking before it uses the Mac a
   }
 });
 
-test("#3348: a Mac that is locked is named on another device, one press looks again, and a no to the card after it gives no access", async ({
+test("#6456: a Mac that is locked is named on another device, one press looks again, and a no to the card after it gives no access", async ({
   page,
 }) => {
   let found: "locked" | "ready" = "locked";

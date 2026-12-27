@@ -13,8 +13,10 @@ import {
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NO_SUCH_DECISION, TASK_COMMANDS } from "../../engine-client/src/commands/tasks.ts";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { approvalCard } from "../../engine-client/src/fold/cards.ts";
+import type { Viewer } from "../../engine-client/src/session.ts";
 import { macControlRequest, MAC_LEVEL_WORDS as ENGINE } from "../../engine/src/bots/mac-level.ts";
 import type { AgentRequest } from "../../engine/src/wire/frames.ts";
 import { MAC_LEVEL_WORDS as W } from "../src/bots/MacLevel.tsx";
@@ -288,7 +290,7 @@ describe("#4657: the choice in a bot's own settings", () => {
 
 /** The card of `asked` on a connection with `scopes`. */
 async function card(asked: AgentRequest, scopes = OWNER) {
-  const decided: unknown[] = [];
+  const decisions: Extract<BridgeCommand, { type: "resolveApproval" }>[] = [];
   const env = {
     taskKey: "task-1",
     bot: { id: "ada", name: "Ada" },
@@ -304,7 +306,7 @@ async function card(asked: AgentRequest, scopes = OWNER) {
     },
     connected: true,
     runOf: () => undefined,
-    invoke: async (command: { decision?: unknown }) => void decided.push(command.decision),
+    invoke: async (command: (typeof decisions)[number]) => void decisions.push(command),
   } as unknown as CardEnv;
   await act(() => {
     tree = create(
@@ -323,9 +325,11 @@ async function card(asked: AgentRequest, scopes = OWNER) {
   return {
     text: textOf(tree!.root),
     buttons: buttons.map(textOf),
-    decided,
+    decisions,
     press: (words: string) =>
-      act(() => (buttons.find((node) => textOf(node) === words)!.props.onClick as () => void)()),
+      act(async () =>
+        (buttons.find((node) => textOf(node) === words)!.props.onClick as () => void)(),
+      ),
   };
 }
 const request = (more: Partial<AgentRequest>): AgentRequest => ({
@@ -343,6 +347,81 @@ const request = (more: Partial<AgentRequest>): AgentRequest => ({
   createdAt: 1,
   action: { kind: "access", computer: "consent", macLevel: "view" },
   ...more,
+});
+
+const oneRun = [
+  { id: "allow_once", label: "Allow" },
+  { id: "decline", label: "Don't allow" },
+];
+
+it.each([
+  ["Allow for this run", "allow-once", false],
+  ["Don't allow", "deny", false],
+  ["Allow for this run", "allow-once", true],
+  ["Don't allow", "deny", true],
+] as const)(
+  "#6456: a one-run Mac card sends %s as %s (installation requested: %s)",
+  async (button, decision, install) => {
+    const asked = request({
+      options: oneRun,
+      action: {
+        kind: "access",
+        computer: "consent",
+        macLevel: "view",
+        ...(install && ({ installClawtrate: true, macAccess: "checking" } as const)),
+      },
+    });
+    const shown = await card(asked);
+    expect(shown.buttons).toEqual(["Allow for this run", "Don't allow"]);
+    await shown.press(button);
+    expect(shown.decisions).toMatchObject([{ decision }]);
+
+    const command = vi.fn();
+    const viewer = {
+      client: { command, record: () => ({ requests: [asked] }) },
+      mine: (key: string) => key,
+    } as unknown as Viewer;
+    const press = shown.decisions[0]!;
+    await expect(
+      TASK_COMMANDS.resolveApproval({ ...press, decision: "allow-always" }, viewer),
+    ).rejects.toThrow(NO_SUCH_DECISION);
+    await TASK_COMMANDS.resolveApproval(press, viewer);
+    expect(command).toHaveBeenCalledExactlyOnceWith(
+      decision === "deny" ? "request.skip" : "request.answer",
+      {
+        turnId: asked.turnId,
+        requestId: asked.id,
+        ...(decision === "allow-once" && { answer: { optionId: "allow_once" } }),
+        ...(install && decision === "allow-once" && { installClawtrate: true }),
+      },
+    );
+  },
+);
+
+it("#6456: the settled View only request records access for this run alone", async () => {
+  const shown = await card(
+    request({ options: oneRun, status: "answered", answer: { optionId: "allow_once" } }),
+  );
+  expect(shown.text).toBe("View only Mac access allowed for this run");
+  expect(shown.buttons).toEqual([]);
+});
+
+it("#6456: a read-only device has no answer to a one-run Mac request", async () => {
+  const shown = await card(request({ options: oneRun }), ["read"]);
+  expect(shown.buttons).toEqual([]);
+});
+
+it("#6456: after the Mac check, the one-run card reports only the access granted", async () => {
+  const shown = await card(
+    request({
+      options: oneRun,
+      prompt: "Ada wants to use this Mac",
+      action: { kind: "access", computer: "consent", macAccess: "granted" },
+      status: "answered",
+      answer: { optionId: "allow_once" },
+    }),
+  );
+  expect(shown.text).toBe("Mac access allowed for this run");
 });
 
 describe("#4657: the card of a View only bot", () => {
@@ -378,7 +457,7 @@ describe("#4657: the card with which a View only bot asks for control", () => {
     expect(`${title} ${line}`).toBe(ENGINE.prompt("Ada"));
     expect(shown.buttons).toEqual(["Allow", "Don't allow"]);
     await shown.press("Allow");
-    expect(shown.decided).toEqual(["allow-once"]);
+    expect(shown.decisions).toMatchObject([{ decision: "allow-once" }]);
   });
 
   it("#4657: a device that may not change Mac access can only decline, and reads who may", async () => {

@@ -795,7 +795,7 @@ describe("tools for agents", () => {
   );
 
   it.each(["failed", "locked", "display"] as const)(
-    "#3348: a %s inspection cannot ask for access, install or start a desktop",
+    "#6456: a %s inspection cannot ask for access, install or start a desktop",
     async (status) => {
       const inspect = vi.fn(async () => status);
       const install = vi.fn();

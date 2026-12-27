@@ -129,7 +129,7 @@ it.each([
   ["display", "display"],
   ["failed", "unknown"],
 ] as const)(
-  "#3348: a standalone Mac found %s waits in the task, a paired press looks once, and access is still asked for",
+  "#6456: a standalone Mac found %s waits in the task, a paired press looks once, and access is still asked for",
   async (found, macBlocked) => {
     let state: State = found;
     const inspect = vi.fn<Inspect>(async () => state);
@@ -162,7 +162,7 @@ it.each([
   },
 );
 
-it("#3348: each press on a Mac that is still locked is one more look, and Not now says why and ends it", async () => {
+it("#6456: each press on a Mac that is still locked is one more look, and Not now says why and ends it", async () => {
   const inspect = vi.fn<Inspect>(async () => "locked");
   const perform = vi.fn<ComputerHost["perform"]>();
   const s = await studio({ installation: { inspect }, perform, close: vi.fn() });
@@ -208,7 +208,7 @@ function linkedApp() {
   return { app, host, open, inspect, perform };
 }
 
-it("#3348: an app that never answered is opened again only at the person's press, on the yes it had", async () => {
+it("#6456: an app that never answered is opened again only at the person's press, on the yes it had", async () => {
   const { app, host, open, perform } = linkedApp();
   const s = await studio(host);
   await s.begin();
@@ -226,7 +226,7 @@ it("#3348: an app that never answered is opened again only at the person's press
 });
 
 it.each(["Not now", "Stop", "access turned off"] as const)(
-  "#3348: after %s an app that never answered isn't opened again",
+  "#6456: after %s an app that never answered isn't opened again",
   async (how) => {
     const { app, host, open, perform } = linkedApp();
     const s = await studio(host, true);
@@ -246,7 +246,7 @@ it.each(["Not now", "Stop", "access turned off"] as const)(
 );
 
 it.each(["Stop", "access turned off"] as const)(
-  "#3348: %s while a bot waits for a locked Mac ends the wait, and a late press looks at nothing",
+  "#6456: %s while a bot waits for a locked Mac ends the wait, and a late press looks at nothing",
   async (how) => {
     const inspect = vi.fn<Inspect>(async () => "locked");
     const perform = vi.fn<ComputerHost["perform"]>();
@@ -263,7 +263,7 @@ it.each(["Stop", "access turned off"] as const)(
   },
 );
 
-it("#3348: a paired device that drops and comes back finds the same card, and nothing looked meanwhile", async () => {
+it("#6456: a paired device that drops and comes back finds the same card, and nothing looked meanwhile", async () => {
   const inspect = vi.fn<Inspect>(async () => "absent");
   const s = await studio({ installation: { inspect }, perform: vi.fn(), close: vi.fn() });
   await s.begin();
@@ -281,7 +281,7 @@ it("#3348: a paired device that drops and comes back finds the same card, and no
   expect(inspect).toHaveBeenCalledOnce();
 });
 
-it("#3348: a routine's run on a locked Mac is told so at once and leaves no card waiting", async () => {
+it("#6456: a routine's run on a locked Mac is told so at once and leaves no card waiting", async () => {
   const inspect = vi.fn<Inspect>(async () => "locked");
   const s = await studio({ installation: { inspect }, perform: vi.fn(), close: vi.fn() });
   const checkInId = await made(s.me, "checkin.create", {
@@ -302,7 +302,7 @@ it("#3348: a routine's run on a locked Mac is told so at once and leaves no card
   expect(record.requests).toEqual([]);
 });
 
-it("#3348: a Mac that is unlocked while the person has control gets nothing from the bot until they give it back", async () => {
+it("#6456: a Mac that is unlocked while the person has control gets nothing from the bot until they give it back", async () => {
   let locked = true;
   const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) =>
     locked ? { status: "locked" } : action === "check" ? { status: "ready" } : PICTURE,
@@ -326,7 +326,7 @@ it("#3348: a Mac that is unlocked while the person has control gets nothing from
   expect(perform.mock.calls.map(([{ action }]) => action)).toEqual(["check", "screenshot"]);
 });
 
-it("#3348: the card's words name the computer, and never say that installing the app is enough", () => {
+it("#6456: the card's words name the computer, and never say that installing the app is enough", () => {
   expect(macBlockedPrompt("absent", "studio")).toBe(
     "Clawtrate isn't installed on studio. Check again?",
   );

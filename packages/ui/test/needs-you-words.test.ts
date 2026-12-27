@@ -144,7 +144,7 @@ describe("#3783: a row of what needs you", () => {
     });
   });
 
-  it("#3348: a request that waits for its Mac says what the Mac needs, by name on another device", () => {
+  it("#6456: a request that waits for its Mac says what the Mac needs, by name on another device", () => {
     const words = (on?: string) =>
       needsYouWords(
         row(

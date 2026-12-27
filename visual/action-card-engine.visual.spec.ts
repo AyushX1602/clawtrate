@@ -868,7 +868,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }
     });
 
-    test("#3348: a Mac that isn't ready is named with what it needs, and one press checks it", async ({
+    test("#6456: a Mac that isn't ready is named with what it needs, and one press checks it", async ({
       page,
     }) => {
       const held = record(false);
