@@ -216,7 +216,7 @@ import { computerAsking } from "../host/computer-asks.ts";
 import { carryAppSettings, pageSettings } from "../host/app-settings.ts";
 import { carryComputers } from "../host/computer-requests.ts";
 import { savedViews } from "../host/saved-view.ts";
-import { answerWaitingFiles } from "../host/waiting-files.ts";
+import { answerWaitingFiles, WindowFiles } from "../host/waiting-files.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
 import {
   backgroundEngineHome,
@@ -695,7 +695,11 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   if (process.platform === "darwin" && app.dock?.isVisible() === false) void app.dock.show();
   win.once("ready-to-show", async () => {
     if (hostReady) await hostReady;
-    if (!quitting && !win.isDestroyed() && !process.env.CLAWTRATE_SCREENSHOT) win.show();
+    if (quitting || win.isDestroyed() || process.env.CLAWTRATE_SCREENSHOT) return;
+    if (isInFront()) return win.show();
+    // Who went on in another app meanwhile goes on typing there, and the Dock says it is ready.
+    win.showInactive();
+    app.dock?.bounce("informational");
   });
 
   void win.loadURL(APP_PAGE);
@@ -1609,8 +1613,7 @@ async function startInterface(): Promise<void> {
         "record.sqlite",
       ),
     ),
-    // On Windows the system decides which app may come to the front.
-    () => process.platform !== "darwin" || app.isActive(),
+    isInFront,
   );
   const starting = startOnEngine();
   // Opened by macOS at login (#4123), or again by its updater after a quit with no window (#4317):
@@ -1631,6 +1634,9 @@ async function startInterface(): Promise<void> {
   const { client, info } = engine!;
   const policy = { ...engine!.policy, openService: servicePages.open };
   const userDir = app.getPath("userData");
+  // The files added to a message and not sent yet are there after a restart, as its words are.
+  if (policy.attachments instanceof WindowFiles)
+    policy.attachments.keepIn(join(userDir, "waiting-files"));
   const asksPassword = () => asksForPassword(join(process.resourcesPath, "..", ".."));
   const misplaced = place === "finder" ? "mac-translocated-finder" : "mac-translocated";
   const updates = await startDesktopUpdates({
@@ -1752,6 +1758,9 @@ async function startInterface(): Promise<void> {
         : "attachmentId" in command
           ? [command.attachmentId]
           : [];
+    // Those from before this start are read from the disk now, and stay with this page.
+    if (store instanceof WindowFiles && command.type !== "releaseAttachments")
+      store.bring(ids, event.sender.id);
     if (ids.length && !policy.attachments?.belongTo(ids, client.state.botHomeId))
       throw new NotAvailable();
     const contents = event.sender;
@@ -2469,6 +2478,14 @@ app.on("before-quit", (event) => {
     setImmediate(() => app.quit());
   });
 });
+
+/**
+ * Whether a window that comes up by itself may take the keyboard: the person is in Clawtrate. On
+ * Windows the system decides which app may come to the front.
+ */
+function isInFront(): boolean {
+  return process.platform !== "darwin" || app.isActive();
+}
 
 /** Bring the window forward, for a second launch or a link. */
 function bringForward(): void {
