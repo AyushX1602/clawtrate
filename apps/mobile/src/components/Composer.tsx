@@ -1354,6 +1354,23 @@ export function Composer({
     return client.store.subscribe(settle);
   }, [checking, client, send, redact, onStarted]);
 
+  // An Edit whose answer was lost, here or before iOS ended the app (#5884), is asked for under its
+  // own id once the chat may send: taken out, by then or by this asking, its words come back first
+  // in the box, once; one that began to run stays in the chat. Unanswered, it is asked for again on
+  // the next connection.
+  const lostEdits = useSyncExternalStore(drafts.subscribe, () => drafts.lostEdits(draftKey).length);
+  useEffect(() => {
+    if (!taskKey || !connected || wait !== null) return;
+    for (const { id, message } of drafts.lostEdits(draftKey))
+      void send({ type: "findSent", key: taskKey, sendId: id, edit: message }).then(
+        ({ found }) => {
+          drafts.editEnded(id, found !== "sent");
+          if (found !== "sent") setNotice({ title: W.takenBack, reason: null, quiet: true });
+        },
+        () => {},
+      );
+  }, [taskKey, connected, wait, draftKey, lostEdits, drafts, send]);
+
   // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
   // is what makes it. Its sheet is this composer's own, and goes with it.
   const items =

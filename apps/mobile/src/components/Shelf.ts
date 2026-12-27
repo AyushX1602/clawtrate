@@ -10,12 +10,15 @@
 // reply (`Drafts.pressed`), and only into an empty field: one that holds anything keeps it, the
 // message stays, and its row says so. Its files are copied before it is taken back, so a failed
 // copy leaves it as it was, and all of it comes back at once, so Send never goes with part of it.
-// On the engine it comes back by the engine client's take back, with the tasks it links.
+// On the engine it comes back by the engine client's take back, with the tasks it links, from a
+// copy kept first (`Drafts.keepEdit`), which a lost answer leaves for the composer to ask for.
 // A reply named from history is scrubbed, as shown and as VoiceOver reads it. A refusal is said
 // under its message and by VoiceOver, scrubbed.
 
 import {
   gatewayStamp,
+  randomId,
+  unsureSend,
   type ConnectionState,
   type GatewayStamp,
   type Transcript,
@@ -133,12 +136,27 @@ export function useShelf(chat: {
       if (waits) return note(messageId, waitWords(waits, state.connection));
       return;
     }
-    const back = await send({ type: "takeBackMessage", key: now.taskKey, messageId }).catch(
-      (error: unknown) => {
-        copies.discard();
-        throw error;
-      },
-    );
+    const taking = { type: "takeBackMessage", key: now.taskKey, messageId } as const;
+    // On the engine its copy is kept first, and it is taken out under an id of its own (#5884):
+    // with the answer lost, the composer asks for it under that id once the chat is back.
+    const editId = engine ? randomId() : undefined;
+    if (editId) {
+      const look = await send({ ...taking, look: true });
+      await drafts.keepEdit(key, {
+        id: editId,
+        message: messageId,
+        text: pressed?.words ?? look.text,
+        chip: pressed?.chip ?? null,
+        taskKeys: pressed?.taskKeys ?? look.links ?? [],
+      });
+    }
+    const back = await send({ ...taking, ...(editId && { editId }) }).catch((error: unknown) => {
+      copies.discard();
+      if (editId && unsureSend(error)) return drafts.editLost(editId);
+      if (editId) drafts.editEnded(editId);
+      throw error;
+    });
+    if (!back) return;
     // A message this composer didn't send comes back as its words, with the reply history shows,
     // scrubbed as it is shown and read, its id kept.
     const words = pressed?.words ?? back.text;
@@ -164,6 +182,7 @@ export function useShelf(chat: {
       put.chip,
       linked && [...new Set([...linked, ...drafts.taskKeys(key)])],
     );
+    if (editId) drafts.editEnded(editId);
   };
 
   const act = (messageId: string, command: MessageCommand) => {
