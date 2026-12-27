@@ -474,23 +474,23 @@ it("#6427: what the person typed stays under Your version through two changes ma
   );
   await render(fixture({ admin: true, routines: [first] }), first.id);
   await press("routine-edit");
-  await typeText("routine-time", "08:40");
+  await pickTime(8, 40);
   await press("routine-editor-save");
   await render(fixture({ admin: true, routines: [second] }), first.id);
   await press("routine-editor-show-theirs");
-  expect(byId("routine-time").props.value).toBe("08:30");
+  expect(pickerTime()).toBe("08:30");
   await typeText("routine-name", "Morning notes, mine");
 
   // Changed again elsewhere, and shown again.
   await render(fixture({ admin: true, routines: [third] }), first.id);
   await press("routine-editor-show-theirs");
-  expect(byId("routine-time").props.value).toBe("08:47");
+  expect(pickerTime()).toBe("08:47");
   expect(fieldText("routine-name")).toBe("Morning notes");
   await expand("routine-your-version");
   expect(textOf(byId("routine-your-version"))).toContain("Morning notes, mine");
   expect(textOf(byId("routine-your-version"))).toContain("8:40");
   await press("routine-use-mine");
-  expect(byId("routine-time").props.value).toBe("08:40");
+  expect(pickerTime()).toBe("08:40");
   expect(fieldText("routine-name")).toBe("Morning notes, mine");
 });
 
