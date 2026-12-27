@@ -1566,7 +1566,7 @@ export function Composer({
             return {
               ...attachedAs(held),
               ...(besideSecret && { besideSecret }),
-              ...(unkept && { unkept }),
+              ...(unkept ? { unkept } : !besideSecret && { wasNamed: true as const }),
             };
           const lost = { id: randomId(), fileName: name, mimeType, sizeBytes: bytes };
           return { ...attachedAs(lost), info: null, missing };
