@@ -222,6 +222,25 @@ test("#6366: Enter never follows a replacement, and typing leaves Unread for Sea
       ...state,
       tasksByBot: {
         ...state.tasksByBot,
+        otto: state.tasksByBot.otto!.map((task) => ({
+          ...task,
+          readThrough: (task.readThrough ?? 0) + 1,
+        })),
+      },
+    }));
+  });
+  await expect(palette.getByRole("option", { selected: true })).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(palette.getByRole("group", { name: "Unread · 3" })).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(palette.getByRole("option", { selected: true })).toContainText(
+    "Weekly backup check",
+  );
+  await page.evaluate(() => {
+    (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+      ...state,
+      tasksByBot: {
+        ...state.tasksByBot,
         otto: state.tasksByBot.otto!.map((task) => ({ ...task, unread: false })),
       },
     }));

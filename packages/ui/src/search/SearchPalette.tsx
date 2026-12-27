@@ -47,6 +47,7 @@ import { useSpeechServices } from "../speech-services.ts";
 import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
+import { unreadKey } from "../unread.ts";
 import {
   sectionNameOn,
   sectionsOn,
@@ -1254,14 +1255,7 @@ export function SearchPalette({
         const title = railTaskTitle(task);
         const when = task.routine ? stampTime(task.routine.at) : rowTime(task.updatedAt);
         return {
-          key: JSON.stringify([
-            "unread",
-            unreadState.botHomeId,
-            task.key,
-            task.sessionId,
-            task.unreadMarker,
-            task.updatedAt,
-          ]),
+          key: unreadKey(task, unreadState.botHomeId),
           kind: "task",
           name: taskRowName(title, bot.name, when),
           lead: <Avatar bot={bot} />,

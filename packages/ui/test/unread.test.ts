@@ -1,4 +1,4 @@
-import type { Task } from "@clawtrate/core";
+import { emptyActivity, initialState, type Task, type Transcript } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { badgeCount, isUnread, markSeen, unreadReplies } from "../src/unread.ts";
 
@@ -37,8 +37,8 @@ it("#6366: Unread includes my marks in shared chats and keeps decisions separate
   const queued: Task = { ...asking, key: "queued", status: "queued" };
   const unknown: Task = { ...marked, key: "unknown", status: "running" };
   const state = {
+    ...initialState,
     tasksByBot: { otto: [marked, empty, other, mine, post, shared, asking, queued, unknown] },
-    transcripts: {},
   };
   expect(unreadReplies([bot], state, {}, null)).toEqual([
     { bot, task: shared },
@@ -48,6 +48,36 @@ it("#6366: Unread includes my marks in shared chats and keeps decisions separate
   expect(unreadReplies([bot], state, markSeen({}, shared), mine.key)).toEqual([
     { bot, task: marked },
   ]);
+
+  const chat: Transcript = {
+    ...emptyActivity,
+    sessionKey: unknown.key,
+    status: "ready",
+    loadedAt: 7,
+    items: [],
+    runs: [],
+    live: null,
+    linkedRuns: {},
+    interSession: [],
+    mcpTools: {},
+    hasMore: false,
+    error: null,
+  };
+  const listed = (history: Transcript) =>
+    unreadReplies(
+      [bot],
+      {
+        ...state,
+        connection: { ...state.connection, connectedAt: 7 },
+        tasksByBot: { otto: [unknown] },
+        transcripts: { [unknown.key]: history },
+      },
+      {},
+      null,
+    );
+  expect(listed({ ...chat, behind: true })).toEqual([]);
+  expect(listed({ ...chat, loadedAt: 6 })).toEqual([]);
+  expect(listed(chat)).toEqual([{ bot, task: unknown }]);
 });
 
 describe("unread dots (C7)", () => {

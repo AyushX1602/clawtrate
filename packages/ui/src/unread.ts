@@ -11,6 +11,7 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
+import { transcriptInSync } from "./live-flags.ts";
 
 /**
  * When this viewer last read each task, as the task's activity time at that
@@ -33,10 +34,22 @@ export function isUnread(task: Task, seen: SeenMap): boolean {
   return unseen(task, seen) || (task.unreadMarker ?? undefined) !== marker;
 }
 
+// The last words of a streaming reply can arrive without a new timestamp.
+export const unreadKey = (task: Task, home: string | undefined) =>
+  JSON.stringify([
+    "unread",
+    home,
+    task.key,
+    task.sessionId,
+    task.unreadMarker,
+    task.updatedAt,
+    task.readThrough,
+  ]);
+
 /** Oldest listed activity first. A completed task can still have a post waiting in Needs you. */
 export function unreadReplies(
   bots: readonly Bot[],
-  { tasksByBot, transcripts }: Pick<ClawtrateState, "tasksByBot" | "transcripts">,
+  { tasksByBot, transcripts, connection }: ClawtrateState,
   seen: SeenMap,
   onScreenKey: string | null,
 ): { bot: Bot; task: Task }[] {
@@ -58,7 +71,7 @@ export function unreadReplies(
       if (task.status === "running" || task.status === "queued") {
         // An older engine or a long list can omit openRequests. Wait for the chat in that case.
         const chat = transcripts[task.key];
-        if (chat?.status === "ready") {
+        if (chat && transcriptInSync(connection, chat)) {
           if ([...chat.questions, ...chat.approvals].some((card) => card.status === "pending"))
             continue;
         } else if (!task.openRequests) continue;
