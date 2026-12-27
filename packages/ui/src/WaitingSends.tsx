@@ -6,12 +6,20 @@
 import { withThreadLinks, type LinkedThread } from "@clawtrate/core";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useBridge } from "./bridge.tsx";
-import { composedText, MISSING_CHIP, missingFilesReason, whyCameBack } from "./Composer.tsx";
+import {
+  composedText,
+  MISSING_CHIP,
+  missingFilesReason,
+  unkeptNote,
+  whyCameBack,
+} from "./Composer.tsx";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { size } from "./file-limits.ts";
 import { HAND_TO_WORDS } from "./hand-to.ts";
 import { FileIcon } from "./icons.tsx";
+import { heldOf, letGoIds } from "./kept-files.ts";
 import {
+  askOf,
   endWaiting,
   keptSendsVersion,
   onKeptSends,
@@ -25,11 +33,18 @@ import { MessageWords } from "./MessageBoundary.tsx";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { PersonText } from "./whole-text.tsx";
 
-/** What waits in the chat of the drafts `keys`, the first pressed first. */
-export function useWaitingSends(keys: readonly string[]): WaitingSend[] {
+/**
+ * What waits in the chat of the drafts `keys`, the first pressed first. One that Edit was taking
+ * out isn't drawn a second time while `inChat` finds it there.
+ */
+export function useWaitingSends(
+  keys: readonly string[],
+  inChat: (messageId: string) => boolean = () => false,
+): WaitingSend[] {
   const version = useSyncExternalStore(onKeptSends, keptSendsVersion, keptSendsVersion);
   const names = keys.join("\n");
-  return useMemo(() => (version < 0 ? [] : waitingSends(names.split("\n"))), [names, version]);
+  const all = useMemo(() => (version < 0 ? [] : waitingSends(names.split("\n"))), [names, version]);
+  return all.filter(({ send: { edit } }) => edit === undefined || !inChat(edit));
 }
 
 const chipsOf = ({ chips }: KeptSend) => chips.map((chip) => ({ ...chip, description: null }));
@@ -39,9 +54,9 @@ const repliesOf = ({ quotes }: KeptSend) =>
   quotes.flatMap(({ reply, text, cut }) =>
     reply ? [{ ...reply, text, ...(cut && { cut }) }] : [],
   );
-const missingOf = ({ name, info, missing = "gone" }: KeptSendFile) => ({
+const missingOf = ({ name, info, held, missing = "gone" }: KeptSendFile) => ({
   name,
-  ...(info === null && { missing }),
+  ...(info === null && !held && { missing }),
 });
 
 const FILE_MISSING = "A file from this message is missing.";
@@ -67,12 +82,16 @@ export function WaitingSends({ waiting, ...chat }: Chat & { waiting: readonly Wa
   // asked for here, and stays.
   useEffect(() => {
     if (box) return;
-    const ask = ({ id }: KeptSend) => bridge.invoke({ type: "findSent", key: taskKey, sendId: id });
+    const ask = (send: KeptSend) => bridge.invoke(askOf(taskKey, send));
     return recoverSends(
       names.split("\n"),
       connected,
       ask,
-      (send, became) => (became.found === "sent" ? null : (send.said ?? whyCameBack(became))),
+      (send, became) => {
+        if (became.found !== "sent") return send.said ?? whyCameBack(became);
+        letGoIds(heldOf(send.files), bridge);
+        return null;
+      },
       () => {},
     );
   }, [bridge, names, taskKey, box, connected]);
@@ -114,8 +133,8 @@ function WaitingRow({ waiting: { name, send, asked }, ...chat }: Chat & { waitin
   );
   const drop = async () => {
     if (!(await endWaiting(name, send))) return;
-    const attachmentIds = send.files.flatMap(({ info }) => (info ? [info.id] : []));
-    if (attachmentIds.length > 0) void bridge.send({ type: "releaseAttachments", attachmentIds });
+    const engines = send.files.flatMap(({ info }) => (info ? [info.id] : []));
+    letGoIds([...engines, ...heldOf(send.files)], bridge);
   };
   return (
     <div className="turn" data-role="user" data-testid="waiting-send">
@@ -127,12 +146,17 @@ function WaitingRow({ waiting: { name, send, asked }, ...chat }: Chat & { waitin
       {replies.length > 0 && <SentReplyQuotes messageKey={send.id} quotes={replies} />}
       {send.files.length > 0 && (
         <div className="sent-files">
-          {send.files.map(({ name, bytes, info, missing = "gone" }, at) => (
+          {send.files.map((file, at) => (
             <p key={at} className="sent-file">
               <FileIcon aria-hidden="true" />
-              <span className="sent-file-name">{name}</span>
-              <span className="sent-file-size">{size(bytes)}</span>
-              {info === null && <span className="sent-file-note">{MISSING_CHIP[missing]}</span>}
+              <span className="sent-file-name">{file.name}</span>
+              <span className="sent-file-size">{size(file.bytes)}</span>
+              {file.info === null && !file.held && (
+                <span className="sent-file-note">{MISSING_CHIP[file.missing ?? "gone"]}</span>
+              )}
+              {file.held && file.unkept && (
+                <span className="sent-file-note">{unkeptNote(file.unkept)}</span>
+              )}
             </p>
           ))}
         </div>

@@ -19,7 +19,12 @@ import { spawn, spawnSync } from "node:child_process";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { ScriptedAgent, type AgentAdapter, type OpenSessionInput } from "@clawtrate/agents";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type OpenSessionInput,
+  type PermissionMode,
+} from "@clawtrate/agents";
 import { MAX_MOVE_REASON_CHARS } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocketServer } from "ws";
@@ -224,11 +229,15 @@ const archivedOf = async (peer: Peer, botId: string) =>
   ).tasks;
 
 /** An agent whose every session answers `text` once; each session's input is kept. */
-function answering(text: string, opened: OpenSessionInput[] = []): AgentAdapter {
+function answering(
+  text: string,
+  opened: OpenSessionInput[] = [],
+  permissionModes: readonly PermissionMode[] = ["read-only", "ask", "auto-edit", "full-access"],
+): AgentAdapter {
   const program = () =>
     new ScriptedAgent({
       turns: [[{ type: "say", pieces: [text] }]],
-      capabilities: { permissionModes: ["read-only", "ask", "auto-edit", "full-access"] },
+      capabilities: { permissionModes },
     });
   return {
     kind: "scripted",
@@ -329,11 +338,11 @@ async function thisComputerAndHome(options: { joined: boolean }) {
     machineId = readWork(work).home!.id;
   }
   const atWork: OpenSessionInput[] = [];
-  const startLink = (own: OwnBots = current.mac.running.own!) => {
+  const startLink = (own: OwnBots = current.mac.running.own!, modes?: PermissionMode[]) => {
     const stop = new AbortController();
     const running = startWork({
       home: work,
-      agents: new Map([["codex", answering("On this Mac.", atWork)]]),
+      agents: new Map([["codex", answering("On this Mac.", atWork, modes)]]),
       env: { PATH: "/usr/bin", HOME: "/machine/own" },
       signal: stop.signal,
       own,
@@ -1522,6 +1531,18 @@ describe("moving this computer's bots to the engine it joined", () => {
     return { id: landing!.id, folder };
   }
 
+  it("a bot that asks, moved from a computer whose agent can't do that yet, keeps asking and its main chat says so and why", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const link = at.startLink(undefined, ["read-only", "full-access"]);
+    await at.allowed();
+    const [moved] = await link.running.move([at.wren]);
+    expect(await wrenAtHome(at)).toMatchObject([{ permissions: "ask" }]);
+    const said = await messagesOf(at.home.me, (await mainOf(at, moved!.botId)).id);
+    const now =
+      "Wren's runs don't start yet, because asking before changes doesn't work with Codex on Windows.";
+    expect(said.at(-1)).toEqual({ ...MOVED, text: `${MOVED.text} ${now}` });
+  });
+
   it.each(["removed", "deleted"])(
     "#2531: a move that stopped starts again from the bot's own folder and brings all of it, also with what came first %s at home",
     async (how) => {
@@ -2323,10 +2344,19 @@ describe("moving this computer's bots to the engine it joined", () => {
       return thisComputerAndHome({ joined: true });
     };
 
+    /** Whether this run's disk keeps both names as two files, as a Mac's default disk doesn't. */
+    const holdsBoth = (a: string, b: string) => {
+      const folder = tempDir("move-names-");
+      writeFileSync(join(folder, a), "");
+      return !existsSync(join(folder, b));
+    };
+
     it("#6118: a bot with spaces and accents in its files' names moves whole to a home on Windows, two ways to write an accent as two files", async () => {
       const at = await windowsHome();
       const names = [
-        ...["memory/Meeting notes.md", "memory/Caf\u00e9.md", "memory/Cafe\u0301.md"],
+        ...["memory/Meeting notes.md", "memory/Caf\u00e9.md"],
+        // A bot on a disk that takes the two ways as one name can't have both.
+        ...(holdsBoth("Caf\u00e9.md", "Cafe\u0301.md") ? ["memory/Cafe\u0301.md"] : []),
         ...["memory/My trip/\u65e5\u8a18.md", "skills/Tide tables/SKILL.md"],
       ];
       for (const name of names) putFile(at, name, `This is ${name}.`);
@@ -2337,16 +2367,20 @@ describe("moving this computer's bots to the engine it joined", () => {
           expect(readFileSync(join(place, name), "utf8")).toBe(`This is ${name}.`);
     });
 
-    it("#6118: a home whose disk refuses some signs and tells capitals apart takes two names that differ only in capitals", async () => {
-      const at = await windowsHome({ tellsCaseApart: true });
-      const names = ["memory/Notes.md", "memory/notes.md"];
-      for (const name of names) putFile(at, name, `This is ${name}.`);
-      const { botId } = await movedHome(at);
-      for (const name of names)
-        expect(readFileSync(join(at.homeHome, "bots", botId, name), "utf8")).toBe(
-          `This is ${name}.`,
-        );
-    });
+    // A bot on a disk that ignores capitals can't have both, and the home here couldn't keep them.
+    it.runIf(holdsBoth("Notes.md", "notes.md"))(
+      "#6118: a home whose disk refuses some signs and tells capitals apart takes two names that differ only in capitals",
+      async () => {
+        const at = await windowsHome({ tellsCaseApart: true });
+        const names = ["memory/Notes.md", "memory/notes.md"];
+        for (const name of names) putFile(at, name, `This is ${name}.`);
+        const { botId } = await movedHome(at);
+        for (const name of names)
+          expect(readFileSync(join(at.homeHome, "bots", botId, name), "utf8")).toBe(
+            `This is ${name}.`,
+          );
+      },
+    );
 
     it("#6118: a name Windows refuses stays with its bot when the home is on Windows, and the move names the file", async () => {
       const at = await windowsHome();
@@ -2372,6 +2406,9 @@ describe("moving this computer's bots to the engine it joined", () => {
       );
       const alike = ["memory/\u00c9t\u00e9.md", "memory/\u00e9t\u00e9.md"];
       const [first] = alike.map((name) => putFile(at, name, "Kept."));
+      // A disk that ignores capitals keeps the first alone; its folder lists both, as one that holds both does.
+      listsToo = { folder: dirname(first!), name: basename(alike[1]!) };
+      onTestFinished(() => void (listsToo = undefined));
       rmSync(join(at.macHome, "bots", at.wren, "references/plan."));
       await expect(link.running.move([at.wren])).rejects.toThrow("differ only in capitals");
       await stillHere(at);

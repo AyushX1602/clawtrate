@@ -93,6 +93,25 @@ type Host = {
   was: ClawtrateState["connections"];
 };
 
+/** The engine reports that Otto's current model can't use a Google account. */
+const blockOtto = (page: Page) =>
+  page.evaluate(() => {
+    (window as unknown as Host).clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: state.bots.map((bot) =>
+        bot.id === "otto"
+          ? {
+              ...bot,
+              google: {
+                access:
+                  "Otto can't use your Google account on this model. Its maker may use chats to improve its AI.",
+              },
+            }
+          : bot,
+      ),
+    }));
+  });
+
 /** After the first access goes through, the next one's answer comes with the connection gone
  * (`dropped`), or with desk needing to sign in again (`away`). */
 const secondFails = (page: Page, how: "dropped" | "away") =>
@@ -199,6 +218,32 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(access(page, "Read calendar")).not.toBeChecked();
         await expect(page.getByTestId("access-send")).toHaveText("Off");
         await picture(page, name("updated"));
+      });
+
+      test("#5881: a bot that can't use Calendar stays selectable and a model change during Gmail review stops Allow", async ({
+        page,
+      }) => {
+        await connections(page, "on", theme);
+        await blockOtto(page);
+        await start(page).click();
+        await press(page, "Check availability");
+        const bot = select(page, "Bot");
+        await expect(bot).not.toHaveAccessibleName("Bot: Otto");
+        await pickFrom(bot, "Otto");
+        await expect(card(page).getByRole("alert")).toHaveText(
+          "Otto can't read Calendar on this model. Choose another bot.",
+        );
+        await expect(card(page).getByRole("button", { name: "Review access" })).toBeDisabled();
+        await picture(page, name("blocked-pick"));
+
+        await connections(page, "on", theme);
+        await review(page, "Prepare email drafts");
+        await blockOtto(page);
+        await expect(card(page).getByRole("alert")).toHaveText(
+          "Otto can't read Gmail on this model. Choose another bot.",
+        );
+        await expect(card(page).getByRole("button", { name: "Allow access" })).toBeDisabled();
+        await picture(page, name("blocked-review"));
       });
 
       test("#4249: with nothing missing it says so, and shows the account's page", async ({

@@ -23,13 +23,12 @@ import type { Payload } from "../src/types.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { addDevice, addPerson, testRecord } from "./helpers.ts";
-import { connected, FREE, hasRead, LIST, model, PAID, setup } from "./google-models-setup.ts";
+import { connected, DESK, FREE, hasRead, LIST, model, PAID, setup } from "./google-models-setup.ts";
 import { moveTo, otherComputer } from "./moved.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
 
-const HAS_READ =
-  "Otto has read your calendar, and this model's maker may use chats to improve its AI.";
-const HELD = `${HAS_READ} Make a new bot for it.`;
+const HELD =
+  "Otto may have seen your calendar, and this model's maker may use chats to improve its AI. To use this model, make a new bot.";
 const TURN_OFF =
   "Turn off Otto's Google access first. This model's maker may use chats to improve its AI.";
 const CANT =
@@ -38,11 +37,11 @@ const TOOL_CANT =
   "You can't use a Google account on this model. Its maker may use chats to improve its AI.";
 /** Of an agent no model of which may, by its name. */
 const heldFrom = (agent: string) =>
-  `Otto has read your calendar, and ${agent} may use chats to improve its AI. To use ${agent}, make a new bot.`;
+  `Otto may have seen your calendar, and ${agent} may use chats to improve its AI. To use ${agent}, make a new bot.`;
 const turnOffFor = (agent: string) =>
   `Turn off Otto's Google access first. ${agent} may use chats to improve its AI.`;
 const wontRun = (on: string, change = "model") =>
-  `Otto has read your calendar, so it can't run on ${on}. Choose another ${change}.`;
+  `Otto may have seen your calendar, so it can't run on ${on}. Choose another ${change}.`;
 
 const RUNS_ELSEWHERE =
   "Another of your chats is running on a model that can't use a Google account. Try again when it has finished.";
@@ -158,9 +157,9 @@ describe("the mark a read leaves", () => {
     const s = await setup();
     const why = () => s.refusal("bot.update", { botId: "otto", model: FREE });
     s.record.markGmailRead("otto");
-    expect(why()).toBe(HELD.replace("your calendar", "your mail"));
+    expect(why()).toBe(HELD.replace("your calendar", "your Gmail"));
     hasRead(s);
-    expect(why()).toBe(HELD.replace("your calendar", "your mail and calendar"));
+    expect(why()).toBe(HELD.replace("your calendar", "your Gmail and calendar"));
   });
 
   it("#5570: a copy of a marked bot is marked, also when its source reads while it is made", async () => {
@@ -569,6 +568,33 @@ describe("what the app is told", () => {
       return { otto: bots.find((each) => each.id === "otto")!, of };
     }
   }
+
+  it("#5881: a refused calendar request still holds the bot after access is off and the engine reopens", async () => {
+    const s = await connected();
+    const taskId = s.chat();
+    expect(s.grant("calendar-read")).toBeNull();
+    s.fake.apiStatus = 403;
+    expect(await s.call("read_calendar", {}, taskId)).toEqual({
+      refused: true,
+      text: `Google refused the request on ${DESK}.`,
+    });
+    expect(s.fake.api).toHaveLength(1);
+    expect(s.record.readers()["connection.log"]!({ connectionId: s.connectionId })).toMatchObject({
+      value: { entries: [{ capability: "calendar-read", outcome: "failed" }] },
+    });
+    expect(s.grant("calendar-read", "off")).toBeNull();
+
+    const again = await setup({ path: s.path });
+    again.record.markLoggedReads();
+    expect(again.record.view((state) => state.googleAccessOn("otto"))).toBe(false);
+    expect(again.reads()).toEqual(["calendar"]);
+    expect(again.record.view((state) => state.googleReadIn(taskId))).toEqual(["calendar"]);
+    expect(again.refusal("bot.update", { botId: "otto", model: FREE })).toBe(HELD);
+    expect((await shown(again)).otto.google).toEqual({
+      choice: HELD,
+      agents: { kiro: heldFrom("Kiro") },
+    });
+  });
 
   it("#5570: nothing of a bot this isn't about, and the reason of one it is", async () => {
     const s = await setup();

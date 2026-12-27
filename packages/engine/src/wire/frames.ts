@@ -1399,7 +1399,9 @@ export type TaskLine =
    * `bot-moved`: the bot arrived here, in its main chat once, from the computer called `from` then,
    * where it keeps working. The rest is as it arrived: its `permissions`, or the name of its agent
    * (`decides`) where that decides by itself when it asks; whether it had `rules` or an Ask first
-   * list, and how many of its `routines` were on.
+   * list, and how many of its `routines` were on. `notYet`: its agent by name, where its runs
+   * didn't start because it can't ask before changes there yet, and `limited` where that computer
+   * doesn't allow full access either. `others`: whoever is sent it can't change the bot.
    */
   | {
       kind: "bot-moved";
@@ -1409,6 +1411,9 @@ export type TaskLine =
       decides?: string;
       rules?: true;
       routines: number;
+      notYet?: string;
+      limited?: true;
+      others?: true;
     }
   /**
    * `run-setting-changed`: the task's bot changed its own effort with `set_effort`, or turned its
@@ -2718,6 +2723,7 @@ export const INSTRUCTIONS_CONTROL_REFUSED =
 export const SOUL_CONTROL_REFUSED =
   "A bot's soul cannot hold a control character other than a tab or a line break.";
 
+/** `path` as it is shown (`fromHome`). */
 export function missingFolderWords(name: string, path: string) {
   const title = `${name}'s folder is missing.`;
   const reason = `Put it back at ${path}, or remove ${name}.`;
@@ -2884,7 +2890,10 @@ export interface CanAsk {
 export interface ShellBot {
   /** Creation sequence, zero for bots predating account history. */
   botSequence?: number;
-  /** The expected path on the engine's machine, only while the bot's folder is missing. */
+  /**
+   * Where the bot's folder should be on the engine's machine, only while it is missing, as a person
+   * is shown it: in short from their own folder (`~`, `%USERPROFILE%`). Never a path to open.
+   */
   missingFolder?: string;
   canUseMac?: boolean;
   /** Beside `canUseMac`, from an engine that keeps it: what the bot may do on that Mac. */
@@ -2899,6 +2908,8 @@ export interface ShellBot {
   agent: BotAgent;
   /** With a team, to a Member: the engine takes no message of theirs for this bot. */
   cantChat?: true;
+  /** Beside `cantChat`: why, where the bot runs for nobody yet, and whom to ask. */
+  cantChatWhy?: string;
   /**
    * With a team, to the owner and Managers: no Member can use this bot, and an update of its agent's
    * program where the bot works is all that is missing. None where that wouldn't open it.
@@ -2909,8 +2920,8 @@ export interface ShellBot {
   /**
    * Of the rule that only bots on some models can use a Google account, for a viewer that manages
    * bots, in the engine's words. `choice`: why it can't be given a model or a subscription marked
-   * `noGoogle`, which it can't as it has read an account or its access to one is on; `agents`, the
-   * same of each agent none of whose models it can have. `access`, for the owner alone: why
+   * `noGoogle`, which it can't as it may have seen an account or its access to one is on; `agents`,
+   * the same of each agent none of whose models it can have. `access`, for the owner alone: why
    * its access can't be turned on, on the model it has now. With a team, only the person whose
    * accounts these are is told why; anyone else, that it can't. Absent where neither holds, and
    * from an older engine.
@@ -3434,6 +3445,8 @@ export interface ShellAgent {
    * Absent from an engine from before it.
    */
   canAskFirst?: boolean;
+  /** On this computer its bots can't ask before changes yet: one that is to doesn't run. */
+  asksNotYet?: true;
   /** Whether this engine may run `installCommand` and start the sign-in here. */
   canInstall: boolean;
   canSignIn: boolean;
@@ -4118,6 +4131,15 @@ export interface DeviceMarkAccess {
 }
 
 /**
+ * The agents whose bots can't ask before changes on a machine yet (`ShellAgent.asksNotYet`).
+ * `limited`: that machine doesn't let a bot have full access either, so none of theirs runs there.
+ */
+export interface AsksNotYetThere {
+  agents: BotAgent[];
+  limited?: true;
+}
+
+/**
  * A machine bots work on, as the shell carries it to a connection with `manage`: as
  * `machines.list` gives it, and while it is linked, each agent its build offers with the state of
  * that agent's own sign-in there, once it has said them: absent before, and always from a machine
@@ -4133,6 +4155,8 @@ export interface ShellMachine extends DeviceSummary {
      */
     tooOldToAsk?: string[];
   }[];
+  /** As it last said, also while it is away; absent for none, and from older engines. */
+  asksNotYet?: AsksNotYetThere;
   /** It brings its own engine's bots here now (`MachineHub.bringing`); absent from older engines. */
   bringing?: true;
   /**
@@ -4738,8 +4762,12 @@ export type ServerFrame =
        */
       google?: GoogleOffer;
       replyQuotes?: true;
+      /** `agent.sign-in.away` accepts an app's `attempt`, which alone names it for its starter's stop. */
+      signInAttempts?: true;
       /** `device.push.set` takes `offKinds`: an engine without it refuses the whole set. */
       pushKinds?: true;
+      /** And `botCode`: an engine without it refuses the whole set too. */
+      pushBotCode?: true;
       /**
        * A deleted routine is kept for an hour and `checkin.restore` puts it back: an app deletes at
        * once with Undo. An engine without it deletes for good, and an app confirms first.
