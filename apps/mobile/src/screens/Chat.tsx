@@ -3034,6 +3034,9 @@ export function Chat({
               following.current = end && openedEvent.current === null;
               setAtEnd(end);
               scrollY.current = contentOffset.y;
+              // The list places a row that measures anew at once, but its move to keep the reader
+              // there comes as this scroll, which can land after the pin settled against the old one.
+              if (pin.current && !moving.current) settlePinSoon();
               if (contentOffset.y < EARLIER_AT) askEarlier(false);
               place.current = readingPlace(
                 laidOut(),
