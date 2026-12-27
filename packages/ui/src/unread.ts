@@ -56,8 +56,12 @@ export function unreadReplies(
   const replies = [];
   for (const bot of bots) {
     for (const task of tasksByBot[bot.id] ?? []) {
-      // A reply handed back by another bot can leave the original chat idle.
-      const replied = task.status === "done" || (task.status === "idle" && !task.waitsForReset);
+      // An answer from another bot can arrive while this bot still works.
+      const working = task.status === "running" || task.status === "queued";
+      const replied =
+        task.status === "done" ||
+        (task.status === "idle" && !task.waitsForReset) ||
+        (working && !task.replyInProgress);
       if (
         task.key === onScreenKey ||
         !isUnread(task, seen) ||
@@ -68,7 +72,7 @@ export function unreadReplies(
         waitsForPerson(task)
       )
         continue;
-      if (task.status === "running" || task.status === "queued") {
+      if (working) {
         // An older engine or a long list can omit openRequests. Wait for the chat in that case.
         const chat = transcripts[task.key];
         if (chat && transcriptInSync(connection, chat)) {

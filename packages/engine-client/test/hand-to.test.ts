@@ -173,7 +173,14 @@ describe("a message sent straight to another bot (#4324)", () => {
     );
     expect(me.client.record(key)!.turns.map((turn) => turn.status)).toEqual(["running"]);
     expect(agent.steered).toEqual([]);
+    const answer = await until(me.client, (state) =>
+      state.tasksByBot[ada]?.find((task) => task.key === key && task.unread),
+    );
+    const state = me.client.state;
+    const replies = unreadReplies(state.bots, state, {}, null);
     release();
+    expect(answer).toMatchObject({ status: "running", preview: REPLY });
+    expect(replies.map(({ task }) => task.key)).toContain(key);
   });
 
   it("#4324: at that bot's daily run limit it is answered, as a message written to that bot is, and each run counts", async () => {

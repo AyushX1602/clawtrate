@@ -49,6 +49,13 @@ it("#6366: Unread includes my marks in shared chats and keeps decisions separate
     { bot, task: marked },
   ]);
 
+  for (const status of ["running", "queued"] as const) {
+    const whole = { ...mine, status, openRequests: [] };
+    const partial = { ...whole, key: "partial", replyInProgress: true as const };
+    const working = { ...state, tasksByBot: { otto: [whole, partial] } };
+    expect(unreadReplies([bot], working, {}, null)).toEqual([{ bot, task: whole }]);
+  }
+
   const chat: Transcript = {
     ...emptyActivity,
     sessionKey: unknown.key,

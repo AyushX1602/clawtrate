@@ -209,8 +209,8 @@ test("#6366: two routine runs with the same name show when each ran", async ({ p
   expect(labels.length).toBeGreaterThan(1);
   expect(new Set(labels).size).toBe(labels.length);
   const visible = await runs
-    .locator(".s-second")
-    .evaluateAll((lines) => lines.filter((line) => line.scrollWidth <= line.clientWidth).length);
+    .locator(".s-second .s-meta")
+    .evaluateAll((times) => times.filter((time) => time.scrollWidth <= time.clientWidth).length);
   expect(visible).toBe(labels.length);
 });
 
