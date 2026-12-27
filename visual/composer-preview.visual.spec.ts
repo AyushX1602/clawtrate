@@ -219,10 +219,10 @@ test.describe("an attached picture's thumbnail", () => {
     await expect(shown.locator(":scope > svg.icon")).toHaveCount(0);
     await expect(shown.locator("b")).toHaveCount(0);
     await expect(preview).toHaveAttribute("alt", "");
-    await expect(preview).toHaveAttribute("title", "harbour.png, 1 KB");
+    await expect(preview).toHaveAttribute("title", "harbour.png, 814 B");
     // Exactly the chip's words as before, once, after the thumbnail's own button (#1369).
     expect(await shown.ariaSnapshot()).toBe(
-      '- listitem:\n  - button "Open harbour.png larger"\n  - text: harbour.png 1 KB\n  - button "Remove harbour.png"',
+      '- listitem:\n  - button "Open harbour.png larger"\n  - text: harbour.png 814 B\n  - button "Remove harbour.png"',
     );
     await page.evaluate(() => (window as unknown as { letHostTake: () => void }).letHostTake());
     await expect(shown).not.toHaveAttribute("aria-busy", "true");
@@ -349,7 +349,7 @@ test.describe("an attached picture's thumbnail", () => {
     await expect(broken).not.toHaveAttribute("data-preview");
     await expect(broken.locator(":scope > svg.icon")).toBeVisible();
     await expect(broken.locator("b")).toHaveText("broken.png");
-    await expect(broken.locator("span")).toHaveText("1 KB");
+    await expect(broken.locator("span")).toHaveText("20 B");
     await expect(broken).not.toHaveAttribute("data-tone", "danger");
     expect((await box(broken)).height).toBe(28);
     await expect(page.locator(".composer-shelf [role=alert]")).toHaveCount(0);

@@ -92,6 +92,7 @@ import {
   writeWords,
   type Written,
 } from "./secret-draft.ts";
+import { toldApartFiles } from "./same-name-files.ts";
 import { shownStamp } from "./stamp.ts";
 import {
   draftAnew,
@@ -137,7 +138,7 @@ import {
 } from "./kept-sends.ts";
 import { onLinkWords, takeLinkWords } from "./link-words.ts";
 import { holdRecording } from "./unsent-here.ts";
-import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
+import { attachedSize, DEFAULT_LIMITS, messageRefusal, refusalFor } from "./file-limits.ts";
 import { atStart } from "./format.ts";
 import {
   ArrowUpIcon,
@@ -1930,6 +1931,7 @@ export function Composer({
     (file.preview !== null || file.drawing !== null) &&
     refusalOf(file) === null &&
     unkeptNote(file.unkept) === null;
+  const twins = toldApartFiles(files);
   const uploading = files.some(pending);
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
@@ -3208,6 +3210,7 @@ export function Composer({
               key: `${file.name}:${file.size}:${Math.random().toString(36).slice(2)}`,
               name: file.name,
               bytes: file.size,
+              changed: file.lastModified,
               mimeType: file.type || "application/octet-stream",
               file,
               info: null,
@@ -3936,76 +3939,94 @@ export function Composer({
                     </li>
                   );
                 })}
-                {files.map((file) => (
-                  <li
-                    key={file.key}
-                    className="chip"
-                    data-tone={refusalOf(file) ? "danger" : undefined}
-                    data-note={!refusalOf(file) && file.unkept ? "" : undefined}
-                    data-preview={asTile(file) ? "" : undefined}
-                    aria-busy={
-                      pending(file) ||
-                      (keepsFilesAway(gateway) && savingFile(file, bridge)) ||
-                      undefined
-                    }
-                  >
-                    {asTile(file) ? (
-                      <>
-                        {file.preview ? (
-                          <OpenableAttachment
-                            name={file.name}
-                            mimeType={file.mimeType}
-                            picture={file.picture}
-                            opened={file.opened ?? null}
-                            onGone={() => {
-                              const title = ARTIFACT_WORDS.failed(file.name);
-                              // Said once, however often it is pressed.
-                              if (!notices.some((notice) => notice.title === title))
-                                onNotice({ title, reason: null });
-                            }}
-                          >
-                            <img
-                              className="chip-preview"
-                              src={file.preview}
-                              alt=""
-                              // Its title is for the pointer; a screen reader reads the tile's words.
-                              aria-hidden="true"
-                              title={`${file.name}, ${size(file.bytes)}`}
-                              data-testid="chip-preview"
-                            />
-                          </OpenableAttachment>
-                        ) : (
-                          <span className="chip-preview" data-testid="chip-drawing" />
-                        )}
-                        <span className="visually-hidden">{`${file.name} ${size(file.bytes)}`}</span>
-                      </>
-                    ) : (
-                      <>
-                        <FileIcon />
-                        <b>{file.name}</b>
-                        <span>
-                          {refusalOf(file) ?? unkeptNote(file.unkept) ?? size(file.bytes)}
-                        </span>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      className="chip-remove"
-                      aria-label={`Remove ${file.name}`}
-                      onClick={() => {
-                        // What the host holds for it is free again at once.
-                        if (file.info && !file.missing)
-                          void bridge.send({
-                            type: "releaseAttachments",
-                            attachmentIds: [file.info.id],
-                          });
-                        setFiles((current) => current.filter((each) => each.key !== file.key));
-                      }}
+                {files.map((file, at) => {
+                  const twin = twins[at];
+                  const named = twin ? `${file.name}, ${twin.place}` : file.name;
+                  const apart = twin && [twin.place, twin.changed].filter(Boolean).join(" · ");
+                  return (
+                    <li
+                      key={file.key}
+                      className="chip"
+                      data-tone={refusalOf(file) ? "danger" : undefined}
+                      data-note={!refusalOf(file) && file.unkept ? "" : undefined}
+                      data-preview={asTile(file) ? "" : undefined}
+                      data-twin={twin ? "" : undefined}
+                      aria-busy={
+                        pending(file) ||
+                        (keepsFilesAway(gateway) && savingFile(file, bridge)) ||
+                        undefined
+                      }
                     >
-                      <CloseIcon />
-                    </button>
-                  </li>
-                ))}
+                      {asTile(file) ? (
+                        <>
+                          {file.preview ? (
+                            <OpenableAttachment
+                              name={named}
+                              mimeType={file.mimeType}
+                              picture={file.picture}
+                              opened={file.opened ?? null}
+                              onGone={() => {
+                                const title = ARTIFACT_WORDS.failed(named);
+                                // Said once, however often it is pressed.
+                                if (!notices.some((notice) => notice.title === title))
+                                  onNotice({ title, reason: null });
+                              }}
+                            >
+                              <img
+                                className="chip-preview"
+                                src={file.preview}
+                                alt=""
+                                // Its title is for the pointer; a screen reader reads the tile's words.
+                                aria-hidden="true"
+                                title={[file.name, apart, attachedSize(file.bytes)]
+                                  .filter(Boolean)
+                                  .join(", ")}
+                                data-testid="chip-preview"
+                              />
+                            </OpenableAttachment>
+                          ) : (
+                            <span className="chip-preview" data-testid="chip-drawing" />
+                          )}
+                          {twin && (
+                            <span className="chip-place" aria-hidden="true">
+                              {twin.place}
+                            </span>
+                          )}
+                          <span className="visually-hidden">
+                            {[file.name, apart, attachedSize(file.bytes)].filter(Boolean).join(" ")}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <FileIcon />
+                          <b>{file.name}</b>
+                          {apart && <span className="chip-apart">{apart}</span>}
+                          <span>
+                            {refusalOf(file) ?? unkeptNote(file.unkept) ?? attachedSize(file.bytes)}
+                          </span>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className="chip-remove"
+                        aria-label={`Remove ${file.name}${apart ? `, ${apart}` : ""}`}
+                        onClick={() => {
+                          // What the host holds for it is free again at once.
+                          if (file.info && !file.missing)
+                            void bridge.send({
+                              type: "releaseAttachments",
+                              attachmentIds: [file.info.id],
+                            });
+                          setFiles((current) => current.filter((each) => each.key !== file.key));
+                          if (twin) onAnnounce(`Removed ${named}`);
+                          focusRef.current?.focus();
+                        }}
+                      >
+                        <CloseIcon />
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
               {tooMuch && <p className="attachments-note">{refusalReason}</p>}
             </div>

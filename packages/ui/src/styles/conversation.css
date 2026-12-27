@@ -1449,6 +1449,19 @@ button.status-line[data-tool]:hover > .status-meter {
   outline-offset: -1px;
 }
 
+/* A picture's place among those of its name, on its foot. A press on it opens the picture. */
+.chip .chip-place {
+  position: absolute;
+  bottom: var(--space-1);
+  left: var(--space-1);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  color: var(--text);
+  font-size: var(--text-xs);
+  pointer-events: none;
+}
+
 /* The thumbnail opens the picture larger, as a picture in the conversation does (#1369). */
 .chip[data-preview] .picture-open {
   border-radius: inherit;
@@ -1495,6 +1508,25 @@ button.status-line[data-tool]:hover > .status-meter {
 
 .chip[data-note] span {
   white-space: normal;
+}
+
+/* What tells a file from another of its name takes a second line there too; its size never does. */
+@container main (max-width: 560px) {
+  .chip[data-twin]:not([data-preview]) {
+    height: auto;
+    min-height: 28px;
+    padding-block: var(--space-1);
+  }
+
+  .chip[data-twin] b {
+    flex-shrink: 0;
+    max-width: 45%;
+  }
+
+  .chip .chip-apart,
+  .chip[data-twin][data-tone="danger"] span {
+    white-space: normal;
+  }
 }
 
 /* A refused chip, a file's or a thread link's, reads as refused at a glance: a hairline edge and

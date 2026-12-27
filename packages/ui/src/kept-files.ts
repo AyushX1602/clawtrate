@@ -25,6 +25,8 @@ export type Attached = {
   key: string;
   name: string;
   bytes: number;
+  /** When the file was last changed, as this device had it: it tells files of one name apart. */
+  changed?: number;
   /** Its type, as the request will name it. */
   mimeType: string;
   /** The file itself, while the host does not hold it: handed over once the limits admit it. */
