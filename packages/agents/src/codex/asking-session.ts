@@ -22,8 +22,8 @@ export class AskingSession implements AgentSession {
   #resume: string | undefined;
   #state: SessionEvent | undefined;
   readonly #listeners = new Map<(event: AgentEvent) => void, () => void>();
-  /** The message whose settings are being read, and whether a Stop came meanwhile. */
-  #starting: { stopped: boolean } | undefined;
+  /** Aborted by a Stop while a message's settings are read, or its Codex starts anew. */
+  #starting: AbortController | undefined;
   readonly #closed = new AbortController();
 
   constructor(session: CodexSession, resume: string | undefined, openAnew: OpenAnew) {
@@ -51,35 +51,49 @@ export class AskingSession implements AgentSession {
 
   async startTurn(input: TurnInput): Promise<void> {
     if (this.#starting) throw new Error("a turn is still starting");
-    const starting = (this.#starting = { stopped: false });
+    const { signal } = (this.#starting = new AbortController());
+    let open = true;
     try {
-      if (!(await this.#session.stillAsks())) await this.#startAnew();
+      if (!(await this.#session.stillAsks()) && !signal.aborted)
+        open = await this.#startAnew(signal);
     } finally {
       this.#starting = undefined;
     }
-    if (starting.stopped)
-      return this.#tell({ type: "turn_ended", turnId: input.turnId, outcome: "stopped" });
+    if (signal.aborted) {
+      this.#tell({ type: "turn_ended", turnId: input.turnId, outcome: "stopped" });
+      // Its Codex was ended to start anew: the next message opens the conversation again.
+      if (!open) this.#tell({ ...this.#state, type: "session", status: "closed" });
+      return;
+    }
     await this.#session.startTurn(input);
     this.#resume = this.#session.conversation;
   }
 
-  /** The conversation goes on in another Codex once the one before has ended. */
-  async #startAnew(): Promise<void> {
+  /**
+   * The conversation goes on in another Codex once the one before has ended. A Stop ends the wait
+   * for either at once, and false says the session is closed then, with nothing given.
+   */
+  async #startAnew(stop: AbortSignal): Promise<boolean> {
     const before = this.#session;
-    for (const stop of this.#listeners.values()) stop();
+    for (const unfollow of this.#listeners.values()) unfollow();
+    const off = AbortSignal.any([this.#closed.signal, stop]);
+    const cut = new Promise<void>((resolve) => off.addEventListener("abort", () => resolve()));
     try {
       await before.close();
-      await before.ended();
-      this.#closed.signal.throwIfAborted();
-      const after = await this.#openAnew(this.#resume, this.#closed.signal);
-      if (this.#closed.signal.aborted) await after.close();
-      this.#closed.signal.throwIfAborted();
+      await Promise.race([before.ended(), cut]);
+      off.throwIfAborted();
+      const after = await this.#openAnew(this.#resume, off);
+      if (off.aborted) await after.close();
+      off.throwIfAborted();
       this.#session = after;
     } catch (error) {
+      // Its turn is said stopped before the session closed, which would end it as failed.
+      if (stop.aborted) return false;
       this.#tell({ ...this.#state, type: "session", status: "closed" });
       throw error;
     }
     for (const listener of [...this.#listeners.keys()]) this.#follow(listener);
+    return true;
   }
 
   #tell(event: AgentEvent) {
@@ -91,7 +105,7 @@ export class AskingSession implements AgentSession {
   }
 
   async interruptTurn(): Promise<void> {
-    if (this.#starting) this.#starting.stopped = true;
+    if (this.#starting) this.#starting.abort();
     else await this.#session.interruptTurn();
   }
 
