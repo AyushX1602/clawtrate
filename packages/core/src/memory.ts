@@ -117,17 +117,17 @@ export type MemoryList = { files: MemoryFile[]; notesError: string | null; trunc
  * row's Undo names (`undoForgottenMemory`). Null for any other call, or one that failed.
  */
 export function forgottenItem(
-  step: Pick<Step, "engineTool" | "engineTitle" | "status"> | undefined,
+  step: Pick<Step, "engineTool" | "engineTitle" | "status" | "toolCallId"> | undefined,
   turnId: string | undefined,
   taskKey: string,
   state: Pick<ClawtrateState, "tasksByBot">,
-): { botId: string; turnId: string; text: string } | null {
+): { botId: string; turnId: string; itemId: string; text: string } | null {
   if (step?.engineTool !== "forget" || step.status !== "done" || !step.engineTitle) return null;
   const task = Object.values(state.tasksByBot)
     .flat()
     .find((each) => each.key === taskKey);
-  if (task === undefined || turnId === undefined) return null;
-  return { botId: task.botId, turnId, text: step.engineTitle };
+  if (task === undefined || turnId === undefined || !step.toolCallId) return null;
+  return { botId: task.botId, turnId, itemId: step.toolCallId, text: step.engineTitle };
 }
 
 /** What Undo on a "Forgot" row says once the item is back. */
