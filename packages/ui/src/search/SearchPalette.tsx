@@ -1260,7 +1260,12 @@ export function SearchPalette({
           name: taskRowName(title, bot.name, when),
           lead: <Avatar bot={bot} />,
           first: title,
-          second: when ? `${bot.name} · ${when}` : bot.name,
+          second: (
+            <>
+              <span className="s-title">{bot.name}</span>
+              {when && <span className="s-meta"> · {when}</span>}
+            </>
+          ),
           open: () => {
             if (bridge.getState() !== unreadState) return;
             onOpen({ kind: "task", botId: bot.id, key: task.key });

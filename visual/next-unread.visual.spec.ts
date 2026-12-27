@@ -173,6 +173,7 @@ test("#6366: Unread follows hidden bots on this device until the shared sidebar 
 });
 
 test("#6366: two routine runs with the same name show when each ran", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 690 });
   await openFixture(
     page,
     "scene=rail-write&bot=quartermaster&task=agent:quartermaster:school-supplies&panel=closed",
@@ -180,12 +181,21 @@ test("#6366: two routine runs with the same name show when each ran", async ({ p
   await page.evaluate(() => {
     (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
       ...state,
+      bots: state.bots.map((bot) =>
+        bot.id === "otto"
+          ? { ...bot, name: "Otto for all three garden centres and the warehouse" }
+          : bot,
+      ),
       tasksByBot: {
         ...state.tasksByBot,
         otto: state.tasksByBot.otto!.map((task, i) => ({
           ...task,
           title: "Daily inventory",
-          routine: { id: "count", name: "Daily inventory", at: Date.now() - i * 86_400_000 },
+          routine: {
+            id: "count",
+            name: "Daily inventory",
+            at: Date.now() - 86_400_000 - i * 3_600_000,
+          },
           unread: true,
           status: "done",
         })),
@@ -198,6 +208,10 @@ test("#6366: two routine runs with the same name show when each ran", async ({ p
   const labels = await runs.allTextContents();
   expect(labels.length).toBeGreaterThan(1);
   expect(new Set(labels).size).toBe(labels.length);
+  const visible = await runs
+    .locator(".s-second")
+    .evaluateAll((lines) => lines.filter((line) => line.scrollWidth <= line.clientWidth).length);
+  expect(visible).toBe(labels.length);
 });
 
 test("#6366: Enter never follows a replacement, and typing leaves Unread for Search", async ({

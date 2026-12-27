@@ -243,7 +243,8 @@
   text-overflow: ellipsis;
 }
 /* Rule 7: the task's title is cut first; past the whole row, the time, then the sender. */
-.s-first:has(.s-meta) {
+.s-first:has(.s-meta),
+.s-second:has(.s-meta) {
   display: flex;
 }
 .s-title,
