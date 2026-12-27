@@ -119,6 +119,7 @@ import {
   letGoIds,
   limitPreviews,
   onFilesChanged,
+  savingFile,
   type Attached,
   storeFilesAgain,
 } from "./kept-files.ts";
@@ -3942,7 +3943,11 @@ export function Composer({
                     data-tone={refusalOf(file) ? "danger" : undefined}
                     data-note={!refusalOf(file) && file.unkept ? "" : undefined}
                     data-preview={asTile(file) ? "" : undefined}
-                    aria-busy={pending(file) || undefined}
+                    aria-busy={
+                      pending(file) ||
+                      (keepsFilesAway(gateway) && savingFile(file, bridge)) ||
+                      undefined
+                    }
                   >
                     {asTile(file) ? (
                       <>

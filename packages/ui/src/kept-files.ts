@@ -77,6 +77,14 @@ export const isOnlyHere = (file: Attached) =>
   !file.onEngine && (!file.onDisk || file.unkept !== undefined);
 /** One that waits on this device, and is still there. */
 export const isHere = (file: Attached) => !file.onEngine && !file.missing;
+/** The host can send this file, but hasn't confirmed a local copy for the next start. */
+export const savingFile = (file: Attached, from: Pick<ClawtrateBridge, "info"> | null) =>
+  from?.info.kind === "desktop" &&
+  isHere(file) &&
+  file.info !== null &&
+  !file.onDisk &&
+  !file.besideSecret &&
+  !file.unkept;
 /** Tells what a restart holds back for, and loses, of a draft's files (`holdFiles`). */
 export const holdFilesOf = (key: string, files: readonly Attached[]) => {
   const here = files.filter(isHere);
@@ -140,10 +148,7 @@ const LASTING: readonly {
     // Name a new local copy before asking the host to write it. The app can end between
     // the write and its answer. Only the answer counts as proof that the file is safe.
     lasts: (file) =>
-      isHere(file) &&
-      (file.onDisk === true ||
-        file.wasNamed === true ||
-        (host?.info.kind === "desktop" && !file.besideSecret && !file.unkept)),
+      isHere(file) && (file.onDisk === true || file.wasNamed === true || savingFile(file, host)),
     as: { onDisk: true },
   },
 ];
@@ -311,7 +316,7 @@ function storeFiles(): void {
         if (!there.includes(id) || !isNamed(id))
           markKept([id], { unkept: full.includes(id) ? "full" : "other" });
       })
-      .catch(() => {})
+      .catch(() => markKept([id], { unkept: "other" }))
       .finally(() => storing.delete(id));
   }
 }

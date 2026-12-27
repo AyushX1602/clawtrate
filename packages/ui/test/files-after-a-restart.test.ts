@@ -208,6 +208,11 @@ async function start(engine: string, dir: string | null) {
     const loses = () => Number(textOf(tree.root.findAll(({ type }) => type === "output")[0]!));
     return {
       chips,
+      busy: () =>
+        tree.root.findAll(
+          ({ type, props }) =>
+            type === "li" && props.className === "chip" && props["aria-busy"] === true,
+        ).length,
       words: () => readDraft(`engine:${engine}|${key}`),
       has: (words: string) =>
         JSON.stringify((tree as unknown as { toJSON(): unknown }).toJSON()).includes(words),
@@ -358,6 +363,7 @@ it("#6448: a file saved just before the app closes returns even if the box never
   await saved.promise;
   expect(inFolder(dir)).toHaveLength(1);
   expect(at.loses()).toBe(1);
+  expect(at.busy()).toBe(1);
   await first.quit();
 
   const next = await start(engine, dir);
@@ -365,6 +371,7 @@ it("#6448: a file saved just before the app closes returns even if the box never
   const back = await next.chat();
   expect(back.chips()).toHaveLength(1);
   expect(back.chips()[0]).toContain("map.txt");
+  expect(back.busy()).toBe(0);
   expect(next.sent).toEqual([]);
   await back.press();
   expect(next.sent).toEqual([{ text: "", files: ["South entrance"] }]);
@@ -372,6 +379,27 @@ it("#6448: a file saved just before the app closes returns even if the box never
   const last = await start(engine, dir);
   expect((await last.chat()).chips()).toEqual([]);
   await last.quit();
+});
+
+it("#6448: when the disk request fails the file warns until it is saved and sends once", async () => {
+  const minute = minutes();
+  const app = await start(engineId(), folder());
+  const at = await app.chat();
+  const spy = vi.spyOn(WindowFiles.prototype, "store").mockRejectedValue(new Error("Unavailable"));
+  onTestFinished(() => spy.mockRestore());
+  await at.add("plan.txt", "Rows one to four", "text/plain", false);
+  expect(at.busy()).toBe(0);
+  expect(at.loses()).toBe(1);
+  expect(at.chips()[0]).toContain(CLOSES);
+  spy.mockRestore();
+  await minute();
+  await waitUntil(() => at.loses() === 0, "the file on disk");
+  expect(at.chips()[0]).not.toContain(CLOSES);
+  expect(at.busy()).toBe(0);
+  expect(app.sent).toEqual([]);
+  await at.press();
+  expect(app.sent).toEqual([{ text: "", files: ["Rows one to four"] }]);
+  await app.quit();
 });
 
 it("#6428: a file that came back with its message is there after another restart, however soon that was", async () => {
