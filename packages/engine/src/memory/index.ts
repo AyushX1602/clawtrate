@@ -1520,6 +1520,9 @@ export function listMemory(
         scope: file.scope,
         ...(file.taskId === undefined ? {} : { taskId: file.taskId }),
         ...(shut && { cantChange: true as const }),
+        ...(isTooLarge(text, changeMemoryItem(text, item, null), item.start) && {
+          tooLarge: true as const,
+        }),
         file: file.path,
         text: item.text,
         source: known?.source ?? { by: "earlier" },
@@ -1857,6 +1860,16 @@ const removals = new WeakMap<EngineRecord, Map<string, Removed>>();
 const REMOVALS_MAX = 100;
 /** An item larger than this, as JSON, couldn't come back in one command of the app. */
 const CUT_MAX_BYTES = 48 * 1024;
+const TOO_LARGE = "This note is too large to forget here. Edit the original file to remove it.";
+/** Whether what goes from `content` when `next` is what stays, from `start` on, is larger than that. */
+const isTooLarge = (content: string, next: string, start: number): boolean => {
+  const length = content.length - next.length;
+  // JSON writes a character in six bytes at most.
+  return (
+    length * 6 + 2 > CUT_MAX_BYTES &&
+    Buffer.byteLength(JSON.stringify(content.slice(start, start + length))) > CUT_MAX_BYTES
+  );
+};
 
 const madeAt = ({ record }: MemoryPlace, botId: string): number | null =>
   record.view((state) => state.bot(botId)?.createdAt) ?? null;
@@ -1899,10 +1912,10 @@ export function removeItem(
           throw cantEdit(place, botId);
         }
         const { start } = item;
-        const text = content.slice(start, start + content.length - next.length);
-        if (Buffer.byteLength(JSON.stringify(text)) > CUT_MAX_BYTES) {
-          throw new BotError("too-large", asMessage("The memory exceeds the edit limit."));
+        if (isTooLarge(content, next, start)) {
+          throw new BotError("too-large", asMessage(TOO_LARGE));
         }
+        const text = content.slice(start, start + content.length - next.length);
         save?.reserve(key);
         const saved = place.record.memoryRows().kept(key).get(item.text) ?? {
           source: { by: "earlier" as const },
