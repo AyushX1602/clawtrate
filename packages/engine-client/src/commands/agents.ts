@@ -38,7 +38,7 @@ type Away = {
   signal: AbortSignal;
   stamp: GatewayStamp;
   attempt: string | undefined;
-  cancel?: () => void;
+  cancel?: () => Promise<void> | void;
   stopping?: Promise<void>;
   retry?: true;
   leave(): void;
@@ -85,8 +85,11 @@ function stopAway(client: EngineClient, page: Away): Promise<void> | void {
   // An engine without attempts is stopped by agent or subscription, on this connection alone: the
   // next welcome forgets the page. There a paired device can stop only its own sign-in.
   if (!attempt) {
-    forget(client, page);
-    return client.call("agent.sign-in.away.stop", page.target).then(() => {});
+    page.stopping = client
+      .call("agent.sign-in.away.stop", page.target)
+      .then(() => {})
+      .finally(() => forget(client, page));
+    return page.stopping;
   }
   if (!client.sendsNow()) {
     page.retry = true;
@@ -164,17 +167,31 @@ export const AGENT_COMMANDS = {
         ...chosen,
         ...(attempt && { attempt }),
       });
-      // A late legacy answer may belong to an attempt already replaced on another device.
+      // The stop goes at once, ahead of any other device's replacement, so a late answer never
+      // sends one. While an earlier sign-in of this client may run, this start is likely refused
+      // and a stop would end that one: then only a start that answers started is stopped.
       if (!attempt)
         page.cancel = () => {
-          page.stopping ??= start.then(
-            () => {},
-            () => {},
-          );
+          delete page.cancel;
+          if (!before.some((other) => pages.has(other) && !other.stopping))
+            return stopAway(client, page);
+          page.stopping = start
+            .then(
+              (answer) =>
+                (answer as AgentSignInStart).result === "started"
+                  ? client.call("agent.sign-in.away.stop", target)
+                  : undefined,
+              () => {},
+            )
+            .then(() => {})
+            .finally(() => forget(client, page));
+          return page.stopping;
         };
       const answer = (await start) as AgentSignInStart;
       delete page.cancel;
-      if (answer.result !== "started" || (!attempt && page.stopping)) forget(client, page);
+      // A legacy stop forgets its page once it settles: a press until then waits for it.
+      if (!attempt && page.stopping) return answer;
+      if (answer.result !== "started") forget(client, page);
       else if (pages.has(page)) {
         for (const old of before) if (!old.stopping) forget(client, old);
       }
@@ -182,7 +199,7 @@ export const AGENT_COMMANDS = {
     } catch (error) {
       if (!page.cancel && attempt && error instanceof OutcomeUnknownError && pages.has(page))
         page.leave();
-      else if (!attempt || !page.stopping) forget(client, page);
+      else if (!page.stopping) forget(client, page);
       throw error;
     }
   },

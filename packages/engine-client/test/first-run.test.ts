@@ -507,6 +507,32 @@ describe("the first-run page on the engine", () => {
     };
   };
 
+  it("#5929: on an older engine Cancel while a sign-in starts stops it once, and the next press waits for that stop", async () => {
+    const { app, stops, start, stop } = await olderEngine();
+    const calls = () =>
+      app.sockets.flatMap(({ sent }) => sent).filter(({ kind }) => kind === "agent.sign-in.away");
+    app.hold.when = (frame) =>
+      frame.t === "answer" &&
+      ((frame.value as AgentSignInStart)?.result === "started" || frame.id === stops()[0]?.id);
+    const first = start();
+    await expect.poll(() => app.hold.frames.length).toBe(1);
+    const stopped = stop();
+    await expect.poll(() => app.hold.frames.length).toBe(2);
+    expect(stops().map((frame) => frame.payload)).toEqual([{ agent: "codex" }]);
+    // The start's answer comes before the stop's: the next press still waits for the stop.
+    app.hold.frames[0]!.deliver();
+    expect(await first).toMatchObject({ result: "started" });
+    app.hold.when = null;
+    const retry = start();
+    await app.client.read("machines.list", {});
+    expect(calls()).toHaveLength(1);
+    app.hold.frames[1]!.deliver();
+    await stopped;
+    expect(await retry).toMatchObject({ result: "started" });
+    expect(calls()).toHaveLength(2);
+    expect(stops()).toHaveLength(1);
+  });
+
   it("#5929: on an older engine Cancel stops the open sign-in at once, never one a late answer replaced", async () => {
     const { run, app, target, stops, start, stop } = await olderEngine();
     app.hold.when = (frame) =>
@@ -514,31 +540,26 @@ describe("the first-run page on the engine", () => {
     const first = start();
     await expect.poll(() => app.hold.frames.length).toBe(1);
     await stop();
-    const retry = start();
-    const calls = () =>
-      app.sockets.flatMap(({ sent }) => sent).filter(({ kind }) => kind === "agent.sign-in.away");
-    expect(calls()).toHaveLength(1);
+    expect(stops()).toHaveLength(1);
     // The dismissed code may already have been replaced when its answer arrives.
-    await run.client.call("agent.sign-in.stop", { agent: "codex" });
     expect(await run.apply({ type: "signInAgent", ...target })).toMatchObject({
       result: "started",
     });
     app.hold.frames[0]!.deliver();
     expect(await first).toMatchObject({ result: "started" });
     app.hold.when = null;
-    expect(await retry).toMatchObject({ result: "failed", reason: "signing-in" });
-    expect(calls()).toHaveLength(2);
-    expect(stops()).toHaveLength(0);
+    expect(await start()).toMatchObject({ result: "failed", reason: "signing-in" });
+    expect(stops()).toHaveLength(1);
     await run.client.call("agent.sign-in.stop", { agent: "codex" });
     expect(await start()).toMatchObject({ result: "started" });
     await stop();
-    expect(stops().map((frame) => frame.payload)).toEqual([{ agent: "codex" }]);
+    expect(stops().map((frame) => frame.payload)).toEqual([{ agent: "codex" }, { agent: "codex" }]);
     expect(await start()).toMatchObject({ result: "started" });
     const other = createEngineSession(app.client);
     const refused = other.apply({ type: "signInAgent", ...target });
     await other.apply({ type: "stopAgentSignIn", ...target });
     expect(await refused).toMatchObject({ result: "failed", reason: "signing-in" });
-    expect(stops()).toHaveLength(1);
+    expect(stops()).toHaveLength(2);
   });
 
   it("#5929: on an older engine a Cancel after a reconnect never stops a replacement sign-in", async () => {
