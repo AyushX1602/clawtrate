@@ -157,7 +157,7 @@ export const computerUseWords = {
     `The first time a bot needs Screen Recording or Accessibility, its task offers to open System Settings on ${mac}. Only you can approve a macOS permission.`,
   macPermissions: "Mac permissions",
   recording: "Screen Recording",
-  recordingLine: "See what’s on the screen.",
+  recordingLine: "See the main display while it’s awake and the Mac is unlocked.",
   accessibility: "Accessibility",
   accessibilityLine: "Move the pointer, click and type.",
   approve: "Only you can approve a macOS permission. Choose one to open it in System Settings.",
@@ -186,6 +186,7 @@ export const computerUseWords = {
   close: "Close",
   done: "Done",
   givePermissions: "Give two macOS permissions",
+  macApp: "The Mac app runs on Apple silicon and Intel Macs with macOS 13 or later.",
   openSettings: "Open System Settings",
   openSettingsFor: (permission: string) => `Open System Settings for ${permission}`,
   turnOn:
@@ -571,6 +572,7 @@ function SetUpMac({
               n={1}
               done={given}
               title={W.givePermissions}
+              line={W.macApp}
               testId="computer-use-setup-permissions"
             >
               <SettingsCard>

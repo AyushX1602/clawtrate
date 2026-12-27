@@ -510,6 +510,25 @@ describe("#4657: Settings › Computer use's Set up this Mac", () => {
     }
   });
 
+  it("#4657: setup explains the Mac app and display requirements before opening System Settings", async () => {
+    const mac = macOf([NONE]);
+    const page = await mount(stateOf([JUNE]), mac, { openBot: () => {} });
+    await page.press("computer-use-set-up");
+    const step = said(page, "computer-use-setup-permissions");
+    expect(step).toMatch(
+      /Mac app.*Apple silicon and Intel Macs with macOS 13 or later.*Screen Recording/u,
+    );
+    expect(said(page, "computer-use-setup-recording")).toContain(
+      "See the main display while it’s awake and the Mac is unlocked.",
+    );
+    expect(said(page, "computer-use-setup-accessibility")).toContain(
+      "Move the pointer, click and type.",
+    );
+    expect(mac.opened).toEqual([]);
+    expect(page.calls).toEqual([]);
+    expect(canTry(page)).toBe(false);
+  });
+
   it("#4657: the permissions come first, then Try it, and letting a bot go ahead is optional and last", async () => {
     const mac = macOf([ONE]);
     const page = await mount(stateOf([PIP, JUNE]), mac, { openBot: () => {} });
