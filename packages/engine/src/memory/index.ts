@@ -9,6 +9,7 @@ import { lstatSync, mkdirSync, readdirSync, statSync, type BigIntStats } from "n
 import { join } from "node:path";
 import {
   addMemoryItem,
+  addTypedItem,
   changeMemoryItem,
   cutMemoryItem,
   editMemoryItem,
@@ -1561,6 +1562,22 @@ export function listGiven(place: MemoryPlace, botId: string): ReturnType<typeof 
   };
 }
 
+/** The file a new item of the person's goes to: a task's notes only for one of the bot's tasks. */
+function fileToAddTo(
+  place: MemoryPlace,
+  botId: string,
+  scope: MemoryScope,
+  taskId: string | undefined,
+): MemoryFile {
+  const own = (id: string) => place.record.view((state) => state.task(id)?.botId === botId);
+  if (scope === "task" && (taskId === undefined || !own(taskId))) {
+    throw new BotError("not-found", "that conversation is gone");
+  }
+  const file = fileFor(scope, taskId ?? "");
+  appSave(place, botId)?.reserve(keyOf(botId, file));
+  return file;
+}
+
 /**
  * Adds the person's `text` to the scope's file as `remember` does: the profile, `MEMORY.md`, or the
  * notes of `taskId`, which has to be one of the bot's tasks. `from`: the reference it came from.
@@ -1574,11 +1591,7 @@ export function addItem(
   at: number,
   from?: ReferenceOrigin,
 ): void {
-  const own = (id: string) => place.record.view((state) => state.task(id)?.botId === botId);
-  if (scope === "task" && (taskId === undefined || !own(taskId))) {
-    throw new BotError("not-found", "that conversation is gone");
-  }
-  appSave(place, botId)?.reserve(keyOf(botId, fileFor(scope, taskId ?? "")));
+  fileToAddTo(place, botId, scope, taskId);
   const source: MemorySource = from === undefined ? PERSON : { by: "person", from };
   remember(place, botId, taskId ?? "", scope, text, source, at);
 }
@@ -1608,6 +1621,10 @@ const NOT_ONE = {
   others: "That would change another note too, so it wasn't saved.",
   none: "That can't be saved as a note. Change it and try again.",
 };
+/** Of a new note that differs from one there only in what the list doesn't show, as a link's address. */
+const SAME_WORDS =
+  "Another note already has these words, with a different link or formatting. Change the words, or edit that note.";
+const NOT_TEXT = "This memory file has characters that can't be read, so nothing was added to it.";
 
 /** The items of a file with this id: more than one when they read the same. */
 const withId = (key: string, content: string, id: string): MemoryItem[] =>
@@ -1658,6 +1675,61 @@ export function itemSource(
     return { text, revision };
   }
   throw changedSinceListed(place, botId, id);
+}
+
+/**
+ * Adds the person's `text` to the scope's file as one item with every line break, space, link and
+ * code mark they typed (#6451), and says whether it wrote: the very same note is not added twice.
+ * Refused, with nothing written, when it would not be one note of its own there.
+ */
+export function writeItem(
+  place: MemoryPlace,
+  botId: string,
+  scope: MemoryScope,
+  text: string,
+  taskId: string | undefined,
+  at: number,
+): boolean {
+  const file = fileToAddTo(place, botId, scope, taskId);
+  const body = withoutBlankEnds(asTyped(text));
+  if (body === "") throw new BotError("invalid", "a memory needs some text");
+  if (body.length > MEMORY_ITEM_MAX_CHARS) {
+    throw new BotError("invalid", `a memory is at most ${MEMORY_ITEM_MAX_CHARS} characters`);
+  }
+  let wrote = false;
+  change(
+    place,
+    botId,
+    file,
+    (content) => {
+      const added = addTypedItem(content, body);
+      if ("refused" in added) {
+        throw added.refused === "hidden"
+          ? new BotError("invalid", "the end of that file would hide a new item")
+          : new BotError("invalid", asMessage(NOT_ONE[added.refused]));
+      }
+      const shown = memoryItems(added.next).at(-1)?.text;
+      const alike = memoryItems(content).filter((item) => item.text === shown);
+      const same = (item: MemoryItem) =>
+        asTyped(memoryItemSource(content, item)).trim() === body.trim();
+      if (alike.some(same)) return undefined;
+      // Who saved an item is kept by its words, and two that read the same can't be edited.
+      if (alike.length > 0) throw new BotError("invalid", asMessage(SAME_WORDS));
+      // Bytes that are no UTF-8 would be lost from the notes around it. A byte order mark holds none.
+      if (
+        content !== "" &&
+        !holdsExactly(place, botId, file, content) &&
+        !holdsExactly(place, botId, file, `\uFEFF${content}`)
+      ) {
+        throw new BotError("invalid", asMessage(NOT_TEXT));
+      }
+      wrote = true;
+      return added.next;
+    },
+    PERSON,
+    at,
+  );
+  return wrote;
 }
 
 /**
@@ -2005,6 +2077,10 @@ export const listProfile = (place: MemoryPlace) => listMemory(place, NO_BOT, [PR
 export function addProfileItem(place: MemoryPlace, text: string, at: number): void {
   addItem(place, NO_BOT, "personal", text, undefined, at);
 }
+
+/** Adds the person's `text` to their profile as they typed it, as `writeItem` does. */
+export const writeProfileItem = (place: MemoryPlace, text: string, at: number): boolean =>
+  writeItem(place, NO_BOT, "personal", text, undefined, at);
 
 /** Changes or removes one item of the profile, as `changeItem` does; no bot's own item has its id. */
 export function changeProfileItem(

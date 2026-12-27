@@ -245,15 +245,22 @@ export function useMemoryItems({
     }
   }
 
-  const add = (scope: MemoryScope, text: string, taskId?: string): Promise<void> =>
+  /** `typed`: just as the person typed it, or refused (#6451). */
+  const add = (
+    scope: MemoryScope,
+    text: string,
+    taskId?: string,
+    typed: { typed?: true } = {},
+  ): Promise<void> =>
     botId === null
-      ? bridge.invoke({ type: "addProfileItem", text, stamp: gatewayStamp(connection) })
+      ? bridge.invoke({ type: "addProfileItem", text, ...typed, stamp: gatewayStamp(connection) })
       : bridge.invoke({
           type: "addMemoryItem",
           botId,
           scope,
           ...(taskId === undefined ? {} : { taskId }),
           text,
+          ...typed,
           stamp: gatewayStamp(connection),
         });
 
@@ -295,7 +302,7 @@ export function useMemoryItems({
       return;
     }
     const done = await write(async () => {
-      if ("scope" in current) return add(current.scope, current.text.trim());
+      if ("scope" in current) return add(current.scope, current.text, undefined, { typed: true });
       const { item, text } = current;
       const { id, revision } = item;
       if (revision === undefined) throw new Error(engineTooOld(connection));

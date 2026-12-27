@@ -2327,6 +2327,7 @@ describe("#3617: what each role may ask for", () => {
       "bot.memory.restore",
       "bot.memory.revert",
       "bot.memory.add",
+      "bot.memory.write",
       "bot.reference.add",
       "bot.reference.remove",
       "bot.skill.add",
@@ -2354,6 +2355,7 @@ describe("#3617: what each role may ask for", () => {
       "profile.memory.put-back",
       "profile.memory.source",
       "profile.memory.add",
+      "profile.memory.write",
       ...Object.keys(CALL_SCOPES).filter((kind) => kind.startsWith("serviceLinks.")),
     ];
     const members = [
@@ -4519,6 +4521,7 @@ describe("#3617: the owner's profile on a shared engine", () => {
     const shut = { ok: false, reason: "Only the owner can change their profile." };
     for (const [kind, payload] of [
       ["bot.memory.add", { scope: "personal", text: "Likes tennis." }],
+      ["bot.memory.write", { scope: "personal", text: "Likes tennis." }],
       ["bot.memory.item", { id: chess, text: null }],
       ["bot.memory.edit", { id: chess, revision, text: "Likes golf." }],
       ["bot.memory.remove", { id: chess, revision }],
@@ -4702,6 +4705,10 @@ describe("#3617: a chat's notes on a shared engine", () => {
     expect(await add(me, "Leave at nine.")).toMatchObject({
       reason: "This is theo's chat. Only theo can write here.",
     });
+    const typed = { botId: e.ada, scope: "task", taskId, text: "Leave at nine.\nBy bus." };
+    expect(await request(me, "call", "bot.memory.write", typed)).toMatchObject({
+      reason: "This is theo's chat. Only theo can write here.",
+    });
     e.db.exec("UPDATE people SET removed_at = 5 WHERE id = 'theo'");
     expect(await add(kits, "Leave at nine.")).toMatchObject({
       reason: "This is the owner's chat. Only the owner can write here.",
@@ -4770,6 +4777,7 @@ describe("#4658: the owner's profile read on its own, for Settings", () => {
       ["profile.memory.remove", { id: tea!.id, revision: tea!.revision }],
       ["profile.memory.put-back", { undo: "guess", text: TEA }],
       ["profile.memory.add", { text: TEA }],
+      ["profile.memory.write", { text: TEA }],
     ] as const)
       expect(await request(kits, "call", kind, payload), kind).toMatchObject(shut);
     const about = { id: tea!.id, revision: tea!.revision };

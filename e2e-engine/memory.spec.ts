@@ -280,6 +280,98 @@ test("#6382: Save keeps the link and a refused edit keeps the draft", async ({ p
   await memory.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
+test("#6451: Add keeps line breaks, spacing and links in both places, for that bot's new task alone", async ({
+  page,
+}) => {
+  const before = "# Notes\n\n- See [the plan](https://example.com/plan).\n";
+  await seedWriteMemory(own.url, botId, "MEMORY.md", before);
+  const memory = await openMemory(page);
+  const editor = memory.getByLabel("Memory text");
+  const save = memory.getByRole("button", { name: "Save memory" });
+  const note = "Gate [map](https://example.com/gate)\n  Bring  two `keys`.";
+  await memory.getByRole("button", { name: "Add something Otto remembers" }).click();
+
+  // Two notes at once are refused, and the text stays.
+  await editor.fill("Tulips.\n\n- Bulbs");
+  await save.click();
+  await expect(memory.getByRole("alert")).toHaveText(
+    "That would become more than one note, so it wasn't saved.",
+  );
+  await expect(editor).toHaveValue("Tulips.\n\n- Bulbs");
+  await expect(editor).toBeFocused();
+  expect(await memoryFile("MEMORY.md")).toBe(before);
+
+  await editor.fill(note);
+  await save.click();
+  await expect(editor).toHaveCount(0);
+  expect(await memoryFile("MEMORY.md")).toBe(`${before}\n- ${note}\n`);
+
+  const about = "Weekly list.\n  https://example.com/weekly";
+  const profile = profileFile();
+  await memory.getByRole("button", { name: "Add something about you" }).click();
+  await editor.fill(about);
+  await save.click();
+  await expect(editor).toHaveCount(0);
+  expect(profileFile()).toBe(`${profile}\n- ${about}\n`);
+  expect(await memoryFile("MEMORY.md")).toBe(`${before}\n- ${note}\n`);
+
+  // Opened again after a reload, the note is as it was typed.
+  await openMemory(page);
+  await memory
+    .getByRole("listitem")
+    .filter({ hasText: "Gate map" })
+    .getByRole("button", { name: "Edit", exact: true })
+    .click();
+  await expect(editor).toHaveValue(note);
+  await memory.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  /** What a new task of the bot is given as it starts. */
+  const given = async (name: string) => {
+    await openBot(page, name);
+    await page.getByRole("button", { name: `New task with ${name}`, exact: true }).click();
+    await expect(
+      page
+        .getByRole("list", { name: `${name}'s tasks` })
+        .locator('[data-testid="task"][aria-current="true"]'),
+    ).toHaveCount(1);
+    const opened = own.instructions.length;
+    const composer = page.getByTestId("composer-input");
+    await composer.fill("What do you remember?");
+    await composer.press("Enter");
+    await expect.poll(() => own.instructions.length).toBe(opened + 1);
+    return own.instructions.at(-1)!;
+  };
+  const otto = await given("Otto");
+  expect(otto).toContain(note);
+  expect(otto).toContain(about);
+  const planner = await given("Planner");
+  expect(planner).toContain(about);
+  expect(planner).not.toContain("Gate [map]");
+
+  // The same from Settings › General › About you.
+  await page.keyboard.press("ControlOrMeta+,");
+  await page
+    .getByRole("navigation", { name: "Settings" })
+    .getByRole("button", { name: "General", exact: true })
+    .click();
+  await page.getByTestId("about-you-row").click();
+  const you = page.getByTestId("about-you-page");
+  await page.getByRole("button", { name: "Add fact", exact: true }).click();
+  const fields = you.getByLabel("Memory text");
+  const kept = profileFile();
+  await fields.fill("Monthly list.\n- Seeds");
+  await you.getByRole("button", { name: "Save memory" }).click();
+  await expect(you.getByRole("alert")).toHaveText(
+    "That would become more than one note, so it wasn't saved.",
+  );
+  await expect(fields).toHaveValue("Monthly list.\n- Seeds");
+  const monthly = "Monthly list.\n  [Seeds](https://example.com/seeds)  `x`";
+  await fields.fill(monthly);
+  await you.getByRole("button", { name: "Save memory" }).click();
+  await expect(fields).toHaveCount(0);
+  expect(profileFile()).toBe(`${kept}\n- ${monthly}\n`);
+});
+
 test("F-211: a memory file too large to read says so in its own group, and the others stay usable", async ({
   page,
 }) => {

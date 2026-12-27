@@ -248,8 +248,42 @@ export function cutMemoryItem(content: string, item: MemoryItem): string | undef
   return same && after.length === rest.length ? next : undefined;
 }
 
+/** What sets a new item at the file's end apart from what is there. */
+const gapAfter = (content: string): string =>
+  (content && !content.endsWith("\n") ? "\n" : "") + (content.trim() ? "\n" : "");
+
 /** The file with a new item at its end; what is already there stays as it was. */
 export function addMemoryItem(content: string, text: string): string {
-  const gap = (content && !content.endsWith("\n") ? "\n" : "") + (content.trim() ? "\n" : "");
-  return content + gap + "- " + text.trim() + "\n";
+  return content + gapAfter(content) + "- " + text.trim() + "\n";
+}
+
+/**
+ * The file with `body` as one new item at its end, every character of it kept (#6451): after a list
+ * mark, or without one where the mark would break it, as before a fenced block. Otherwise why not:
+ * it would be several notes or none, or the file's end hides whatever comes after it (`hidden`).
+ */
+export function addTypedItem(
+  content: string,
+  body: string,
+): { next: string } | { refused: "several" | "none" | "hidden" } {
+  const start = content.length + gapAfter(content).length;
+  const before = memoryItems(content);
+  const probe = "\n- x\n";
+  if (memoryItems(content + probe).length !== before.length + 1) return { refused: "hidden" };
+  for (const lead of ["- ", ""]) {
+    const next = content + gapAfter(content) + lead + body + "\n";
+    // With one more after it, which an open fence or comment in `body` would take in.
+    const after = memoryItems(next + probe);
+    const added = after.at(-2);
+    if (
+      after.length === before.length + 2 &&
+      added?.start === start &&
+      added.lead === lead &&
+      added.end === start + lead.length + body.length
+    ) {
+      return { next };
+    }
+  }
+  const marked = memoryItems(addMemoryItem(content, body));
+  return { refused: marked.length > before.length + 1 ? "several" : "none" };
 }

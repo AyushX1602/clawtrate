@@ -27,6 +27,7 @@ import {
   type ContextPart,
   type ReferenceOrigin,
   type FolderFilePiece,
+  type MemoryScope,
   type RefusalKind,
   type TaskChangedFile,
   type TurnContext,
@@ -120,6 +121,8 @@ import {
   revert,
   saveBotMatches,
   seeMemory,
+  writeItem,
+  writeProfileItem,
   writtenByPerson,
 } from "../memory/index.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
@@ -1360,6 +1363,27 @@ export function botCallers(options: {
   const { record, botsRoot, shared } = options;
   /** Where the engine puts no link: a skill of the bot's own comes back there. */
   const noLinkAt = (botId: string) => () => shared?.waiting(botId) ?? [];
+  /** Where a new item of a request goes, for who may put it there. */
+  const itemScope = (
+    botId: string,
+    payload: Payload,
+    caller: Caller | undefined,
+  ): { scope: MemoryScope; taskId: string | undefined } => {
+    if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+      throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+    }
+    const { scope, taskId } = payload;
+    if (scope !== "personal" && scope !== "bot" && scope !== "task") {
+      throw new BotError("invalid", "the scope is personal, bot or task");
+    }
+    if (taskId !== undefined && typeof taskId !== "string") {
+      throw new BotError("invalid", "the task is the id of one of the bot's tasks");
+    }
+    if (scope === "personal" && !seesProfile(record, caller)) {
+      throw profileShut();
+    }
+    return { scope, taskId };
+  };
   /** As `bot.file.write`: a bot a bot made can no longer be undone once the person changed it. */
   const itemWritten = (botId: string) => {
     const id = `bot-file-written:${randomUUID()}`;
@@ -1463,20 +1487,17 @@ export function botCallers(options: {
       revert(placeFor(options, caller), botId, changeRef(payload), Date.now());
       return {};
     }),
+    // An item as the person typed it, line breaks and all (#6451).
+    "bot.memory.write": aboutReadyBot(record, (botId, payload, caller) => {
+      const { scope, taskId } = itemScope(botId, payload, caller);
+      const place = placeFor(options, caller);
+      if (writeItem(place, botId, scope, payloadText(payload, "text"), taskId, Date.now())) {
+        itemWritten(botId);
+      }
+      return {};
+    }),
     "bot.memory.add": aboutReadyBot(record, (botId, payload, caller) => {
-      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
-        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
-      }
-      const { scope, taskId } = payload;
-      if (scope !== "personal" && scope !== "bot" && scope !== "task") {
-        throw new BotError("invalid", "the scope is personal, bot or task");
-      }
-      if (taskId !== undefined && typeof taskId !== "string") {
-        throw new BotError("invalid", "the task is the id of one of the bot's tasks");
-      }
-      if (scope === "personal" && !seesProfile(record, caller)) {
-        throw profileShut();
-      }
+      const { scope, taskId } = itemScope(botId, payload, caller);
       const from = originOf(payload);
       const place = placeFor(options, caller);
       addItem(place, botId, scope, payloadText(payload, "text"), taskId, Date.now(), from);
@@ -1509,6 +1530,10 @@ export function botCallers(options: {
     }),
     "profile.memory.add": aboutProfile(options, profileShut, (place, payload) => {
       addProfileItem(place, payloadText(payload, "text"), Date.now());
+      return {};
+    }),
+    "profile.memory.write": aboutProfile(options, profileShut, (place, payload) => {
+      writeProfileItem(place, payloadText(payload, "text"), Date.now());
       return {};
     }),
     // A new skill of the bot's own, from its settings: refused for a name it or its agent has.

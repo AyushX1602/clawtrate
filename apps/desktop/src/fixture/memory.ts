@@ -252,8 +252,13 @@ export function memoryItemCommands(now: number) {
     if (command.type === "listMemoryItems")
       return { items: items.filter(mine(botId)).map(shown), unread: [] };
     if (command.type === "addMemoryItem") {
-      const { scope, taskId, text, from } = command;
+      const { scope, taskId, from, typed } = command;
       const at = scope === "personal" ? null : botId;
+      const [note, other] = typed ? memoryItems(`- ${command.text}\n`) : [];
+      if (other) throw new Error("That would become more than one note, so it wasn't saved.");
+      if (typed && !note)
+        throw new Error("That can't be saved as a note. Change it and try again.");
+      const text = note?.text ?? command.text;
       if (items.some((item) => item.botId === at && item.scope === scope && item.text === text))
         return;
       items.push(
@@ -268,6 +273,7 @@ export function memoryItemCommands(now: number) {
                 ? "MEMORY.md"
                 : `memory/tasks/${taskId}.md`,
           text,
+          ...(note && { held: command.text }),
           source: from === undefined ? { by: "person" } : { by: "person", from },
           updatedAt: now,
         }),

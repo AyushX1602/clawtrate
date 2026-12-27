@@ -20,6 +20,7 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { BOT_COMMANDS } from "../src/commands/bots.ts";
 import { CHANGED_SINCE_READ, RETRY_FIRST_MS, type BotPurged } from "../src/index.ts";
+import { EngineRefusal } from "../src/requests.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 describe("the bots others deleted", () => {
@@ -349,6 +350,42 @@ describe("a bot's files on the engine", () => {
     } as unknown as Parameters<typeof BOT_COMMANDS.editMemoryItemSource>[1];
     await expect(BOT_COMMANDS.editMemoryItemSource(edit, older)).rejects.toThrow("unknown call");
     expect(sent).toEqual(["bot.memory.edit"]);
+  });
+
+  it("#6451: a new memory is sent as typed, and an engine from before never puts its lines on one", async () => {
+    const { address, home } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada", "Helps with the garden.");
+    const at = stamp(me.client);
+    const text = "Oak shelf.\n  See [the plan](https://example.com/plan).";
+    const own = { type: "addMemoryItem", botId, scope: "bot", stamp: at, typed: true } as const;
+    const about = { type: "addProfileItem", stamp: at, typed: true } as const;
+    await me.apply({ ...own, text });
+    await me.apply({ ...about, text });
+    const files = [join(home, "bots", botId, "MEMORY.md"), join(home, "profile", "USER.md")];
+    for (const file of files) expect(readFileSync(file, "utf8")).toBe(`- ${text}\n`);
+
+    const sent: string[] = [];
+    let reason = "unknown command";
+    const older = {
+      client: {
+        state: me.client.state,
+        call: async (kind: string) => {
+          sent.push(kind);
+          if (kind.endsWith(".write")) throw new EngineRefusal(reason);
+        },
+      },
+    } as unknown as Parameters<typeof BOT_COMMANDS.addMemoryItem>[1];
+    const keep = "to keep line breaks and spacing";
+    await expect(BOT_COMMANDS.addMemoryItem({ ...own, text }, older)).rejects.toThrow(keep);
+    await expect(BOT_COMMANDS.addProfileItem({ ...about, text }, older)).rejects.toThrow(keep);
+    expect(sent.splice(0)).toEqual(["bot.memory.write", "profile.memory.write"]);
+    await BOT_COMMANDS.addMemoryItem({ ...own, text: "Likes tea." }, older);
+    expect(sent.splice(0)).toEqual(["bot.memory.write", "bot.memory.add"]);
+    // Any other refusal stands.
+    reason = "A memory needs some text.";
+    await expect(BOT_COMMANDS.addMemoryItem({ ...own, text: "x" }, older)).rejects.toThrow(reason);
+    expect(sent).toEqual(["bot.memory.write"]);
   });
 
   it("#6390: a memory is removed as it was listed, and what the removal answers puts it back once", async () => {

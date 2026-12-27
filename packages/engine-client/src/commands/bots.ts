@@ -65,6 +65,18 @@ export const CHANGED_SINCE_READ = "This file changed since it was read.";
 const FILE_CHANGED = "That file has just changed. This is what's in it now.";
 /** The engine's reason for that refusal. */
 const STALE = "stale";
+/**
+ * For a new memory that an engine from before can't take as typed (#6451): `add`, which puts it on
+ * one line, only when `text` is one line already.
+ */
+const asBefore =
+  (text: string, add: () => Promise<unknown>) =>
+  (error: unknown): Promise<unknown> => {
+    if (!(error instanceof EngineRefusal && error.reason === "unknown command")) throw error;
+    if (text.trim() !== text.trim().replace(/\s+/g, " "))
+      throw new Error("Update Clawtrate on your bots' machine to keep line breaks and spacing.");
+    return add();
+  };
 /** Throws a memory's refusal again: one for a file that changed, in the words screens show. */
 const asChanged = (error: unknown): never => {
   throw error instanceof EngineRefusal && error.reason === STALE
@@ -555,14 +567,11 @@ export const BOT_COMMANDS = {
   },
   async addMemoryItem(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, scope, taskId, text, from } = command;
-    await client.call("bot.memory.add", {
-      botId,
-      scope,
-      text,
-      ...(taskId === undefined ? {} : { taskId }),
-      ...(from === undefined ? {} : { from }),
-    });
+    const { botId, scope, taskId, text, from, typed } = command;
+    const item = { botId, scope, text, ...(taskId === undefined ? {} : { taskId }) };
+    const add = () =>
+      client.call("bot.memory.add", { ...item, ...(from === undefined ? {} : { from }) });
+    await (typed ? client.call("bot.memory.write", item).catch(asBefore(text, add)) : add());
   },
   async listProfileItems(_command, { client }) {
     return (await client.read("profile.memory", {})) as MemoryItems;
@@ -574,7 +583,11 @@ export const BOT_COMMANDS = {
   },
   async addProfileItem(command, { client }) {
     heldTo(client, command.stamp);
-    await client.call("profile.memory.add", { text: command.text });
+    const { text, typed } = command;
+    const add = () => client.call("profile.memory.add", { text });
+    await (typed
+      ? client.call("profile.memory.write", { text }).catch(asBefore(text, add))
+      : add());
   },
   // What a person gave the bot (#3857): its `references/` files, and what it remembers or follows
   // from one.

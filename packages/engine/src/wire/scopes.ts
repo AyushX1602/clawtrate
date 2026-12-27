@@ -284,12 +284,15 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory.revert": "manage",
   // One memory item added, saved as the person's.
   "bot.memory.add": "manage",
+  // One added as the person typed it (#6451). An engine from before refuses it, and flattens nothing.
+  "bot.memory.write": "manage",
   // One item of the person's profile changed or removed, or added, with no bot named.
   "profile.memory.item": "manage",
   "profile.memory.edit": "manage",
   "profile.memory.remove": "manage",
   "profile.memory.put-back": "manage",
   "profile.memory.add": "manage",
+  "profile.memory.write": "manage",
   // A file of the person's given to a bot to use, or taken out of its files again (#3857).
   "bot.reference.add": "manage",
   "bot.reference.remove": "manage",

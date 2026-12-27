@@ -891,14 +891,16 @@ export type BridgeCommand =
       text: string;
       /** The reference it was saved from (#3857). */
       from?: ReferenceOrigin;
+      /** Kept as the person typed it, line breaks and spacing too (#6451), or refused. */
+      typed?: true;
       stamp: GatewayStamp;
     }
   /** On the engine: the person's profile alone, no bot named: refused where it isn't theirs. */
   | { type: "listProfileItems" }
   /** On the engine: one item of the person's profile changed, or removed for null. */
   | { type: "changeProfileItem"; id: string; text: string | null; stamp: GatewayStamp }
-  /** On the engine: one item added to the person's profile. */
-  | { type: "addProfileItem"; text: string; stamp: GatewayStamp }
+  /** On the engine: one item added to the person's profile; `typed` as for a bot's. */
+  | { type: "addProfileItem"; text: string; typed?: true; stamp: GatewayStamp }
   /** On the engine: what the bot has of the references a person gave it (#3857). */
   | { type: "listBotReferences"; botId: string }
   /**
@@ -6064,7 +6066,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const { text } = command;
       if (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES)
         throw new Error("The memory exceeds the edit limit.");
-      return { type: command.type, text, stamp: gatewayStampOf(command.stamp) };
+      return {
+        type: command.type,
+        text,
+        ...(command.typed === true && { typed: true }),
+        stamp: gatewayStampOf(command.stamp),
+      };
     }
     case "addMemoryItem": {
       const { scope, text, taskId } = command;
@@ -6079,6 +6086,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(taskId === undefined ? {} : { taskId: id(taskId, "task id") }),
         text,
         ...originOf(command.from),
+        ...(command.typed === true && { typed: true }),
         stamp: gatewayStampOf(command.stamp),
       };
     }
