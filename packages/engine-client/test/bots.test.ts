@@ -20,6 +20,7 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { BOT_COMMANDS } from "../src/commands/bots.ts";
 import { CHANGED_SINCE_READ, RETRY_FIRST_MS, type BotPurged } from "../src/index.ts";
+import { NotAvailable } from "../src/errors.ts";
 import { EngineRefusal } from "../src/requests.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -366,26 +367,87 @@ describe("a bot's files on the engine", () => {
     for (const file of files) expect(readFileSync(file, "utf8")).toBe(`- ${text}\n`);
 
     const sent: string[] = [];
-    let reason = "unknown command";
+    let refusal: Error = new NotAvailable();
     const older = {
       client: {
         state: me.client.state,
         call: async (kind: string) => {
           sent.push(kind);
-          if (kind.endsWith(".write")) throw new EngineRefusal(reason);
+          if (kind.endsWith(".write")) throw refusal;
         },
       },
     } as unknown as Parameters<typeof BOT_COMMANDS.addMemoryItem>[1];
-    const keep = "to keep line breaks and spacing";
+    const keep = "to keep line breaks, spacing, links and formatting";
     await expect(BOT_COMMANDS.addMemoryItem({ ...own, text }, older)).rejects.toThrow(keep);
     await expect(BOT_COMMANDS.addProfileItem({ ...about, text }, older)).rejects.toThrow(keep);
     expect(sent.splice(0)).toEqual(["bot.memory.write", "profile.memory.write"]);
     await BOT_COMMANDS.addMemoryItem({ ...own, text: "Likes tea." }, older);
     expect(sent.splice(0)).toEqual(["bot.memory.write", "bot.memory.add"]);
     // Any other refusal stands.
-    reason = "A memory needs some text.";
+    const reason = "A memory needs some text.";
+    refusal = new EngineRefusal(reason);
     await expect(BOT_COMMANDS.addMemoryItem({ ...own, text: "x" }, older)).rejects.toThrow(reason);
     expect(sent).toEqual(["bot.memory.write"]);
+  });
+
+  describe.each([
+    { where: "a bot's memory", type: "addMemoryItem" },
+    { where: "About you", type: "addProfileItem" },
+  ] as const)("#6451: a new memory in $where on an engine from before", ({ type }) => {
+    /** A real engine that knows only the call it had before, with `before` in the file. */
+    async function older(before: string) {
+      const { address, home } = await engine([]);
+      const me = await peer(address, {
+        rewrite: (frame) => {
+          if (/^(?:bot|profile)\.memory\.write$/.test(String(frame.kind))) frame.kind += ".later";
+        },
+      });
+      const botId = await bot(me, "Ada", "Helps with the garden.");
+      mkdirSync(join(home, "profile"), { recursive: true });
+      const file =
+        type === "addMemoryItem"
+          ? join(home, "bots", botId, "MEMORY.md")
+          : join(home, "profile", "USER.md");
+      writeFileSync(file, before);
+      const typed = { typed: true, stamp: stamp(me.client) } as const;
+      return {
+        add: (text: string) =>
+          type === "addMemoryItem"
+            ? me.apply({ type, botId, scope: "bot", text, ...typed })
+            : me.apply({ type, text, ...typed }),
+        file: () => readFileSync(file, "utf8"),
+      };
+    }
+
+    it.each([
+      ["another address", "See [the plan](https://example.com/two)."],
+      ["an address with a title", 'See [the plan](https://example.com/one "Plan").'],
+      ["bold", "See **the plan**."],
+      ["code", "See `the plan`."],
+      ["a comment", "See the plan.<!-- new -->"],
+      ["spaces before it", "  See my plan."],
+      ["a space after it", "See my plan. "],
+      ["a tab before it, among blank lines", "\n\tSee my plan.\n"],
+    ])("#6451: with %s it is refused, not said to be saved", async (_what, text) => {
+      const before = "- See [the plan](https://example.com/one).\n";
+      const e = await older(before);
+      await expect(e.add(text)).rejects.toThrow(
+        "Update Clawtrate on your bots' machine to keep line breaks, spacing, links and formatting.",
+      );
+      expect(e.file()).toBe(before);
+    });
+
+    it.each([
+      ["Likes tea.", "Likes tea."],
+      ["\r\nLikes tea.\r\n\r\n", "Likes tea."],
+      ["Weekly list: https://example.com/weekly_list?a=1", undefined],
+      ["Costs $5 * 2 (not [6]), 3 < 4", undefined],
+      ["- Likes tea.", undefined],
+    ])("#6451: plain words on one line are still saved: %j", async (text, line = text) => {
+      const e = await older("- Runs on Fridays.\n");
+      await e.add(text);
+      expect(e.file()).toBe(`- Runs on Fridays.\n\n- ${line}\n`);
+    });
   });
 
   it("#6390: a memory is removed as it was listed, and what the removal answers puts it back once", async () => {

@@ -50,6 +50,7 @@ import {
   type BotEdit,
   type ShellBot,
 } from "@clawtrate/engine/wire";
+import { memoryItems } from "@clawtrate/engine/memory-items";
 import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
@@ -67,14 +68,21 @@ const FILE_CHANGED = "That file has just changed. This is what's in it now.";
 const STALE = "stale";
 /**
  * For a new memory that an engine from before can't take as typed (#6451): `add`, which puts it on
- * one line, only when `text` is one line already.
+ * one line and takes one that reads like a note there as saved. So only for plain words on one line,
+ * which it keeps as they are, and never for a link or marks, whose loss it wouldn't tell.
  */
 const asBefore =
   (text: string, add: () => Promise<unknown>) =>
   (error: unknown): Promise<unknown> => {
-    if (!(error instanceof EngineRefusal && error.reason === "unknown command")) throw error;
-    if (text.trim() !== text.trim().replace(/\s+/g, " "))
-      throw new Error("Update Clawtrate on your bots' machine to keep line breaks and spacing.");
+    if (!(error instanceof NotAvailable)) throw error;
+    const lines = text.split(/\r\n?|\n/).filter((line) => line.trim() !== "");
+    const [line = ""] = lines;
+    const plain = line === line.replace(/\s+/g, " ") && memoryItems(`- ${line}`)[0]?.text === line;
+    if (lines.length > 1 || (line !== "" && !plain)) {
+      throw new Error(
+        "Update Clawtrate on your bots' machine to keep line breaks, spacing, links and formatting.",
+      );
+    }
     return add();
   };
 /** Throws a memory's refusal again: one for a file that changed, in the words screens show. */

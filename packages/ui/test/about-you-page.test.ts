@@ -11,6 +11,7 @@ import { bot, engine, peer } from "../../engine-client/test/engine.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { ABOUT_YOU_DRAFT } from "../src/memory/EngineMemory.tsx";
 import { Settings } from "../src/Settings.tsx";
+import { AboutYouPage } from "../src/settings/AboutYouPage.tsx";
 import type { SettingsSection } from "../src/settings-meta.ts";
 import {
   act,
@@ -54,21 +55,38 @@ function Page({ section }: { section: SettingsSection }) {
   });
 }
 
+const nothing = () => {};
+/** The page without Settings around it: there its Add button is drawn in a DOM node, here in place. */
+function Alone() {
+  const { connection } = useClawtrateState();
+  return createElement(AboutYouPage, {
+    connection,
+    announce: nothing,
+    onList: nothing,
+    onBusy: nothing,
+  });
+}
+
 /**
  * Settings on an engine whose profile holds `profile`; `refuse` answers for the engine, and `older`
- * lists as one from before #6382 does.
+ * lists as one from before #6382 does, and doesn't know Add's call (#6451).
  */
 async function general(
   profile: string,
   refuse?: (command: BridgeCommand) => string | undefined | Promise<undefined>,
   section: SettingsSection = "general",
   older = false,
+  page = createElement(Page, { section }),
 ) {
   const { address, home } = await engine([]);
   mkdirSync(join(home, "profile"), { recursive: true });
   const write = (text: string) => writeFileSync(join(home, "profile", "USER.md"), text);
   write(profile);
-  const me = await peer(address);
+  const me = await peer(address, {
+    rewrite: (frame) => {
+      if (older && frame.kind === "profile.memory.write") frame.kind = "profile.memory.later";
+    },
+  });
   const botId = await bot(me, "Ada", "Helps with the garden.");
   writeFileSync(join(home, "bots", botId, "MEMORY.md"), "- Tomatoes by the wall.\n");
   const real = bridgeFor(me);
@@ -87,9 +105,7 @@ async function general(
   } as ClawtrateBridge;
   let drawn!: Renderer;
   await act(async () => {
-    drawn = create(
-      createElement(BridgeProvider, { bridge, children: createElement(Page, { section }) }),
-    );
+    drawn = create(createElement(BridgeProvider, { bridge, children: page }));
   });
   onTestFinished(() => act(() => drawn.unmount()));
   /** Waits, letting React take what comes, until `read` gives something. */
@@ -349,6 +365,34 @@ describe("#6382: a fact edited in About you", () => {
     await page.shown(() => /Update Clawtrate on .+ to make this change\./.test(page.text()));
     expect(page.typed()).toBeUndefined();
     expect(page.sent).not.toContain("changeProfileItem");
+  });
+});
+
+describe("#6451: a fact added in About you", () => {
+  it("#6451: an engine from before that can't keep its link says so, and the draft stays", async () => {
+    const profile = "- See [the plan](https://example.com/one).\n";
+    const page = await general(profile, undefined, "general", true, createElement(Alone));
+    await page.shown(() => page.facts().length === 1);
+    await page.press("Add fact");
+    await page.shown(() => page.typed() === "");
+    const text = "See [the plan](https://example.com/two).";
+    await page.type(text);
+    await page.save();
+    await page.shown(() =>
+      page
+        .text()
+        .includes(
+          "Update Clawtrate on your bots' machine to keep line breaks, spacing, links and formatting.",
+        ),
+    );
+    expect(page.typed()).toBe(text);
+    expect(page.file()).toBe(profile);
+
+    await page.type("Likes tea.");
+    await page.save();
+    await page.shown(() => page.facts().length === 2);
+    expect(page.typed()).toBeUndefined();
+    expect(page.file()).toBe(`${profile}\n- Likes tea.\n`);
   });
 });
 
