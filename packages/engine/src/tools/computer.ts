@@ -4,7 +4,7 @@ import type { Payload } from "../types.ts";
 import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import { macLevelOf } from "../bots/mac-access.ts";
-import type { MacBlock, MacLevel } from "../wire/frames.ts";
+import { ALLOW_RUN, type MacBlock, type MacLevel } from "../wire/frames.ts";
 import { input, actionOf, VIEW_ONLY_ACTIONS } from "./computer-actions.ts";
 import { computerActivity } from "./computer-activity.ts";
 import { computerView } from "./computer-view.ts";
@@ -164,6 +164,8 @@ async function ask(
               { id: DECLINE, label: "Don't allow" },
             ]
           : [
+              // An app from before it draws the two below alone, each for what it says.
+              { id: ALLOW_RUN, label: "Allow for this run" },
               { id: "allow_once", label: "Allow for this task" },
               { id: "always_allow", label: "Always allow" },
             ],
@@ -179,7 +181,10 @@ async function ask(
     })
     .finally(() => card.finish());
   if (signal.aborted || !answer) return false;
-  if (!("optionId" in answer) || !["allow_once", "always_allow"].includes(answer.optionId))
+  if (
+    !("optionId" in answer) ||
+    ![ALLOW_RUN, "allow_once", "always_allow"].includes(answer.optionId)
+  )
     return false;
   return { optionId: answer.optionId, requestId: request.requestId };
 }
@@ -308,17 +313,19 @@ type Waiting = { turnId: string; requestId: string; open: boolean };
  * task even while that is allowed (`asks`), and the owner's yes there holds for the rest of the run.
  * "Always allow" covers it as any other. With a team, none of these counts once a word in the turn,
  * or in a chat it read, isn't the owner's: the run asks, and the yes is for that turn alone (`yes`).
+ * "Allow for this run" is never in the record: it goes with the run (`thisRun`).
  */
 const mayUse = (
   { record }: Pick<ToolContext, "record">,
-  run: { botId: string; taskId: string; asks: boolean; yes?: boolean },
+  run: { botId: string; taskId: string; asks: boolean; yes?: boolean; thisRun?: boolean },
 ): boolean =>
   run.yes ??
-  record.view(
-    (state) =>
-      state.canUseMac(run.botId, run.taskId) &&
-      (!run.asks || state.bot(run.botId)?.canUseMac === true),
-  );
+  (run.thisRun === true ||
+    record.view(
+      (state) =>
+        state.canUseMac(run.botId, run.taskId) &&
+        (!run.asks || state.bot(run.botId)?.canUseMac === true),
+    ));
 
 /** One task, kept in memory alone, and who is told each time it changes. */
 function keptTask() {
@@ -349,6 +356,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         asks: boolean;
         /** Set once a word it was given isn't the owner's: whether they have said yes to it. */
         yes?: boolean;
+        /** The person's yes was for this run alone, with no one else's words in it. */
+        thisRun?: boolean;
         stop: AbortController;
         busy: boolean;
         inspected?: true;
@@ -462,17 +471,20 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     host?.close();
   };
   type Run = NonNullable<typeof owner>;
-  const begin = (of: Pick<Run, "botId" | "taskId" | "turnId" | "asks" | "yes">): Run => {
+  const begin = (
+    of: Pick<Run, "botId" | "taskId" | "turnId" | "asks" | "yes" | "thisRun">,
+  ): Run => {
     const stop = new AbortController();
     const ended = () => {
       activity?.bot(undefined);
       session.set(undefined);
     };
     stop.signal.addEventListener("abort", ended, { once: true });
-    const { botId, taskId, turnId, asks, yes } = of;
+    const { botId, taskId, turnId, asks, yes, thisRun } = of;
     return (owner = {
       ...{ botId, taskId, turnId, asks, stop },
       ...(yes !== undefined && { yes }),
+      ...(thisRun && { thisRun }),
       busy: false,
       needsPicture: view.held() ? "control" : "setup",
     });
@@ -618,8 +630,10 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
                 // during consent even if we could not observe the earlier Mac permission.
                 run.needsPicture = "setup";
               }
+              const thisRun = !once && answer.optionId === ALLOW_RUN;
               const granted =
-                !signal.aborted && (installation || once || grant(context, answer.optionId, asked));
+                !signal.aborted &&
+                (installation || once || thisRun || grant(context, answer.optionId, asked));
               if (card.signal.aborted && !signal.aborted) continue;
               if (!granted || signal.aborted) {
                 run.stop.abort();
@@ -627,6 +641,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
               }
               run.asks = false;
               if (once) run.yes = true;
+              if (thisRun) run.thisRun = true;
               // A Mac grant can change while the bot's own consent card is still open.
               return host.prepareCapture &&
                 (state?.status === "accessibility" || state?.status === "recording")
@@ -808,6 +823,18 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             ? { refused: computerWords(name?.()).otherBot }
             : { value: null };
         },
+        /** Ends one task's own yes, and its use of the Mac: the bot's switch stays as it is. */
+        "computer.task.end"({ taskId }: Payload) {
+          const task =
+            typeof taskId === "string" ? record.view((state) => state.task(taskId)) : undefined;
+          if (task === undefined) return { refused: "That task is not here." };
+          const { receipt } = commit("computer.permission", {
+            ...{ botId: task.botId, taskId: task.id, on: false },
+          });
+          return receipt.status === "refused"
+            ? { refused: computerWords(name?.()).otherBot }
+            : { value: null };
+        },
         "computer.level"({ botId, level }: Payload) {
           const { receipt } = commit("computer.level", { botId, level });
           return receipt.status === "refused"
@@ -844,12 +871,21 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         host?.close();
       }
     },
+    /** One task's yes was ended: its run stops, unless its bot may go on without it. */
+    revokeTask(taskId: unknown, record: ToolContext["record"]) {
+      if (!owner || owner.taskId !== taskId) return;
+      const { botId, yes } = owner;
+      if (yes === undefined && record.view((state) => state.bot(botId)?.canUseMac === true)) return;
+      owner.stop.abort();
+      host?.close();
+    },
     /**
      * Ends the bot's use of the Mac on a yes for one run alone, which no setting keeps, and answers
      * whether there was one. A card still open stays: it asks, as the bot should.
      */
     endOnce(botId: string): boolean {
-      if (owner?.botId !== botId || !owner.yes || owner.stop.signal.aborted) return false;
+      if (owner?.botId !== botId || !(owner.yes || owner.thisRun) || owner.stop.signal.aborted)
+        return false;
       owner.stop.abort();
       host?.close();
       return true;
@@ -863,6 +899,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       if (!owner || owner.botId !== botId || owner.stop.signal.aborted) return;
       // A yes for one turn was to the level before, as one the record keeps is.
       if (owner.yes) owner.yes = false;
+      delete owner.thisRun;
       if (owner.card) owner.card.abort();
       else if (level === "view") endRun();
     },

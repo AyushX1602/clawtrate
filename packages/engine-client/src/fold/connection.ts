@@ -102,6 +102,7 @@ export function welcomed(
     checksBots: frame.checksBots === true,
     macComputer: frame.macComputer === true && frame.scopes.includes("manage"),
     macAccessOnly: frame.macAccessOnly === true && frame.scopes.includes("manage"),
+    macTaskAccess: frame.macTaskAccess === true && frame.scopes.includes("manage"),
     virtualScreen: frame.virtualScreen === true && frame.scopes.includes("manage"),
     googleAccounts: frame.connections === true,
     phoneCodes: frame.phoneCodes === true,

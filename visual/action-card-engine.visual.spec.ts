@@ -523,6 +523,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             macAccess: "checking",
           },
           options: [
+            { id: "allow_run", label: "Allow for this run" },
             { id: "allow_once", label: "Allow for this task" },
             { id: "always_allow", label: "Always allow" },
           ],
@@ -625,6 +626,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         answer: null,
         action: { kind: "access", computer: "consent", macAccess: "checking" },
         options: [
+          { id: "allow_run", label: "Allow for this run" },
           { id: "allow_once", label: "Allow for this task" },
           { id: "always_allow", label: "Always allow" },
         ],
@@ -799,6 +801,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             action: { kind: "access", computer },
             options: consent
               ? [
+                  { id: "allow_run", label: "Allow for this run" },
                   { id: "allow_once", label: "Allow for this task" },
                   { id: "always_allow", label: "Always allow" },
                 ]
@@ -810,7 +813,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(card.getByRole("heading")).toHaveText(prompt);
         await expect(card.getByRole("button")).toHaveText(
           consent
-            ? ["Allow for this task", "Always allow", "Don't allow"]
+            ? ["Allow for this run", "Allow for this task", "Always allow", "Don't allow"]
             : ["Open System Settings"],
         );
         await expect(page.getByTestId("needs-you")).toHaveCount(0);
@@ -824,7 +827,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         );
         await expect(card.getByRole("button")).toHaveText(
           consent
-            ? ["Allow for this task", "Always allow", "Don't allow"]
+            ? ["Allow for this run", "Allow for this task", "Always allow", "Don't allow"]
             : ["Open Settings on Studio Mac"],
         );
         if (!consent)
@@ -863,7 +866,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
                 .at(-1),
             ),
           )
-          .toMatchObject({ approvalId: `turn-1:${computer}`, decision: "allow-once" });
+          .toMatchObject({
+            approvalId: `turn-1:${computer}`,
+            decision: consent ? "allow-run" : "allow-once",
+          });
         await expect(card).toHaveCount(0);
       }
     });

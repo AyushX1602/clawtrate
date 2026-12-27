@@ -2199,6 +2199,12 @@ export type MacBlock =
   | "unknown";
 
 /**
+ * The option of a card for this Mac (`computer: "consent"`) that lasts for its run alone, beside
+ * `allow_once`, which lasts for the task. An app from before it offers only the options it knows.
+ */
+export const ALLOW_RUN = "allow_run";
+
+/**
  * What an approval asks to do, as its agent's call showed it: a command and its text, a change and
  * its files, a tool and its name, or more access.
  */
@@ -3641,8 +3647,8 @@ export interface ShellTask extends Task {
   usesMac?: true;
   /**
    * While its own yes to the engine's Mac stands (“Allow for this task”), whatever its bot has, to
-   * a connection that may change Mac access (`computer.set`) alone. What the bot may do there is
-   * its `macLevel`. An app from before it ignores it.
+   * a connection that may change Mac access (`computer.set`) alone. `computer.task.end` ends it.
+   * What the bot may do there is its `macLevel`. An app from before it ignores it.
    */
   mayUseMac?: true;
 }
@@ -4873,6 +4879,11 @@ export type ServerFrame =
       macComputer?: true;
       /** The Mac accepts grants but has no remote screen or input. */
       macAccessOnly?: true;
+      /**
+       * To a connection that may change Mac access: each task with a yes of its own says so
+       * (`mayUseMac`), and `computer.task.end` ends one.
+       */
+      macTaskAccess?: true;
       /** A paired manager can watch the engine's virtual display without sending input. */
       virtualScreen?: true;
       /**

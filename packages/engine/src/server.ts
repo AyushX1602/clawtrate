@@ -3672,6 +3672,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           macComputer: true as const,
           ...(options.macComputer === "access" && { macAccessOnly: true as const }),
         }),
+      ...(changesMac(connection) &&
+        Object.hasOwn(callers, "computer.task.end") && { macTaskAccess: true as const }),
       ...(options.virtualScreen && usesMac && { virtualScreen: true as const }),
       ...(deviceId !== undefined &&
         !connection.deviceHost &&

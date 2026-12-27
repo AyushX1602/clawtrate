@@ -1625,6 +1625,7 @@ if (process.argv[2] === "serve") {
     const { payload } = await asks;
     expect(payload.action).toEqual({ kind: "access", computer: "consent" });
     expect(payload.options).toEqual([
+      { id: "allow_run", label: "Allow for this run" },
       { id: "allow_once", label: "Allow for this task" },
       { id: "always_allow", label: "Always allow" },
     ]);

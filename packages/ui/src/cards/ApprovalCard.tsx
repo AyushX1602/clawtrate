@@ -247,7 +247,8 @@ function macResult(card: Approval, machine: string, checking: boolean, bot: stri
   if (card.status !== "allowed") return "Mac access closed";
   const allowed = looks ? "View only Mac access allowed" : "Mac access allowed";
   if (card.decision === "allow-always") return allowed;
-  const scope = card.allowedDecisions.includes("allow-always") ? "this task" : "this run";
+  const forTask = card.decision === "allow-once" && card.allowedDecisions.includes("allow-always");
+  const scope = forTask ? "this task" : "this run";
   return `${allowed} for ${scope}`;
 }
 
@@ -595,17 +596,30 @@ function ComputerActions({
   };
   const consent = card.action?.computer === "consent";
   const reinstall = installsAgain(card);
-  // Only a card that offers Always allow can grant access beyond the run (computer.confirm).
+  // Only a card that offers Always allow can grant access beyond the run (computer.confirm). An
+  // engine from before the yes for one run offers none there.
   const always = card.allowedDecisions.includes("allow-always");
+  const run = consent && !reinstall && card.allowedDecisions.includes("allow-run");
   const allow = always ? "Allow for this task" : "Allow for this run";
   return (
     <>
       <div className="request-actions">
-        {!stopOnly && card.allowedDecisions.includes("allow-once") && (
+        {!stopOnly && run && (
           <button
             type="button"
             className="button"
             data-variant="primary"
+            {...off}
+            onClick={() => void send("allow-run")}
+          >
+            Allow for this run
+          </button>
+        )}
+        {!stopOnly && card.allowedDecisions.includes("allow-once") && (
+          <button
+            type="button"
+            className="button"
+            data-variant={run ? undefined : "primary"}
             {...off}
             onClick={() => void send("allow-once")}
           >

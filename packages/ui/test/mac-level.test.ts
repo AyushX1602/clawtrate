@@ -84,6 +84,7 @@ async function show(
       scopes,
       canOperate: scopes.includes("operate"),
       canManage: scopes.includes("manage"),
+      macTaskAccess: scopes.includes("manage"),
     },
   } as ClawtrateState;
   const said: string[] = [];
@@ -289,7 +290,7 @@ describe("#4657: the choice in a bot's own settings", () => {
 });
 
 /** The card of `asked` on a connection with `scopes`. */
-async function card(asked: AgentRequest, scopes = OWNER) {
+async function card(asked: AgentRequest, scopes = OWNER, sharesMac = false) {
   const decisions: Extract<BridgeCommand, { type: "resolveApproval" }>[] = [];
   const env = {
     taskKey: "task-1",
@@ -303,6 +304,7 @@ async function card(asked: AgentRequest, scopes = OWNER) {
       scopes,
       canApprove: scopes.includes("operate"),
       canManage: scopes.includes("manage"),
+      ...(sharesMac && { macComputer: true }),
     },
     connected: true,
     runOf: () => undefined,
@@ -325,6 +327,7 @@ async function card(asked: AgentRequest, scopes = OWNER) {
   return {
     text: textOf(tree!.root),
     buttons: buttons.map(textOf),
+    filled: buttons.filter((node) => node.props["data-variant"] === "primary").map(textOf),
     decisions,
     press: (words: string) =>
       act(async () =>
@@ -656,5 +659,82 @@ describe("#4657: the session that runs, on Settings › Computer use", () => {
     const shown = await session(by("pip"), { scopes: ["read", "operate", "manage"] });
     expect(shown.button("Watch")).toBeDefined();
     expect(shown.button("Stop")).toBeUndefined();
+  });
+});
+
+/** What a card offers one person: the run, the task, or always. */
+const CHOICES = [
+  { id: "allow_run", label: "Allow for this run" },
+  { id: "allow_once", label: "Allow for this task" },
+  { id: "always_allow", label: "Always allow" },
+];
+const wants = (more: Partial<AgentRequest> = {}) =>
+  request({
+    prompt: "Ada wants to use this Mac",
+    options: CHOICES,
+    action: { kind: "access", computer: "consent" },
+    ...more,
+  });
+
+describe("#6463: how long a yes to the Mac lasts", () => {
+  /** What the engine is sent for a press on `words`. */
+  async function pressed(asked: AgentRequest, words: string, scopes = OWNER) {
+    const shown = await card(asked, scopes, scopes !== OWNER);
+    await shown.press(words);
+    const command = vi.fn();
+    const viewer = {
+      client: { command, record: () => ({ requests: [asked] }) },
+      mine: (key: string) => key,
+    } as unknown as Viewer;
+    await TASK_COMMANDS.resolveApproval(shown.decisions[0]!, viewer);
+    return command.mock.calls.map(([kind, payload]) => [kind, payload.answer]);
+  }
+
+  it.each([
+    ["this Mac", OWNER, wants()],
+    ["a paired Mac", ["read", "operate", "manage"], wants()],
+    [
+      "this Mac, whose app is checked",
+      OWNER,
+      wants({ action: { kind: "access", computer: "consent", macAccess: "checking" } }),
+    ],
+  ])(
+    "#6463: on %s the card's first choice is one run, and each button sends its own",
+    async (_, scopes, asked) => {
+      const shown = await card(asked, scopes, scopes !== OWNER);
+      expect(shown.buttons).toEqual([
+        ...["Allow for this run", "Allow for this task", "Always allow", "Don't allow"],
+      ]);
+      expect(shown.filled).toEqual(["Allow for this run"]);
+      for (const [words, optionId] of [
+        ["Allow for this run", "allow_run"],
+        ["Allow for this task", "allow_once"],
+        ["Always allow", "always_allow"],
+      ] as const)
+        expect(await pressed(asked, words, scopes)).toEqual([["request.answer", { optionId }]]);
+    },
+  );
+
+  it.each([
+    ["allow_run", "Mac access allowed for this run"],
+    ["allow_once", "Mac access allowed for this task"],
+    ["always_allow", "Mac access allowed"],
+  ])("#6463: settled with %s the card names what was allowed", async (optionId, words) => {
+    expect((await card(wants({ status: "answered", answer: { optionId } }))).text).toBe(words);
+  });
+
+  it("#6463: an engine from before it offers no run, and its yes still names the task", async () => {
+    const asked = wants({ options: CHOICES.slice(1) });
+    expect((await card(asked)).buttons).toEqual([
+      ...["Allow for this task", "Always allow", "Don't allow"],
+    ]);
+    expect(await pressed(asked, "Allow for this task")).toEqual([
+      ["request.answer", { optionId: "allow_once" }],
+    ]);
+  });
+
+  it("#6463: only the Mac's own card has a yes for one run", () => {
+    const other = wants({ action: { kind: "command", command: "ls" } });
+    expect(approvalCard(other, "ada").allowedDecisions).not.toContain("allow-run");
   });
 });

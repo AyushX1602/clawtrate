@@ -141,6 +141,8 @@ export type ConnectionState = {
   macComputer?: boolean;
   /** A paired manager can grant bot access without a viewer. */
   macAccessOnly?: boolean;
+  /** The engine says which tasks have a yes of their own to its Mac, and can end one's. */
+  macTaskAccess?: boolean;
   /** A read-only virtual display, available to a paired manager. */
   virtualScreen?: boolean;
   /**

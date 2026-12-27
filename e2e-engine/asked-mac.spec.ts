@@ -5,6 +5,7 @@
 import { expect, test } from "@playwright/test";
 import { startAccountsEngine } from "./accounts-engine.ts";
 import { askingPip } from "./asked-in-chat.ts";
+import { settingsPage } from "./settings-page.ts";
 
 test("#3873: a bot goes to View only and back to asking before it uses the Mac at once, each with Undo, and gets more only after a card", async ({
   page,
@@ -98,3 +99,75 @@ test("#6456: a Mac that is locked is named on another device, one press looks ag
     await engine.remove();
   }
 });
+
+for (const paired of [false, true]) {
+  const mac = paired ? "studio" : "this Mac";
+  test(`#6463: a yes for one run on ${paired ? "a paired Mac" : "this Mac"} asks again next time, one for the task doesn't, and Settings takes that back`, async ({
+    page,
+  }) => {
+    const engine = await startAccountsEngine(
+      { claude: true, codex: true },
+      {
+        mac: {
+          ...(paired && { installation: { inspect: async () => "ready" as const } }),
+          perform: async ({ action }) =>
+            action === "screenshot"
+              ? { status: "picture", width: 160, height: 90, png: "AAAA" }
+              : { status: "ready" },
+          close() {},
+        },
+      },
+    );
+    try {
+      const { ask, card, said, botId } = await askingPip(page, engine, { paired });
+      const tasks = () =>
+        engine.owner.state.tasksByBot[botId]!.filter((each) => each.mayUseMac === true).length;
+      const look = ["computer", { action: "screenshot" }] as const;
+      const saw = said("Screenshot, 160 by 90 pixels.");
+      const asks = async (allow: string) => {
+        await expect(card.getByRole("heading")).toHaveText(`Pip wants to use ${mac}`);
+        await expect(card.getByRole("button", { name: /allow/iu })).toHaveText([
+          "Allow for this run",
+          "Allow for this task",
+          "Always allow",
+          "Don't allow",
+        ]);
+        await card.getByRole("button", { name: allow }).click();
+        await expect(card).toHaveCount(0);
+      };
+      await ask(look);
+      await asks("Allow for this run");
+      await expect(saw).toHaveCount(1);
+      await ask(look);
+      await asks("Allow for this task");
+      await expect(saw).toHaveCount(2);
+      // The task's own yes: nothing asks in the run after it.
+      await ask(look);
+      await expect(saw).toHaveCount(3);
+      await expect(card).toHaveCount(0);
+      expect(tasks()).toBe(1);
+
+      // Settings says so in an app that opens again too.
+      await page.reload();
+      await expect(saw).toHaveCount(3);
+      await page.keyboard.press("ControlOrMeta+,");
+      await settingsPage(page).getByRole("button", { name: "Computer use" }).click();
+      const settings = page.getByTestId("computer-use");
+      const allowed = settings.getByRole("group", { name: "Tasks allowed without asking" });
+      await expect(settings.getByText("Asks, except in 1 task", { exact: true })).toBeVisible();
+      await expect(allowed.getByText(`Pip may use ${mac} in this task.`)).toBeVisible();
+      await allowed.getByRole("button", { name: /^Remove access from / }).click();
+      await expect(allowed).toHaveCount(0);
+      expect(tasks()).toBe(0);
+      expect(engine.owner.bot(botId)?.canUseMac).toBe(false);
+      await page.keyboard.press("Escape");
+      await expect(settingsPage(page)).toHaveCount(0);
+      await ask(look);
+      await asks("Allow for this run");
+      await expect(saw).toHaveCount(4);
+      expect(tasks()).toBe(0);
+    } finally {
+      await engine.remove();
+    }
+  });
+}

@@ -21,7 +21,11 @@ import type { AllowedAction, MessageFile } from "./types.ts";
 import { cutEnd, cutMiddle, shortAddress, webAddress } from "./web-address.ts";
 
 export type ApprovalKind = "exec" | "plugin" | "system-agent";
-export type ApprovalDecision = "allow-once" | "allow-always" | "deny";
+/**
+ * `allow-run` is offered on the engine's card for its Mac alone, beside `allow-once`, which there
+ * lasts for the task.
+ */
+export type ApprovalDecision = "allow-run" | "allow-once" | "allow-always" | "deny";
 export type ApprovalStatus =
   | "pending"
   | "allowed"

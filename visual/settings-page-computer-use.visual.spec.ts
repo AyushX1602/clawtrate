@@ -41,7 +41,11 @@ async function computerUse(
     const fixture = shown.clawtrateFixture;
     fixture.setState((state) => ({
       ...state,
-      connection: { ...state.connection, scopes: ["read", "operate", "manage", "owner"] },
+      connection: {
+        ...state.connection,
+        scopes: ["read", "operate", "manage", "owner"],
+        macTaskAccess: true,
+      },
       bots: state.bots.map((bot) => ({
         ...bot,
         canUseMac: bot.id === on,
@@ -175,6 +179,33 @@ const session = (page: Page, running = true) =>
     { task: TASK, running },
   );
 
+/** Two of Otto's chats have a yes of their own to this Mac. The fixture ends one as the engine does. */
+const allowTasks = (page: Page) =>
+  page.evaluate(() => {
+    type Ends = { type: string; key?: string };
+    const { clawtrateFixture: fixture } = window as unknown as {
+      clawtrateFixture: Fixture & { invoke(command: Ends): Promise<unknown> };
+    };
+    const own = (on: (key: string, index: number) => boolean) =>
+      fixture.setState((state) => ({
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          otto: state.tasksByBot.otto!.map(({ mayUseMac: _, ...each }, index) =>
+            on(each.key, index) ? { ...each, mayUseMac: true as const } : each,
+          ),
+        },
+      }));
+    const allowed = new Set<string>();
+    own((key, index) => index < 2 && allowed.add(key).has(key));
+    const invoke = fixture.invoke.bind(fixture);
+    fixture.invoke = async (command) => {
+      if (command.type !== "endTaskMac") return invoke(command);
+      allowed.delete(command.key!);
+      own((key) => allowed.has(key));
+    };
+  });
+
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   for (const theme of size.phone ? (["dark"] as const) : (["dark", "light"] as const)) {
     test.describe(`Settings › Computer use ${theme} ${size.name}`, () => {
@@ -202,6 +233,35 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           "Watch, take over or stop",
         );
         await picture(page, name("bots"));
+      });
+
+      test("#6463: names each task allowed on its own, and Remove takes back that one alone", async ({
+        page,
+      }) => {
+        const section = await computerUse(page, theme, "", null, () => allowTasks(page));
+        const bots = section.getByRole("group", { name: "Bots on this Mac" });
+        await expect(bots.getByRole("switch", { name: "Otto" })).toHaveAttribute(
+          "aria-checked",
+          "false",
+        );
+        await expect(bots.getByText("Asks, except in 2 tasks", { exact: true })).toBeVisible();
+        const tasks = section.getByRole("group", { name: "Tasks allowed without asking" });
+        const remove = tasks.getByRole("button", { name: /^Remove access from /u });
+        await expect(remove).toHaveCount(2);
+        await tasks.scrollIntoViewIfNeeded();
+        await picture(page, name("tasks"));
+        await remove.first().click();
+        await expect(remove).toHaveCount(1);
+        await expect(bots.getByText("Asks, except in 1 task", { exact: true })).toBeVisible();
+        await remove.click();
+        await expect(tasks).toHaveCount(0);
+        await expect(bots.getByRole("heading", { name: "Bots on this Mac" })).toBeFocused();
+        await expect(bots.locator('[role="switch"][aria-checked="true"]')).toHaveCount(0);
+        expect(
+          await page.evaluate(() =>
+            (window as unknown as { sent: { type: string }[] }).sent.map((each) => each.type),
+          ),
+        ).toEqual([]);
       });
 
       test("#4657: shows which Mac permissions are on, and a press opens only that one's page", async ({

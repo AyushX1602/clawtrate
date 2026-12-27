@@ -111,7 +111,7 @@ const macOf = (connection: ClawtrateState["connection"]): string =>
 export const computerUseWords = {
   head: (mac: string) => `Let bots use ${mac}`,
   lead: (mac: string, mayChange: boolean) =>
-    `A bot asks before it uses ${mac}, unless ${mayChange ? "you turn it on here" : "it’s on below"}. You stay in control of each session.`,
+    `A bot asks before it uses ${mac}, unless ${mayChange ? "you allowed the task or turned the bot on here" : "the task was allowed or the bot is on below"}. You stay in control of each session.`,
   guide: "How it works",
   permissionsGuide: "How Mac permissions work",
   section: "Computer use",
@@ -127,7 +127,7 @@ export const computerUseWords = {
     ],
     [
       "3. Approve a task",
-      "A bot asks before each session, unless you let it go ahead. You can watch, take control or stop.",
+      "When a bot asks, allow one run, the whole task or always. You can watch, take control or stop.",
     ],
   ],
   readGuide: "Read the guide",
@@ -137,7 +137,18 @@ export const computerUseWords = {
   noneHere: "None of your bots is on this Mac.",
   // What each bot's switch means, under its name.
   asks: "Ask every time",
+  asksBut: (tasks: number) => `Asks, except in ${tasks === 1 ? "1 task" : `${tasks} tasks`}`,
+  // Where the engine doesn't say which tasks were allowed.
+  asksUntold: "Asks, unless its task was allowed",
   allowed: ALLOWED_LABEL,
+  // The tasks whose own yes stands (“Allow for this task”), each with the way to end it.
+  tasks: "Tasks allowed without asking",
+  taskLine: (bot: string, mac: string, looks: boolean) =>
+    `${bot} may ${looks ? "see" : "use"} ${mac} in this task.`,
+  remove: "Remove",
+  removeFrom: (task: string) => `Remove access from ${task}`,
+  removed: "The bot asks again in that task.",
+  tasksOlder: (mac: string) => `To remove one here, update the engine on ${mac}.`,
   // Said where this device may not change the switches: who can, and where.
   ownerOnly: (on: string) => `Only the owner can change this, on ${on}.`,
   on: "On",
@@ -313,9 +324,12 @@ function BotRow({
   announce,
   at = "computer-use",
   choice = true,
+  tasks = 0,
   onOn,
 }: {
   bot: Bot;
+  /** How many of its tasks have a yes of their own. */
+  tasks?: number;
   /** The Mac as the bot's own switch names it; undefined where this device may not change it. */
   mac: string | undefined;
   announce: (text: string) => void;
@@ -331,7 +345,8 @@ function BotRow({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const on = bot.canUseMac === true;
-  const how = on ? W.allowed : W.asks;
+  const told = mac !== undefined && connection.macTaskAccess === true;
+  const how = on ? W.allowed : tasks > 0 ? W.asksBut(tasks) : told ? W.asks : W.asksUntold;
   const level = useMacLevel(bot, mac ?? "", announce);
   const save = (next: boolean) => {
     // Never `disabled` while it saves: that would drop the keyboard from the row.
@@ -497,6 +512,7 @@ function SetUpMac({
 }) {
   const state = useClawtrateState();
   const permissions = useBridge().macPermissions!;
+  const allowedTasks = macTasks(bots, state.tasksByBot);
   // Its own: what is said behind an open card isn't heard.
   const [announcer, announce] = useAnnouncer();
   const id = useId();
@@ -622,6 +638,7 @@ function SetUpMac({
                       bot={bot}
                       mac={mac}
                       announce={announce}
+                      tasks={allowedTasks.filter((each) => each.bot.id === bot.id).length}
                       at="computer-use-setup"
                       choice={false}
                       onOn={setTurnedOn}
@@ -650,6 +667,87 @@ export function macSession(
     if (task) return { bot, task };
   }
   return null;
+}
+
+/** Each task with a yes of its own to this Mac, whose bot asks everywhere else. */
+export const macTasks = (
+  bots: readonly Bot[],
+  tasksByBot: ClawtrateState["tasksByBot"],
+): { bot: Bot; task: Task }[] =>
+  macBots(bots)
+    .filter((bot) => bot.canUseMac !== true)
+    .flatMap((bot) =>
+      (tasksByBot[bot.id] ?? [])
+        .filter((task) => task.mayUseMac === true)
+        .map((task) => ({ bot, task })),
+    );
+
+/** One of those tasks, and Remove, which leaves the bot's switch and its other tasks as they are. */
+function TaskAccessRow({
+  bot,
+  task,
+  mac,
+  announce,
+  heading,
+}: {
+  bot: Bot;
+  task: Task;
+  mac: string;
+  announce: (text: string) => void;
+  /** The bots' heading, which takes the keyboard when the row goes with it. */
+  heading: RefObject<HTMLHeadingElement | null>;
+}) {
+  const bridge = useBridge();
+  const { connection } = useClawtrateState();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const row = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(
+    () => () => {
+      if (row.current?.contains(document.activeElement)) heading.current?.focus();
+    },
+    [heading],
+  );
+  const remove = () => {
+    // Never `disabled` while it saves: that would drop the keyboard from the row.
+    if (busy) return;
+    setFailed(false);
+    setBusy(true);
+    screenStamp(bridge, shownStamp(connection))
+      .then((stamp) => bridge.invoke({ type: "endTaskMac", key: task.key, stamp }))
+      .then(
+        () => announce(W.removed),
+        () => {
+          setFailed(true);
+          announce(W.failed);
+        },
+      )
+      .finally(() => setBusy(false));
+  };
+  const title = railTaskTitle(task);
+  return (
+    <SettingsRow
+      icon={<Avatar bot={bot} />}
+      title={title}
+      line={failed ? W.failed : W.taskLine(bot.name, mac, bot.macLevel === "view")}
+      testId={`computer-use-task-${task.key}`}
+    >
+      {connection.macTaskAccess === true && (
+        <span className="cu-running" ref={row}>
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            aria-label={W.removeFrom(title)}
+            aria-busy={busy || undefined}
+            onClick={remove}
+          >
+            {W.remove}
+          </button>
+        </span>
+      )}
+    </SettingsRow>
+  );
 }
 
 /** The session that is running: whose, in which chat, and Watch and Stop. */
@@ -750,6 +848,8 @@ export function ComputerUsePage({
   const { connection, bots } = state;
   const running = macSession(state);
   const session = useRef<HTMLHeadingElement>(null);
+  const botsHead = useRef<HTMLHeadingElement>(null);
+  const allowedTasks = macTasks(bots, state.tasksByBot);
   const mac = availableMac(connection);
   const shown = macOf(connection);
   const listed = macBots(bots);
@@ -840,10 +940,35 @@ export function ComputerUsePage({
           </div>
         )}
         {listed.length > 0 && (
-          <SettingsGroup heading={W.bots(shown)} foot={foot.join(" ")}>
+          <SettingsGroup heading={W.bots(shown)} headingRef={botsHead} foot={foot.join(" ")}>
             <SettingsCard>
               {listed.map((bot) => (
-                <BotRow key={bot.id} bot={bot} mac={mac} announce={announce} />
+                <BotRow
+                  key={bot.id}
+                  bot={bot}
+                  mac={mac}
+                  tasks={allowedTasks.filter((each) => each.bot.id === bot.id).length}
+                  announce={announce}
+                />
+              ))}
+            </SettingsCard>
+          </SettingsGroup>
+        )}
+        {allowedTasks.length > 0 && (
+          <SettingsGroup
+            heading={W.tasks}
+            foot={connection.macTaskAccess === true ? undefined : W.tasksOlder(shown)}
+          >
+            <SettingsCard testId="computer-use-tasks">
+              {allowedTasks.map(({ bot, task }) => (
+                <TaskAccessRow
+                  key={task.key}
+                  bot={bot}
+                  task={task}
+                  mac={shown}
+                  announce={announce}
+                  heading={botsHead}
+                />
               ))}
             </SettingsCard>
           </SettingsGroup>

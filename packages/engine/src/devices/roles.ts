@@ -169,6 +169,7 @@ export const COMPUTER_KINDS: ReadonlySet<string> = new Set([
   // Where a bot works, and the sign-in there it runs on.
   "bot.relocate",
   "computer.set",
+  "computer.task.end",
   "computer.level",
   "computer.level.undo",
   "computer.settings",
