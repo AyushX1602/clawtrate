@@ -4293,6 +4293,8 @@ export interface Shell {
    * engine takes from it. Absent on their own app, which holds `owner`.
    */
   ownersDevice?: true;
+  /** For viewers who can save answers: the last task deletion sequence since startup, or zero. */
+  savedAnswers?: number;
   /**
    * With a team, to a connection whose role may not set the turn limit (`settings.set`): its app
    * shows the limit and who may change it. Absent for everyone else, and from an older engine.

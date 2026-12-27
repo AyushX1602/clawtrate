@@ -61,6 +61,8 @@ export const MADE_BY_MIGRATION = 122;
 
 /** The messages by when they were sent, for a search (`tasks/state.ts`). */
 export const SEARCH_ORDER_MIGRATION = 123;
+/** Each person's saved replies, separate from the task's shared history. */
+export const SAVED_ANSWERS_MIGRATION = 124;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2380,6 +2382,19 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // A search reads the newest messages first, a page at a time. Without it, each page goes through
     // every message. The order they were stored in won't do: chats brought over are stored last.
     sql: "CREATE INDEX messages_by_time ON messages (created_at, id);",
+  },
+  {
+    version: SAVED_ANSWERS_MIGRATION,
+    sql: `
+      CREATE TABLE saved_answers (
+        person_id TEXT NOT NULL,
+        message_id TEXT NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+        saved_at INTEGER NOT NULL,
+        save_id TEXT NOT NULL,
+        PRIMARY KEY (message_id, person_id)
+      );
+      CREATE INDEX saved_by_person ON saved_answers (person_id, saved_at, message_id);
+    `,
   },
 ];
 
