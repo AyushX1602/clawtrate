@@ -697,7 +697,7 @@ export class ChatServices {
         const said = wordsOf(place.service, what);
         const text = [said, notGiven(theirs)].filter(Boolean).join("\n\n");
         const carries = what.files.some((file) => !file.unreadable);
-        if (what.kind === "message" && !carries && wantsNewChat(said))
+        if (what.kind === "message" && !carries && wantsNewChat(what.text))
           return this.#asksNew(eventId, linkId, place, reply);
         const came = { linkId, eventId, place, sentAt, reply, direct };
         return this.#receive(came, text, files, others);
@@ -1845,6 +1845,7 @@ export class ChatServices {
     return {
       offered: [...offered, ...new Set(kept)],
       reachable: this.#socket.reachable,
+      ...(this.#socket.outdated && { outdated: true as const }),
       links,
       cannotLink: this.#state.bots().flatMap(({ id: botId }) => {
         const why = this.chat.notLinkable(botId);

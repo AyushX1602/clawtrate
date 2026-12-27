@@ -49,6 +49,11 @@ export interface UpdateServiceOptions {
   /** The keys a Windows build checks its feed's signature with (windows-feed.ts). */
   signedFeedKeys?: readonly string[];
   quitAfterLaunch?: () => void;
+  /**
+   * With `true`, resolves once no bot on this computer starts a run, from the last look before the
+   * installer until the app quits for it. With `false`, what waited starts.
+   */
+  pauseRuns?: (on: boolean) => Promise<void>;
   /** Whether installing asks for an administrator's password: then nothing installs by itself. */
   asksPassword?: () => boolean;
   loopbackHttpForTests?: LoopbackHttpForTests;
@@ -85,6 +90,13 @@ function buildFacts(options: UpdateServiceOptions): Pick<DesktopUpdateSnapshot, 
   const releaseDate = options.releaseDate ? parseReleaseDate(options.releaseDate) : null;
   const commit = options.commit && /^[0-9a-f]{40}$/.test(options.commit) ? options.commit : null;
   return releaseDate || commit ? { build: { releaseDate, commit } } : {};
+}
+
+interface AskedRestart {
+  readonly id: unknown;
+  readonly answer: Promise<DesktopUpdateReply>;
+  /** The revision it was answered at; null before that. */
+  until: number | null;
 }
 
 export class DesktopUpdateService {
@@ -366,6 +378,9 @@ export class DesktopUpdateService {
     const failure = reason === "inspection-failed" && this.options.installer?.inspectionFailure;
     return failure ? { failure } : {};
   }
+
+  /** The person's last restart request. */
+  private asked: AskedRestart | null = null;
 
   private get restarting() {
     return (
@@ -1045,8 +1060,60 @@ export class DesktopUpdateService {
     return this.reply(this.engine === engine ? "accepted" : "superseded");
   }
 
+  /**
+   * Restart to Update, as the person asked for it in the window, which had seen revision `seen`.
+   * `confirmQuit` may ask them something, and the window hears no answer until they have chosen, so
+   * a newer revision tells it first that the restart was taken. A request from before that answer,
+   * read only now, is the same one.
+   */
+  askRestart(
+    id: unknown,
+    seen: unknown,
+    confirmQuit: () => "keep" | "stop" | "cancel" | undefined,
+  ): Promise<DesktopUpdateReply> {
+    const last = this.asked;
+    if (
+      last &&
+      last.id === id &&
+      (last.until === null || (typeof seen === "number" && seen < last.until))
+    )
+      return last.answer.then(({ outcome }) => this.reply(outcome));
+    const answer = Promise.resolve()
+      .then(() =>
+        this.restart(id, () => {
+          this.republish();
+          const choice = confirmQuit();
+          if (choice === "cancel") this.republish();
+          return choice;
+        }),
+      )
+      .finally(() => {
+        asked.until = this.snapshot.revision;
+      });
+    const asked: AskedRestart = { id, answer, until: null };
+    this.asked = asked;
+    return answer;
+  }
+
   /** `ready`: read again just before the update goes to macOS; false leaves it as it was. */
   async restart(
+    id: unknown,
+    confirmQuit?: () => "keep" | "stop" | "cancel" | undefined,
+    ready?: () => Promise<boolean>,
+  ): Promise<DesktopUpdateReply> {
+    const runs = { paused: false };
+    const before = this.handoff;
+    try {
+      return await this.handOver(runs, id, confirmQuit, ready);
+    } finally {
+      // They stay paused only for a quit this handoff asked for: any other end lets them start.
+      const quits = this.handoff !== before && this.handoff!.quitAskedAt !== null;
+      if (runs.paused && !quits) void this.options.pauseRuns!(false);
+    }
+  }
+
+  private async handOver(
+    runs: { paused: boolean },
     id: unknown,
     confirmQuit?: () => "keep" | "stop" | "cancel" | undefined,
     ready?: () => Promise<boolean>,
@@ -1089,6 +1156,12 @@ export class DesktopUpdateService {
     if (this.closed) return this.reply("superseded");
     if (refused) return fail(refused);
     if (!this.fileWatch?.current()) return fail("artifact-changed");
+    if (this.options.pauseRuns) {
+      runs.paused = true;
+      await this.options.pauseRuns(true);
+      if (this.closed) return this.reply("superseded");
+      if (!this.fileWatch?.current()) return fail("artifact-changed");
+    }
     if (ready && !(await ready())) {
       if (this.closed) return this.reply("superseded");
       this.pendingInstall = install;

@@ -23,6 +23,7 @@ import { botTeamsOf, teamChatOf } from "./bot-teams.ts";
 import { connectionsOf } from "./connections.ts";
 import { serviceLinksOf, serviceWaitsIn } from "./service-links.ts";
 import {
+  CHOICE_REQUIRED,
   offeredBy,
   type BotCheckIns,
   type DeviceTunnel,
@@ -48,6 +49,15 @@ const TASK_STATUS: Record<string, TaskStatus> = {
   failed: "failed",
   stopped: "stopped",
 };
+
+/**
+ * Whether a turn of the bot asks for a model first, as the engine decides it (`whyNotRunnable`): its
+ * agent needs one chosen, and the bot's own wasn't chosen for the subscription it runs on.
+ */
+export const needsModel = (
+  bot: Pick<ShellBot, "agent" | "model" | "modelSubscription" | "subscription">,
+): boolean =>
+  CHOICE_REQUIRED[bot.agent] && (bot.model === null || bot.modelSubscription !== bot.subscription);
 
 /** A bot as the screens draw it; `avatarUrl` its picture file as last read, null for none. */
 export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | null = null): Bot {
@@ -108,8 +118,10 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
     ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
     ...(bot.needsSubscription === true && { needsSubscription: true as const }),
+    ...(needsModel(bot) && { needsModel: true as const }),
     ...(bot.arriving === true && { arriving: true as const }),
     ...(bot.cantChat === true && { cantChat: true as const }),
+    ...(bot.cantChatWhy !== undefined && { cantChatWhy: bot.cantChatWhy }),
     ...(bot.cantStartMain === true && { cantStartMain: true as const }),
     // Undo of a rename is offered only for the one it can still undo.
     ...(bot.renameId !== null && bot.previousName !== null ? { renameId: bot.renameId } : {}),
@@ -352,6 +364,7 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   agent: agent.agent,
   state: agent.state,
   ...(agent.canAskFirst === undefined ? {} : { canAskFirst: agent.canAskFirst }),
+  ...(agent.asksNotYet === true && { asksNotYet: true }),
   canInstall: agent.canInstall,
   canSignIn: agent.canSignIn,
   ...(agent.signsInBy === undefined ? {} : { signsInBy: agent.signsInBy }),
@@ -399,6 +412,9 @@ const machineOf = (
         state,
         ...(tooOldToAsk && { tooOldToAsk: [...tooOldToAsk] }),
       })),
+  }),
+  ...(machine.asksNotYet && {
+    asksNotYet: { ...machine.asksNotYet, agents: machine.asksNotYet.agents.filter(offers) },
   }),
   ...(machine.bringing === true && { bringing: true }),
   ...(typeof machine.sendsFiles === "boolean" && { sendsFiles: machine.sendsFiles }),

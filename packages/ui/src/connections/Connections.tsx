@@ -150,6 +150,8 @@ export function useConnectionsSection({
   shown,
   asked,
   onServiceShown,
+  engine,
+  openUpdates,
   notYet,
   t3Code,
   openBot,
@@ -161,6 +163,8 @@ export function useConnectionsSection({
   /** What a link opened Settings for (`initialService`). */
   asked: AskedService | null;
   onServiceShown?: ((service: ChatServiceName | null) => void) | undefined;
+  engine: Parameters<typeof useServiceLinks>[0]["engine"];
+  openUpdates: () => void;
   /** This Mac's background bots can't use accounts yet: that line is all it has. */
   notYet: boolean;
   t3Code: T3CodeSetting;
@@ -192,6 +196,8 @@ export function useConnectionsSection({
     shown,
     asked,
     onServiceShown,
+    engine,
+    openUpdates,
   });
   const t3 = useT3CodeRow(t3Code, announce);
   // The account a page was opened on stays its account while it is listed; while it isn't, the
@@ -220,6 +226,8 @@ export function useConnectionsSection({
   const offersServices = services.apps.length > 0;
   /** Add app has something to add: a Google account, or a service to link. */
   const adds = connects || offersServices;
+  // Activity can include attempts before the first account is connected.
+  const canShowActivity = connects || accounts.length > 0;
   /** Where the bot answers in Slack or Discord. */
   const placesOf = (id: string) =>
     services.places
@@ -788,8 +796,7 @@ export function useConnectionsSection({
     />
   );
 
-  // With no account Activity has nothing to read: where only services are offered, the list shows.
-  if (page.page === "activity" && !(offersServices && state.connections?.accounts.length === 0)) {
+  if (page.page === "activity" && canShowActivity) {
     // A bot removed since it was chosen is no choice any more: every bot's attempts show.
     const of = bots.some((each) => each.id === filter) ? filter : null;
     return {
@@ -945,6 +952,10 @@ export function useConnectionsSection({
       foot: null,
     };
 
+  const { status } = state.connection;
+  const loadingAccounts =
+    listedAccounts === undefined &&
+    (status === "connecting" || status === "reconnecting" || status === "connected");
   // Only once the engine has said there are none, and where one can be connected.
   const none = adds && listedAccounts?.length === 0 && services.places.length === 0 && !t3.row;
   // Only T3 Code is here, which is one switch for every bot: there is no access to show by bot, and
@@ -978,8 +989,7 @@ export function useConnectionsSection({
     back,
     actions: (
       <>
-        {/* Activity is Google's: with services alone it has nothing to read. */}
-        {notHere === undefined && !t3Alone && (
+        {canShowActivity && (
           <button
             type="button"
             className="button cx-activity-button"
@@ -1015,6 +1025,7 @@ export function useConnectionsSection({
             {by === "bot" && !t3Alone ? (
               <ByBot
                 accounts={listedAccounts}
+                loading={loadingAccounts}
                 bots={bots}
                 offer={offer}
                 answersIn={(id) => [...new Set(placesOf(id).map(({ service }) => service))]}

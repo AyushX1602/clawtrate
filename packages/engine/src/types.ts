@@ -282,6 +282,13 @@ export interface StateView
   unknownFrom(taskId: string): (string | null)[];
   /** The device a chat's `accounts-ended` line names, by its id; undefined with none. */
   endedByDevice(taskId: string): string | undefined;
+  /**
+   * What a chat says in other words to someone who can't change its bot, by the ids of its messages
+   * and turns: where a bot moved here from and what it needs, and why a run didn't start.
+   */
+  saidByRole(taskId: string): string[];
+  /** Whether the person was given another role after the event `sequence`. */
+  roleChangedSince(person: string, sequence: number): boolean;
   /** The name of a paired device; undefined for one that isn't paired now. */
   deviceName(id: string): string | undefined;
   /** The name the original owner gave themselves; undefined until they do. */
@@ -370,6 +377,7 @@ export interface StateView
       person: string | null;
       sender: string | null | undefined;
       owners: boolean;
+      directInstruction: boolean;
       moved?: KeptWriter;
     }
   >;
@@ -504,6 +512,8 @@ export interface StateView
    * The same condition the reach of its links goes by.
    */
   personWrote(id: string): boolean;
+  /** Ordinary waiting messages in send order, newest first, across all history pages. */
+  queuedForSettle(taskId: string): string[];
   /** Whether the message was given to the agent's program: it has the handover mark. */
   given(id: string): boolean;
   /**
@@ -596,6 +606,14 @@ export interface StateView
    * said it took them, which gives them a run of their own when it doesn't.
    */
   waitingMessages(taskId: string): Set<string>;
+  /**
+   * The turns waiting in the task of `message`, for the computer its run was on, in the order they
+   * go, but for one being started already. `later`: that turn's message was accepted after `message`. `now`: it came back from a run
+   * the person sent it into with Send now, and goes ahead of the rest.
+   */
+  waitingTurns(
+    message: Pick<Message, "id" | "taskId" | "turnId">,
+  ): { id: string; messageId: string; later: boolean; now: boolean }[];
   /** Whether the turn's `turn.start` is waiting, or was taken by a process that ended. */
   turnStart(turnId: string): "pending" | "running" | undefined;
   canUseMac(botId: string, taskId: string): boolean;
@@ -695,7 +713,7 @@ export interface UntoldUnlink {
 export type Decision =
   /**
    * `made`: ids the decider chose itself, given back before those `newId` made. `seal`: for
-   * `import.settle` and `call.settle`, the start id whose receipt is written now as settled.
+   * `import.settle`, `call.settle` and `message.settle`, the id whose receipt is written now as settled.
    * Any other kind that gives one fails its commit, and nothing of it is written.
    */
   | { events: NewEvent[]; effects: NewEffect[]; made?: string[]; seal?: string }

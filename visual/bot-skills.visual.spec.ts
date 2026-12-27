@@ -388,6 +388,34 @@ for (const size of skillSizes)
   });
 
 for (const size of skillSizes)
+  test.describe(`a bot's own skills that wait at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#2112: each of the bot's own skills still in its archive has a row that says why, also beside a newer one of its name", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PANE}&skills=waiting`, "dark");
+      await onEngine(page);
+      const skills = skillsOf(page);
+      await expect(skills.locator('button[data-bs="skill-tide-table"] small')).toHaveCount(0);
+      const rows = skills.locator('[data-skill-source="archive"]');
+      await expect(rows).toHaveCount(2);
+      await expect(rows.first()).toContainText("Codex doesn't see the newer skill now.");
+      await expect(rows.last()).toContainText("can't check .claude/skills in the bot's folder.");
+      for (const row of await rows.all()) {
+        await expect(row).toContainText("The bot's own skill is still in its archive");
+        await expect(row).toContainText("Otto's own");
+        await expect(row.getByRole("button")).toHaveCount(0);
+        expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      }
+      await skills.scrollIntoViewIfNeeded();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(skills).toHaveScreenshot(`bot-skills-waiting-dark-${size.name}.png`);
+    });
+  });
+
+for (const size of skillSizes)
   test.describe(`new skill at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 

@@ -55,7 +55,7 @@ export type DesktopHostApi = {
    */
   setUnsent?(unsent: boolean | number): void;
   /** The page changed what it keeps in its storage, such as a draft: it goes to the disk soon. */
-  storageWritten(): void;
+  storageWritten(atOnce: boolean): void;
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
   /** On Windows, leave F10 with the focused computer view while it handles keys. */
@@ -269,9 +269,9 @@ const api: DesktopHostApi = {
         ? invokeUpdateTrack("clawtrate:update:check", track, revision)
         : ipcRenderer.invoke("clawtrate:update:check"),
     chooseTrack: (track) => invokeUpdateTrack("clawtrate:update:track", track),
-    restart: (id) =>
+    restart: (id, revision) =>
       typeof id === "string"
-        ? ipcRenderer.invoke("clawtrate:update:restart", id)
+        ? ipcRenderer.invoke("clawtrate:update:restart", id, Number(revision))
         : ipcRenderer.invoke("clawtrate:update:restart"),
     download: (id) =>
       typeof id === "string"
@@ -322,7 +322,7 @@ const api: DesktopHostApi = {
     return () => ipcRenderer.removeListener("clawtrate:state-patch", handler);
   },
   setBadge: (count) => ipcRenderer.send("clawtrate:badge", count),
-  storageWritten: () => ipcRenderer.send("clawtrate:storage-written"),
+  storageWritten: (atOnce) => ipcRenderer.send("clawtrate:storage-written", atOnce),
   setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
   computerKeys: (focused) => ipcRenderer.send("clawtrate:computer-keys", focused),
   windowMenu: (at) => ipcRenderer.send("clawtrate:window-menu", at),

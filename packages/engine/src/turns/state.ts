@@ -1,4 +1,4 @@
-import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
@@ -427,6 +427,7 @@ type TurnView = Pick<
   | "turnOutput"
   | "didAnything"
   | "waitingMessages"
+  | "waitingTurns"
 >;
 
 export function turnView(db: DatabaseSync): TurnView {
@@ -818,6 +819,26 @@ export function turnView(db: DatabaseSync): TurnView {
         .map(
           (row) => JSON.parse(String(row.payload_json)) as ReturnType<StateView["givingAtStop"]>[0],
         ),
+    waitingTurns: ({ id, taskId, turnId }) =>
+      db
+        .prepare(
+          `SELECT waits.id, waits.message_id,
+             (SELECT rowid FROM messages WHERE id = waits.message_id) >
+               (SELECT rowid FROM messages WHERE id = ?) AS later,
+             json_extract(start.payload_json, '$.now') = 1 AS now
+           FROM turns AS waits JOIN effects AS start ON start.kind = 'turn.start'
+             AND start.status = 'pending' AND json_extract(start.payload_json, '$.turnId') = waits.id
+           WHERE waits.task_id = ? AND waits.status = 'queued'
+             AND waits.works_on IS (SELECT works_on FROM turns WHERE id = ?)
+           ORDER BY waits.rowid`,
+        )
+        .all(id, taskId, turnId)
+        .map((row) => ({
+          id: String(row.id),
+          messageId: String(row.message_id),
+          later: row.later === 1,
+          now: row.now === 1,
+        })),
     turnStart(turnId) {
       const row = db
         .prepare(
@@ -1233,17 +1254,22 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   /**
    * The turn goes first: each turn `behind` keeps its id and its row and moves after it, in order.
-   * Their starts still waiting are cancelled; the event's command queues new ones behind.
+   * Their starts still waiting are cancelled; the event's command queues new ones behind. `now`: a
+   * person sent it now, which its own start keeps.
    */
   "turn.moved-first"(db, event) {
-    for (const turnId of event.payload.behind as string[]) {
-      const row = db.prepare("SELECT * FROM turns WHERE id = ?").get(turnId);
-      if (row === undefined) continue;
-      const columns = Object.keys(row);
-      db.prepare("DELETE FROM turns WHERE id = ?").run(turnId);
+    if (event.payload.now === true)
       db.prepare(
-        `INSERT INTO turns (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
-      ).run(...(Object.values(row) as SQLInputValue[]));
+        `UPDATE effects
+         SET payload_json = json_set(payload_json, '$.now', json('true')), updated_at = ?
+         WHERE kind = 'turn.start' AND status = 'pending'
+           AND json_extract(payload_json, '$.turnId') = ?`,
+      ).run(event.occurredAt, value(event, "turnId"));
+    for (const turnId of event.payload.behind as string[]) {
+      // Deleting a turn to move it would also delete its attempts and let it reuse a begin receipt.
+      db.prepare("UPDATE turns SET rowid = (SELECT MAX(rowid) + 1 FROM turns) WHERE id = ?").run(
+        turnId,
+      );
       db.prepare(
         `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
            updated_at = ?, last_error = 'Moved behind a message sent now.'

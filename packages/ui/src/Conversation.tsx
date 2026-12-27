@@ -20,7 +20,7 @@ import { QuoteNavigation, SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { OTHER_WORDS, SavedWait, syncHold, useWait, WayInRow } from "./OtherComputer.tsx";
 import { BackgroundEngineCard } from "./BackgroundEngine.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
-import { confirmedNow, reconnectHold, type Confirmations } from "./reconnect-hold.ts";
+import { awayReason, confirmedNow, reconnectHold, type Confirmations } from "./reconnect-hold.ts";
 import {
   adoptLegacyDraft,
   draftScopeOf,
@@ -54,6 +54,7 @@ import { holdFiles } from "./unsent-here.ts";
 import { useMachineChange } from "./machine-change.ts";
 import { macAsk } from "./needs-you/words.ts";
 import {
+  changesDue,
   changesHere,
   recordedRunEffort,
   recordRunEffort,
@@ -144,12 +145,15 @@ import {
   onComposerSent,
   reachable,
   useFieldEmpty,
+  useWhyBack,
   type AddDraft,
   type AttachFiles,
   type NeedsYou,
   type Notice,
   SHORT_WINDOW,
 } from "./Composer.tsx";
+import { endWhy, sayWhy } from "./draft-why.ts";
+import { useWaitingSends, WaitingSends } from "./WaitingSends.tsx";
 import { takeCardArrival, type CardArrival } from "./notify.ts";
 import {
   callsWithoutRow,
@@ -164,6 +168,7 @@ import {
   lifecycleWords,
   outgoingBubbles,
   phraseCallOf,
+  refusalWords,
   resentCopies,
   sendingLineFor,
   shelfMessages,
@@ -227,6 +232,8 @@ import {
   userCut,
 } from "./Messages.tsx";
 import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
+import { routineWords } from "./message-words.ts";
+import { routineBotOf } from "./routines/runnable.ts";
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
@@ -365,6 +372,7 @@ const Turn = memo(function Turn({
                   role: "user",
                   text: itemText(item),
                   cut: userCut(item),
+                  routine: routineWords(item) ?? undefined,
                   from: item.from,
                   via: item.via,
                   writerUnknown: item.writerUnknown,
@@ -723,6 +731,7 @@ const TranscriptView = memo(function TranscriptView({
     shallowEqual,
   );
   const starter = useMemo(() => starterOf(task, bots, tasksByBot), [task, bots, tasksByBot]);
+  const routineBot = useClawtrateSelector((s) => routineBotOf(s, task));
   // The gateway's update notice is drawn as a line only in the main bot's main conversation (F-590).
   const noticeScope = useMemo(
     () =>
@@ -787,6 +796,7 @@ const TranscriptView = memo(function TranscriptView({
       connected: liveOptions.connected,
       openThread,
       announce: onAnnounce,
+      routineBot,
     }),
     [
       task.key,
@@ -797,6 +807,7 @@ const TranscriptView = memo(function TranscriptView({
       liveOptions.connected,
       openThread,
       onAnnounce,
+      routineBot,
     ],
   );
   // Without commands shown, the status line says the kind of work; with thinking shown, what the
@@ -1345,10 +1356,9 @@ const TranscriptView = memo(function TranscriptView({
     const rows: ReactNode[] = [];
     let previous: number | null = null;
     const endingsBefore = live.endingsBefore;
-    let changeAt = 0;
+    const waiting = [...changes];
     const changeLines = (until: number) => {
-      while (changeAt < changes.length && changes[changeAt]!.at <= until) {
-        const change = changes[changeAt++]!;
+      for (const change of changesDue(waiting, until)) {
         rows.push(
           <p
             className="event-line"
@@ -2423,6 +2433,7 @@ export function Conversation({
   current,
   inert = false,
   updatingWords = null,
+  restarting = false,
   onFirstBot,
   firstConversation = false,
   setupAsk = null,
@@ -2508,6 +2519,8 @@ export function Conversation({
   inert?: boolean;
   /** While OpenClaw updates on the gateway, what the strip says: said instead of "Reconnecting". */
   updatingWords?: string | null;
+  /** The engine is known to restart on its update (`engineRestart`). */
+  restarting?: boolean;
 }) {
   // On the engine a bot's question is a card only while it is open (`withOpenQuestions`).
   // An answer to a message sent straight to another bot is in that message's card, not a row.
@@ -2691,6 +2704,7 @@ export function Conversation({
         interactive: operates,
         confirmed: confirmation ?? confirmed,
         transcript,
+        restarting,
       })
     : null;
   // While an engine this window wrote to is away, a chat not confirmed on it shows no composer and
@@ -2701,6 +2715,9 @@ export function Conversation({
     connection.status !== "error" &&
     !connection.error &&
     [...confirmations.values()].some((each) => each.engineId === connection.gatewayId);
+  // Why Send waits while the engine is away, also in a chat not confirmed: the composer holds Send
+  // by it, and the line over the box says it.
+  const away = awayReason(connection, restarting);
   const held = task ? (syncHold(connection, task.key, transcript) ?? reconnecting) : null;
   // On the engine, while it is tried: a chat with nothing kept shows its bot at work.
   const { stage } = useWait(connection);
@@ -3085,15 +3102,27 @@ export function Conversation({
   }, []);
 
   const taskKey = task?.key ?? null;
+  const whyKey = draftHome(`${draftScope ?? ""}|${taskKey ?? ""}`);
+  const whyHere = useWhyBack(whyKey);
+  // The chat's own draft, and its stand-in's: what came back to either may wait for the box.
+  const draftKeys = [whyKey, ...(standIn === null ? [] : [`${draftScope ?? ""}|${standIn}`])];
+  const waitingSends = useWaitingSends(
+    draftKeys,
+    (id) =>
+      transcript?.outbox.some((message) => message.id === id) === true ||
+      transcript?.items.some((item) => item.messageId === id) === true,
+  );
   const addNotice = useCallback(
-    (notice: Omit<Notice, "id">) => {
+    ({ back, ...notice }: Omit<Notice, "id">) => {
       if (!taskKey) return;
+      // Its words may come back long after the press, with this chat or all of this gone meanwhile.
+      if (back) return sayWhy(draftHome(`${draftScope ?? ""}|${taskKey}`), notice);
       setNotices((current) => [
         ...current,
         { ...notice, task: taskKey, id: `${Date.now()}:${Math.random()}` },
       ]);
     },
-    [taskKey],
+    [taskKey, draftScope],
   );
   const stopNotices: Notice[] =
     transcript && bot
@@ -3106,6 +3135,7 @@ export function Conversation({
   const hasLive =
     !!transcript &&
     (exchanges.length > 0 ||
+      waitingSends.length > 0 ||
       transcript.outbox.length > 0 ||
       transcript.runs.some((run) => run.state !== "queued" && run.state !== "cancelled"));
 
@@ -3173,7 +3203,8 @@ export function Conversation({
   } else if (
     held !== null &&
     (!transcript || (transcript.status === "loading" && itemCount === 0)) &&
-    !hasLive
+    !hasLive &&
+    !(online && !transcript && openError)
   ) {
     // The view kept of a machine, with no words kept for this chat: its bot, and one line, until
     // the chat's own answer; at work while the engine is away.
@@ -3211,7 +3242,12 @@ export function Conversation({
     );
   } else if (!transcript && openError) {
     body = (
-      <EmptyState under bot={bot} title="Could not load this conversation" body={openError}>
+      <EmptyState
+        under
+        bot={bot}
+        title="Could not load this conversation"
+        body={refusalWords(openError)}
+      >
         <button type="button" className="button" onClick={onReload}>
           Try again
         </button>
@@ -3308,6 +3344,8 @@ export function Conversation({
     );
   } else {
     transcriptState = "normal";
+    // The words kept of a chat the host won't open now: why, as nothing newer comes by itself.
+    const notOpened = online && connection.saved?.tasks.includes(task.key) ? openError : null;
     body = (
       <TranscriptView
         exchanges={exchanges}
@@ -3321,9 +3359,9 @@ export function Conversation({
         liveOptions={liveOptions}
         onAnnounce={onAnnounce}
         note={
-          refreshNote && (
+          (notOpened || refreshNote) && (
             <p className="load-note" role="alert">
-              {refreshNoteWords(transcript)}
+              {notOpened ? refusalWords(notOpened) : refreshNoteWords(transcript)}
               <button type="button" className="button" data-size="sm" onClick={onReload}>
                 Try again
               </button>
@@ -3348,6 +3386,16 @@ export function Conversation({
           <ServiceWaitsContext.Provider value={serviceWaits}>
             <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
           </ServiceWaitsContext.Provider>
+          {connection.engine && (
+            <WaitingSends
+              waiting={waitingSends}
+              taskKey={task.key}
+              keys={draftKeys}
+              box={!closed && !othersChat}
+              connected={interactive && online && held === null}
+              onAnnounce={onAnnounce}
+            />
+          )}
           {folder && (
             <MissingFolder
               key={bot.id}
@@ -3423,13 +3471,12 @@ export function Conversation({
       {task.isMain === true && <NewBotLines bot={bot} />}
       <NeedsSubscriptionLine bot={bot} connection={connection} />
       {saved && <SavedWait connection={connection} />}
-      {!online &&
-        connection.engine &&
-        (reconnecting !== null || needs?.line?.kind === "approval") && (
-          <div className="saved-wait" role="status">
-            <span className="other-wrap">{OTHER_WORDS.away}</span>
-          </div>
-        )}
+      {away !== null && (reconnecting !== null || needs?.line?.kind === "approval") && (
+        <div className="saved-wait" role="status">
+          {/* With no box here there is nothing to keep writing in. */}
+          <span className="other-wrap">{hasComposer ? away : OTHER_WORDS.away}</span>
+        </div>
+      )}
       {hasComposer &&
         connection.engine === true &&
         draftScope !== null &&
@@ -3606,6 +3653,7 @@ export function Conversation({
                   },
                 })),
                 ...notices.filter((notice) => notice.task === task.key),
+                ...whyHere,
               ]}
               needsYou={needs?.line ?? null}
               onReview={review}
@@ -3613,9 +3661,11 @@ export function Conversation({
               onDismissNotice={(id) => {
                 setNotices((current) => current.filter((notice) => notice.id !== id));
                 setDismissedStops((current) => new Set(current).add(id));
+                endWhy(whyKey, id);
               }}
               onClearNotices={() => {
                 setNotices((current) => current.filter((notice) => notice.task !== task.key));
+                endWhy(whyKey);
                 setDismissedStops((current) => {
                   const next = new Set(current);
                   for (const notice of stopNotices) next.add(notice.id);
@@ -3628,6 +3678,7 @@ export function Conversation({
               attachFiles={attachFiles}
               pageRequest={pageRequest}
               holding={held}
+              away={away}
             />,
             composerHost,
           )}
@@ -3643,7 +3694,7 @@ export function Conversation({
         (operates || saved || reconnecting !== null || awayFromOwn) &&
         // Where both hold, only why the bot can't be used: a new chat with it couldn't be either.
         (closed ? (
-          <ClosedChat key={task.key} {...inPlace} />
+          <ClosedChat key={task.key} why={bot.cantChatWhy} {...inPlace} />
         ) : (
           <OthersChat
             key={task.key}

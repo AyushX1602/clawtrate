@@ -4,6 +4,7 @@
 // catches the file up, writing the bot as the row has it when it runs; a failed write never changes
 // the row. A new bot is `creating` until its folder is made, a new name or picture shows once it is
 // written, and a change to `bot.json` is counted in `pending` until it is written.
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
@@ -16,6 +17,7 @@ import {
   checkAllowed,
   checkAskFirst,
   checkRules,
+  fromHome,
   isRulePattern,
   isServerForm,
   leftToAsk,
@@ -31,7 +33,7 @@ import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
 import { leaveBotTeams } from "./teams.ts";
-import { tooOldToAskLine } from "./ask-words.ts";
+import { asksNotYetLine, type CantAskYet, notYetLine, tooOldToAskLine } from "./ask-words.ts";
 import { askRefused, type AskingBot } from "./can-ask.ts";
 import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
@@ -195,6 +197,7 @@ export interface BotRow {
   status: BotStatus;
   /** A missing folder stays missing until a check or a write confirms its return. */
   failure: BotFailure | null;
+  /** Where its missing folder should be, as it is shown (`fromHome`): never a path to open. */
   missingFolder?: string;
   /** The bot's entry in `.removed` while it is removed; null when it had no folder to move. */
   removedEntry: string | null;
@@ -300,7 +303,9 @@ function allowedIn(row: Row): Pick<BotRow, "allowed" | "allowedAt"> {
 
 const toBot = (row: Row, botsRoot?: string): BotRow => ({
   ...(row.failure === "missing" &&
-    botsRoot !== undefined && { missingFolder: join(botsRoot, String(row.id)) }),
+    botsRoot !== undefined && {
+      missingFolder: fromHome(join(botsRoot, String(row.id)), homedir()),
+    }),
   id: String(row.id),
   botSequence: Number(row.bot_sequence),
   name: String(row.name),
@@ -1435,6 +1440,55 @@ export const heldToAsking =
       : { refused: asksNow(row.name, agent) };
   };
 
+/** The commands that can leave a bot asking before changes where it didn't before. */
+export const CAN_COME_TO_ASK = [
+  "bot.create",
+  "bot.update",
+  "bot.make",
+  "bot.copy",
+  "bot.duplicate",
+  "bot.relocate",
+  "bot.runs-on.undo",
+  "bot.setting.change",
+] as const;
+
+/**
+ * One of those commands (`CAN_COME_TO_ASK`), held to where an agent can ask before
+ * changes (`asksNotYet`, with the machine the bot works on, null for this engine's computer): no bot
+ * comes to ask first where its agent can't. Nor does one with full access come to where that isn't
+ * allowed either ("limited"), as it wouldn't run there. Nothing turns the setting off instead: that
+ * is the person's to choose. A bot that is there already keeps its settings, and any other change of
+ * it goes through.
+ */
+export const heldWhereItAsks =
+  (cantAsk: CantAskYet) =>
+  (decider: Decider): Decider =>
+  (state, command, newId) => {
+    const decided = decider(state, command, newId);
+    if ("refused" in decided) return decided;
+    const of = (kind: string) => decided.events.find((event) => event.kind === kind)?.payload;
+    const made = of("bot.reserved")?.bot as Bot | undefined;
+    if (made !== undefined)
+      return made.permissions === "ask" && cantAsk(made.agent, null)
+        ? { refused: asksNotYetLine(AGENT_NAMES[made.agent], nameInLine(made.name)) }
+        : decided;
+    const [written, moved] = [of("bot.set"), of("bot.relocated")];
+    const row = state.bot(String((written ?? moved)?.botId));
+    if (row === undefined) return decided;
+    const set = (written?.set ?? {}) as Payload;
+    const agent = (set.agent ?? row.agent) as BotAgent;
+    const worksOn = moved === undefined ? row.worksOn : (moved.worksOn as string | null);
+    const asks = (set.permissions ?? row.permissions) === "ask";
+    const there = cantAsk(agent, worksOn);
+    const cant = there === "limited" || asks ? there : false;
+    if (cant === false) return decided;
+    const comesToAsk = asks && row.permissions !== "ask";
+    const stays = !comesToAsk && agent === row.agent && worksOn === row.worksOn;
+    return stays
+      ? decided
+      : { refused: notYetLine(cant, AGENT_NAMES[agent], nameInLine(row.name)) };
+  };
+
 /**
  * What `bot.duplicate` does. `ownTurn`: the run a bot makes the copy in. When it copies itself, its
  * agent waits on the call there, so that run alone keeps no copy from being made.
@@ -1451,17 +1505,20 @@ export const duplicateBot = (
     if (source === undefined) return { refused: "That bot does not exist." };
     if (source.status === "creating") return { refused: "That bot is still being made." };
     if (source.status !== "ready") return { refused: `That bot is ${source.status}.` };
+    // A copy works on this computer: made of one that doesn't, it would move without a word.
+    if (source.worksOn !== null) {
+      const works = `${source.name} works on another computer`;
+      return { refused: `${works}, so Clawtrate can't duplicate it yet.` };
+    }
     // Its files are read as they are: never while its agent may be writing them.
     if (state.botActiveTurns(source.id).some((id) => id !== ownTurn))
       return { refused: BUSY_SOURCE };
     const name = checkName(command.payload.name);
     const other = namedOther(state, name);
     if (other !== undefined) return { refused: nameTaken(other) };
-    const { label, picture, agent, model, effort, fast, permissions } = source;
+    const { label, picture, agent, model, effort, fast, permissions, closedTo } = source;
     // A bot a newer build made on an agent this one doesn't offer is never copied.
     if (!isOffered(agent)) return { refused: NOT_OFFERED_LINE };
-    // Duplicate opens its copy to every bot; a bot can't open one that way.
-    const closedTo = ownTurn === undefined ? null : source.closedTo;
     const bot: Bot = {
       id: freeId((id) => idTaken(state, id), folderFor(name)),
       name,
@@ -1472,6 +1529,7 @@ export const duplicateBot = (
       effort,
       fast,
       permissions,
+      // A copy is never more open than its source: this, and About you below.
       ...withClosedTo(closedTo),
       createdAt: command.at,
     };
@@ -1490,6 +1548,7 @@ export const duplicateBot = (
             ...(source.runsADay === null ? {} : { runsADay: source.runsADay }),
             ...(source.weekLimit === null ? {} : { weekLimit: source.weekLimit }),
             ...(source.macViewOnly && { macViewOnly: true }),
+            ...(!source.usesProfile && { usesProfile: false }),
           },
         },
         ...(closedTo === null
@@ -1508,8 +1567,14 @@ export const duplicateBot = (
 
 /** Where the last look at a bot's files is kept (`lookOutside` in `changes.ts`). */
 export const lastLookOf = (botId: string): string => `bot-look:${botId}`;
-export const forgetLastLook = (db: DatabaseSync, botId: string): void =>
-  void db.prepare("DELETE FROM meta WHERE key = ?").run(lastLookOf(botId));
+export const forgetLastLook = (db: DatabaseSync, botId: string): void => {
+  db.prepare("DELETE FROM meta WHERE key = ?").run(lastLookOf(botId));
+  forgetLateLooks(db, botId);
+};
+/** Where what couldn't be looked at then is kept (`finishLate`). */
+export const lateLooksOf = (botId: string): string => `bot-look-late:${botId}`;
+export const forgetLateLooks = (db: DatabaseSync, botId: string): void =>
+  void db.prepare("DELETE FROM meta WHERE key = ?").run(lateLooksOf(botId));
 
 /** Where what a bot's chat last said it works without is kept, until it no longer asks first. */
 export const saidWithoutOf = (botId: string): string => `asks-without:${botId}`;
@@ -2233,9 +2298,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.others-files": (db) => keepOthersFiles(db),
   /**
    * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules`,
-   * `askFirst`, `runsADay` or `macViewOnly`, a copy's or a made bot's: its source's or its maker's. With
-   * `usesProfile` false, a made bot's whose maker has the profile off. `filesFrom`: the bot whose
-   * files, or instructions, it starts with.
+   * `askFirst`, `runsADay`, `macViewOnly` or `usesProfile` false, a copy's or a made bot's: its
+   * source's or its maker's. `filesFrom`: the bot whose files, or instructions, it starts with.
    */
   "bot.reserved": (db, event) => {
     const {
@@ -2396,7 +2460,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       botId,
     );
   },
-  /** A `bot.update` naming `closedTo`, an id taken off a list, or a bot's copy of a closed bot. */
+  /** A `bot.update` naming `closedTo`, an id taken off a list, or the copy of a closed bot. */
   "bot.closed"(db, event) {
     const { botId, closedTo } = event.payload;
     db.prepare("UPDATE bots SET closed_to_json = ? WHERE id = ?").run(

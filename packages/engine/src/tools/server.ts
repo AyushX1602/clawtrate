@@ -55,7 +55,7 @@ import type { DirectRequest } from "../bots/work.ts";
 import type { ComputerHost } from "../computer.ts";
 import { computerTool } from "./computer.ts";
 import type { GoogleUse } from "../connections/accounts.ts";
-import { googleTools, refusedAccess, withAccount } from "./google.ts";
+import { googleTools, refusedAccess, withAccount, withTimes } from "./google.ts";
 import { NOT_MANAGING, RUN_READ_OTHERS } from "../devices/writes.ts";
 import { askQuestion } from "./ask-question.ts";
 import { APP_SETTINGS_TOOLS } from "./app-settings.ts";
@@ -86,7 +86,7 @@ import type { AskedUpdates } from "../asked-update.ts";
 import type { OwnSkills } from "../bots/own-skills.ts";
 import type { PairedDevices } from "../device-changes.ts";
 import { renameBot } from "./rename-bot.ts";
-import { keepChanges, lookAt } from "../bots/changes.ts";
+import { keepChanges, lookBefore } from "../bots/changes.ts";
 import { setAsking, setInstructions, setJob } from "./own-settings.ts";
 import { setMacAccess } from "./mac-access.ts";
 import { setMacLevel } from "./mac-level.ts";
@@ -1027,9 +1027,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           // Before any card, and again after a yes: words can join the turn while it waits.
           heldToWork();
           heldToWords(tool, grant.taskId, turnId);
-          // From here the call is for one account, also while a card waits.
+          // From here the call is for one account and the same days, also while a card waits.
           if (grant.work) closedToUnnamed(tool, input, call);
-          input = withAccount(tool.name, input, call);
+          input = withTimes(tool.name, withAccount(tool.name, input, call));
           if (grant.work) {
             await allowedAccounts(tool, input, call, () => {
               heldToWork();
@@ -1063,7 +1063,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             }
           }
           const before = WRITES_OWN_FILES.has(tool)
-            ? lookAt(record, botsRoot, grant.botId)
+            ? lookBefore(record, botsRoot, grant.botId)
             : undefined;
           const result: ToolResult = await tool.run(input as never, {
             ...call,

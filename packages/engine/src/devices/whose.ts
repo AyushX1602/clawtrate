@@ -3,7 +3,7 @@
 // (`writes.ts`). A Member also changes only their own chats and their own messages, removes only
 // their own files from what is still to be sent, and may stop any run. The engine refuses the rest,
 // and marks a chat and a message, so an app hides it without knowing a role.
-import { ANOTHER_COMPUTER } from "../bots/ask-words.ts";
+import { ANOTHER_COMPUTER, forOthers } from "../bots/ask-words.ts";
 import { takenBack } from "../bots/team-stop.ts";
 import { waitsFor } from "../tools/put.ts";
 import type { StateView, StoredEvent } from "../types.ts";
@@ -71,6 +71,7 @@ const MESSAGE_KINDS: ReadonlySet<string> = new Set([
 /** What puts words or files into a chat that is there, or sends on what waits there. */
 export const WRITES: ReadonlySet<string> = new Set([
   "message.send",
+  "message.settle",
   "message.at-reset",
   "task.handTo",
   "queued.send-now",
@@ -336,11 +337,31 @@ export function lineFor(
 /** Whether a message's line names a computer, which goes by who it is sent to (`movedLineFor`). */
 export const namesComputer = (line: unknown): boolean => isLine(line, "bot-moved");
 
-/** A message as told where a moved bot's line names its computer only if they see the computers. */
+/**
+ * A message as told where a moved bot's line names its computer only if they see the computers. To
+ * anyone else it says whom to ask, where the bot's runs don't start yet: they can't change the bot.
+ */
 export const movedLineFor = <T extends { line?: unknown }>(said: T, seesComputers: boolean): T =>
-  !seesComputers && isLine(said.line, "bot-moved") && said.line.from !== undefined
-    ? { ...said, line: { ...said.line, from: ANOTHER_COMPUTER } }
+  !seesComputers &&
+  isLine(said.line, "bot-moved") &&
+  (said.line.from !== undefined || said.line.notYet !== undefined)
+    ? {
+        ...said,
+        line: {
+          ...said.line,
+          ...(said.line.from !== undefined && { from: ANOTHER_COMPUTER }),
+          ...(said.line.notYet !== undefined && { others: true }),
+        },
+      }
     : said;
+
+/** A turn, or the event of its end, with why it failed as they read it (`forOthers`). */
+export function failureFor<T extends object>(turn: T, seesComputers: boolean): T {
+  if (seesComputers || !("failureMessage" in turn) || typeof turn.failureMessage !== "string")
+    return turn;
+  const failureMessage = forOthers(turn.failureMessage);
+  return failureMessage === turn.failureMessage ? turn : { ...turn, failureMessage };
+}
 
 /** A Member, or a device that is nobody's, changes no chat but their own. */
 const changesNot = (viewer: Viewer, person: string | null): boolean =>
@@ -437,7 +458,8 @@ export function movedFor(state: StateView, payload: Payload, viewer: Viewer): Pa
 
 /**
  * With a team, whose each of these messages of people is, by its id, and to a Member, or a device
- * that is nobody's, whether they can't change it. With none, only who wrote one of a moved chat.
+ * that is nobody's, whether they can't change it. With or without a team, the writer alone
+ * gets the mark on a direct instruction. A moved chat keeps its writer label.
  * That one's computer is named only to whoever may see the computers here, as in `movedLineFor`.
  */
 export function whoseMessages(
@@ -445,7 +467,8 @@ export function whoseMessages(
   messageIds: readonly string[],
   viewer: Viewer,
   label = labelShown,
-): ReadonlyMap<string, Pick<Message, "from" | "cantChange">> {
+): ReadonlyMap<string, Pick<Message, "from" | "cantChange" | "directInstruction">> {
+  if (messageIds.length === 0) return new Map();
   const writers = state.writersOf(messageIds);
   const team = state.team();
   const senders = new Set(team ? [...writers.values()].map(({ sender }) => sender) : []);
@@ -458,14 +481,22 @@ export function whoseMessages(
   const owner = viewer.owner || !team ? "Your" : `${state.ownerName() ?? "The owner"}'s`;
   return new Map(
     messageIds.map((id) => {
-      const { person = null, sender, moved } = writers.get(id) ?? {};
+      const { person = null, sender, moved, owners, directInstruction } = writers.get(id) ?? {};
       const name = moved && label(sees ? moved : withoutComputer(moved), owner);
       const from = name === undefined ? names.get(sender) : { name };
       const cant =
         team &&
         (isNobodys(viewer) ||
           (viewer.standing === "member" && (person === null || person !== viewer.person)));
-      return [id, { ...(from && { from }), ...(cant && { cantChange: true }) }];
+      const direct = directInstruction && (viewer.owner ? owners : person === viewer.person);
+      return [
+        id,
+        {
+          ...(from && { from }),
+          ...(cant && { cantChange: true }),
+          ...(direct && { directInstruction: true }),
+        },
+      ];
     }),
   );
 }

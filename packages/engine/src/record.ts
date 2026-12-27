@@ -17,7 +17,9 @@ import {
 } from "./connections/google-models.ts";
 import {
   forgetLastLook,
+  forgetLateLooks,
   lastLookOf,
+  lateLooksOf,
   listBotRows,
   toShellBot,
   withAsksWithout,
@@ -36,6 +38,7 @@ import { broughtFrom, markLines, othersIn, shellImport, type Product } from "./i
 import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
+import { MESSAGE_SETTLED } from "./turns/settle.ts";
 import { keepWriters } from "./import/writers.ts";
 import { withCheckIns } from "./checkins/state.ts";
 import { readSettings } from "./settings.ts";
@@ -102,6 +105,13 @@ const LAN_PORT = "lan_port";
 const KEY_PIN = "key_pin";
 /** Before a new connection's id: its sign-in is being kept, and no account shows it yet. */
 const SIGN_IN = "sign_in:";
+
+/** What a settle writes under the id of a command that hasn't come: its receipt's kind and refusal. */
+const SEALS: Readonly<Record<string, { kind: string; line: string }>> = {
+  "import.settle": { kind: "import.settled", line: SETTLED_LINE },
+  "call.settle": { kind: "call.settled", line: CALL_SETTLED },
+  "message.settle": { kind: "message.settled", line: MESSAGE_SETTLED },
+};
 
 const toReceipt = (row: Record<string, unknown>): Receipt => ({
   commandId: String(row.command_id),
@@ -541,7 +551,13 @@ export class EngineRecord {
     this.#db.prepare("UPDATE turns SET files_before = ? WHERE id = ?").run(look, turnId);
   }
 
-  /** The looks of turns a restart cut off, in the order they were sent. */
+  /** The look at its bot's files kept with the turn. */
+  lookOf(turnId: string): string | undefined {
+    const row = this.#db.prepare("SELECT files_before FROM turns WHERE id = ?").get(turnId);
+    return row?.files_before == null ? undefined : String(row.files_before);
+  }
+
+  /** The looks kept with turns that run, or that a restart cut off, in the order they were sent. */
   looksKept(): { turnId: string; look: string }[] {
     return this.#db
       .prepare("SELECT id, files_before FROM turns WHERE files_before IS NOT NULL ORDER BY rowid")
@@ -559,6 +575,15 @@ export class EngineRecord {
   keepLastLook(botId: string, look: string | null): void {
     if (look === null) forgetLastLook(this.#db, botId);
     else writeMeta(this.#db, lastLookOf(botId), look);
+  }
+
+  /** What couldn't be looked at of a bot's files, to be looked at again (`finishLate`); null for none. */
+  lateLooks(botId: string): string | undefined {
+    return readMeta(this.#db, lateLooksOf(botId));
+  }
+  keepLateLooks(botId: string, late: string | null): void {
+    if (late === null) forgetLateLooks(this.#db, botId);
+    else writeMeta(this.#db, lateLooksOf(botId), late);
   }
 
   /** The owner was told of these deleted bots (`bots/deleted.ts`). */
@@ -957,20 +982,13 @@ export class EngineRecord {
     }
     made.unshift(...(decision.made ?? []));
     if (decision.seal !== undefined) {
-      if (command.kind !== "import.settle" && command.kind !== "call.settle")
-        throw new Error(`${command.kind} can't settle a start`);
-      const call = command.kind === "call.settle";
-      // Settled before it came: a start under that id, arriving later, is given this refusal.
+      const sealed = SEALS[command.kind];
+      if (sealed === undefined) throw new Error(`${command.kind} can't settle a command`);
+      // Settled before it came: a command under that id, arriving later, is given this refusal.
       db.prepare(
         `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status, error)
          VALUES (?, ?, ?, ?, 'refused', ?)`,
-      ).run(
-        decision.seal,
-        call ? "call.settled" : "import.settled",
-        command.at,
-        log.headSequence(db),
-        call ? CALL_SETTLED : SETTLED_LINE,
-      );
+      ).run(decision.seal, sealed.kind, command.at, log.headSequence(db), sealed.line);
     }
     const unmarked = sentUnmarked(command, decision.events);
     const using = chatsStillUsing(state, decision.events, unmarked);

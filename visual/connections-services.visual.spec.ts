@@ -946,6 +946,58 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(title(page)).toHaveText("Advanced");
       });
 
+      test("#5506: Change bot shows descriptions unless a bot is unavailable or already answers", async ({
+        page,
+      }) => {
+        await connections(page, "linked", theme);
+        await service(page, "discord", "Discord");
+        await page.getByRole("button", { name: "Change bot, #rota" }).click();
+        const pick = page.getByTestId("link-pick");
+        await expect(pick.getByRole("radio", { name: /^Otto/ })).toHaveAccessibleName(
+          "Otto home server operations",
+        );
+        await expect(pick.getByRole("radio", { name: /^Pip/ })).toHaveAccessibleName(
+          "Pip answers now",
+        );
+        await expect(pick.getByRole("radio", { name: /^Marlow/ })).toHaveAccessibleName(
+          "Marlow Runs on Codex. Not available here yet.",
+        );
+      });
+
+      if (size.phone)
+        test("#5506: swiping the Change bot list reaches the last bot and a tap chooses it", async ({
+          page,
+        }) => {
+          await openFixture(page, `scene=bots-16&${OTTO_DISK}&panel=closed&services=linked`, theme);
+          await openConnections(page);
+          await service(page, "slack:T0HARBOUR", "Slack");
+          await page
+            .getByRole("button", { name: "Change bot, Your direct messages with Clawtrate" })
+            .tap();
+          const list = page.getByTestId("link-pick").getByRole("radiogroup");
+          const last = list.getByRole("radio").last();
+          await expect(last).toHaveAccessibleName("Kit inbox");
+          await expect(last).not.toBeInViewport();
+          const box = (await list.boundingBox())!;
+          const cdp = await page.context().newCDPSession(page);
+          const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+            cdp.send("Input.dispatchTouchEvent", {
+              type,
+              touchPoints: y === undefined ? [] : [{ x: box.x + box.width / 2, y: box.y + y }],
+            });
+          for (let i = 0; i < 3; i++) {
+            await touch("touchStart", box.height - 20);
+            await touch("touchMove", box.height / 2);
+            await touch("touchMove", 20);
+            await touch("touchEnd");
+          }
+          await expect(last).toBeInViewport({ ratio: 1 });
+          await last.tap();
+          await expect(page.getByTestId("link-move").getByRole("heading")).toHaveText(
+            "Move your Slack messages from Otto to Kit?",
+          );
+        });
+
       test("#4187: Change bot asks which bot, then confirms the move before it is made", async ({
         page,
       }) => {
@@ -1289,6 +1341,38 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("unreachable"));
         await note.getByRole("button", { name: "Try again" }).click();
         await expect(note).toHaveCount(0);
+      });
+
+      test("#5859: an engine too old for Slack is said to need an update, with that page's button", async ({
+        page,
+      }) => {
+        await connections(page, "outdated&updates=nothing-newer&engineupdate=ready", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        const card = page.getByTestId("service-workspace");
+        await expect(card).toContainText(
+          "Clawtrate on Devbox needs an update. After that your bots answer in Slack again.",
+        );
+        await expect(card.getByRole("button")).toHaveText(["Update Clawtrate on Devbox"]);
+        await picture(page, name("outdated"));
+
+        // Cancel takes the row away until the engine was asked again, and the keyboard keeps its place.
+        await connections(page, "outdated&updates=nothing-newer&engineupdate=waiting", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await card.getByRole("button", { name: "Cancel" }).press("Enter");
+        await expect(card.getByRole("button")).toHaveText([
+          "Update when it finishes",
+          "Update now",
+        ]);
+        await expect(title(page)).toBeFocused();
+
+        // Nothing newer for that engine is known here, so the way there is Settings › Updates.
+        await connections(page, "outdated&updates=nothing-newer", theme);
+        await expect(row(page, "slack:T0HARBOUR")).toContainText("Needs an update");
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await expect(card.getByRole("button")).toHaveText(["Open Updates"]);
+        await card.getByRole("button", { name: "Open Updates" }).click();
+        await expect(title(page)).toHaveText("Updates");
+        await expect(title(page)).toBeFocused();
       });
 
       test("#5454: Discord's page says too that the bots' computer can't be reached", async ({

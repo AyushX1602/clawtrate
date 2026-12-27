@@ -28,7 +28,7 @@ import { focusUnmoved } from "./chat-focus.ts";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
-import { backgroundFoot, notYetOf } from "./background-engine.ts";
+import { backgroundFoot, backgroundUpdating, notYetOf } from "./background-engine.ts";
 import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { useUsagePage } from "./settings/UsagePage.tsx";
 import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
@@ -146,6 +146,21 @@ export function gatewayWords(connection: ConnectionState): string {
   return trying && state === "Offline" ? OFFLINE_TRYING_AGAIN : state;
 }
 
+/** What the row of the computer the bots run on says of it, beside its `dot`. */
+export function hereWords(
+  connection: ConnectionState,
+  dot: ReturnType<typeof connectionDot>,
+): string {
+  if (connection.status === "connected") return "Running";
+  return (
+    backgroundFoot(connection) ??
+    backgroundUpdating(connection) ??
+    (dot === "error" && connection.status !== "error"
+      ? OTHER_WORDS.notResponding
+      : gatewayWords(connection))
+  );
+}
+
 type Section = SettingsSection;
 
 /** Each section's mark in the list; on the engine the Gateway's place is Computers. */
@@ -217,6 +232,7 @@ export function Settings({
   accounts,
   bots,
   waitingMessages,
+  stillSending = null,
   initialSection,
   initialAccount = null,
   initialMachine = null,
@@ -235,6 +251,8 @@ export function Settings({
   accounts: AccountsState;
   bots: readonly Bot[];
   waitingMessages: string;
+  /** The chat with a message still on its way (`chatStillSending`). */
+  stillSending?: { botId: string; key: string } | null;
   /** The section to open on; otherwise Usage (Accounts on a gateway). */
   initialSection: Section | null;
   /** With `initialSection` "accounts": the subscription whose page it opens on. */
@@ -604,6 +622,8 @@ export function Settings({
     shown: sectionShown && section === "access",
     asked: initialService,
     onServiceShown,
+    engine: updateReading.engine,
+    openUpdates: () => setSection("updates"),
     notYet: accessNotYet,
     t3Code,
     openBot: onOpenBot,
@@ -635,12 +655,7 @@ export function Settings({
     hereState: (
       <span className="settings-state" data-testid="gateway-state">
         <span className="status-dot" data-status={dot} aria-hidden="true" />
-        {connection.status === "connected"
-          ? "Running"
-          : (backgroundFoot(connection) ??
-            (dot === "error" && connection.status !== "error"
-              ? OTHER_WORDS.notResponding
-              : gatewayWords(connection)))}
+        {hereWords(connection, dot)}
       </span>
     ),
     toNav,
@@ -660,6 +675,7 @@ export function Settings({
     phoneAsk,
     onPhone: () => setSection("gateway", true),
     machineAsk,
+    pages: { open: setSection, updates: updateReading },
   });
 
   // This copy's version, beside Updates in the list and on its page. A Beta build numbered with
@@ -774,6 +790,11 @@ export function Settings({
           body: (
             <UpdatesPage
               waitingMessages={waitingMessages}
+              onOpenSending={
+                stillSending &&
+                onOpenTask &&
+                (() => onOpenTask(stillSending.botId, stillSending.key))
+              }
               onOpenComputer={(machine) => setSection("gateway", false, null, machine)}
               {...updateReading}
             />

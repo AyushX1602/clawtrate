@@ -3,8 +3,9 @@
 // files, which are answered at once and never stored in the record.
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { leftToAsk, ownSettingsOnly } from "@clawtrate/agents";
+import { fromHome, leftToAsk, ownSettingsOnly } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
 import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
@@ -736,7 +737,7 @@ export function createBotResolver(options: {
     const row = record.view((state) => state.bot(botId));
     const folder = join(botsRoot, botId);
     if (row?.status !== "ready" || existsSync(folder)) return undefined;
-    const { title, reason } = missingFolderWords(row.name, folder);
+    const { title, reason } = missingFolderWords(row.name, fromHome(folder, homedir()));
     return `${title} ${reason}`;
   };
   return Object.assign(resolve, { current, missing, preview });
@@ -1029,7 +1030,8 @@ export function botReaders(options: {
         return { refused: NO_SUCH_BOT };
       // Queued file work can defer the change to the record, but the read already knows the path.
       const missing = () => {
-        const { title, reason } = missingFolderWords(row.name, join(botsRoot, botId));
+        const folder = fromHome(join(botsRoot, botId), homedir());
+        const { title, reason } = missingFolderWords(row.name, folder);
         return { refused: `${title} ${reason}` };
       };
       if (pending && row.failure === "missing")
@@ -1585,6 +1587,12 @@ export function botCallers(options: {
     const { name } = payload;
     return typeof name === "string" ? { name, path: `skills/${name}` } : undefined;
   };
+  /** The path in the bot's folder that a save writes to, where its call names one. */
+  const wroteTo = (kind: string, { name }: Payload): string | undefined => {
+    if (typeof name !== "string") return undefined;
+    if (kind === "bot.file.write") return name;
+    return kind.startsWith("bot.reference.") ? `references/${name}` : undefined;
+  };
   // With a team, what each of them changed is kept with who sent it.
   return Object.fromEntries(
     Object.entries(callers).map(([kind, answer]) => [
@@ -1609,7 +1617,8 @@ export function botCallers(options: {
             removed:
               typeof put !== "string" && !existsSync(join(botsRoot, String(botId), skill.path)),
           };
-        keepChanges(record, botsRoot, before, { from: rest[1]?.from }, Date.now(), sure);
+        const from = { from: rest[1]?.from };
+        keepChanges(record, botsRoot, before, from, Date.now(), sure, wroteTo(kind, payload));
         return answered;
       },
     ]),

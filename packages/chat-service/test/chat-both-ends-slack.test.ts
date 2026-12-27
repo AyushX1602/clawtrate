@@ -1,6 +1,7 @@
 // Slack, from what a person types to what they see: `chat-both-ends.ts`.
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { soon } from "../../engine/test/chat-service-stand-in.ts";
+import { Awake } from "../src/day.ts";
 import { InstallationRoom } from "../src/installation-room.ts";
 import { ANSWER, MINUTE, SLACK, talks } from "./chat-both-ends.ts";
 import { atSlack, bothEnds, chosen } from "./chat-ends.ts";
@@ -23,6 +24,128 @@ it("#4187: unlinked at Slack, the row stays until Slack confirms that the app's 
   await soon(() => expect(engine.links()?.links).toEqual([]));
   expect(world.slack.of("auth.revoke")).toHaveLength(1);
 });
+
+it("#5895: the bot gets the first person's mention in a direct message, a channel and Ask", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  const { world } = ends;
+  await ends.link(person, "own");
+  await ends.link(person, "channel");
+  const direct = "<@U0SAM> is on call. Who's on call?";
+  const channel = "<@U0SAM> new chat";
+  const quoted = `<@${BOT}> <@U0SAM> is on call.`;
+  await person.types(direct);
+  await soon(() => expect(person.sees()).toEqual([ANSWER]));
+  await person.types(channel, "channel");
+  await soon(() => expect(person.sees("channel").join()).toContain("[Post]"));
+  await world.post(
+    world.slackAction({
+      type: "message_action",
+      callback_id: "ask",
+      trigger_id: "trigger-1",
+      response_url: "https://hooks.slack.com/actions/T0/1/abc",
+      channel: { id: "C0GENERAL" },
+      message: { user: "U0OTHER", text: quoted, ts: world.stamp() },
+    }),
+  );
+  await soon(() => expect(world.slack.of("respond").at(-1)?.body.text).toBe(ANSWER));
+  await ends.quiet();
+  const questions = (await ends.chats()).map(([first]) => first);
+  expect(questions).toEqual(
+    expect.arrayContaining([
+      `person: ${direct}`,
+      `person: ${channel}`,
+      `person: [Someone else wrote this in Slack, and the person asks about it.]\n\n${quoted}`,
+    ]),
+  );
+  for (const [index, text] of [direct, channel, quoted].entries())
+    expect(ends.given[index]).toContain(text);
+});
+
+it("#5895: mentioning only the app gives private help and a file alone starts a run", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  await ends.link(person, "own");
+  await ends.link(person, "channel");
+  const before = person.sees("channel");
+  const prompt = "Write your question after @Clawtrate.";
+  await person.types(`<@${BOT}>`);
+  await person.types("", "channel");
+  await ends.quiet();
+  expect(person.sees()).toEqual([prompt]);
+  expect(person.sees("channel")).toEqual([...before, `(only you) ${prompt}`]);
+  expect(await ends.chats()).toEqual([]);
+  expect(ends.given).toEqual([]);
+  expect(await ends.engine.waiting()).toEqual([]);
+  await person.types("", "own", { file: { name: "notes.txt", size: 5 } });
+  await soon(() => expect(person.sees()).toEqual([prompt, ANSWER]));
+  expect(ends.given).toHaveLength(1);
+  expect(ends.given[0]).toContain("notes.txt");
+});
+
+it("#5895: Stop removes the working message when Slack declines its own status", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  ends.answer = () => [
+    { type: "pause", ms: 60_000 },
+    { type: "say", pieces: [ANSWER] },
+  ];
+  await ends.link(person, "own");
+  ends.world.slack.next("agents.sessions.setStatus", {
+    answer: { ok: false, error: "feature_disabled" },
+  });
+  const thread = await person.types("Is the light on?");
+  await soon(() => expect(person.sees()).toEqual(["Maple is working on it."]));
+  await soon(() => expect(ends.given).toHaveLength(1));
+  await person.stops!(thread);
+  await soon(() => expect(person.sees()).toEqual([]));
+  await ends.quiet();
+  expect(ends.world.slack.of("chat.delete")).toHaveLength(1);
+});
+
+it.each(["kept", "ended", "sent again"] as const)(
+  "#5895: Slack gets the whole-answer notice only on a live link that still lacks the answer (%s)",
+  async (then) => {
+    const ends = await bothEnds();
+    const person = atSlack(ends);
+    const { slack } = ends.world;
+    const linkId = await ends.link(person, "own");
+    const first = "A".repeat(2_000);
+    const second = "B".repeat(2_000);
+    ends.answer = () => `${first}\n\n${second}`;
+    const busy = { status: 429, headers: { "retry-after": "15" } };
+    slack.next(
+      "chat.postMessage",
+      { answer: { ok: true, channel: "D0ANA", ts: "1800000001.000100" } },
+      busy,
+      busy,
+    );
+    // The service clock advances independently of the timer that keeps its room awake.
+    const timer = vi.spyOn(Awake.prototype, "after").mockImplementation(() => () => {});
+    onTestFinished(() => timer.mockRestore());
+    await person.types("Say it all.");
+    await soon(() => expect(slack.refused).toEqual(["chat.postMessage", "chat.postMessage"]));
+    await ends.quiet();
+    expect(person.sees()).toEqual([first]);
+    await ends.passes(10_000);
+    expect(person.sees()).toEqual([first]);
+    const notice = "Maple's whole answer is in Clawtrate.";
+    if (then === "ended") {
+      await ends.engine.call("unlink", { linkId });
+      await soon(() => expect(slack.of("auth.revoke")).toHaveLength(1));
+    }
+    if (then === "sent again") await ends.engine.call("again", { seq: 1 });
+    await ends.passes(6_000);
+    expect(timer).toHaveBeenCalledWith(15_000, expect.any(Function));
+    timer.mock.calls.find(([ms]) => ms === 15_000)![1]();
+    await ends.world.host.settled();
+    await ends.passes(MINUTE);
+    const posts = slack.of("chat.postMessage").map(({ body }) => body.text);
+    const gone = "No bot is linked here anymore. Link one in Clawtrate › Settings › Connections.";
+    expect(posts).toEqual([first, { kept: notice, ended: gone, "sent again": second }[then]]);
+    expect(timer.mock.calls.filter(([ms]) => ms === 15_000)).toHaveLength(1);
+  },
+);
 
 it("#4187: at Slack an answer full of signs fits in its posts, in the words its card showed", async () => {
   const ends = await bothEnds();
