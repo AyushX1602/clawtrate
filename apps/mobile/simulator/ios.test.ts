@@ -3180,6 +3180,7 @@ describe("the iOS app", () => {
           await shoot("sample-welcome-iphone-ax5", "dark");
           textSize("large");
         }
+        const made = Date.now();
         await steps("sample-home", [
           tap(entry),
           waitFor({ id: "home" }),
@@ -3188,10 +3189,18 @@ describe("the iOS app", () => {
           see({ id: "bot-otto" }),
           see({ id: "bot-marlow" }),
           see({ id: "bot-pip" }),
-          see({ id: "bot-otto", text: "Otto, .*Home server maintenance and backups, 10:27.PM" }),
+          see({ id: "bot-otto", text: "Otto, .*Home server maintenance and backups" + ROW_TIME }),
           notSee(lit(CONVERSATION_WORDS.noChat)),
           notSee({ id: "new-bot-open" }),
         ]);
+        // The sample puts Otto's main task at 10:27 PM on the day it is made. Home's clock can
+        // pass midnight after that, and then the row names the day instead (#1901).
+        const ottoAt = new Date(made).setHours(22, 27, 0, 0);
+        const ottoTimes = [made, Date.now()].map((now) =>
+          rowTime(ottoAt, now).replace(/\s+/g, " "),
+        );
+        const ottoRow = (await layout()).get("bot-otto")?.[0]?.text.replace(/\s+/g, " ");
+        expect(ottoTimes, `Otto's row: ${ottoRow}`).toContain(ottoRow?.split(", ").at(-1));
         await take("home", true);
         await steps("sample-send", [
           tap({ id: "bot-otto" }),
