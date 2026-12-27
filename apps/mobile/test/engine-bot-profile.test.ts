@@ -23,6 +23,7 @@ import { WebSocket } from "ws";
 import {
   ScriptedAgent,
   type AgentLook,
+  type Clock,
   type PermissionMode,
 } from "../../../packages/agents/src/index.ts";
 import { engine, peer, SECRET, until } from "../../../packages/engine-client/test/engine.ts";
@@ -102,6 +103,8 @@ async function pip(
     decides?: true;
     asksNotYet?: true;
     claude?: true;
+    /** The Claude Code agent's, for a turn that pauses. */
+    clock?: Clock;
   } = {},
 ) {
   let modes: readonly PermissionMode[] = ["ask", "full-access"];
@@ -115,7 +118,15 @@ async function pip(
   const started = await engine(turns, {
     look,
     ...(options.claude && {
-      agents: new Map([["claude", Object.assign(new ScriptedAgent({ turns }), { look })]]),
+      agents: new Map([
+        [
+          "claude",
+          Object.assign(
+            new ScriptedAgent({ turns, ...(options.clock && { clock: options.clock }) }),
+            { look },
+          ),
+        ],
+      ]),
     }),
     ...(options.decides && { agent: { capabilities: { ownPermissions: true } } }),
     ...(options.asksNotYet && {
@@ -875,6 +886,82 @@ describe("a bot's profile on the engine", () => {
     await waitFor(() => chosen.client.state.bots[0]?.permissions === "full");
     await waitFor(() => !tree(view).includes("asks first"));
     expect(labels()).toEqual(["prune, Cuts back what has overgrown.", "seed, Sows the next row."]);
+  });
+
+  it("#6528: a skill the bot leaves unused during a run says so in its row once the run is over", async () => {
+    // Its run waits at its pause until let go.
+    let held = Promise.resolve();
+    let letGo = () => {};
+    const chosen = await pip({
+      skills: true,
+      claude: true,
+      clock: { sleep: () => held },
+      turns: [
+        [
+          { type: "commands", commands: [...SKILLS] },
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["Done."] },
+        ],
+      ],
+    });
+    const { botId, session, engine: engineOf, reads } = chosen;
+    const view = await profile(chosen);
+    const line = (skill: string, description: string) =>
+      tree(view).includes(`"${skill}, ${description} · Not used while Pip asks first."`);
+    await waitFor(() => line("seed", "Sows the next row."));
+    expect(line("prune", "Cuts back what has overgrown.")).toBe(false);
+    held = new Promise((done) => (letGo = done));
+    const looks = reads("bot.skills.unused").length;
+    const { key } = await session.apply({ type: "createTask", botId, text: "Again", label: null });
+    // Looked at again as the run starts, with the line kept meanwhile.
+    await waitFor(() => reads("bot.skills.unused").length > looks);
+    expect(line("seed", "Sows the next row.")).toBe(true);
+    for (const [path, text] of [
+      [".claude/skills/prune/SKILL.md", "Cut back."],
+      [".claude/skills/prune/bin/cut", ""],
+    ] as const) {
+      const file = join(chosen.home, "bots", botId, path);
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, text);
+    }
+    letGo();
+    await until(engineOf, (state) =>
+      state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done"),
+    );
+    await waitFor(() => line("prune", "Cuts back what has overgrown."));
+    expect(line("seed", "Sows the next row.")).toBe(true);
+  });
+
+  it("#6528: a skill's page says at its top that it goes unused while the bot asks first, and only for that skill", async () => {
+    const chosen = await pip({ skills: true, claude: true });
+    const view = await profile(chosen);
+    await waitFor(() => tree(view).includes("Not used while Pip asks first."));
+    const press = (match: (node: ReactTestInstance) => boolean) =>
+      act(async () => view.root.find(match).props.onPress({ nativeEvent: {} }));
+    const openSkill = (name: string) =>
+      press(
+        (node) =>
+          node.type === ("Button" as ReactTestInstance["type"]) &&
+          String(modifierOf(node.props, "accessibilityLabel")).startsWith(`${name}, `),
+      );
+    const note = () =>
+      view.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "profile-skill-unused",
+      );
+    await openSkill("seed");
+    await waitFor(() => tree(view).includes("Use when…"));
+    expect(note().map((node) => node.children)).toEqual([["Not used while Pip asks first."]]);
+    // Above what the skill is for.
+    const body = tree(view);
+    expect(body.indexOf("Not used while Pip asks first.")).toBeLessThan(body.indexOf("Use when…"));
+    await press(
+      (node) =>
+        node.type === ("BackButton" as ReactTestInstance["type"]) &&
+        node.props.label === "Back to profile",
+    );
+    await openSkill("prune");
+    await waitFor(() => tree(view).includes("Cut back to the second bud."));
+    expect(note()).toEqual([]);
   });
 
   it("#5230: the Model row opens the bot's models, and a choice there changes the bot's model with the Mac's command", async () => {
