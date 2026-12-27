@@ -1,5 +1,6 @@
 export type * from "./adapter.ts";
 export {
+  asksNotYet,
   COULD_NOT_LOOK,
   ASK_PARTS,
   FOLDER_PARTS,
@@ -7,11 +8,12 @@ export {
   STOP_TASKS_WAIT_MS,
   UnansweredError,
 } from "./adapter.ts";
+export type { LateAnswer } from "./adapter.ts";
 export type { Clock } from "./clock.ts";
 export type { AgentTransport, ProgramExit } from "./transport.ts";
 export { OpenWork } from "./settle.ts";
 export { MODELS_READ_MS } from "./models.ts";
-export { cleanText, graphemes } from "./text.ts";
+export { cleanText, fromHome, graphemes } from "./text.ts";
 export { addTokens, lessTokens, NO_TOKENS, tokensUsed, usageCount } from "./usage.ts";
 export {
   agentCommands,
@@ -66,6 +68,7 @@ export {
   unusedSkills,
 } from "./claude/plain.ts";
 export {
+  AsksNotYetError,
   CantAnswerOnlyError,
   CantAskEveryTimeError,
   RULES_NOT_TAKEN,
@@ -132,6 +135,7 @@ export {
   type CodexAccount,
 } from "./codex/account.ts";
 export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
+export { START_ANSWER_MS } from "./claude/session.ts";
 export { AcpAdapter, type AcpAdapterOptions } from "./acp/adapter.ts";
 export { ASK_LABEL_MAX_CHARS, ASK_PROMPT_MAX_CHARS } from "./acp/asks.ts";
 export { OPENCODE } from "./acp/opencode.ts";

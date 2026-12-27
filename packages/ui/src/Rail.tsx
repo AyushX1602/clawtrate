@@ -60,6 +60,7 @@ import {
   shownStamp,
   type ShownStamp,
 } from "./stamp.ts";
+import { focusNextFrame } from "./chat-focus.ts";
 import { copyText } from "./clipboard.ts";
 import {
   allowedOn,
@@ -127,6 +128,7 @@ import {
   useAllBots,
 } from "./RailParts.tsx";
 import { useNamesFirst } from "./rail-width.ts";
+import { takeBackBeforeSettling } from "./settle-waiting.ts";
 import { fromSidebar, type Arrangement } from "./arrangement.ts";
 import { arrange, readRoster, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
 import { edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
@@ -873,11 +875,10 @@ function TaskRows({
   /** "Show more" moves to the end. By key, continue at the first of `rows` newly shown. */
   const focusNew = (next: readonly { key: string }[]) => {
     const key = next.find((row) => !drawn.some((each) => each.key === row.key))?.key;
-    requestAnimationFrame(() =>
+    focusNextFrame(() =>
       [...(list.current?.querySelectorAll<HTMLElement>(":scope > li[data-row]") ?? [])]
         .find((row) => row.dataset.row === key)
-        ?.querySelector<HTMLElement>(".task")
-        ?.focus(),
+        ?.querySelector<HTMLElement>(".task"),
     );
   };
   const showTip = (element: HTMLElement, text: string) => {
@@ -1218,8 +1219,8 @@ export const Rail = memo(function Rail({
   onNewBot: (() => void) | null;
   /** "Duplicate…" in a bot's menu (bots.md section 24); absent where the host offers no copy. */
   onDuplicateBot?: ((bot: Bot) => void) | null;
-  /** Why Duplicate… isn't offered on this connection, for a bot of this name; null when it is. */
-  duplicateReason?: (name: string) => string | null;
+  /** Why Duplicate… isn't offered for this bot on this connection; null when it is. */
+  duplicateReason?: (bot: Bot) => string | null;
   /** "Export…" in a bot's menu (section 26): it only reads, so every tier has it. */
   onExportBot?: ((bot: Bot) => void) | null;
   /** "Import a bot…" in the gateway menu and the "+" menu (section 26). */
@@ -1776,21 +1777,36 @@ export const Rail = memo(function Rail({
       });
       await afterRemoval(bot, task, remaining, next);
     };
-    const question = stopAndSettleQuestion(task.title, bot.name);
-    const askStop = () =>
+    const askStop = async () => {
+      const stamp = await screenStamp(bridge, shown);
+      const waiting = connection.engine
+        ? await bridge.invoke({ type: "waitingToSettle", key: task.key, stamp })
+        : { count: 0, last: null };
+      const question = stopAndSettleQuestion(task.title, bot.name, waiting.count);
       setDialog({
         botId: bot.id,
         title: question.title,
         body: question.body.map((line) => <p key={line}>{line}</p>),
         confirm: { label: question.confirm },
-        onConfirm: () => act(true),
+        onConfirm: async () => {
+          try {
+            await takeBackBeforeSettling(bridge, task.key, stamp, waiting);
+            await act(true);
+          } catch (failure) {
+            // A row started or went elsewhere, or a new one arrived before the archive.
+            // Ask again about what still waits. A retry never takes a draft back twice.
+            await askStop();
+            throw failure;
+          }
+        },
         returnTo: trigger,
       });
+    };
     // Nothing failed: the ordinary notice, which is its own status, says why and goes by itself.
     const busy = () => runner.show({ tone: "info", text: SETTLE_BUSY });
     if (isActive(task)) {
       if (fromCircle) busy();
-      else askStop();
+      else void runner.run(TASK_FAILED.archive(task.title), askStop);
       return;
     }
     // The task may have started working since its row was drawn: the engine sends nothing then,
@@ -1803,7 +1819,7 @@ export const Rail = memo(function Rail({
       } catch (failure) {
         if (!refusedActiveRun(failure)) throw failure;
         if (fromCircle) busy();
-        else askStop();
+        else await askStop();
       }
     });
   };
@@ -2355,9 +2371,7 @@ export const Rail = memo(function Rail({
       if (allBots.term) allBots.setTerm("");
       else {
         allBots.close();
-        requestAnimationFrame(() =>
-          listRef.current?.querySelector<HTMLElement>(".rail-all-bots")?.focus(),
-        );
+        focusNextFrame(() => listRef.current?.querySelector<HTMLElement>(".rail-all-bots"));
       }
       return;
     }
@@ -2719,10 +2733,8 @@ export const Rail = memo(function Rail({
               kind: "item" as const,
               label: "Duplicate…",
               icon: <CopyIcon />,
-              // Shown, and not offered, with why, on a connection that can't make the copy.
-              ...(duplicateReason(bot.name)
-                ? { disabled: true, note: duplicateReason(bot.name)! }
-                : {}),
+              // Shown, and not offered, with why, where the copy can't be made.
+              ...(duplicateReason(bot) ? { disabled: true, note: duplicateReason(bot)! } : {}),
               onSelect: () => {
                 // Focus goes back to the bot's row first, so the dialog returns it there.
                 closeMenu(true);

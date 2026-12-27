@@ -92,6 +92,7 @@ export function welcomed(
     canOperate: operate,
     replyQuotes: frame.replyQuotes === true,
     pushKinds: frame.pushKinds === true,
+    pushBotCode: frame.pushBotCode === true,
     botTeams: frame.botTeams !== undefined,
     botTeamProposals: frame.botTeams?.proposals === true,
     botTeamOpen: frame.botTeams?.open === true,

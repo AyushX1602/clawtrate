@@ -117,6 +117,8 @@ export type ConnectionState = {
   replyQuotes?: boolean;
   /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
   pushKinds?: boolean;
+  /** And `botCode`, a code for the bot in a notification (its welcome's `pushBotCode`). */
+  pushBotCode?: boolean;
   /**
    * The engine keeps a deleted routine to put back (its welcome's `routineRestore`): Delete goes at
    * once with Undo. False on a gateway and on an engine from before: Delete asks first.
@@ -471,7 +473,7 @@ export type AllowedAction = (
 export type BotClosedTo = "all" | readonly string[];
 
 export type Bot = {
-  /** Where its folder should be on the engine's machine, only while the folder is missing. */
+  /** Where its folder should be on the engine's machine, as shown, only while it is missing. */
   missingFolder?: string;
   id: string;
   name: string;
@@ -600,10 +602,14 @@ export type Bot = {
    * starts nothing until one is. Present and true only then.
    */
   needsSubscription?: true;
+  /** On the engine, a model must be chosen for this subscription before the bot can run. */
+  needsModel?: true;
   /** On the engine, its move here from another computer hasn't ended. Present and true only then. */
   arriving?: true;
   /** On the engine, with a team, to a Member: it takes no message of theirs. */
   cantChat?: true;
+  /** Beside it, where the bot runs for nobody yet: why, and whom to ask, in the engine's words. */
+  cantChatWhy?: string;
   /** On the engine, with a team, to a Member: they can't start a new main chat with it. */
   cantStartMain?: true;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
@@ -1268,6 +1274,11 @@ export type TranscriptItem = {
    */
   cantChange?: true;
   /**
+   * On the engine, to its writer alone: a message an accepted send of theirs made
+   * (`directInstruction`). Make routine can start from its words (#5961).
+   */
+  directInstruction?: true;
+  /**
    * On the engine, a system line the screen draws from these fields, in its own words; the item
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
    */
@@ -1485,6 +1496,8 @@ export type EngineAgent = {
    * Absent from an engine from before it.
    */
   canAskFirst?: boolean;
+  /** Its bots can't ask before changes on this computer yet: one that is to doesn't run. */
+  asksNotYet?: true;
   canInstall: boolean;
   canSignIn: boolean;
   /**
@@ -1613,7 +1626,7 @@ export type EngineUpdateSsh = "ran" | "down" | "sign-in" | "no-answer" | "other"
  *   finish before it restarts (`updateWaits` in its shell). A drop then may be this device's alone,
  *   so it stays as it was. `restarting`: that wait ended, or the connection dropped while the
  *   update was out, as the engine's restart drops it; the apps show "Engine restarting…" in place
- *   of their lost connection.
+ *   of their lost connection. With `long`, it has gone on for `LONG_RESTART_MS`.
  * - `updated`: the engine came back on a newer version. With `atNextStart` it was not restarted, as
  *   no service runs it, and runs `to` once it next starts. `rolled-back`: it came back on `version`,
  *   the one it ran, as the new one did not come up.
@@ -1629,7 +1642,7 @@ export type EngineUpdateState =
   | { phase: "waiting" }
   // `stopsBots`, over SSH: its restart waits for no bot, not for one that starts meanwhile either.
   | { phase: "updating"; waitsForBots?: true; stopsBots?: true }
-  | { phase: "restarting" }
+  | { phase: "restarting"; long?: true }
   | { phase: "updated"; from: string; to: string; atNextStart?: true }
   | { phase: "rolled-back"; version: string; ssh?: EngineUpdateSsh }
   | {
@@ -2114,6 +2127,12 @@ export type EngineLine =
       decides?: string;
       rules?: true;
       routines: number;
+      /** Its agent, where its runs don't start yet: it can't ask before changes there. */
+      notYet?: string;
+      /** Beside it: that computer doesn't allow full access either. */
+      limited?: true;
+      /** Beside it: whoever reads this can't change the bot. */
+      others?: true;
     }
   /**
    * `run-setting-changed`: the task's bot changed how hard it thinks (`effort`), from the level
@@ -2345,6 +2364,11 @@ export type WorkMachine = {
      */
     tooOldToAsk?: string[];
   }[];
+  /**
+   * The agents whose bots can't ask before changes there yet (`EngineAgent.asksNotYet`), as it last
+   * said, also while it is away. `limited`: it doesn't let a bot have full access either.
+   */
+  asksNotYet?: { agents: string[]; limited?: true };
   /** It brings its own engine's bots to this one now; an older engine never says so. */
   bringing?: true;
   /**
@@ -2434,6 +2458,8 @@ export type ClawtrateState = {
   markedAlready?: AlreadyNotice;
   /** Another device joined as this person: said until they close it or the device is gone. */
   deviceJoined?: JoinedNotice;
+  /** Only this desktop's cancelled joins. An unlisted computer may have no known name. */
+  pendingRemovals?: { homeId?: string; computer?: string }[];
   computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];
@@ -2930,6 +2956,8 @@ export interface ServiceLinksState {
   offered: ChatServiceName[];
   /** False while the engine and the channel service can't reach each other: no link answers. */
   reachable: boolean;
+  /** Not reachable because the engine is too old for the channel service: it has to be updated. */
+  outdated?: true;
   links: ServiceLink[];
   /**
    * The bots that can't be linked now, and why: the id of its agent, such as `codex`, when that

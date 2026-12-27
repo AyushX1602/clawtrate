@@ -25,10 +25,12 @@ export const waitsUntil = (turn: Turn | undefined): number | undefined =>
 /**
  * Whether `turn`, whose program couldn't be started at `at`, waits to go again rather than fails:
  * its task's run before it ended with its program a short while ago, so what ended that one may
- * still keep any from starting. Only for a turn whose input was never given.
+ * still keep any from starting. Only for a turn whose input was never given. A run stopped before
+ * it was given anything says nothing of that, so the one before it counts.
  */
 export function startsLater(state: StateView, turn: Pick<Turn, "id">, at: number): boolean {
-  const before = state.turnBefore(turn.id);
+  let before = state.turnBefore(turn.id);
+  while (before?.status === "stopped" && !before.handed) before = state.turnBefore(before.id);
   if (before?.failureKind !== "process-ended" || before.endedAt === null) return false;
   return at - before.endedAt < PROGRAM_STARTS_WITHIN_MS;
 }

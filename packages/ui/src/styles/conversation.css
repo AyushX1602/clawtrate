@@ -774,6 +774,7 @@ button.status-line[data-tool]:hover > .status-meter {
 
 .turn[data-role="user"] > .msg-caption {
   justify-content: flex-end;
+  text-align: end;
 }
 
 /* That a message is its plain text: at the message's own edge, as a reply has no bubble around it. */
@@ -1296,6 +1297,62 @@ button.status-line[data-tool]:hover > .status-meter {
   font-size: var(--text-xs);
 }
 
+/* The files that go with a waiting message, on a line of their own under its words and buttons. */
+.shelf-row[data-files] {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.shelf-files {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1 0 100%;
+  order: 1;
+  gap: 2px 12px;
+  min-width: 0;
+  padding: 0 8px 6px 22px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.shelf-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.shelf-file[hidden] {
+  display: none;
+}
+
+.shelf-file > *,
+.shelf-file-name > * {
+  flex: none;
+}
+
+/* A long name is cut before its end, so what kind of file it is stays. */
+.shelf-file > .shelf-file-name {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: pre;
+}
+
+.shelf-file-name > :first-child {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shelf-files-more[data-unseen] {
+  position: absolute;
+  visibility: hidden;
+}
+
 /* A message held for its files says why in full: the reason wraps instead of being cut. */
 .shelf-row[data-reason] .shelf-text {
   white-space: normal;
@@ -1421,6 +1478,23 @@ button.status-line[data-tool]:hover > .status-meter {
 .chip span {
   white-space: nowrap;
   color: var(--text-muted);
+}
+
+/* What a file says of itself that is no refusal stands where its size does. It takes a second line
+   where the box is narrow. */
+.chip[data-note] {
+  height: auto;
+  min-height: 28px;
+  padding-block: var(--space-1);
+}
+
+.chip[data-note] b {
+  flex-shrink: 0;
+  max-width: 45%;
+}
+
+.chip[data-note] span {
+  white-space: normal;
 }
 
 /* A refused chip, a file's or a thread link's, reads as refused at a glance: a hairline edge and
@@ -1825,6 +1899,31 @@ button.status-line[data-tool]:hover > .status-meter {
   }
 }
 
+@container main (max-width: 560px) {
+  /* No room for a waiting message's words beside its buttons: a line for each, its files between. */
+  .shelf-row[data-kind] {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding: 9px 8px 8px 14px;
+  }
+
+  .shelf-row[data-kind] > .shelf-text {
+    flex: 1 1 calc(100% - 28px);
+  }
+
+  .shelf-row[data-kind] > .shelf-files {
+    padding-block: 0;
+  }
+
+  .shelf-row[data-kind] > .button {
+    order: 2;
+  }
+
+  .shelf-row[data-kind] > :is(.shelf-text, .shelf-files) + .button {
+    margin-left: auto;
+  }
+}
+
 /* Motion ------------------------------------------------------------------------ */
 
 @keyframes breathe {
@@ -2140,7 +2239,8 @@ button.status-line[data-tool]:hover > .status-meter {
 
 /* A message's actions: their sizes, which a byline also keeps room for at its row's end (brief.css),
    at its widest, with react, reply and more. */
-:root {
+:root,
+[data-touch-actions] {
   --msg-action-size: 28px;
   --msg-actions-gap: 2px;
   --msg-actions-pad: 2px;
@@ -2150,7 +2250,8 @@ button.status-line[data-tool]:hover > .status-meter {
 }
 
 /* Far enough apart that each button's 44 px area is its own, with 2 px between them. */
-:root[data-input="touch"] {
+:root[data-input="touch"],
+[data-touch-actions] {
   --msg-actions-gap: 18px;
 }
 
@@ -2507,7 +2608,7 @@ button.reaction {
   }
 }
 
-[data-input="touch"] .msg-actions .icon-button,
+:is([data-input="touch"], [data-touch-actions]) .msg-actions .icon-button,
 [data-input="touch"] .reaction {
   position: relative;
 }
@@ -2526,7 +2627,7 @@ button.reaction {
   min-width: 44px;
 }
 
-[data-input="touch"] .msg-actions .icon-button::after,
+:is([data-input="touch"], [data-touch-actions]) .msg-actions .icon-button::after,
 [data-input="touch"] .reaction::after,
 [data-input="touch"] .reply-quote::after,
 [data-input="touch"] .replies-link::after {
@@ -2835,6 +2936,17 @@ button.reaction {
   text-align: center;
 }
 
+.picture-note[role="alert"] {
+  justify-self: stretch;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.picture-note .info-tip-card {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 /* Try again keeps its edge on the failed picture's inset background (the same grey in light). */
 .picture-note .button {
   background: var(--bg);
@@ -3032,7 +3144,7 @@ button.reaction {
   color: var(--text-muted);
 }
 
-/* A picture on its way from the gateway: its place, quietly, with nothing to read (#469). */
+/* Keep a sent picture's place while it loads (#469). */
 .sent-picture-loading {
   aspect-ratio: 4 / 3;
 }
@@ -3503,8 +3615,19 @@ button.reaction {
 }
 
 .chips .quoted-passage {
-  padding-left: 8px;
-  border-left: 2px solid var(--accent-line);
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-selected);
+}
+
+/* The comment's field stands as far from its row and the edge below as from the sides. */
+.chips .quoted-passage textarea {
+  margin: 10px 0 4px;
+}
+
+/* One ring, around the field typed in: not the message box's as well. */
+.composer-box:not([data-dictating]):has(.quoted-passage textarea:focus) {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 
 .quote-row .unfold {

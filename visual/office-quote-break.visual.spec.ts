@@ -150,6 +150,32 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`Word contacts at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
+    test("#1558: a refused Word link hides the login in its address and keeps a plain label", async ({
+      page,
+    }) => {
+      const address = new URL("https://trails.example/map");
+      address.username = "ranger";
+      address.password = "ridge";
+      const type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+      const link = (label: string) => para(`<w:hyperlink r:id="map">${label}</w:hyperlink>`);
+      const body =
+        para(run("Trail contacts"), "Heading1") +
+        link(run(address.href)) +
+        link(run("Trail map", ["b"]));
+      await openFixture(page, `scene=artifact-word&${OTTO_DISK}&panel=closed`, "dark");
+      await handOver(page, zip(docxFiles({ body, rels: [["map", type, address.href, true]] })));
+      await show(page);
+      await expect(doc(page).getByRole("link")).toHaveCount(0);
+      await settle(page);
+      expect(await doc(page).locator("p").allTextContents()).toEqual([
+        "https://…@trails.example/map",
+        "Trail map",
+      ]);
+      await expect(reader(page).getByRole("region", { name: NAME })).toHaveScreenshot(
+        `word-refused-link-dark-${size.name}.png`,
+      );
+    });
+
     test("#1517: the email address stays selectable when a large picture is omitted", async ({
       page,
     }) => {

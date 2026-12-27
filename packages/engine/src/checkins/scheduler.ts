@@ -60,6 +60,8 @@ export function createCheckInScheduler(options: {
   let cancel: (() => void) | undefined;
   let lastError: unknown;
   let preparing = new Set<string>();
+  /** The last time the computer slept: two ticks came much further apart than `TICK_MS`. */
+  let slept: { from: number; to: number } | undefined;
 
   const fireOne = ({ id, botId, nextRunAt: slot }: Due, now: number, prepared = false) => {
     const payload = { checkInId: id, slot };
@@ -72,6 +74,7 @@ export function createCheckInScheduler(options: {
         ...(prepared && { prepared }),
         ...away?.(botId),
         ...(last !== undefined && mayEnd?.(last) && { ends: last }),
+        ...(slept && slot > slept.from && slot <= slept.to && { asleep: true }),
       },
       at: now,
     });
@@ -220,7 +223,10 @@ export function createCheckInScheduler(options: {
   };
 
   const loop = (): void => {
+    const from = clock.now();
     cancel = clock.after(TICK_MS, () => {
+      const to = clock.now();
+      if (to - from >= 2 * TICK_MS) slept = { from, to };
       try {
         tick();
       } catch (error) {

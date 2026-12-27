@@ -75,6 +75,28 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("list"));
       });
 
+      test("#5506: Manage matches the Activity button's height and icon size and keeps a full touch target", async ({
+        page,
+      }) => {
+        await connections(page, "granted", theme);
+        const activity = page.getByRole("button", { name: "Activity", exact: true });
+        const height = (await activity.boundingBox())!.height;
+        const icon = (await activity.locator(".icon").boundingBox())!;
+        await account(page, "desk@example.com");
+        const manage = page.getByRole("button", { name: "Manage Google" });
+        const box = (await manage.boundingBox())!;
+        expect(box).toMatchObject({ width: height, height });
+        expect(await manage.locator(".icon").boundingBox()).toMatchObject({
+          width: icon.width,
+          height: icon.height,
+        });
+        if (size.phone) {
+          // Just inside the 44px target, outside the visible circle.
+          await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2 + 21);
+          await expect(page.getByTestId("connections-more")).toBeVisible();
+        }
+      });
+
       test("#3635: an account with its bots, all off, and one waiting to be confirmed", async ({
         page,
       }) => {
@@ -440,6 +462,25 @@ test("#4249: Remove asks first, then takes the bot's access, and the keyboard go
   await page.getByTestId("confirm").getByRole("button", { name: "Remove access" }).click();
   await expect(remove).toHaveCount(0);
   await expect(tab(page, "Otto")).toBeFocused();
+});
+
+test("#5881: Activity takes the keyboard before the first Google account and Back returns it to the button", async ({
+  page,
+}) => {
+  await connections(page, "none", "dark", "&google=calendar&services=offered");
+  const activity = page.getByRole("button", { name: "Activity", exact: true });
+  await activity.click();
+  await expect(title(page)).toHaveText("Activity");
+  await expect(title(page)).toBeFocused();
+  const empty = page.getByTestId("activity-empty");
+  await expect(empty).toContainText("No activity today");
+  await expect(empty).toContainText("Allowed and refused actions will appear here.");
+  await page.getByRole("button", { name: "Back to Connections" }).click();
+  await expect(title(page)).toHaveText("Connections");
+  await expect(activity).toBeFocused();
+
+  await connections(page, "none", "dark", "&google=off&services=offered");
+  await expect(activity).toHaveCount(0);
 });
 
 test("#4249: each page's title takes the keyboard, Escape goes back one level, and the keyboard returns to what opened the page", async ({

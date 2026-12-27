@@ -19,8 +19,7 @@ import {
 import { formatSize } from "./work/files-format.ts";
 import { CodeBlock } from "./work/CodeBlock.tsx";
 import { WorkLinksContext } from "./work/links.tsx";
-import { PageFrame, useOnScreen, usePreparedPage } from "./work/PageFrame.tsx";
-import { useLiveFrame } from "./work/live-frame.ts";
+import { PageFrame, useLivePage, useOnScreen } from "./work/PageFrame.tsx";
 
 const LIMIT = formatSize(MAX_DRAWN_PAGE_BYTES);
 
@@ -278,6 +277,16 @@ function OpenInPane({
   );
 }
 
+/** The row above names the file. Keep that name in the loading text for screen readers. */
+function LoadingPreview({ name }: { name: string }) {
+  return (
+    <div className="empty">
+      <span className="visually-hidden">{`Loading ${name}…`}</span>
+      <p aria-hidden="true">Loading preview…</p>
+    </div>
+  );
+}
+
 /** A page a bot handed over, drawn under its row in a frame of a fixed height. */
 export function HandedPage({
   onRun,
@@ -290,9 +299,8 @@ export function HandedPage({
 }) {
   const [onScreen, watch] = useOnScreen<HTMLDivElement>();
   const [read, retry] = useHandedText(taskKey, file, onScreen);
-  const live = useLiveFrame(onScreen && read.status === "shown");
   // Made ready only while it is alive; whatever goes wrong in that ends here, as a line.
-  const prepared = usePreparedPage(read.status === "shown" && live ? read.text : null);
+  const [live, prepared] = useLivePage(read.status === "shown" ? read.text : null, onScreen);
   const notDrawn = prepared !== null && prepared.status !== "ready";
   const drawn =
     !notDrawn &&
@@ -329,7 +337,7 @@ export function HandedPage({
           {prepared?.status === "ready" ? (
             <PageFrame srcdoc={prepared.srcdoc} title={`Page: ${file.name}`} />
           ) : read.status !== "shown" ? (
-            <span className="visually-hidden">{`Loading ${file.name}…`}</span>
+            <LoadingPreview name={file.name} />
           ) : null}
         </div>
       ) : notDrawn ? (
@@ -409,7 +417,7 @@ export function HandedCode({
         </>
       ) : waiting ? (
         <div className="handed-code-wait">
-          <span className="visually-hidden">{`Loading ${file.name}…`}</span>
+          <LoadingPreview name={file.name} />
         </div>
       ) : (
         <>

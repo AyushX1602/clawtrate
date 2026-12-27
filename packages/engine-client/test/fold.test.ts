@@ -993,6 +993,8 @@ it("#2531: the line of a bot that moved here is drawn from its fields, with no c
   const from = { from: "MacBook", rules: true };
   expect(said({ ...from, later: "field" })).toEqual([[[], { ...line, ...from }]]);
   expect(said({ decides: "Kiro" })).toEqual([[[], { ...line, decides: "Kiro" }]]);
+  const waits = { notYet: "OpenCode", limited: true, others: true };
+  expect(said(waits)).toEqual([[[], { ...line, ...waits }]]);
   expect(said({})).toEqual([[[], line]]);
 });
 
@@ -1721,6 +1723,7 @@ describe("the shell and the connection", () => {
       connectedAt: 9,
       hello: 1,
       pushKinds: false,
+      pushBotCode: false,
       routineRestore: false,
       macComputer: false,
     });
@@ -2262,6 +2265,49 @@ describe("a turn's reply's place", () => {
     ]);
     expect(m2(requeued)).toMatchObject({ status: "sent", turnId: null });
     expect(m2(requeued)).not.toHaveProperty("callsBefore");
+  });
+
+  it("#6093: a message the bot's program answers late is back in its run as taken, or stays failed with nothing to check first", () => {
+    const line = "Codex hasn't said whether Ada got this.";
+    const failed = { status: "failed", failureKind: "other" };
+    const unsaid = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Go",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: true }),
+      event("message.sent", {
+        messageId: "m2",
+        role: "person",
+        text: "Then",
+        ordinal: 2,
+        status: "steered",
+        turnId: "u1",
+      }),
+      event("message.handed", { messageId: "m2" }),
+      event("turn.queued", { turnId: "u2", messageId: "m2", handed: true }),
+      event("turn.ended", {
+        ...{ turnId: "u2", ...failed, handed: true },
+        ...{ failureMessage: line, failureDetail: line },
+      }),
+    ]);
+    expect(unsaid.turns[1]).toMatchObject({ ...failed, failureDetail: line });
+    const back = event("message.steered", { messageId: "m2", queuedTurnId: "u2", turnId: "u1" });
+    const taken = applyEvents(unsaid, [back, event("message.handed", { messageId: "m2" })]);
+    expect(taken.turns.map((turn) => turn.id)).toEqual(["u1"]);
+    expect(taken.messages[1]).toMatchObject({ status: "steered", turnId: "u1", handed: true });
+    const refused = applyEvents(unsaid, [
+      back,
+      event("turn.queued", { turnId: "u3", messageId: "m2", handed: false }),
+      event("turn.ended", { turnId: "u3", ...failed, failureMessage: "no turn", handed: false }),
+    ]);
+    expect(refused.turns.map((turn) => turn.id)).toEqual(["u1", "u3"]);
+    expect(refused.turns[1]).toMatchObject({ ...failed, failureMessage: "no turn", handed: false });
+    expect(refused.turns[1]).not.toHaveProperty("failureDetail");
+    expect(refused.messages[1]).toMatchObject({ status: "sent", turnId: null });
   });
 
   it("F-616: a steer the turn ended without answering has the line under it; an answered one has none", () => {

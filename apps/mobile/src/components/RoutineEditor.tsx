@@ -1,6 +1,6 @@
 // The routine editor is a page sheet holding a SwiftUI navigation stack: its own bar with Cancel
 // and Save, a grouped form, and the time zones a page pushed inside the sheet. It lives with the
-// Routines page that opens it, so a save goes straight back to that page.
+// page that opens it: the Routines page, where a save goes straight back, or a chat's Make routine.
 
 import {
   changedFields,
@@ -98,14 +98,15 @@ import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
 import { allTimeZones, othersRoutine } from "../presentation/routines.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { useTheme } from "../theme/index.ts";
 import { RoutineTime } from "./RoutineTime.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { VerticalBarHost } from "./VerticalBar.tsx";
 import { NATIVE_ACCENT, SHEET_TURNS } from "./ui.tsx";
 
+/** A new routine may start from a filled form: a message's words (#5961). */
 export type RoutineEditorTarget =
-  | { mode: "new"; botId: string }
+  | { mode: "new"; botId: string; from?: Draft }
   | { mode: "edit"; routine: Routine };
 
 const ANSWER_MS = 30_000;
@@ -227,15 +228,17 @@ export function RoutineEditor({
   const [accepted, setAccepted] = useState(initial);
   const complete = store.omitted === 0;
   const [draft, setDraft] = useState<Draft>(() =>
-    openingDraft(
-      initial,
-      (target.mode === "new" && target.botId) ||
-        (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
-        "main",
-      store.routines,
-      now,
-      complete,
-    ),
+    target.mode === "new" && target.from
+      ? target.from
+      : openingDraft(
+          initial,
+          (target.mode === "new" && target.botId) ||
+            (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
+            "main",
+          store.routines,
+          now,
+          complete,
+        ),
   );
   const [opened] = useState(draft);
   // Bumped when the draft's words are replaced, so the text fields show the new ones.
@@ -511,13 +514,6 @@ export function RoutineEditor({
     !draft.locked && !errors.when && !errors.cron ? schedulePreview(draft, now, on) : null;
   const autoZone = `Auto-detect (${zoneCity(viewerZone())})`;
   const zoneWords = (zone: string) => `${zoneCity(zone)} (${zone})`;
-
-  const normalizeTime = () => {
-    setDraft((each) => {
-      const match = /^(\d):(\d{2})$/u.exec(each.time.trim());
-      return match ? { ...each, time: `0${match[1]}:${match[2]}` } : each;
-    });
-  };
 
   // What was typed is never dropped by a stray Cancel or swipe: a changed draft asks first, in the
   // desktop's words (#5864). While a save is on its way nothing closes, as the Cancel it disables.
@@ -809,17 +805,6 @@ export function RoutineEditor({
                   editable={!saving}
                   value={draft.time}
                   onChangeText={(time) => set({ time })}
-                  onBlur={normalizeTime}
-                  style={{
-                    minHeight: TOUCH.large,
-                    paddingHorizontal: S["space-3"],
-                    paddingVertical: S["space-3"],
-                    borderRadius: S["radius-md"],
-                    backgroundColor: c["bg-inset"],
-                    color: c.text,
-                    fontFamily: FONTS.regular,
-                    fontSize: TOUCH.bodyText,
-                  }}
                 />
               </GestureHandlerRootView>
             </RNHostView>

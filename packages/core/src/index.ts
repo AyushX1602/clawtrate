@@ -17,6 +17,7 @@ export * from "./update-notice.ts";
 export * from "./skill-notes.ts";
 export * from "./avatar.ts";
 export * from "./engine-repair.ts";
+export * from "./engine-restart.ts";
 export * from "./gateway-update.ts";
 export * from "./openclaw-update.ts";
 export * from "./runs.ts";
@@ -95,7 +96,16 @@ export * from "./chat-service.ts";
 export { utf8Length } from "./encoding.ts";
 export * from "./thread-link.ts";
 export * from "./composer-menus.ts";
-export { fromBase64, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
+export {
+  fromBase64,
+  newSendId,
+  randomId,
+  sendAgainId,
+  sendAgainPrefix,
+  sha256Hex,
+  toBase64,
+  utf8Bytes,
+} from "./bytes.ts";
 export { cutText, jsonTextLength, MAX_CUT_PATHS, worstCase, type Bound } from "./bounds.ts";
 export * from "./state-bounds.ts";
 export * from "./worst-case.ts";

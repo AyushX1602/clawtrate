@@ -25,8 +25,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { mayRunWork } from "../src/activation.ts";
 import { NoEngineError, type ControlAnswer } from "../src/control.ts";
 import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
@@ -52,9 +53,11 @@ import {
 import {
   runBounded,
   runService,
+  SERVICE_COMMAND_MS,
   SYSTEMD_UNIT,
   type ServiceOptions,
   type ServiceRun,
+  type ServiceStarter,
 } from "../src/service.ts";
 import {
   MAX_PACKAGE_BYTES,
@@ -335,7 +338,7 @@ interface Stand {
   revive: () => void;
   printed: () => string;
   /** The service's programs: recorded, and a restart starts the engine on `current`. */
-  starter: (command: readonly string[]) => Promise<ServiceRun>;
+  starter: ServiceStarter;
   options: (argv?: readonly string[], change?: Partial<UpdateOptions>) => UpdateOptions;
   /** `update` with `argv`; its refusal's reason, or undefined. */
   update: (
@@ -734,6 +737,47 @@ describe("update", () => {
     expect(s.ran.map((each) => each.command[0])).not.toContain("codesign");
     expect(s.ran.find((each) => each.command[0] === "tar")!.env).toEqual({ PATH: "/usr/bin:/bin" });
   });
+
+  for (const [duration, unloaded, result] of [
+    [90_001, false, undefined],
+    [99_999, true, undefined],
+    [100_001, false, "rolled-back"],
+    ["failed", false, "rolled-back"],
+  ] as const) {
+    it(`#5915: a Linux update waits for systemd and goes back on timeout or failure (${duration})`, async () => {
+      const s = stand();
+      const start = s.starter;
+      const installed: number[] = [];
+      s.starter = (command, deadline = SERVICE_COMMAND_MS) => {
+        if (command[2] === "restart") installed.push(deadline);
+        return start(command);
+      };
+      await installService(s);
+      expect(installed).toEqual([SERVICE_COMMAND_MS]);
+      serve(s, systemPackage("2.0.0"));
+      const attempts: string[] = [];
+      s.starter = async (command, deadline = SERVICE_COMMAND_MS) => {
+        if (command[2] !== "restart") {
+          expect(deadline).toBe(SERVICE_COMMAND_MS);
+          if (unloaded && command[2] === "reset-failed" && s.service.length === 0) {
+            return { code: 1, stdout: "", stderr: "Unit not loaded" };
+          }
+          return start(command);
+        }
+        const version = readlinkSync(join(s.root, "current"));
+        attempts.push(version);
+        const elapsed = version === "1.0.0" ? 90_001 : duration;
+        if (elapsed === "failed") return { code: 1, stdout: "", stderr: "Job failed" };
+        s.now += Math.min(elapsed, deadline);
+        if (elapsed >= deadline) return { code: null, stdout: "", stderr: "Timed out" };
+        return start(command);
+      };
+      expect(await s.update(["--json"])).toBe(result);
+      expect(attempts).toEqual(result === undefined ? ["2.0.0"] : ["2.0.0", "1.0.0"]);
+      expect(s.engine).toBe(result === undefined ? "2.0.0" : "1.0.0");
+      expect(readlinkSync(join(s.root, "current"))).toBe(s.engine);
+    });
+  }
 
   it("with --home, restarts the service only when it runs that home", async () => {
     const s = stand();
@@ -1431,7 +1475,7 @@ describe("update", () => {
       const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
       await new Promise((resolve) => child.once("close", resolve));
       const hour = Date.now() / 1000 - 2 * 3600;
-      const started = processStartedAt(process.pid)!;
+      const started = processStartedAt(process.pid, "UTC")!;
       expect(Number.isFinite(started)).toBe(true);
       const locks: [string, number | undefined, string | undefined][] = [
         ["a pid that is gone", undefined, `${child.pid}\n`],
@@ -1439,7 +1483,11 @@ describe("update", () => {
         ["older than any run, its pid there", hour, `${process.pid}\n`],
         ["its pid there", undefined, `${process.pid}\n`],
         // A pid given since to another process, which started at another time: a killed run's.
-        ["its pid another process's now", undefined, `${process.pid} ${started - 3_600_000}\n`],
+        [
+          "its pid another process's now",
+          started / 1000 - 10,
+          `${process.pid} ${started - 3_600_000}\n`,
+        ],
         ["its pid and its start there", undefined, `${process.pid} ${started}\n`],
       ];
       for (const [what, mtime, said] of locks) {
@@ -2173,6 +2221,36 @@ describe("#5167: what an update leaves about how it ended", () => {
     // The next one takes its place.
     expect(await s.update(["--home", s.home, "--json"])).toBeUndefined();
     expect(said(s)).toMatchObject({ result: "updated", ...MOVED });
+  });
+
+  it("#5711: a running update keeps its lock and its details across time zones", async ({
+    skip,
+  }) => {
+    onTestFinished(() => void vi.unstubAllEnvs());
+    vi.stubEnv("TZ", "America/New_York");
+    const offset = new Date().getTimezoneOffset();
+    const s = await offered();
+    await killedAt(s, inDownload(s));
+    for (const zone of ["UTC", "Asia/Kathmandu"]) {
+      vi.stubEnv("TZ", zone);
+      if (new Date().getTimezoneOffset() === offset) skip("The worker ignores changes to TZ");
+      expect(await s.update(["--home", s.home, "--json"])).toBe("busy");
+      expect(said(s)).toEqual({ result: "running", ...MOVED, begunAt: at });
+    }
+  });
+
+  it("#5711: an older updater with a shifted start time still holds work until it decides", async () => {
+    const s = await offered();
+    await killedAt(s, inRestart(s));
+    const started = processStartedAt(process.pid, "UTC")!;
+    const lock = join(s.root, UPDATE_LOCK);
+    for (const offset of [5 * 60, -345]) {
+      writeFileSync(lock, `${process.pid} ${started + offset * 60_000}\n`);
+      expect(mayRunWork(s.home, MOVED.to, s.root)).toBe(false);
+      expect(existsSync(lock)).toBe(true);
+      expect(readSwitch(s.home)?.to).toBe(MOVED.to);
+      expect(said(s)).toEqual({ result: "running", ...MOVED, begunAt: at });
+    }
   });
 
   it("#5167: one stopped in its switch is unfinished, also with nothing left of its start, until a run finishes or undoes it", async () => {
