@@ -84,6 +84,7 @@ export function DraftCompare({ choices, children }: { choices: Choices; children
               <Difference
                 first={words(left.draft)}
                 second={words(right.draft)}
+                endingsDiffer={differentEndings(left.draft.body, right.draft.body)}
                 from={left.number}
                 to={right.number}
               />
@@ -131,25 +132,29 @@ export function DraftCompare({ choices, children }: { choices: Choices; children
   );
 }
 
+function differentEndings(first: string, second: string) {
+  if (!first.includes("\r") && !second.includes("\r")) return false;
+  const left = first.match(/\r?\n/g) ?? [];
+  const right = second.match(/\r?\n/g) ?? [];
+  return left.some((end, i) => i < right.length && end !== right[i]);
+}
+
 const focusComparison = (node: HTMLDivElement | null) => node?.focus();
 
 const Difference = memo(function Difference({
   first,
   second,
+  endingsDiffer,
   from,
   to,
 }: {
   first: string;
   second: string;
+  endingsDiffer: boolean;
   from: number;
   to: number;
 }) {
-  const a = first.replaceAll("\r\n", "\n");
-  const b = second.replaceAll("\r\n", "\n");
-  const result = compareTexts(a, b);
-  const endingsDiffer =
-    (a !== first || b !== second) &&
-    first.replace(/[^\r\n]+/g, "") !== second.replace(/[^\r\n]+/g, "");
+  const result = compareTexts(first.replaceAll("\r\n", "\n"), second.replaceAll("\r\n", "\n"));
   const left = `Draft ${from}`;
   const right = `Draft ${to}`;
   return (
