@@ -591,6 +591,17 @@ it("#6512: a saved reply keeps an HTML sample between paragraphs without drawing
   expect(article.findAll((node) => node.type === "img" || node.type === "iframe")).toHaveLength(0);
 });
 
+it("#6512: an inline SVG followed by a caption stays readable as source", async () => {
+  const sample = '<svg><circle r="5"/></svg>';
+  const list = await savedList(1, false, sample + "\n\n**Legend**");
+  await list.click(list.rows()[0]!);
+  await list.settle();
+  const article = list.article()!;
+  expect(article.findAll((node) => node.type === "p").map(textOf)).toContain(sample);
+  expect(article.findAll((node) => node.type === "strong").map(textOf)).toContain("Legend");
+  expect(article.findAll((node) => node.type === "svg" || node.type === "circle")).toHaveLength(0);
+});
+
 it("#6512: an empty last page after removal on another device selects the last saved answer", async () => {
   const list = await savedList(21);
   const {

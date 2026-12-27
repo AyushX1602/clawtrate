@@ -476,7 +476,7 @@ export const Markdown = memo(function Markdown({
         rehypePlugins={REHYPE_PLUGINS}
         components={reply === "saved" ? savedComponents : reply ? replyComponents : plainComponents}
         urlTransform={keepLinks}
-        skipHtml
+        skipHtml={reply !== "saved"}
       >
         {text}
       </ReactMarkdown>
