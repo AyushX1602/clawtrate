@@ -59,6 +59,8 @@ import * as setupCode from "../../../packages/core/src/setup.ts";
 import * as stateBounds from "../../../packages/core/src/state-bounds.ts";
 import * as usageEngine from "../../../packages/core/src/usage-engine.ts";
 import * as wholeReads from "../../../packages/core/src/whole-reads.ts";
+import { isId } from "../../../packages/engine/src/agents/models.ts";
+import { MODEL_TEXT_MAX_CHARS } from "../../../packages/engine/src/wire/frames.ts";
 import {
   MAX_RESULT_CHARS,
   MAX_SNAPSHOTS_IN_FLIGHT,
@@ -482,6 +484,22 @@ function table(): string {
   }
   return lines.join("\n");
 }
+
+it("#6461: every catalog keeps the longest OpenCode starting model ID intact", () => {
+  // JSON escapes each unpaired surrogate as six characters.
+  const id = "\ud800".repeat(MODEL_TEXT_MAX_CHARS);
+  expect(isId(id)).toBe(true);
+  expect(isId(id + "x")).toBe(false);
+  for (const list of [
+    "accounts.models",
+    "accounts.accounts.item.models",
+    "workMachines.item.models",
+  ]) {
+    const field = at(STATE, list + ".item.startingModelId");
+    expect(worstCase(field)).toBe(JSON.stringify(id).length);
+    expect(bounds.enforce(field, id)).toBe(id);
+  }
+});
 
 describe("the documented retention bounds", () => {
   it("state each field cap and count as the code has it, one a line, sorted by name", () => {
