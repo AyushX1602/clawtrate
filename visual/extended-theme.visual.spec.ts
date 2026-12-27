@@ -289,6 +289,33 @@ async function installPicture(page: Page) {
   ).toBeVisible();
 }
 
+test("#6374: over a person's own picture, the Context line stands on the date's ground and in the middle", async ({
+  page,
+}) => {
+  await openFixture(page, scene + "&designer=on");
+  await appearance(page);
+  await installPicture(page);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".conversation > .conversation-wallpaper")).toBeVisible();
+  const seen = (node: Element) => {
+    const { left, width, top, bottom } = node.getBoundingClientRect();
+    return {
+      ground: getComputedStyle(node).backgroundColor,
+      middle: Math.round(left + width / 2),
+      top,
+      bottom,
+    };
+  };
+  const chat = page.getByTestId("transcript");
+  await expect(chat.getByTestId("task-context")).toContainText("Context:");
+  const context = await chat.getByTestId("task-context").evaluate(seen);
+  const date = await chat.locator(".stamp").first().evaluate(seen);
+  expect(date.ground).not.toBe("rgba(0, 0, 0, 0)");
+  expect(context.ground).toBe(date.ground);
+  expect(Math.abs(context.middle - date.middle)).toBeLessThanOrEqual(1);
+  expect(context.bottom).toBeLessThan(date.top);
+});
+
 test("setting a local picture enables Extended and one Undo restores both the theme and Colors only", async ({
   page,
 }) => {

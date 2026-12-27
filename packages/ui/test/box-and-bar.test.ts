@@ -5,12 +5,14 @@ import type { BridgeCommand, BridgeResultFor, ClawtrateBridge } from "@clawtrate
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
+import { bot, engine, peer, stamp, until } from "../../engine-client/test/engine.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { focusChat } from "../src/chat-focus.ts";
 import { ClosedChat, type StopThere } from "../src/ClosedChat.tsx";
 import { Composer } from "../src/Composer.tsx";
+import { isKeptSend } from "../src/kept-sends.ts";
 import { shelfMessages } from "../src/live.ts";
+import { takeBackBeforeSettling } from "../src/settle-waiting.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { TAKEN_BACK_WORDS } from "../src/whose.ts";
 import {
@@ -54,12 +56,12 @@ async function chat() {
     ...real,
     invoke: async (command: BridgeCommand) => {
       const result = await real.invoke(command);
-      if (command.type !== "takeBackMessage") return result;
+      if (command.type !== "takeBackMessage" || command.look) return result;
       await answered;
       return { ...(result as BridgeResultFor<TakeBack>), attachments: [FILE] };
     },
   } as ClawtrateBridge;
-  const scope = `engine:${key}`;
+  const scope = `engine:${me.client.state.connection.gatewayId}`;
   const Here = ({ closed }: { closed: boolean }) => {
     const state = useClawtrateState();
     const transcript = state.transcripts[key];
@@ -106,6 +108,10 @@ async function chat() {
   });
   const field = () => tree.root.findAllByProps({ "data-testid": "composer-input" })[0];
   return {
+    me,
+    key,
+    real,
+    send,
     answer: () => act(async () => answer()),
     draw: (now: "box" | "bar") => act(() => tree.update(at(now === "bar"))),
     text: () => field()?.props.value,
@@ -279,4 +285,55 @@ it("with a bot that runs for nobody yet, the bar says why and whom to ask in pla
   const why = "Ask a Manager or the owner to choose another agent for Ada.";
   expect(drawn(why)).toContain(why);
   expect(drawn(why)).not.toContain(others);
+});
+
+it("#5884: a device with room for it only once has the words and the file of a message edited on the bar in the draft", async () => {
+  const kept = new Map<string, string>();
+  const names = (of: (name: string) => boolean) => [...kept.keys()].filter(of);
+  const isDraft = (name: string) => name.startsWith("clawtrate.draft.");
+  const isFiles = (name: string) => name.startsWith("clawtrate.draft-engine-files.");
+  vi.stubGlobal("localStorage", {
+    getItem: (name: string) => kept.get(name) ?? null,
+    setItem: (name: string, value: string) => {
+      if ((isDraft(name) || isFiles(name)) && names(isKeptSend).length > 0)
+        throw new Error("QuotaExceededError");
+      kept.set(name, value);
+    },
+    removeItem: (name: string) => void kept.delete(name),
+  });
+  const here = await chat();
+  await here.draw("bar");
+  await here.edit();
+  expect(names(isKeptSend)).toHaveLength(1);
+  await here.answer();
+  await waitUntil(() => names(isKeptSend).length === 0, "its copy let go");
+  expect(names(isDraft).map((name) => kept.get(name))).toEqual(["Then the pots."]);
+  expect(names(isFiles).map((name) => JSON.parse(kept.get(name)!))).toEqual([[FILE]]);
+});
+
+it("#5883: an open box shows two returned messages ahead of the draft and keeps them on Reopen", async () => {
+  const here = await chat();
+  const { real, me, key } = here;
+  await here.type("Half a thought");
+  const at = stamp(me.client);
+  await act(async () => {
+    await here.send("Then the path.");
+    await until(me.client, () => here.waiting() === 2);
+    const waiting = await real.invoke({ type: "waitingToSettle", key, stamp: at });
+    expect(waiting.count).toBe(2);
+    await takeBackBeforeSettling(real, key, at, waiting);
+  });
+  const words = "Then the pots.\n\nThen the path.\n\nHalf a thought";
+  expect(here.text()).toBe(words);
+  await act(async () => {
+    await real.invoke({ type: "archiveTask", key, stop: true, stamp: at });
+  });
+  await here.draw("bar");
+  expect(here.text()).toBeUndefined();
+  await act(async () => {
+    await real.invoke({ type: "restoreTask", key, stamp: at });
+  });
+  await here.draw("box");
+  expect(here.text()).toBe(words);
+  expect(here.waiting()).toBe(0);
 });
