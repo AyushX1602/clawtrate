@@ -275,7 +275,7 @@ export function insertMemoryItem(
     next.slice(item.start, item.end) !== block.replace(/\r?\n$/, "")
   )
     return undefined;
-  return sameExcept(whole, item, content, next.length - content.length) ? next : undefined;
+  return next;
 }
 
 /** The file with a new item at its end; what is already there stays as it was. */
