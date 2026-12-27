@@ -61,6 +61,7 @@ import {
 } from "./Composer.tsx";
 import { endWhy, sayWhy, type Why } from "./draft-why.ts";
 import { readDraft, writeDraft } from "./kept-drafts.ts";
+import { savedViewer } from "./saved-answers.ts";
 import { keepSend, recoverSends, type Became, type KeptSend } from "./kept-sends.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
@@ -497,6 +498,7 @@ export function MessageActions({
   const reads = useWholeReadsContext();
   const bridge = useBridge();
   const [menu, setMenu] = useState<null | "react" | "more">(null);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [place, setPlace] = useState<Placement | null>(null);
   const [held, setHeld] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -982,12 +984,47 @@ export function MessageActions({
   const givers = message && touch ? badgesOf(message, env).filter(({ others }) => others) : [];
   const { makeRoutine } = env;
   const forRoutine = message?.routine;
+  const saved: MenuEntry[] = [];
+  if (menu === "more" && message?.role === "assistant" && message.text.trim()) {
+    const state = bridge.getState();
+    const { connection } = state;
+    const chat = state.transcripts[env.taskKey];
+    const item = chat?.items.find((each) => each.messageId === messageId);
+    if (
+      savedViewer(state) &&
+      connection.canOperate &&
+      chat?.status === "ready" &&
+      !chat.behind &&
+      item?.answerToSave &&
+      (item.runId === undefined ||
+        chat.runs.some((run) => run.id === item.runId && run.state === "completed"))
+    ) {
+      const { gatewayId, target, hello } = connection;
+      saved.push(
+        more("Save answer", () => {
+          setSaveFailed(false);
+          void bridge
+            .invoke({
+              type: "saveAnswer",
+              stamp: { gatewayId, target, hello },
+              messageId,
+              saved: true,
+            })
+            .then(
+              () => env.announce("Answer saved in Search"),
+              () => setSaveFailed(true),
+            );
+        }),
+      );
+    }
+  }
   const moreEntries: MenuEntry[] = [
     ...givers.map((each) => ({ kind: "line" as const, text: reactionName(each, false) })),
     ...(givers.length > 0 ? [{ kind: "rule" as const }] : []),
     ...(message
       ? [
           more("Copy text", () => void copyWhole(message)),
+          ...saved,
           ...(forRoutine !== undefined && makeRoutine
             ? [more(MAKE_ROUTINE, () => makeRoutine(forRoutine))]
             : []),
@@ -997,7 +1034,7 @@ export function MessageActions({
     ...(files ? [more(saveFilesWord(files.count), files.save)] : []),
   ];
 
-  return (
+  const actions = (
     <div
       ref={bar}
       className="msg-actions"
@@ -1070,6 +1107,16 @@ export function MessageActions({
         />
       )}
     </div>
+  );
+  return (
+    <>
+      {actions}
+      {saveFailed && (
+        <p className="load-note" role="alert">
+          Couldn't save this answer.
+        </p>
+      )}
+    </>
   );
 }
 

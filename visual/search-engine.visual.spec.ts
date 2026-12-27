@@ -4,7 +4,7 @@
 // search on the engine as the engine client does. The connection is made the engine's as its client
 // folds it (packages/engine-client/src/fold/connection.ts).
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState } from "../packages/core/src/index.ts";
+import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -430,6 +430,81 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(older).not.toContainText(/back to/);
         expect(await places()).toEqual(before);
       });
+
+    test("#6512: Back to saved answers keeps page two after another settled task is deleted", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
+      const deleteFirst = await page.evaluateHandle(() => {
+        type Fixture = {
+          setState(change: (state: ClawtrateState) => ClawtrateState): void;
+          invoke(command: BridgeCommand): Promise<unknown>;
+        };
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+        const answers = Array.from({ length: 32 }, (_, i) => ({
+          botId: "otto",
+          taskId: `task-${i}`,
+          archivedTitle: `Bed ${i + 1}`,
+          messageId: `message-${i}`,
+          saveId: `save-${i}`,
+          savedAt: Date.now() - i,
+          text: "Water daily.",
+        }));
+        const publish = (savedAnswers: number) =>
+          fixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, savedAnswers },
+            bots: state.bots.map((bot) =>
+              bot.id === "otto" ? { ...bot, archivedTasks: answers.length } : bot,
+            ),
+          }));
+        publish(0);
+        const original = fixture.invoke.bind(fixture);
+        let refresh: PromiseWithResolvers<void> | undefined;
+        fixture.invoke = async (command) => {
+          if (command.type !== "readSavedAnswers") return original(command);
+          const { messageId, after } = command;
+          if (messageId)
+            return { answers: answers.filter((a) => a.messageId === messageId), next: null };
+          await refresh?.promise;
+          if (after) return { answers: answers.slice(20), next: null };
+          const last = answers[19]!;
+          return { answers: answers.slice(0, 20), next: { at: last.savedAt, id: last.messageId } };
+        };
+        return () => {
+          refresh = Promise.withResolvers<void>();
+          answers.shift();
+          publish(1);
+          return refresh.resolve;
+        };
+      });
+      await page.keyboard.press("ControlOrMeta+K");
+      const palette = page.getByTestId("search-palette");
+      const field = palette.getByRole("combobox");
+      await palette.getByRole("button", { name: "Saved answers" }).click();
+      await palette.getByRole("option", { name: "Show more saved answers" }).click();
+      const selected = palette.getByRole("option", { selected: true });
+      await expect(selected).toContainText("Bed 21");
+      await expect(selected).toBeInViewport();
+      const scroll = () => palette.locator(".s-body:visible").evaluate((node) => node.scrollTop);
+      await settle(page);
+      const top = await scroll();
+      expect(top).toBeGreaterThan(0);
+      await field.press("Enter");
+      const title = palette.getByRole("heading", { name: /Bed 21/ });
+      await expect(title).toBeFocused();
+      const resume = await deleteFirst.evaluateHandle((remove) => remove());
+      await expect(title).toBeHidden();
+      await settle(page);
+      await resume.evaluate((release) => release());
+      await expect(title).toBeFocused();
+      await palette.getByRole("button", { name: "Back" }).click();
+      await expect(field).toBeFocused();
+      await expect(palette.getByRole("option")).toHaveCount(31);
+      await expect(selected).toContainText("Bed 21");
+      await settle(page);
+      expect(await scroll()).toBe(top);
+    });
 
     test("#5364: a settled chat is found by its name and by its messages, says so, and is reopened when chosen", async ({
       page,

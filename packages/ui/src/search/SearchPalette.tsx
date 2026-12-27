@@ -40,11 +40,15 @@ import { Avatar } from "../Avatar.tsx";
 import { letsPhonesIn } from "../access.ts";
 import { useBridge } from "../bridge.tsx";
 import { useSpokenReplies } from "../call-offered.ts";
-import { gatewayLabel, rowTime } from "../format.ts";
+import { gatewayLabel, rowTime, stampTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { offersLanguage, useLanguages } from "../speech-languages.ts";
 import { useSpeechServices } from "../speech-services.ts";
 import { withoutSaidErrors } from "../live.ts";
+import { Markdown } from "../Markdown.tsx";
+import { MessageBoundary } from "../MessageBoundary.tsx";
+import { replyPageStart } from "../reply-markup.ts";
+import { useSavedAnswers } from "../saved-answers.ts";
 import { railAge, railClock } from "../railTime.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
 import {
@@ -455,7 +459,11 @@ export function SearchPalette({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const savedButton = useRef<HTMLButtonElement>(null);
+  const savedTitle = useRef<HTMLHeadingElement>(null);
+  const readerRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const savedScroll = useRef({ top: 0, restore: false, index: 0, answerTop: 0 });
   const [text, setText] = useState(themesFirst ? "" : term);
   const typed = useRef(text);
   useEffect(() => {
@@ -482,7 +490,7 @@ export function SearchPalette({
   const [routines, setRoutines] = useState<RoutinesState>({ status: "idle" });
   const [files, setFiles] = useState<FilesState>({ status: "idle" });
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
-  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [activeKey, setActiveKey] = useState<string | number | null>(null);
   /** The person moved the active row, by key or pointer, since the text last changed. */
   const chose = useRef(false);
   const [opening, setOpening] = useState<Opening | null>(null);
@@ -1196,7 +1204,14 @@ export function SearchPalette({
     [bridge],
   );
 
-  const links = useMemo(() => indexLinks(state.transcripts), [state.transcripts]);
+  const savedAnswers = useSavedAnswers(state, !choosing && !query);
+  const openSaved = savedAnswers?.open;
+  const saved = savedAnswers && "answers" in savedAnswers ? savedAnswers : null;
+  const searching = !!query;
+  const links = useMemo(
+    () => (searching ? indexLinks(state.transcripts) : []),
+    [state.transcripts, searching],
+  );
 
   const computerUse = computerUseShown(state, bridge);
   const t3CodeShown = t3CodeListed(useT3Code(state), state.connection);
@@ -1235,7 +1250,62 @@ export function SearchPalette({
         },
       ];
     }
-    if (!query) return [];
+    if (!query) {
+      if (!saved) return [];
+      const rows: Row[] = [];
+      let count = 0;
+      for (const { messageId, botId, taskId, savedAt, text, archivedTitle } of saved.answers) {
+        const task = taskByKey.get(taskId);
+        const bot = botsById.get(botId);
+        if (!bot || (task && task.botId !== botId)) continue;
+        const title = task?.title ?? (bot.archivedTasks ? archivedTitle : undefined);
+        if (title === undefined) continue;
+        const key = `saved:${messageId}`;
+        const time = stampTime(savedAt);
+        const label = `${++count}. ${bot.name}, ${title}, saved ${time}`;
+        rows.push({
+          key,
+          kind: "message",
+          name: `${label}, ${text}`,
+          lead: <Avatar bot={bot} />,
+          first: (
+            <>
+              <span className="s-title">{title}</span>
+              <span className="s-meta">
+                {" "}
+                · {bot.name}
+                <span className="s-time"> · {time}</span>
+              </span>
+            </>
+          ),
+          second: <span className="s-clamp">{text}</span>,
+          ...(saved.busy === "removing" && { idle: true }),
+          open: () => saved.read(messageId),
+        });
+      }
+      const actions: Row[] = [];
+      if (saved.busy !== "removing" && (saved.next || (saved.error && !count)))
+        actions.push(
+          action("saved-more", saved.next ? "Show more saved answers" : "Try again", () => {
+            // The first new answer takes the action's place, even on the last page.
+            setActiveKey(count);
+            saved.read();
+          }),
+        );
+      return [
+        {
+          id: "messages",
+          name: "Saved answers",
+          count,
+          lines:
+            saved.busy === "removing" ? ["Removing answer…"] : saved.error ? [saved.error] : [],
+          ...(saved.error && { tone: "danger" as const }),
+          sections: [{ line: null, rows }],
+          actions,
+          searching: !!saved.busy,
+        },
+      ];
+    }
     const gen = generation.current;
     const out: Group[] = [];
     if (
@@ -1788,6 +1858,7 @@ export function SearchPalette({
     }
   }, [
     query,
+    saved,
     themeFilter,
     appearance.saved,
     current,
@@ -1848,36 +1919,43 @@ export function SearchPalette({
   const noneAbove = found - (below ? below.rows.length - 1 : 0) === 0;
   // The quiet lines of the search itself (`searchStatus`). After "Search each bot for more" each
   // bot's own line says what its reply left out, under Messages.
-  const status = choosing
-    ? found
-      ? []
-      : ["No themes found."]
-    : searchStatus({
-        query,
-        pending,
-        groups,
-        firstReply:
-          messages.status === "done" && messages.each === null
-            ? wholeReply(
-                messages.reply,
-                older && { ...older, replies: older.replies.slice(0, older.asked) },
-              )
-            : null,
-        readsOn: older !== undefined,
-        saysHowFar: below !== undefined,
-        discoveryFailed: state.discovery.status === "error",
-        connected,
-        notSearched: "Messages, files and routines",
-        gatewayName,
-        where,
-      });
+  const status =
+    saved && !drawn.length
+      ? [
+          saved.busy
+            ? "Loading saved answers…"
+            : "No saved answers yet. Choose Save answer from a reply’s More menu.",
+        ]
+      : choosing
+        ? found
+          ? []
+          : ["No themes found."]
+        : searchStatus({
+            query,
+            pending,
+            groups,
+            firstReply:
+              messages.status === "done" && messages.each === null
+                ? wholeReply(
+                    messages.reply,
+                    older && { ...older, replies: older.replies.slice(0, older.asked) },
+                  )
+                : null,
+            readsOn: older !== undefined,
+            saysHowFar: below !== undefined,
+            discoveryFailed: state.discovery.status === "error",
+            connected,
+            notSearched: "Messages, files and routines",
+            gatewayName,
+            where,
+          });
 
   /** The rows and actions shown, in order, with the opening line and its action under its row. */
   const view = useMemo(() => {
     const options: Row[] = [];
     const out = drawn.map((group) => {
       const total = group.sections.reduce((sum, section) => sum + section.rows.length, 0);
-      const full = group.id === "themes" || shown.has(group.id) || total <= FIRST_ROWS;
+      const full = !query || shown.has(group.id) || total <= FIRST_ROWS;
       let left = FIRST_ROWS;
       const drawnRows = (rows: Row[]) =>
         rows.flatMap((row): Row[] => {
@@ -1964,18 +2042,33 @@ export function SearchPalette({
       return { group, sections, actions, below: under };
     });
     return { groups: out, options };
-  }, [drawn, shown, opening, goneLine, onOpen, load]);
+  }, [drawn, shown, opening, goneLine, onOpen, load, query]);
 
   const options = view.options;
+  const answer = saved?.selected;
+  const source = answer && options.find((row) => row.key === `saved:${answer.messageId}`);
+  const readingSaved = !!source;
+  const expanded = choosing || query !== "" || !!saved;
   const preferred = choosing ? `theme:${current}` : null;
-  const active = options.find((row) => row.key === (activeKey ?? preferred)) ?? options[0] ?? null;
+  const lastAnswer = saved ? options.findLastIndex((row) => row.kind === "message") : -1;
+  const active =
+    (typeof activeKey === "number"
+      ? options[Math.min(activeKey, options.length - 1)]
+      : options.find((row) => row.key === (activeKey ?? preferred))) ??
+    (lastAnswer >= 0 && typeof activeKey === "string"
+      ? options[Math.min(savedScroll.current.index, lastAnswer)]
+      : undefined) ??
+    options[0] ??
+    null;
   // The active row is held by identity, so a group filling in above it does not move it; only an
   // exact match arriving first takes its place, until the person moves it themselves.
   const first = options[0];
   useEffect(() => {
-    if (activeKey === null && active) setActiveKey(active.key);
+    if (saved && active?.kind === "message") savedScroll.current.index = options.indexOf(active);
+    if (active && (activeKey === null || (saved && !saved.busy && activeKey !== active.key)))
+      setActiveKey(active.key);
     else if (!chose.current && first?.exact && first.key !== activeKey) setActiveKey(first.key);
-  }, [activeKey, active, first]);
+  }, [activeKey, active, first, saved, options]);
   const pick = useCallback((key: string) => {
     chose.current = true;
     setActiveKey(key);
@@ -2004,16 +2097,36 @@ export function SearchPalette({
   useEffect(() => {
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
+    if (readingSaved) {
+      savedTitle.current?.focus();
+      const scroll = savedScroll.current;
+      if (!scroll.restore) scroll.answerTop = 0;
+      else if (readerRef.current) readerRef.current.scrollTop = scroll.answerTop;
+      return;
+    }
     fieldRef.current?.focus();
     // Opened again with the words kept: typing replaces them, an arrow key keeps them.
     fieldRef.current?.select();
-  }, []);
+  }, [readingSaved]);
 
+  const refreshing = saved?.busy === "refreshing";
+  const listingSaved = !!saved;
   // A direct theme shortcut has an active row on mount. Only an open dialog can scroll it into view.
   useEffect(() => {
-    if (!activeId) return;
-    document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
-  }, [activeId]);
+    if (refreshing) {
+      savedScroll.current.restore = true;
+      return;
+    }
+    if (readingSaved) return;
+    if (savedScroll.current.restore) {
+      savedScroll.current.restore = false;
+      if (listRef.current && listingSaved) {
+        listRef.current.scrollTop = savedScroll.current.top;
+        return;
+      }
+    }
+    if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
+  }, [activeId, refreshing, listingSaved, readingSaved]);
 
   const move = (to: number) => {
     const next = options[Math.max(0, Math.min(options.length - 1, to))];
@@ -2064,7 +2177,8 @@ export function SearchPalette({
     if (event.nativeEvent.isComposing || event.target !== fieldRef.current) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      move(index + 1);
+      if (savedButton.current) savedButton.current.focus();
+      else move(index + 1);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       move(index - 1);
@@ -2084,8 +2198,11 @@ export function SearchPalette({
     } else if (event.key === "Enter") {
       // Shift+Enter hands a link to the browser only once the link confirmation exists (#71).
       event.preventDefault();
-    } else if (event.key === "Tab" && !cancelRef.current?.checkVisibility()) {
-      // The field is the palette's one stop; where Cancel shows (the phone), Tab reaches it.
+    } else if (
+      event.key === "Tab" &&
+      !savedButton.current &&
+      !cancelRef.current?.checkVisibility()
+    ) {
       event.preventDefault();
     }
   };
@@ -2195,11 +2312,64 @@ export function SearchPalette({
       data-testid="search-palette"
       onCancel={(event) => {
         event.preventDefault();
-        back();
+        if (saved && source) saved.back();
+        else back();
       }}
     >
       <div className="s-scrim" onClick={onClose} />
-      <div className="s-palette" onKeyDown={onKey}>
+      {saved && answer && source && (
+        <div className="s-palette" onKeyDown={onKey}>
+          <div className="s-answer-actions">
+            <button type="button" className="button" data-variant="quiet" onClick={saved.back}>
+              Back
+            </button>
+            {saved.remove && (
+              <button
+                type="button"
+                className="button"
+                data-variant="quiet"
+                disabled={!!saved.busy}
+                onClick={saved.remove}
+              >
+                Remove from saved
+              </button>
+            )}
+          </div>
+          <article
+            ref={readerRef}
+            className="s-body s-answer"
+            aria-labelledby="s-answer-title"
+            onScroll={(event) => {
+              savedScroll.current.answerTop = event.currentTarget.scrollTop;
+            }}
+          >
+            <h2 ref={savedTitle} tabIndex={-1} id="s-answer-title" className="s-first">
+              {source.first}
+            </h2>
+            <MessageBoundary shows={answer.text}>
+              {replyPageStart(answer.text) ? (
+                <div className="md">
+                  <pre className="md-plain">{answer.text}</pre>
+                </div>
+              ) : (
+                <Markdown text={answer.text} />
+              )}
+            </MessageBoundary>
+            {saved.error && <p role="status">{saved.error}</p>}
+            {answer.nextOffset && (
+              <button
+                type="button"
+                className="button"
+                disabled={!!saved.busy}
+                onClick={() => saved.read(answer.messageId, answer)}
+              >
+                Show more of this answer
+              </button>
+            )}
+          </article>
+        </div>
+      )}
+      <div className="s-palette" hidden={readingSaved} onKeyDown={onKey}>
         <div className="s-head">
           <span className="s-glass">
             <SearchIcon />
@@ -2210,10 +2380,10 @@ export function SearchPalette({
             type="text"
             role="combobox"
             aria-label={choosing ? "Filter themes" : "Search"}
-            aria-expanded={choosing || query !== ""}
+            aria-expanded={expanded}
             aria-controls="s-results"
             aria-autocomplete="list"
-            aria-activedescendant={choosing || query ? activeId : undefined}
+            aria-activedescendant={activeId}
             placeholder={
               choosing
                 ? "Filter themes"
@@ -2232,6 +2402,21 @@ export function SearchPalette({
               } else setText(event.target.value);
             }}
           />
+          {openSaved && (
+            <button
+              ref={savedButton}
+              type="button"
+              className="button s-saved"
+              data-variant="quiet"
+              aria-label="Saved answers"
+              onClick={() => {
+                openSaved();
+                fieldRef.current?.focus();
+              }}
+            >
+              Saved answers
+            </button>
+          )}
           <button
             ref={cancelRef}
             type="button"
@@ -2242,10 +2427,13 @@ export function SearchPalette({
             {choosing && !themesFirst ? "Back" : "Cancel"}
           </button>
         </div>
-        {choosing || query !== "" ? (
+        {expanded ? (
           <div
             className="s-body"
             ref={listRef}
+            onScroll={(event) => {
+              if (saved && !refreshing) savedScroll.current.top = event.currentTarget.scrollTop;
+            }}
             data-empty={
               (!choosing && !pending && drawn.length === 0 && status.length === 1) || undefined
             }
@@ -2327,11 +2515,15 @@ export function SearchPalette({
           aria-live="polite"
           data-testid="search-announcer"
         >
-          {choosing
-            ? found
-              ? `${found} ${found === 1 ? "theme" : "themes"}`
-              : "No themes found."
-            : said}
+          {saved
+            ? (groups[0]?.lines[0] ??
+              status[0] ??
+              (found === 1 ? "1 saved answer" : `${found} saved answers`))
+            : choosing
+              ? found
+                ? `${found} ${found === 1 ? "theme" : "themes"}`
+                : "No themes found."
+              : said}
         </p>
       </div>
     </dialog>
