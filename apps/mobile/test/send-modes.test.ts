@@ -10,7 +10,7 @@
 // does with a message sent into a running turn is in packages/engine-client and
 // e2e-engine/send-modes.spec.ts.
 
-import { AttachmentStore, toBase64, type BridgeCommand } from "@clawtrate/core";
+import { AttachmentStore, toBase64, UNSURE_MS, type BridgeCommand } from "@clawtrate/core";
 import { act, createElement, useSyncExternalStore, type ReactElement } from "react";
 import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { stubAnimationFrames } from "./fixtures/render.ts";
@@ -1578,6 +1578,55 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     await act(() => task.pace.next());
     await settle(() => running(task) === undefined);
     expect(task.transcript().runs).toHaveLength(2);
+    expect(field(drawn).props.value).toBe("Then the backups");
+  });
+
+  it("#6526: unanswered for two minutes with a connection, its words come back once as one that may have arrived, and are asked for no more; a late answer puts nothing back again", async () => {
+    const task = await opened();
+    const asked: Promise<unknown>[] = [];
+    task.answers.findSent = (command) => {
+      const answer = task.chat.session.apply(command);
+      asked.push(answer);
+      return answer;
+    };
+    const drawn = await draw(task);
+    await working(drawn, task);
+    await task.start("Then the backups");
+    await settle(() => queued(task).length === 1);
+    task.chat.held.hold((frame) => frame.t === "result");
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => answerHeld(task, 0));
+    await cut(task);
+    await reconnect(task);
+    await settle(() => answerHeld(task, 1));
+    await cut(task);
+    // Only its answers wait from now on.
+    const id = takes(task)[0]!.id;
+    task.chat.held.hold((frame) => frame.t === "result" && frame.id === id);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldClearNativeTimers: true });
+    onTestFinished(() => void vi.useRealTimers());
+    await reconnect(task);
+    await settle(() => answerHeld(task, 2));
+    await act(async () => vi.advanceTimersByTime(UNSURE_MS - 1_000));
+    expect(field(drawn).props.value).toBe("");
+    await act(async () => vi.advanceTimersByTime(1_000));
+    expect(texts(drawn, "composer-notice")).toEqual([
+      `${COMPOSER_WORDS.unsure}${COMPOSER_WORDS.mayHaveArrived}`,
+    ]);
+    expect(field(drawn).props.value).toBe("Then the backups");
+    vi.useRealTimers();
+    const asks = { app: asked.length, engine: takes(task).length };
+    // The engine took it out, and says so late.
+    await act(() => task.chat.held.let((frame) => frame.id === id));
+    await act(async () => void (await Promise.allSettled(asked)));
+    expect(texts(drawn, "composer-notice")).toEqual([
+      `${COMPOSER_WORDS.unsure}${COMPOSER_WORDS.mayHaveArrived}`,
+    ]);
+    expect(field(drawn).props.value).toBe("Then the backups");
+    await cut(task);
+    await reconnect(task);
+    await act(() => sleep(50));
+    expect({ app: asked.length, engine: takes(task).length }).toEqual(asks);
     expect(field(drawn).props.value).toBe("Then the backups");
   });
 

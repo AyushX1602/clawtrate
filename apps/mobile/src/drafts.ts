@@ -205,8 +205,11 @@ export type Drafts = {
   editLost(id: string): void;
   /** Those of the draft `key` whose answer was lost, here or before iOS ended the app. */
   lostEdits(key: string): readonly KeptEdit[];
-  /** The Edit `id` is over; `back`, its words come back first in its draft, in the same change. */
-  editEnded(id: string, back?: boolean): void;
+  /**
+   * The Edit `id` is over; `back`, its words come back first in its draft, in the same change. False
+   * when it was over already.
+   */
+  editEnded(id: string, back?: boolean): boolean;
   /**
    * The files kept with each draft (`KeptFile`), as an earlier launch left them and changed since;
    * null until the kept drafts have been read.
@@ -1160,11 +1163,12 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       [...edits.values()].flatMap((each) => (each.lost && each.key === key ? [each.edit] : [])),
     editEnded: (id, back = false) => {
       const each = edits.get(id);
-      if (!each) return;
+      if (!each) return false;
       edits.delete(id);
       if (back) bringBack({ ...each.edit, drafted: NO_TASKS }, each.key);
       void write();
       notify();
+      return true;
     },
     drop: (key) => {
       if (!read) dropped.add(key);
