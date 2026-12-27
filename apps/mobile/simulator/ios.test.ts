@@ -1933,7 +1933,7 @@ describe("the iOS app", () => {
           scrollTo({ id: "routine-time-scale" }, "DOWN"),
           // A tap at the centre selects noon at any screen width.
           tap({ id: "routine-time-scale" }),
-          waitFor({ id: "routine-time", text: "12:00" }),
+          waitFor({ id: "routine-time", text: ".*12:00.*" }),
         ]);
         // Putting the keyboard away keeps the Time zone page and what was searched there.
         await steps("engine-routine-zone-search", [

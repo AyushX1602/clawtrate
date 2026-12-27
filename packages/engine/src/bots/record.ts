@@ -4,6 +4,7 @@
 // catches the file up, writing the bot as the row has it when it runs; a failed write never changes
 // the row. A new bot is `creating` until its folder is made, a new name or picture shows once it is
 // written, and a change to `bot.json` is counted in `pending` until it is written.
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
@@ -16,6 +17,7 @@ import {
   checkAllowed,
   checkAskFirst,
   checkRules,
+  fromHome,
   isRulePattern,
   isServerForm,
   leftToAsk,
@@ -195,6 +197,7 @@ export interface BotRow {
   status: BotStatus;
   /** A missing folder stays missing until a check or a write confirms its return. */
   failure: BotFailure | null;
+  /** Where its missing folder should be, as it is shown (`fromHome`): never a path to open. */
   missingFolder?: string;
   /** The bot's entry in `.removed` while it is removed; null when it had no folder to move. */
   removedEntry: string | null;
@@ -300,7 +303,9 @@ function allowedIn(row: Row): Pick<BotRow, "allowed" | "allowedAt"> {
 
 const toBot = (row: Row, botsRoot?: string): BotRow => ({
   ...(row.failure === "missing" &&
-    botsRoot !== undefined && { missingFolder: join(botsRoot, String(row.id)) }),
+    botsRoot !== undefined && {
+      missingFolder: fromHome(join(botsRoot, String(row.id)), homedir()),
+    }),
   id: String(row.id),
   botSequence: Number(row.bot_sequence),
   name: String(row.name),

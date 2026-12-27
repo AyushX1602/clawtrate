@@ -332,9 +332,9 @@ describe("a bot's question card in a chat on the engine", () => {
     await show(true, true);
     await settle(() => all(renderer, "proposal-edit").length === 1);
     await press(one(renderer, "proposal-edit"));
-    await act(async () => one(renderer, "proposal-time").props.onChangeText("27:61"));
-    expect(one(renderer, "proposal-confirm").props.disabled).toBe(true);
-    await act(async () => one(renderer, "proposal-time").props.onChangeText("09:15"));
+    await act(async () =>
+      one(renderer, "proposal-time").props.onDateChange(new Date(2000, 0, 1, 9, 15)),
+    );
     chat.held.hold();
     const turnOn = one(renderer, "proposal-confirm").props.onPress;
     await act(async () => {
@@ -348,6 +348,63 @@ describe("a bot's question card in a chat on the engine", () => {
     await settle(() => textOf(renderer.root).includes("Turned on for weekdays at 9:15"));
     expect(all(renderer, "proposal-confirm")).toHaveLength(0);
     expect(chat.sent("checkin.create")).toHaveLength(1);
+  });
+
+  it("#6387: a brief proposal's time shows in the system's time picker and turns on as the time picked", async () => {
+    const chat = await engineChat([
+      [
+        {
+          type: "tool",
+          id: "brief",
+          tool: "propose_brief",
+          input: { days: [1, 2, 3, 4, 5], time: "08:00", time_zone: "America/New_York" },
+        },
+      ],
+    ]);
+    await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "Summarise each weekday",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    const { store } = chat.me.client;
+    await until(() => store.get().transcripts[chat.key]?.runs[0]?.state === "completed");
+    const { renderer } = await drawAppearing(chat, chatScreen(chat), {
+      runtime: chat.runtime({ session: chat.session }),
+      createNodeMock,
+    });
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, proposalReceipts: true, canManage: true },
+      })),
+    );
+    await settle(() => all(renderer, "proposal-edit").length === 1);
+    await press(one(renderer, "proposal-edit"));
+    const picker = () => one(renderer, "proposal-time");
+    const shown = () => {
+      const at = picker().props.selection as Date;
+      return [at.getHours(), at.getMinutes()];
+    };
+    expect(picker().type).toBe("DatePicker");
+    expect(picker().props.displayedComponents).toEqual(["hourAndMinute"]);
+    expect(picker().props.title).toBe("Time");
+    // Drawn where its host was laid out, also where the chat runs under the screen's bars.
+    expect(picker().parent!.props.ignoreSafeArea).toBe("all");
+    expect(textOf(renderer.root)).not.toContain("24-hour");
+    expect(shown()).toEqual([8, 0]);
+    // The picker gives back a moment in this device's zone; the brief keeps its hours and minutes.
+    await act(async () => picker().props.onDateChange(new Date(2000, 0, 1, 18, 5)));
+    expect(shown()).toEqual([18, 5]);
+    await act(async () => one(renderer, "proposal-confirm").props.onPress({ nativeEvent: {} }));
+    await settle(() => chat.sent("checkin.create").length > 0);
+    expect(chat.sent("checkin.create")).toMatchObject([
+      {
+        schedule: { kind: "cron", expression: "5 18 * * 1-5", timeZone: "America/New_York" },
+        proposal: { time: "18:05" },
+      },
+    ]);
   });
 
   it("F-555: folding keeps the same field, draft and answer target", async () => {
@@ -1115,7 +1172,21 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     expect(one(renderer, "composer-field").props.value).toBe(TYPED);
   });
 
-  it("#5923: Take back over words typed for a secret sets the message aside, and it comes back to the box after the answer", async () => {
+  it("#5923: while its run goes on, words set aside for a secret come back to the box once the answer goes, and the secret goes only as the answer", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, chat, runtime } = drawn;
+    await written(drawn, EARLIER);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe(EARLIER);
+    await press(one(renderer, "send"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: TYPED } }]);
+    await settle(() => one(renderer, "composer-field").props.value === EARLIER);
+    expect(chat.sent("message.send")).toHaveLength(2);
+  });
+
+  it("#5923: after Stop, Take back over words typed for a secret sets the message aside, the secret goes nowhere, and Clear brings the message back", async () => {
     const drawn = await asked(SECRET);
     const { renderer, transcript, chat, runtime } = drawn;
     // Only a question its run left open, after Stop, leaves a send to wait for the connection.
@@ -1148,11 +1219,18 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     await act(() => chat.held.release());
     await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
     await settle(() => chat.me.client.state.connection.status === "connected");
-    await press(one(renderer, "send"));
-    await settle(() => transcript().questions[0]?.status === "answered");
-    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: TYPED } }]);
+    // Closed with no answer: this case never asks the engine to take a stopped run's secret.
+    await press(one(renderer, "question-dismiss"));
+    await settle(() => all(renderer, "secret-closed").length === 1);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+    await press(one(renderer, "secret-clear"));
     await settle(() => one(renderer, "composer-field").props.value === EARLIER);
     expect(JSON.stringify(transcript().items)).not.toContain(EARLIER);
+    await press(one(renderer, "send"));
+    await settle(() => transcript().runs[2]?.state === "completed");
+    expect(chat.sent("message.send")[2]).toMatchObject({ text: EARLIER });
+    expect(JSON.stringify(chat.me.sockets.map((each) => each.sent))).not.toContain(TYPED);
+    expect(JSON.stringify(transcript())).not.toContain(TYPED);
   });
 
   it("#5923: a message the connection gives up on over words typed for a secret is set aside, and its notice says it may have arrived", async () => {
