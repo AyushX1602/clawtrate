@@ -124,6 +124,7 @@ export const keepsFilesAway = (scope: string | null | undefined): boolean =>
 
 /** What the browser keeps of a draft's files, under a name each: the engine's, and the disk's. */
 const HELD = "clawtrate.draft-held-files.";
+export const isHeldFileList = (name: string): boolean => name.startsWith(HELD);
 const LASTING: readonly {
   start: string;
   lasts(file: Attached): boolean;
@@ -248,7 +249,7 @@ export const letGoFiles = (files: readonly Attached[], from?: Pick<Host, "send">
 
 /** The ids of the files on this device that what the browser keeps under `name` names. */
 function idsIn(name: string, value: string): string[] {
-  if (name.startsWith(HELD)) return (JSON.parse(value) as AttachmentInfo[]).map(({ id }) => id);
+  if (isHeldFileList(name)) return (JSON.parse(value) as AttachmentInfo[]).map(({ id }) => id);
   return isKeptSend(name) ? heldOf((JSON.parse(value) as { files: KeptSendFile[] }).files) : [];
 }
 // A draft's files go with it, with its chat, its bot or its computer, and so do those of its
