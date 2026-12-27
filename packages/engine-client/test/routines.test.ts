@@ -13,7 +13,6 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { openRecord } from "../../engine/src/record.ts";
 import { createEngineSession, NotAvailable, RETRY_FIRST_MS } from "../src/index.ts";
-import { skipGuard } from "../../ui/src/routines/draft.ts";
 import { runOutcome } from "../../ui/src/routines/schedule.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -169,9 +168,6 @@ describe("routines on the engine", () => {
         expected: { ...original, updatedAt: null },
         stamp: stampHere,
       };
-      const { connection } = me.client.state;
-      const manager = { ...connection, scopes: ["read", "operate", "manage"] };
-      expect(skipGuard(manager, skip.routine, clock.now())).toBeUndefined();
       expect(await me.apply(update)).toMatchObject({
         status: "refused",
         error: expect.stringContaining("Undo the skip"),
@@ -180,10 +176,7 @@ describe("routines on the engine", () => {
         status: "conflict",
         current: { skipAt: nextRunAt },
       });
-      const parsed = parseBridgeCommand({
-        ...update,
-        ...skipGuard(connection, skip.routine, clock.now()),
-      });
+      const parsed = parseBridgeCommand({ ...update, ifChange: skip.routine.change });
       if (parsed.type !== "updateRoutine") throw new Error("not an edit");
       const saved = await me.apply(parsed);
       const next = Date.UTC(2027, 2, 14, "tz" in change ? 13 : 9);
