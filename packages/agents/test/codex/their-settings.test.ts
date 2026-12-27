@@ -8,7 +8,7 @@ import { CHANGE_SAID_MS, HOOKS_SAID_MS } from "../../src/codex/asking.ts";
 import { marked, shellLine } from "../../src/codex/command-mark.ts";
 import { OwnSettings } from "../../src/settings-files.ts";
 import { FakeCodex, type Person, setting, THEIR_ANSWER, THEIR_HOOK } from "./asking-codex.ts";
-import { ended, MARK } from "./replay.ts";
+import { closed, ended, MARK } from "./replay.ts";
 
 const SHELF = { command: "shelf", default_tools_approval_mode: "approve" };
 const shelf = (its: object = SHELF): Person => ({ settings: { mcp_servers: { shelf: its } } });
@@ -629,6 +629,41 @@ describe("a setting changed while a chat is open", () => {
     expect(await codex.events.until(ended)).toMatchObject({ outcome: "stopped" });
     expect(sentTo(codex, "turn/start")).toEqual([]);
   });
+
+  it.each<[string, (launched: number) => Person, (codex: FakeCodex, launched: number) => boolean]>([
+    [
+      "the Codex before still ending",
+      () => ({ ...shelf(), endsSlowly: true }),
+      (codex, launched) => codex.stops === launched,
+    ],
+    [
+      "the new Codex saying nothing",
+      (launched) => ({ ...shelf(), silentAfter: launched }),
+      (codex, launched) => codex.launches.length === launched + 1,
+    ],
+  ])(
+    "#6335: a Stop while Codex starts anew, %s, ends the turn at once",
+    async (_what, person, at) => {
+      const { codex, session } = await started();
+      codex.say("turn/completed", { turn: { id: "turn", status: "completed" } });
+      await codex.events.until(ended);
+      const launched = codex.launches.length;
+      codex.person = person(launched);
+      const going = session.startTurn({ turnId: "turn-2", text: "And now", files: [] });
+      await expect.poll(() => at(codex, launched)).toBe(true);
+      await session.interruptTurn();
+      await going;
+      // Stopped before closed: a session said closed while its turn runs would fail the turn.
+      expect(codex.events.list.filter((event) => ended(event) || closed(event)).slice(1)).toEqual([
+        { type: "turn_ended", turnId: "turn-2", outcome: "stopped" },
+        expect.objectContaining({ type: "session", status: "closed" }),
+      ]);
+      expect(sentTo(codex, "turn/start")).toHaveLength(1);
+      // A second Stop finds nothing to stop.
+      await session.interruptTurn();
+      expect(codex.stops).toBe(codex.launches.length);
+    },
+  );
 
   it("#5080: a chat closed while Codex starts anew leaves none running", async () => {
     const { codex, session, next } = await started();

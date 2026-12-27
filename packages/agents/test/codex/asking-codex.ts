@@ -38,6 +38,8 @@ export interface Person {
   administrator?: Record<string, unknown>;
   /** Each Codex started after this many answers nothing. */
   silentAfter?: number;
+  /** Codex is still ending well after it is stopped. */
+  endsSlowly?: boolean;
   /** Codex ends as it starts, whatever it is given, or once it is given our hooks as trusted. */
   ends?: boolean | "with ours";
   /** Codex lets their hooks run also where a start leaves them off. */
@@ -146,7 +148,7 @@ export class FakeCodex {
       onTrace: (listener: (line: unknown) => void) => void (this.#trace = listener),
       stop: () => {
         this.stops += 1;
-        end({ status: "cancelled" });
+        if (!this.person.endsSlowly) end({ status: "cancelled" });
       },
     };
   }
