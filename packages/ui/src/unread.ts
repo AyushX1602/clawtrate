@@ -56,23 +56,18 @@ export function unreadReplies(
   const replies = [];
   for (const bot of bots) {
     for (const task of tasksByBot[bot.id] ?? []) {
-      // An answer from another bot can arrive while this bot still works.
-      const working = task.status === "running" || task.status === "queued";
-      const replied =
-        task.status === "done" ||
-        (task.status === "idle" && !task.waitsForReset) ||
-        (working && !task.replyInProgress);
+      // A reply from another bot leaves this task's run status unchanged, even after Stop.
       if (
         task.key === onScreenKey ||
         !isUnread(task, seen) ||
-        (task.unreadMarker == null && (!replied || task.noMessages)) ||
+        (task.unreadMarker == null && (task.replyInProgress || task.noMessages)) ||
         (task.cantWrite && (!task.whose || task.unreadMarker == null)) ||
         task.waitsForOthers ||
         task.openRequests?.length ||
         waitsForPerson(task)
       )
         continue;
-      if (working) {
+      if (task.status === "running" || task.status === "queued") {
         // An older engine or a long list can omit openRequests. Wait for the chat in that case.
         const chat = transcripts[task.key];
         if (chat && transcriptInSync(connection, chat)) {
