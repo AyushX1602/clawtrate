@@ -2,13 +2,14 @@
 // the row counts what the page lists, also on the way back; Undo puts a fact back; a list the engine
 // refuses, or an older one doesn't know, has no row; one it can't read has a row with no number. The
 // row is there as General opens, and the way back waits while a change is out.
-import type { BridgeCommand, ClawtrateBridge } from "@clawtrate/core";
-import { mkdirSync, writeFileSync } from "node:fs";
+import type { BridgeCommand, ClawtrateBridge, MemoryItems } from "@clawtrate/core";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createElement } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { bot, engine, peer } from "../../engine-client/test/engine.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
+import { ABOUT_YOU_DRAFT } from "../src/memory/EngineMemory.tsx";
 import { Settings } from "../src/Settings.tsx";
 import type { SettingsSection } from "../src/settings-meta.ts";
 import {
@@ -53,11 +54,15 @@ function Page({ section }: { section: SettingsSection }) {
   });
 }
 
-/** Settings on an engine whose profile holds `profile`; `refuse` answers for the engine. */
+/**
+ * Settings on an engine whose profile holds `profile`; `refuse` answers for the engine, and `older`
+ * lists as one from before #6382 does.
+ */
 async function general(
   profile: string,
   refuse?: (command: BridgeCommand) => string | undefined | Promise<undefined>,
   section: SettingsSection = "general",
+  older = false,
 ) {
   const { address, home } = await engine([]);
   mkdirSync(join(home, "profile"), { recursive: true });
@@ -74,7 +79,10 @@ async function general(
       sent.push(command.type);
       const reason = await refuse?.(command);
       if (reason !== undefined) throw new Error(reason);
-      return real.invoke(command);
+      const answer = await real.invoke(command);
+      if (!older || command.type !== "listProfileItems") return answer;
+      const { items, unread } = answer as MemoryItems;
+      return { items: items.map(({ revision: _revision, ...item }) => item), unread };
     },
   } as ClawtrateBridge;
   let drawn!: Renderer;
@@ -95,6 +103,7 @@ async function general(
   };
   const buttons = (test: (node: Instance) => boolean) =>
     drawn.root.findAll((node) => node.type === "button" && test(node));
+  const editor = () => drawn.root.findAll((node) => node.type === "textarea")[0];
   const row = () => buttons((node) => node.props["data-testid"] === "about-you-row")[0];
   const press = async (test: (node: Instance) => boolean) => {
     const button = await shown(() => buttons(test)[0]);
@@ -118,6 +127,18 @@ async function general(
         .findAll((node) => node.type === "li" && node.props.className === "b-note memory-item")
         .map((node) => words(node)),
     text: () => words(drawn.root),
+    file: () => readFileSync(join(home, "profile", "USER.md"), "utf8"),
+    /** What the open editor holds; undefined while none is open. */
+    typed: () => editor()?.props.value as string | undefined,
+    type: async (value: string) => {
+      const change = editor()!.props.onChange as (event: unknown) => void;
+      await act(async () => change({ target: { value } }));
+    },
+    save: async () => {
+      const [form] = drawn.root.findAll((node) => node.type === "form");
+      const submit = form!.props.onSubmit as (event: unknown) => void;
+      await act(async () => submit({ preventDefault: () => {} }));
+    },
   };
 }
 
@@ -227,5 +248,105 @@ describe("#4658: About you in Settings › General", () => {
     await page.open();
     await page.shown(() => page.text().includes("Couldn't read this. The file is too large."));
     expect(page.text()).not.toContain("Nothing saved yet.");
+  });
+});
+
+describe("#6382: a fact edited in About you", () => {
+  const PLAN = "See [the plan](https://example.com/plan).";
+  const PROFILE = `- ${PLAN}\n- ${JAZZ}\n`;
+
+  it("#6382: Save keeps the link, and a refused edit keeps the draft", async () => {
+    const page = await general(PROFILE);
+    await page.open();
+    await page.shown(() => page.facts().length === 2);
+    expect(page.text()).toContain("See the plan.");
+
+    // Nothing typed: Save closes the editor and asks the engine for nothing.
+    await page.press("Edit");
+    expect(await page.shown(page.typed)).toBe(PLAN);
+    await page.save();
+    expect(page.typed()).toBeUndefined();
+    expect(page.sent).not.toContain("editMemoryItemSource");
+    expect(page.file()).toBe(PROFILE);
+
+    await page.press("Edit");
+    await page.shown(page.typed);
+    await page.type(PLAN.replace("See", "Read"));
+    await page.save();
+    await page.shown(() => page.text().includes("Read the plan."));
+    const saved = PROFILE.replace("See", "Read");
+    expect(page.file()).toBe(saved);
+
+    // One that would be two facts is refused, and what was typed stays.
+    await page.press("Edit");
+    await page.shown(page.typed);
+    const two = "Read it first.\n- Likes tea.";
+    await page.type(two);
+    await page.save();
+    await page.shown(() =>
+      page.text().includes("That would become more than one note, so it wasn't saved."),
+    );
+    expect(page.typed()).toBe(two);
+    expect(page.file()).toBe(saved);
+
+    // Only the address changed meanwhile: that change stays, and so does the text.
+    const elsewhere = saved.replace("/plan)", "/plan-2)");
+    page.write(elsewhere);
+    await page.type("See my plan.");
+    await page.save();
+    await page.shown(() => page.text().includes("That memory changed since it was listed."));
+    await page.shown(() =>
+      page.text().includes("This changed while you were editing. Your text is kept here."),
+    );
+    expect(page.typed()).toBe("See my plan.");
+    expect(page.file()).toBe(elsewhere);
+  });
+
+  it("#6382: an editor whose page closed before its fact was read doesn't open on the next visit", async () => {
+    let answer!: () => void;
+    const held = new Promise<undefined>((resolve) => (answer = () => resolve(undefined)));
+    const page = await general(PROFILE, (command) =>
+      command.type === "readMemoryItemSource" ? held : undefined,
+    );
+    await page.open();
+    await page.shown(() => page.facts().length === 2);
+    await page.press("Edit");
+    await page.back();
+    await act(async () => answer());
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+    await page.open();
+    await page.shown(() => page.facts().length === 2);
+    expect(page.typed()).toBeUndefined();
+  });
+
+  it("#6382: a kept draft holds what the person typed, and no copy of their file", () => {
+    const item = {
+      id: "plan",
+      revision: "one",
+      scope: "personal",
+      file: "USER.md",
+      text: "See the plan.",
+      source: { by: "earlier" },
+      updatedAt: 1,
+    } as const;
+    const { typed, stored, parse } = ABOUT_YOU_DRAFT;
+    expect(typed({ item, source: PLAN, text: PLAN })).toBe(false);
+    expect(stored!({ item, source: PLAN, text: PLAN })).toBeNull();
+    const kept = stored!({ item, source: PLAN, text: "See it." });
+    expect(kept).toEqual({ item, source: null, text: "See it." });
+    expect(typed(kept)).toBe(true);
+    expect(parse({ ...kept })).toEqual(kept);
+    // One an older app kept began as the page's plain words: it is told apart.
+    expect(parse({ item, text: "See it." })).toEqual({ item, text: "See it." });
+  });
+
+  it("#6382: with an engine from before, Edit says what to update and opens nothing", async () => {
+    const page = await general(PROFILE, undefined, "general", true);
+    await page.open();
+    await page.shown(() => page.facts().length === 2);
+    await page.press("Edit");
+    await page.shown(() => /Update Clawtrate on .+ to make this change\./.test(page.text()));
+    expect(page.typed()).toBeUndefined();
+    expect(page.sent).not.toContain("changeProfileItem");
   });
 });

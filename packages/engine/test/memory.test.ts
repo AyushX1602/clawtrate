@@ -24,6 +24,7 @@ import { EVENT_RETENTION_MS } from "../src/log.ts";
 import {
   addItem,
   changeItem,
+  editItem,
   forget,
   listMemory,
   memoryChange,
@@ -1174,13 +1175,8 @@ describe("Undo of a correction holds to the change its receipt shows", () => {
       "turn-2",
       2000,
     );
-    changeItem(
-      place,
-      id,
-      listMemory(place, id).items[0]!.id,
-      "[Tickets](https://example.com/autumn)",
-      3000,
-    );
+    const listed = listMemory(place, id).items[0]!;
+    editItem(place, id, listed.id, "[Tickets](https://example.com/autumn)", 3000, listed.revision);
     const before = readFileSync(file, "utf8");
     expect(read(place, id, receipt)).toMatchObject({ state: "changed", current: "Tickets" });
     expect(() => undo(place, id, receipt, 4000)).toThrow(
@@ -1196,17 +1192,20 @@ describe("Undo of a correction holds to the change its receipt shows", () => {
       const file = join(botsRoot, id, "MEMORY.md");
       addItem(place, id, "bot", "Go by train.", undefined, 1000);
       const receipt = correct(place, id, "bot", "Go by train.", link, "turn-2", 2000);
-      const key = listMemory(place, id).items[0]!.id;
+      const edit = (text: string, at: number) => {
+        const listed = listMemory(place, id).items[0]!;
+        return editItem(place, id, listed.id, text, at, listed.revision);
+      };
       const before = readFileSync(file, "utf8");
       const archive = join(botsRoot, id, "archive/memory.md");
       const first = readFileSync(archive, "utf8");
-      changeItem(place, id, key, link, 2500);
+      expect(edit(link, 2500)).toBe(false);
       expect(readFileSync(archive, "utf8")).toBe(first);
       expect(read(place, id, receipt).state).toBe("done");
 
-      changeItem(place, id, key, other, 3000);
+      expect(edit(other, 3000)).toBe(true);
       expect(readFileSync(file, "utf8")).not.toBe(before);
-      changeItem(place, id, key, link, 4000);
+      expect(edit(link, 4000)).toBe(true);
       expect(readFileSync(file, "utf8")).toBe(before);
       const changed = readFileSync(archive, "utf8");
       expect(read(place, id, receipt)).toMatchObject({ state: "changed", current: "Route" });
