@@ -339,6 +339,41 @@ it.each(FILES)(
   },
 );
 
+it("#6448: a file saved just before the app closes returns even if the box never heard back", async () => {
+  const [engine, dir] = [engineId(), folder()];
+  const first = await start(engine, dir);
+  const at = await first.chat();
+  const { store } = WindowFiles.prototype;
+  const saved = Promise.withResolvers<void>();
+  const spy = vi.spyOn(WindowFiles.prototype, "store").mockImplementationOnce(async function (
+    this: WindowFiles,
+    ids,
+  ) {
+    await store.call(this, ids);
+    saved.resolve();
+    return new Promise<never>(none);
+  });
+  onTestFinished(() => spy.mockRestore());
+  await at.add("map.txt", "South entrance", "text/plain", false);
+  await saved.promise;
+  expect(inFolder(dir)).toHaveLength(1);
+  expect(at.loses()).toBe(1);
+  await first.quit();
+
+  const next = await start(engine, dir);
+  expect((await next.chat("t2")).chips()).toEqual([]);
+  const back = await next.chat();
+  expect(back.chips()).toHaveLength(1);
+  expect(back.chips()[0]).toContain("map.txt");
+  expect(next.sent).toEqual([]);
+  await back.press();
+  expect(next.sent).toEqual([{ text: "", files: ["South entrance"] }]);
+  await next.quit();
+  const last = await start(engine, dir);
+  expect((await last.chat()).chips()).toEqual([]);
+  await last.quit();
+});
+
 it("#6428: a file that came back with its message is there after another restart, however soon that was", async () => {
   const [engine, dir] = [engineId(), folder()];
   const first = await start(engine, dir);

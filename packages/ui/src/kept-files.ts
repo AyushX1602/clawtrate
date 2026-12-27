@@ -137,7 +137,13 @@ const LASTING: readonly {
   },
   {
     start: HELD,
-    lasts: (file) => (file.onDisk === true || file.wasNamed === true) && isHere(file),
+    // Name a new local copy before asking the host to write it. The app can end between
+    // the write and its answer. Only the answer counts as proof that the file is safe.
+    lasts: (file) =>
+      isHere(file) &&
+      (file.onDisk === true ||
+        file.wasNamed === true ||
+        (host?.info.kind === "desktop" && !file.besideSecret && !file.unkept)),
     as: { onDisk: true },
   },
 ];
@@ -295,7 +301,10 @@ function storeFiles(): void {
     void host
       .invoke({ type: "storeAttachments", attachmentIds: [id] })
       .then((stored) => {
-        if (stored === null) return;
+        if (stored === null) {
+          markKept([id], { unkept: "other" });
+          return;
+        }
         const { there, full } = stored;
         // Only now a restart finds it.
         if (there.includes(id)) markKept([id], { onDisk: true, unkept: undefined });
