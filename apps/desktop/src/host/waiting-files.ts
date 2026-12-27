@@ -14,10 +14,12 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   fstatSync,
+  lstatSync,
   openSync,
   readdirSync,
   readFileSync,
   readSync,
+  renameSync,
   rmSync,
   statSync,
 } from "node:fs";
@@ -30,7 +32,7 @@ const notReadNow = (name = "A file") => `${name} can't be read right now. Try ag
 export const KEPT_FILE_MS = 30 * 24 * 60 * 60_000;
 /** The ids this app makes, which name the files. The person's own name for one never does. */
 const NAME = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-/** One that is still being written. Found at a start, it never was whole. */
+/** A write may be interrupted after the last byte but before the rename. */
 const PART = ".part";
 
 /** What stands ahead of a file's bytes, as one line. */
@@ -63,6 +65,14 @@ function headOf(path: string, id: string): { head: Head; from: number } | null {
     closeSync(file);
   }
 }
+
+/** A complete copy has its own id, the expected length and the exact bytes that were saved. */
+function wholeFile(path: string, id: string) {
+  const found = headOf(path, id);
+  if (!found || found.head.info.sizeBytes > ENGINE_ATTACHMENTS.ceiling.bytes) return null;
+  const bytes = readFileSync(path).subarray(found.from);
+  return digestOf(bytes) === found.head.sha256 ? { head: found.head, bytes } : null;
+}
 /**
  * Whether a file or folder that couldn't be read isn't there. Any other error says nothing of it:
  * another program, such as a virus scanner, can hold one for a moment.
@@ -78,6 +88,9 @@ const isFull = (error: unknown) =>
 /** The files kept in the folder `dir`, each whole under its id, with those there from before. */
 function filesIn(dir: string) {
   const stored = new Map<string, { bytes: number; at: number; name?: string }>();
+  // A temporary lock can keep a complete copy under its first name until the next start.
+  const interrupted = new Set<string>();
+  const nameOnDisk = (id: string) => (interrupted.has(id) ? id + PART : id);
   /** The one being written; null once it was let go meanwhile. */
   let writes: string | null = null;
   const remove = (name: string) => {
@@ -90,7 +103,8 @@ function filesIn(dir: string) {
   const forget = (id: string) => {
     if (writes === id) writes = null;
     stored.delete(id);
-    if (NAME.test(id)) remove(id);
+    if (NAME.test(id)) remove(nameOnDisk(id));
+    interrupted.delete(id);
   };
   /** The folder holds no more than waits in memory at most. */
   const hasRoom = (bytes: number) => {
@@ -100,9 +114,15 @@ function filesIn(dir: string) {
   };
   /** What one from before takes up and when it was written; null for one that is damaged or gone. */
   const sizeUp = (id: string) => {
-    const path = join(dir, id);
+    const path = join(dir, nameOnDisk(id));
     try {
-      const head = headOf(path, id)?.head;
+      const part = interrupted.has(id);
+      if (part && !lstatSync(path).isFile()) return null;
+      const head = (part ? wholeFile(path, id) : headOf(path, id))?.head;
+      if (part && head) {
+        renameSync(path, join(dir, id));
+        interrupted.delete(id);
+      }
       return head ? { bytes: head.info.sizeBytes, at: head.at, name: head.info.fileName } : null;
     } catch (error) {
       if (isGone(error)) return null;
@@ -126,14 +146,20 @@ function filesIn(dir: string) {
       if (!isGone(error)) return;
     }
     looked = true;
+    const existing = new Set(names);
     for (const name of names) {
-      if (name.endsWith(PART)) {
-        if (name !== writes + PART) remove(name);
-      } else if (NAME.test(name) && !stored.has(name) && name !== writes) {
-        const there = sizeUp(name);
-        if (there) stored.set(name, there);
-        else remove(name);
+      const part = name.endsWith(PART);
+      const id = part ? name.slice(0, -PART.length) : name;
+      if (!NAME.test(id) || id === writes) continue;
+      if (part && existing.has(id)) {
+        remove(name);
+        continue;
       }
+      if (stored.has(id)) continue;
+      if (part) interrupted.add(id);
+      const there = sizeUp(id);
+      if (there) stored.set(id, there);
+      else forget(id);
     }
   };
   look();
@@ -180,14 +206,12 @@ function filesIn(dir: string) {
     },
     /** One as it was written; null for one that isn't, which goes, or can't be read just now. */
     read(id: string): Held | null {
-      const path = join(dir, id);
+      const path = join(dir, nameOnDisk(id));
       try {
-        const found = headOf(path, id);
+        const found = wholeFile(path, id);
         if (found !== null) {
-          const { info, sha256, homeId } = found.head;
-          const bytes = readFileSync(path).subarray(found.from);
-          if (digestOf(bytes) === sha256)
-            return { info, content: bytes.toString("base64"), ...(homeId && { homeId }) };
+          const { info, homeId } = found.head;
+          return { info, content: found.bytes.toString("base64"), ...(homeId && { homeId }) };
         }
       } catch (error) {
         if (!isGone(error)) return null;

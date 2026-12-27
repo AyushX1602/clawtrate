@@ -7,6 +7,7 @@ import {
   existsSync,
   readdirSync,
   readFileSync,
+  renameSync,
   statSync,
   truncateSync,
   writeFileSync,
@@ -324,6 +325,73 @@ it.each([
     expect(inFolder(dir)).toEqual([]);
   },
 );
+
+it("#6448: a draft still has a complete file after a restart during the last disk write", async () => {
+  const dir = folder();
+  const id = await kept(start(dir), "plan.txt");
+  // The bytes reached the disk but the process ended before the rename.
+  renameSync(join(dir, id), join(dir, id + ".part"));
+  const after = start(dir);
+  after.sweepDisk([id]);
+  expect(after.renew([id])).toEqual([]);
+  expect(bytesOf(after, id)).toEqual(NOTES);
+  expect(after.belongTo([id], HOME)).toBe(true);
+  expect(after.belongTo([id], "another")).toBe(false);
+  const again = start(dir);
+  expect(bytesOf(again, id)).toEqual(NOTES);
+  again.release([id]);
+  expect(inFolder(dir)).toEqual([]);
+});
+
+it("#6448: a completed write wins over a second copy and an unclaimed file still goes", async () => {
+  const dir = folder();
+  const id = await kept(start(dir), "first.txt");
+  const gone = await kept(start(dir), "second.txt");
+  renameSync(join(dir, gone), join(dir, gone + ".part"));
+  const duplicate = readFileSync(join(dir, id));
+  duplicate[duplicate.length - 1]! ^= 1;
+  writeFileSync(join(dir, id + ".part"), duplicate);
+  const after = start(dir);
+  after.sweepDisk([id]);
+  expect(inFolder(dir)).toEqual([id]);
+  expect(bytesOf(after, id)).toEqual(NOTES);
+});
+
+it.each(["truncated", "changed", "wrong id"])(
+  "#6448: a %s temporary file cannot return as a draft attachment",
+  async (damage) => {
+    const dir = folder();
+    const id = await kept(start(dir), "plan.txt");
+    const part = join(dir, id + ".part");
+    renameSync(join(dir, id), part);
+    const bytes = readFileSync(part);
+    if (damage === "truncated") truncateSync(part, bytes.length - 1);
+    if (damage === "changed") {
+      bytes[bytes.length - 1]! ^= 1;
+      writeFileSync(part, bytes);
+    }
+    if (damage === "wrong id")
+      renameSync(part, join(dir, "11111111-2222-4333-8444-555555555555.part"));
+    const after = start(dir);
+    expect(inFolder(dir)).toEqual([]);
+    expect(after.missing([id])).toEqual([id]);
+  },
+);
+
+it("#6448: a temporary read error at restart lets the draft try its complete copy later", async () => {
+  const dir = folder();
+  const id = await kept(start(dir), "plan.txt");
+  const part = id + ".part";
+  renameSync(join(dir, id), join(dir, part));
+  disk.held = { path: part, from: ["open", "read"], code: "EBUSY" };
+  const after = start(dir);
+  after.sweepDisk([id]);
+  expect(after.renew([id])).toEqual([]);
+  disk.held = null;
+  expect(bytesOf(after, id)).toEqual(NOTES);
+  after.release([id]);
+  expect(inFolder(dir)).toEqual([]);
+});
 
 it("#6134: a file the app was still writing as it ended is none, and goes", async () => {
   const dir = folder();
