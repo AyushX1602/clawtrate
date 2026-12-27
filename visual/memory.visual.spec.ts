@@ -370,6 +370,73 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       ).toBeVisible();
     });
 
+    test("#6390: a note too large to forget says so in place of Forget, and names its file", async ({
+      page,
+    }) => {
+      await openSettings(page, "admin");
+      await page.evaluate((large) => {
+        type Item = { text: string; tooLarge?: true };
+        const fixture = (window as unknown as { clawtrateFixture: Fixture })
+          .clawtrateFixture as Fixture & { invoke(command: { type: string }): Promise<unknown> };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          const answer = await invoke(command);
+          if (command.type !== "listMemoryItems") return answer;
+          const { items, unread } = answer as { items: Item[]; unread: unknown[] };
+          return {
+            items: items.map((item) => (item.text === large ? { ...item, tooLarge: true } : item)),
+            unread,
+          };
+        };
+      }, BOT_ITEM);
+      await page.getByRole("button", { name: "Memory", exact: true }).click();
+      const item = group(page, "Otto remembers")
+        .getByRole("listitem")
+        .filter({ hasText: BOT_ITEM });
+      await expect(item).toContainText(
+        "This note is too large to forget here. Edit the original file to remove it. MEMORY.md",
+      );
+      await expect(item.getByRole("button")).toHaveText(["Edit"]);
+      await item.scrollIntoViewIfNeeded();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-too-large-${size.name}.png`);
+    });
+
+    test("#6390: an Undo that can't put a note back says why and leaves its words to copy", async ({
+      page,
+    }) => {
+      const memory = await openMemory(page);
+      const refusal = "This file changed since it was read.";
+      await page.evaluate((refusal) => {
+        const fixture = (window as unknown as { clawtrateFixture: Fixture })
+          .clawtrateFixture as Fixture & { invoke(command: { type: string }): Promise<unknown> };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          if (command.type === "putMemoryItemBack") throw new Error(refusal);
+          return invoke(command);
+        };
+      }, refusal);
+      await group(page, "About you")
+        .getByRole("listitem")
+        .filter({ hasText: PROFILE_ITEM })
+        .getByRole("button", { name: "Forget", exact: true })
+        .click();
+      await memory.getByRole("button", { name: "Undo" }).click();
+      const why =
+        "Your profile changed in the meantime, so this note wasn't put back. You can still copy it.";
+      await expect(memory.getByRole("alert")).toHaveText(why);
+      await expect(memory.getByRole("alert")).toBeInViewport({ ratio: 1 });
+      await expect(memory.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+      const words = memory.getByLabel("Memory text");
+      await expect(words).toHaveValue(PROFILE_ITEM);
+      await expect(words).not.toBeEditable();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-undo-refused-${size.name}.png`);
+      await memory.getByRole("button", { name: "Dismiss" }).click();
+      await expect(words).toHaveCount(0);
+      await expect(memory.getByRole("alert")).toHaveCount(0);
+    });
+
     test("F-377 F-454: adds to About you and to what the bot remembers", async ({ page }) => {
       const memory = await openMemory(page);
       await memory.getByRole("button", { name: "Add something about you" }).click();

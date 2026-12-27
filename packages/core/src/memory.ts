@@ -48,6 +48,8 @@ export type MemoryEntry = {
    * engine never says so.
    */
   leftOut?: true;
+  /** Too large to forget from the app, as Undo couldn't bring it back (#6390). */
+  tooLarge?: true;
   file: string;
   text: string;
   source: MemorySource;
@@ -64,6 +66,8 @@ export interface BotReferences {
   files: { name: string; size: number; addedAt: number; missing?: true; imported?: true }[];
   memory: {
     id: string;
+    /** As listed with it (`MemoryEntry.revision`): Remove takes this very item, and no other. */
+    revision?: string;
     scope: MemoryScope;
     taskId?: string;
     cantChange?: true;
@@ -101,6 +105,11 @@ export type MemoryUnread = { scope: MemoryScope; taskId?: string; file: string; 
 export type MemoryItems = { items: MemoryEntry[]; unread: MemoryUnread[] };
 /** On the engine: one item as its file holds it, without its list mark, and the revision it is of. */
 export type MemoryItemSource = { text: string; revision: string };
+/**
+ * On the engine: a removed item as its file held it, and `undo`, with which that very text goes back
+ * where it was (#6390). Held only while Undo is offered.
+ */
+export type MemoryCut = { undo: string; text: string };
 export type MemoryList = { files: MemoryFile[]; notesError: string | null; truncated: boolean };
 
 /**

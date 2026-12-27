@@ -34,6 +34,7 @@ import {
   type MemoryEntry,
   type MemoryItems,
   type MemoryItemSource,
+  type MemoryCut,
   type MemoryUnread,
   type MemoryFile,
   type TurnContext,
@@ -64,6 +65,12 @@ export const CHANGED_SINCE_READ = "This file changed since it was read.";
 const FILE_CHANGED = "That file has just changed. This is what's in it now.";
 /** The engine's reason for that refusal. */
 const STALE = "stale";
+/** Throws a memory's refusal again: one for a file that changed, in the words screens show. */
+const asChanged = (error: unknown): never => {
+  throw error instanceof EngineRefusal && error.reason === STALE
+    ? new Error(CHANGED_SINCE_READ)
+    : error;
+};
 /** A bot's job is its `SOUL.md`, which ends with a line break. */
 const JOB = "SOUL.md";
 
@@ -498,11 +505,25 @@ export const BOT_COMMANDS = {
       botId === null
         ? client.call("profile.memory.edit", { id, revision, text })
         : client.call("bot.memory.edit", { botId, id, revision, text })
-    ).catch((error: unknown) => {
-      throw error instanceof EngineRefusal && error.reason === STALE
-        ? new Error(CHANGED_SINCE_READ)
-        : error;
-    });
+    ).catch(asChanged);
+  },
+  async removeMemoryItem(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, id, revision } = command;
+    const removal =
+      botId === null
+        ? client.call("profile.memory.remove", { id, revision })
+        : client.call("bot.memory.remove", { botId, id, revision });
+    return (await removal.catch(asChanged)) as MemoryCut;
+  },
+  async putMemoryItemBack(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, undo, text } = command;
+    await (
+      botId === null
+        ? client.call("profile.memory.put-back", { undo, text })
+        : client.call("bot.memory.put-back", { botId, undo, text })
+    ).catch(asChanged);
   },
   async undoForgottenMemory(command, { client }) {
     heldTo(client, command.stamp);
