@@ -18,7 +18,8 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { withContext } from "../../agents/src/context.ts";
 import { OPENCODE_LINES, signInNeededLine } from "../src/agents/installers.ts";
-import { onceChosen } from "../src/bots/record.ts";
+import { onceChosen, STARTS_ON_AGENT } from "../src/bots/record.ts";
+import { DECIDERS } from "../src/commands.ts";
 import { IMPORT_DECIDERS } from "../src/import/record.ts";
 import { startEngine, type ShellAgent } from "../src/index.ts";
 import { ASKS_FIRST_TEXT, NOTE_OPEN } from "../src/situation.ts";
@@ -87,6 +88,7 @@ async function engineWith(
     ownerSecret: SECRET,
     agents: new Map([["opencode", adapter]]),
     env: { PATH: tempDir("path-") },
+    importFrom: { home: tempDir("empty-import-"), env: {} },
     clock: manualClock(),
     ...(host !== undefined && { computer: { host, os: "macOS", arch: "arm64" } }),
     setUp: {
@@ -296,6 +298,115 @@ describe("OpenCode, offered", () => {
     expect((await shellWith(second, (f) => rowOf(f)?.freeModels === "offered")).bots).toEqual([]);
   });
 
+  const mixed = (freeDefault: boolean) =>
+    ({
+      found: true,
+      signedIn: true,
+      models: [
+        { ...MODELS[0]!, isDefault: !freeDefault },
+        {
+          ...MODELS[1]!,
+          id: "opencode/demo-free",
+          name: "Demo Free",
+          isDefault: freeDefault,
+          free: true,
+        },
+      ],
+    }) satisfies AgentLook;
+  const needsFreeChoice = {
+    ok: false,
+    reason: "OpenCode would use a free model. Enable free models or choose another model.",
+  };
+
+  it("#6461: after a reset, a changed OpenCode default can't create a free bot behind an open form", async () => {
+    let current = mixed(false);
+    const { adapter, opened } = openCode(current, []);
+    const { peer, engine } = await engineWith({ ...adapter, look: async () => current });
+    await shellWith(peer, settled);
+    const second = await owner(engine.port);
+    expect(await send(peer, "command", "settings.set", { freeModels: true })).toMatchObject({
+      ok: true,
+    });
+    expect(await send(second, "command", "settings.set", { resetFreeModels: true })).toMatchObject({
+      ok: true,
+    });
+    current = mixed(true);
+    expect(await send(second, "call", "agents.look", { fresh: true })).toMatchObject({ ok: true });
+    await shellWith(
+      peer,
+      (f) => rowOf(f)?.models?.some((m) => m.id === "opencode/demo-free" && m.isDefault) === true,
+    );
+    const draft = { name: "Ridge", job: "Plan the trip.", agent: "opencode" };
+    expect(await send(peer, "command", "bot.create", draft)).toMatchObject(needsFreeChoice);
+    // No bot was reserved. The same name and job still work with the chosen provider.
+    const paid = await botOn(peer, { ...draft, model: "bravo/small" });
+    expect(paid.bot.model).toBe("bravo/small");
+    expect(opened).toEqual([]);
+  });
+
+  it("#6461: a listed free model beside a connected provider also needs a choice by name", async () => {
+    const { peer } = await engineWith(openCode(mixed(false), []).adapter);
+    await shellWith(peer, settled);
+    const draft = {
+      name: "River",
+      job: "Keep time.",
+      agent: "opencode",
+      model: "opencode/demo-free",
+    };
+    expect(await send(peer, "command", "bot.create", draft)).toMatchObject(needsFreeChoice);
+    expect(await send(peer, "command", "settings.set", { freeModels: true })).toMatchObject({
+      ok: true,
+    });
+    const { bot } = await botOn(peer, draft);
+    expect(bot.model).toBe(draft.model);
+  });
+
+  it("#6461: before import or moving a bot, check the actual OpenCode starting model", async () => {
+    const { peer } = await engineWith(openCode(mixed(true), []).adapter);
+    await shellWith(peer, settled);
+    const { botId } = await botOn(peer, { name: "Desk", agent: "codex", model: "gpt-x" });
+    expect(await send(peer, "command", "bot.update", { botId, agent: "opencode" })).toMatchObject(
+      needsFreeChoice,
+    );
+    expect(
+      await send(peer, "command", "import.start", {
+        home: "openclaw-0000000000000000",
+        bots: ["one"],
+        agent: { one: "opencode" },
+      }),
+    ).toMatchObject(needsFreeChoice);
+    expect(
+      await send(peer, "command", "bot.update", { botId, agent: "opencode", model: "bravo/small" }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("#6461: an import rechecks the decision for each new bot after another device turned free models off", () => {
+    const kind = "import.bot";
+    expect(STARTS_ON_AGENT).toContain(kind);
+    const make = onceChosen(DECIDERS[kind]!, () => false);
+    const bring = (chosen: boolean, known?: string) =>
+      make(
+        {
+          settings: () => ({ freeModels: chosen }),
+          subscriptionState: () => ({ models: JSON.stringify(mixed(true).models) }),
+          botOfSource: () => known,
+          folderChecks: new Map(),
+          bots: () => [],
+          bot: (id: string) => (id === known ? { agent: "opencode" } : undefined),
+        } as never,
+        {
+          kind,
+          at: 1,
+          id: "i",
+          payload: { source: "test", name: "Sage", agent: "opencode" },
+        } as never,
+        () => "new",
+      );
+    expect(bring(true)).toMatchObject({ made: ["sage"] });
+    expect(bring(false)).toEqual({ refused: needsFreeChoice.reason });
+    expect(bring(false, "existing")).toMatchObject({ made: ["existing"], events: [] });
+  });
+
   it("#5467: no bot is made on its free models or moved to them before they are chosen", async () => {
     const { adapter } = openCode({ found: true, onlyFree: true, models: MODELS }, []);
     const { peer } = await engineWith(adapter);
@@ -344,7 +455,11 @@ describe("OpenCode, offered", () => {
       signedIn: true,
       models: [own("one-free", true), own("big", false)],
     };
-    expect(await madeAfter(paid as AgentLook)).toMatchObject({ ok: true });
+    // The first listed model wins when none is marked as default. A sign-in
+    // alone does not authorize that free model or pick a paid one instead.
+    expect(await madeAfter(paid as AgentLook)).toMatchObject(needsFreeChoice);
+    expect(await madeAfter(paid as AgentLook, true)).toMatchObject({ ok: true });
+    expect(await madeAfter(mixed(false))).toMatchObject({ ok: true });
     expect(await madeAfter({ found: true, models: MODELS })).toMatchObject({ ok: true });
     // Nothing kept: nothing is known yet.
     expect(await madeAfter({ found: false })).toMatchObject(waits);
