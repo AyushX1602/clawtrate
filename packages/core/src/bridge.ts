@@ -1093,6 +1093,8 @@ export type BridgeCommand =
   | { type: "updateAgent"; agent: EngineAgentKind }
   /** Its bots may use OpenCode's free models: the person's choice, once told what that means. */
   | { type: "useFreeModels" }
+  /** Ask again for new bots on the computer this page showed. Existing bots stay as they were. */
+  | { type: "resetFreeModels"; stamp: GatewayStamp }
   /**
    * On the engine, its own update from its signed feed, as `engineUpdate` in the state shows it:
    * check for a newer version; update, at once with `now`, which stops the bots' running turns, or
@@ -2296,6 +2298,7 @@ export type BridgeResultByType = {
   installAgent: AgentInstallEnd;
   updateAgent: AgentInstallEnd;
   useFreeModels: void;
+  resetFreeModels: void;
   checkEngineUpdate: void;
   updateEngine: void;
   dismissEngineUpdate: void;
@@ -4420,6 +4423,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "claudeCodeMoves":
       return { type: "claudeCodeMoves", stamp: gatewayStampOf(command.stamp) };
     // The stamp alone: nothing the page sends names a program, an argument or a variable.
+    case "resetFreeModels":
     case "signInClaudeCode":
     case "cancelClaudeCodeSignIn":
     case "setUpClaudeCode":

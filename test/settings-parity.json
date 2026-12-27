@@ -170,6 +170,7 @@
     "removeGoogleAccess",
     "removeKeptRule",
     "removePerson",
+    "resetFreeModels",
     "restoreBotTeam",
     "restoreSharedSkill",
     "retry",

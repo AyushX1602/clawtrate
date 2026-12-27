@@ -216,6 +216,86 @@ describe("OpenCode, offered", () => {
     expect(rowOf(after)).toMatchObject({ freeModels: "chosen" });
   });
 
+  it("#6461: asking again reaches a second device and survives a restart without changing the first bot", async () => {
+    const home = join(tempDir("engine-free-choice-"), "home");
+    const look: AgentLook = { found: true, onlyFree: true, models: MODELS };
+    const { engine, peer } = await engineWith(openCode(look, []).adapter, home);
+    await shellWith(peer, settled);
+    const other = await owner(engine.port);
+    other.send({ t: "follow", stream: "shell" });
+    await shellWith(other, settled);
+    expect(await send(peer, "command", "settings.set", { freeModels: true })).toMatchObject({
+      ok: true,
+    });
+    const chosen = await shellWith(other, (f) => rowOf(f)?.freeModels === "chosen");
+    expect(chosen.settings).toMatchObject({ freeModels: true, canResetFreeModels: true });
+    const { botId, taskId } = await botOn(peer);
+    expect(await send(peer, "command", "settings.set", { resetFreeModels: true })).toMatchObject({
+      ok: true,
+    });
+    const again = await shellWith(other, (f) => rowOf(f)?.freeModels === "offered");
+    expect(again.settings).not.toHaveProperty("freeModels");
+    expect(again.settings).not.toHaveProperty("canResetFreeModels");
+    const newBot = { name: "Another", job: "Helps.", agent: "opencode" };
+    const refused = { ok: false, reason: "OpenCode isn't set up yet." };
+    expect(await send(other, "command", "bot.create", newBot)).toMatchObject(refused);
+    expect(await send(other, "command", "settings.set", { resetFreeModels: true })).toMatchObject({
+      ok: true,
+    });
+    await engine.close();
+
+    const next = await engineWith(
+      openCode(look, [[{ type: "say", pieces: ["Still here."] }]]).adapter,
+      home,
+    );
+    const back = await shellWith(next.peer, settled);
+    expect(rowOf(back)?.freeModels).toBe("offered");
+    expect(back.bots).toContainEqual(
+      expect.objectContaining({ id: botId, name: "Otto", agent: "opencode" }),
+    );
+    expect(await send(next.peer, "command", "bot.create", newBot)).toMatchObject(refused);
+    next.peer.send({ t: "follow", stream: "task", taskId });
+    expect(await send(next.peer, "command", "message.send", { taskId, text: "Hi" })).toMatchObject({
+      ok: true,
+    });
+    expect((await ended(next.peer)).events).toContainEqual(
+      expect.objectContaining({
+        kind: "turn.ended",
+        payload: expect.objectContaining({ status: "finished" }),
+      }),
+    );
+    expect(await send(next.peer, "command", "settings.set", { freeModels: true })).toMatchObject({
+      ok: true,
+    });
+    expect(await send(next.peer, "command", "bot.create", newBot)).toMatchObject({ ok: true });
+  });
+
+  it("#6461: a contradictory or malformed reset changes no setting, even after setup was left unfinished", async () => {
+    const { peer, engine } = await engineWith(
+      openCode({ found: true, onlyFree: true, models: MODELS }, []).adapter,
+    );
+    await shellWith(peer, settled);
+    expect(await send(peer, "command", "settings.set", { freeModels: true })).toMatchObject({
+      ok: true,
+    });
+    for (const wrong of [
+      { resetFreeModels: true, freeModels: true },
+      { resetFreeModels: false, turnLimitMinutes: 7 },
+      { resetFreeModels: "true" },
+    ])
+      expect(await send(peer, "command", "settings.set", wrong)).toMatchObject({ ok: false });
+    const second = await owner(engine.port);
+    second.send({ t: "follow", stream: "shell" });
+    expect((await shellWith(second, settled)).settings).toMatchObject({
+      freeModels: true,
+      turnLimitMinutes: 50,
+    });
+    expect(await send(peer, "command", "settings.set", { resetFreeModels: true })).toMatchObject({
+      ok: true,
+    });
+    expect((await shellWith(second, (f) => rowOf(f)?.freeModels === "offered")).bots).toEqual([]);
+  });
+
   it("#5467: no bot is made on its free models or moved to them before they are chosen", async () => {
     const { adapter } = openCode({ found: true, onlyFree: true, models: MODELS }, []);
     const { peer } = await engineWith(adapter);

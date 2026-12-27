@@ -5,7 +5,7 @@
 import type { AgentInstallEnd, AgentSignInStart } from "@clawtrate/core";
 import type { EngineClient } from "../client.ts";
 import type { Handlers } from "../session.ts";
-import { ACCOUNT_GONE } from "./bots.ts";
+import { ACCOUNT_GONE, heldTo } from "./bots.ts";
 
 /**
  * Whose sign-in a command is of: the agent's own, or the named subscription its account names, by
@@ -29,6 +29,13 @@ export const AGENT_COMMANDS = {
   async useFreeModels(_command, { client }) {
     await client.command("settings.set", { freeModels: true });
     await client.call("agents.look", { fresh: true });
+  },
+  async resetFreeModels({ stamp }, { client }) {
+    heldTo(client, stamp);
+    if (client.state.freeModelChoice === "legacy")
+      throw new Error("Update Clawtrate on the bot's computer to change this choice.");
+    if (client.state.freeModelChoice === "chosen")
+      await client.command("settings.set", { resetFreeModels: true });
   },
   // Away, for a person at another computer: what the answer holds goes to the screen alone.
   async signInAgent({ agent, away, profileId, account }, { client }) {

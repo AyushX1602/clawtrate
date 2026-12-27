@@ -178,6 +178,25 @@ afterAll(() => {
 });
 
 describe("Settings › Providers' subscriptions", () => {
+  it("#6461: the free model choice names the computer and the effect on existing bots", () => {
+    const state = { ...folded(), freeModelChoice: "chosen" as const };
+    const html = providers(state);
+    expect(html).toContain("Ask again for new bots");
+    expect(html).toContain("New bots on this Mac can use these models.");
+    expect(html).toContain("Existing bots keep their settings.");
+    expect(providers({ ...state, freeModelChoice: "legacy" })).toContain(
+      "Update Clawtrate on this Mac",
+    );
+    for (const change of [{ canManage: false }, { onlyReads: true }, { ownersAlone: true }]) {
+      const limited = providers({
+        ...state,
+        connection: { ...state.connection, ...change },
+      } as ClawtrateState);
+      expect(limited).not.toContain("Ask again for new bots");
+    }
+    expect(providers(folded())).not.toContain("Ask again for new bots");
+  });
+
   it("#4656: each with its agent's logo, its program and given name, its plan, Default where its agent's new bots start, and its bots' faces", () => {
     const rows = rowsOf(providers(folded()), "providers");
     // Named by its program, and by the name a person gave it; never by one given for them.

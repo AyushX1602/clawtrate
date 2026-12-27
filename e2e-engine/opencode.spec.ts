@@ -162,6 +162,57 @@ test("F-753: not on the computer, Set up installs OpenCode, and it is Ready only
   }
 });
 
+test("#6461: after the owner asks again, existing bots keep their chats and the next bot waits for consent on both screens", async ({
+  page,
+  context,
+}) => {
+  const engine = await startOpenCodeEngine("only-free");
+  try {
+    await engine.open(page);
+    const row = page.getByTestId("first-run").locator('[data-agent="opencode"]');
+    await row.getByRole("button", { name: "Set up" }).click();
+    await expect(row).toContainText("Don't send anything private.");
+    await row.getByRole("button", { name: "Use free models" }).click();
+    await expect(row.getByRole("status")).toHaveText("Ready");
+    await makeBot(page, "Wren", "opencode:opencode");
+    const reply = page.getByTestId("transcript").getByText(REPLY, { exact: true });
+    await expect(reply).toBeVisible();
+    const other = await context.newPage();
+    await engine.open(other);
+    await expect(other.getByTestId("bot-list")).toContainText("Wren");
+
+    const settingsOn = async (screen: Page) => {
+      await screen.keyboard.press("ControlOrMeta+,");
+      const settings = settingsPage(screen);
+      await settings.getByRole("button", { name: "Providers", exact: true }).click();
+      return settings.getByRole("button", { name: "Ask again for new bots" });
+    };
+    const owner = await settingsOn(page);
+    const there = await settingsOn(other);
+    await expect(there).toBeEnabled();
+    await owner.click();
+    await expect(owner).toHaveCount(0);
+    await expect(there).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(reply).toBeVisible();
+    await other.keyboard.press("Escape");
+    await other.keyboard.press("ControlOrMeta+n");
+    const dialog = other.getByTestId("new-bot");
+    await dialog.getByRole("textbox", { name: "Name" }).fill("Finch");
+    await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Takes notes.");
+    await dialog.getByRole("button", { name: "Next" }).click();
+    await expect(dialog.locator('[data-value="opencode:opencode"]')).toBeDisabled();
+    await dialog.getByRole("button", { name: "Set up OpenCode" }).click();
+    await expect(
+      other.getByTestId("first-run").getByRole("button", { name: "Use free models" }),
+    ).toBeVisible();
+    await expect(other.getByTestId("first-run")).toContainText("Don't send anything private.");
+    await expect(page.getByTestId("bot-list")).not.toContainText("Finch");
+  } finally {
+    await engine.close();
+  }
+});
+
 test("#5467: with only its free models, New bot's OpenCode row leads to their choice, and only then a bot is made on it", async ({
   page,
 }) => {

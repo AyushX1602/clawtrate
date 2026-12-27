@@ -488,6 +488,12 @@ export function foldShell(
     held.botsRead != null &&
     same(held.botsRead, read);
   // The engine's turn limit, which the engine keeps and enforces: Settings reads it here.
+  const freeModelChoice =
+    shell.settings?.freeModels !== true
+      ? undefined
+      : shell.settings.canResetFreeModels === true
+        ? "chosen"
+        : "legacy";
   const minutes = shell.settings?.turnLimitMinutes;
   const sameLimit = minutes === undefined || minutes === state.turnLimitMinutes;
   // Whether the bots may use T3 Code. An engine from before the switch says nothing, as one with it off.
@@ -579,6 +585,7 @@ export function foldShell(
     sameTasks &&
     sameDiscovery &&
     sameLimit &&
+    state.freeModelChoice === freeModelChoice &&
     sameAgents &&
     sameImport &&
     sameLan &&
@@ -595,7 +602,7 @@ export function foldShell(
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
   const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
   const { botTeams: _teams, botsElsewhere: _elsewhere, cantMakeBots: _none, ...known } = others;
-  const { people: _people, ...rest } = known;
+  const { people: _people, freeModelChoice: _choice, ...rest } = known;
   const {
     lan: _gone,
     tunnel: _tunnel,
@@ -619,6 +626,7 @@ export function foldShell(
     ...(taskNews && { taskNews }),
     discovery: sameDiscovery ? held : discovery,
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
+    ...(freeModelChoice !== undefined && { freeModelChoice }),
     ...((state.t3Code === true) === t3Code ? {} : { t3Code }),
     ...(sameAgents ? {} : { engineAgents: agents }),
     ...(running && { engineImport: sameImport ? state.engineImport! : running }),

@@ -3520,6 +3520,8 @@ export interface EngineSettings {
    * their chats there. Absent until then.
    */
   freeModels?: true;
+  /** The engine accepts settings.set with resetFreeModels for this saved choice. */
+  canResetFreeModels?: true;
 }
 
 /** What `t3code.look` answers: nothing else about T3 Code, such as where it is. */

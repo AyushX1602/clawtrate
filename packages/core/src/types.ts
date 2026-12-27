@@ -2502,6 +2502,8 @@ export type ClawtrateState = {
    * aborts it (F-100). Clawtrate's own wall-clock limit, kept by the host; 50 by default.
    */
   turnLimitMinutes?: number;
+  /** Saved for this computer, including when no bot was created. Older engines can only set it. */
+  freeModelChoice?: "chosen" | "legacy";
   /** On the engine, whether its owner lets its bots use T3 Code; absent while never on here. */
   t3Code?: boolean;
   /** On the engine, each agent's program on its computer, as the engine last looked at it. */
