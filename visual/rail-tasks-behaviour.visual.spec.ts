@@ -878,6 +878,47 @@ test("F-022 #6366: the open chat retries the same mark after losing its host or 
   expect(await reads()).toHaveLength(3);
 });
 
+test("F-022 #6366: a read-only viewer keeps the dot of a chat another device marked unread while it was open, until it is opened again", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=rail-read&${OTTO}&access=read`, "light");
+  // The engine never hears a read-only viewer's reads. The fixture would take them.
+  await page.evaluate(() => {
+    const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+    const invoke = bridge.invoke.bind(bridge);
+    bridge.invoke = async (command) => (command.type === "markTask" ? undefined : invoke(command));
+  });
+  const row = taskRow(page, "Weekly backup check");
+  const open = async (title: string) => {
+    await taskRow(page, title).click();
+    await expect(page.locator(".title-pill-task")).toHaveText(title);
+  };
+  await open("Weekly backup check");
+  await page.evaluate(() => {
+    const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+    bridge.setState((state) => {
+      const { tasksByBot } = bridge.getState();
+      return {
+        ...state,
+        tasksByBot: {
+          ...tasksByBot,
+          otto: tasksByBot.otto!.map((task) =>
+            task.key === "agent:otto:backup-check"
+              ? { ...task, unread: true, unreadMarker: 10 }
+              : task,
+          ),
+        },
+      };
+    });
+  });
+  await settle(page);
+  await open("Disk almost full on the media box");
+  await expect(row.locator(".unread-dot")).toHaveCount(1);
+  await open("Weekly backup check");
+  await open("Disk almost full on the media box");
+  await expect(row.locator(".unread-dot")).toHaveCount(0);
+});
+
 test("F-022: leaving a task whose opening read the gateway refused keeps its dot and the badge, also with an explicit unread mark", async ({
   page,
 }) => {

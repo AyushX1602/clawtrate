@@ -387,7 +387,13 @@ export function Shell({
   }, []);
   const windowShown = useWindowShown() || info.kind === "web";
   const conversationVisible = windowShown && routines === null && !conversationFailed;
-  const selection = useSelection(state, interactive, conversationVisible);
+  const opened = useRef<{
+    key: string;
+    marker: number | null;
+    through: number;
+    hello: number | null;
+  } | null>(null);
+  const selection = useSelection(state, interactive, conversationVisible, opened);
   const { bot, task } = selection;
   const [panelOpen, setPanelOpen] = useState(() => readPreference("panel") === "open");
   // Whether the pane has the whole window (a handed-over file's view asks for it).
@@ -1488,12 +1494,6 @@ export function Shell({
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
   const through = task?.readThrough ?? 0;
   const { hello } = state.connection;
-  const opened = useRef<{
-    key: string;
-    marker: number | null;
-    through: number;
-    hello: number | null;
-  } | null>(null);
   useEffect(() => {
     // Covered by Routines, it is not open: coming back opens it again.
     if (!conversationVisible) opened.current = null;
