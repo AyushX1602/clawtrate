@@ -1,3 +1,4 @@
+import { AppTag } from "./apps/AppChat.tsx";
 import {
   atMenuRows,
   computerOn,
@@ -107,6 +108,8 @@ import {
   markArrived,
   moveKept,
   readDraft,
+  readDraftApp,
+  writeDraftApp,
   unkeptDrafts,
   writeDraft,
 } from "./kept-drafts.ts";
@@ -517,7 +520,7 @@ export function followDraft(
 /** What Edit gives back of a waiting message. */
 type TakenBack = Pick<
   BridgeResultByType["takeBackMessage"],
-  "text" | "attachments" | "links" | "sendId"
+  "text" | "app" | "attachments" | "links" | "sendId"
 >;
 /** The copy of one that is on its way out of its chat, and the id it goes out under. */
 export type KeptEdit = Pick<ReturnType<typeof keepSend>, "kept" | "gone" | "leaves" | "settled"> & {
@@ -555,6 +558,7 @@ export function keepEdit(
   }));
   const kept = keepSend(home, {
     ...{ id, at, edit: message.id, emptied: true, text: words, handTo: null },
+    ...(back.app && { app: back.app }),
     ...(queueFor !== null && { queueFor }),
     ...(left !== undefined && { left }),
     chips: [],
@@ -598,6 +602,7 @@ export function keepTakenBack(
   });
   setDraftAnswers(home, null);
   writeDraftHandTo(home, kept.handTo);
+  if (back.app) writeDraftApp(home, back.app);
   writeDraftTasks(home, [...new Set([...(back.links ?? []), ...readDraftTasks(home)])]);
   const task = home.slice(home.indexOf("|") + 1);
   const ids = back.attachments.map(({ id }) => id);
@@ -986,6 +991,7 @@ export function onComposerSent(listener: (taskKey: string) => void): () => void 
 }
 
 export function Composer({
+  appId,
   bot,
   gateway,
   gatewayId,
@@ -1012,6 +1018,7 @@ export function Composer({
   canAnswer,
   team = null,
 }: {
+  appId?: string | undefined;
   bot: Bot;
   /** The gateway's address: drafts are kept per gateway and per task. */
   gateway: string | null;
@@ -1122,6 +1129,7 @@ export function Composer({
       setTextState(next);
       const home = homeToWrite();
       writeWords(home, next, how);
+      if ((!next && !how.message) || how.sent !== undefined) writeDraftApp(home, null);
       storeDraftAnswers(home);
       draftWritten(home);
     },
@@ -1235,6 +1243,7 @@ export function Composer({
     },
     [homeToWrite],
   );
+  const [restoredApp, setRestoredApp] = useState(() => readDraftApp(draftKey));
   // The bot chosen with "@" at the very start, which the message goes to instead of this task's: kept
   // with the draft and written where it is now, as its words are.
   const [handTo, setHandToState] = useState(() => readDraftHandTo(draftKey));
@@ -1360,6 +1369,7 @@ export function Composer({
     const read = () => {
       const words = readDraft(draftKey);
       setTextState((current) => (current === words ? current : words));
+      setRestoredApp(readDraftApp(draftKey));
       const goesTo = readDraftHandTo(draftKey);
       setHandToState((current) => (current?.botId === goesTo?.botId ? current : goesTo));
       setTokensState(readDraftChips(draftKey));
@@ -1699,6 +1709,7 @@ export function Composer({
       }
       if (!there && (behind || boxTaken(send.handTo, queuedOn))) return why;
       if (!there) {
+        if (send.app) writeDraftApp(home, send.app);
         if (send.text !== "") restoreSent(send.at, send.text);
         setHandTo(send.handTo);
       }
@@ -2360,6 +2371,12 @@ export function Composer({
     ],
   );
 
+  const [removedApp, setRemovedApp] = useState<string | null>(null);
+  const apps = useClawtrateSelector((state) => state.apps);
+  const besideApp = appId !== removedApp ? appId : undefined;
+  const tagged =
+    restoredApp === null ? besideApp : apps?.find((each) => each.id === restoredApp)?.id;
+  const app = handTo ? undefined : tagged;
   /**
    * The one send operation: Enter, Send and the menu all come here. The send
    * takes the draft and its files at once, so the field is free for the next
@@ -2368,7 +2385,7 @@ export function Composer({
    * once anyway, past its bot's weekly limit. `asAnswer`: words that would go as a message answer the
    * question after all.
    */
-  const newTasks = takesChats(bot);
+  const newTasks = takesChats(bot) && !app;
   const sendAs = useCallback(
     async (how: SendMode | "new-task", quoteOnly = false, pastWeek = false, asAnswer = false) => {
       const question = (asAnswer ? behind : view)?.answers ?? null;
@@ -2587,6 +2604,7 @@ export function Composer({
         engine && keepsFilesAway(gateway) && !secretly
           ? keepSend(draftKey, {
               ...{ id: sendId, at: pressed, text: words, handTo: goingTo },
+              ...(app && { app }),
               ...(how === "new-task" && { newTask: true }),
               ...(queuedOn !== null && { queueFor: queuedOn }),
               chips: chips.map(({ kind, name, insert }) => ({ kind, name, insert })),
@@ -2718,6 +2736,7 @@ export function Composer({
         const { title, reason } = said;
         // It waits with its files, those the engine keeps and those held here.
         if (full && keptSend?.waits({ title, reason }, back.map(asKept))) return false;
+        if (restoredApp !== null && !goingTo) writeDraftApp(home, restoredApp);
         if (asBefore) {
           asPressed(home, pressed, before);
           const at = { from: 0, to: before.length - left.length };
@@ -2827,11 +2846,13 @@ export function Composer({
             mode: how === "queue" ? "queue" : "auto",
             attachmentIds,
             ...(engine && { sendId }),
+            ...(app && { app }),
             ...engineFiles,
             ...(replies.length && { quotes: replies }),
             ...links,
           }),
         );
+        if (app && restoredApp === null) setRemovedApp(app);
         // It went, whatever its answer says: without the engine's id, Edit goes by `sendId` alone.
         if (marks) privateSent(draftHome(draftKey), sendId, answer?.messageId);
         // The reading view gives way to this conversation, at its latest message, where the reply
@@ -2893,6 +2914,7 @@ export function Composer({
     },
     [
       themeCommand,
+      restoredApp,
       gateway,
       transcript,
       focusRef,
@@ -2922,6 +2944,8 @@ export function Composer({
       bot.id,
       bot.name,
       newTasks,
+      app,
+      setRemovedApp,
       taskKey,
       draftKey,
       setText,
@@ -3738,6 +3762,7 @@ export function Composer({
         }}
         onTakenBack={(back) => {
           // Its passages come back as chips, ahead of any added since.
+          if (back.app) writeDraftApp(draftHome(draftNow.current), back.app);
           const taken = recalled(back.text);
           bringBack(place, taken.quotes, message.quotes);
           // Unsent words are never lost: an existing draft keeps its place, below them on the
@@ -4238,6 +4263,21 @@ export function Composer({
                 </p>
               )}
             </div>
+          )}
+          {app && (
+            <AppTag
+              key={app}
+              id={app}
+              onRemove={() => {
+                if (restoredApp === null) setRemovedApp(app);
+                else {
+                  const home = homeToWrite();
+                  writeDraftApp(home, "");
+                  draftWritten(home);
+                }
+                focusRef.current?.focus();
+              }}
+            />
           )}
           <QuoteChips
             quotes={quotes}
