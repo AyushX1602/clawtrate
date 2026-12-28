@@ -370,61 +370,69 @@ it.each(FILES)(
 
 const mapFile = (text: string) => new File([text], "map.txt", { type: "text/plain" });
 
-it("#6484: a late read cannot undo Choose again after a task switch", async () => {
-  const [engine, dir] = [engineId(), folder()];
-  const app = await start(engine, dir);
-  const at = await app.chat();
-  await at.type("North");
-  await at.add("map.txt", "left");
-  const original = mapFile("past");
-  const late = Promise.withResolvers<ArrayBuffer>();
-  vi.spyOn(original, "arrayBuffer")
-    .mockReturnValueOnce(late.promise)
-    .mockRejectedValue(new Error("Can't read"));
-  await at.drop(original);
-  await at.close();
+it.each(["first", "second"] as const)(
+  "#6484: a late %s read cannot undo Choose again after a task switch",
+  async (which) => {
+    const [engine, dir] = [engineId(), folder()];
+    const app = await start(engine, dir);
+    const at = await app.chat();
+    await at.type("North");
+    await at.add("map.txt", "left");
+    const original = mapFile("past");
+    const late = Promise.withResolvers<ArrayBuffer>();
+    const failed = Promise.withResolvers<ArrayBuffer>();
+    const [first, second] = which === "first" ? [late, failed] : [failed, late];
+    const reads = vi
+      .spyOn(original, "arrayBuffer")
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    await at.drop(original);
+    await at.close();
 
-  const other = await app.chat("t2");
-  await other.type("South");
-  // The first task still has a pending read. Wait just for this task's file.
-  await other.drop(mapFile("away"));
-  await waitUntil(() => other.busy() === 0, "the other task's file saved");
-  await other.close();
+    const other = await app.chat("t2");
+    await other.type("South");
+    // The first task still has a pending read. Wait just for this task's file.
+    await other.drop(mapFile("away"));
+    await waitUntil(() => other.busy() === 0, "the other task's file saved");
+    await other.close();
 
-  const back = await app.chat();
-  await waitUntil(() => back.has("Choose again for map.txt, 2 of 2"), "the failed second read");
-  const choose = back.chooseAgain("map.txt, 2 of 2");
-  await act(async () => late.resolve(await mapFile("past").arrayBuffer()));
-  await settled();
-  await back.press();
-  expect(app.sent).toEqual([]);
-  expect(back.has("Choose again for map.txt, 2 of 2")).toBe(true);
-  await choose(mapFile("next"));
-  await waitUntil(() => back.loses() === 0, "the replacement saved");
-  const [left, away, past, next] = app.attached;
-  expect(app.attached).toHaveLength(4);
-  expect(app.released).toContain(past);
-  expect(inFolder(dir).sort()).toEqual([left, away, next].sort());
-  await app.quit();
+    const back = await app.chat();
+    expect(reads).toHaveBeenCalledTimes(2);
+    await act(async () => failed.reject(new Error("Can't read")));
+    await waitUntil(() => back.has("Choose again for map.txt, 2 of 2"), "one failed read");
+    const choose = back.chooseAgain("map.txt, 2 of 2");
+    await act(async () => late.resolve(await mapFile("past").arrayBuffer()));
+    await settled();
+    await back.press();
+    expect(app.sent).toEqual([]);
+    expect(back.has("Choose again for map.txt, 2 of 2")).toBe(true);
+    await choose(mapFile("next"));
+    await waitUntil(() => back.loses() === 0, "the replacement saved");
+    const [left, away, past, next] = app.attached;
+    expect(app.attached).toHaveLength(4);
+    expect(app.released).toContain(past);
+    expect(inFolder(dir).sort()).toEqual([left, away, next].sort());
+    await app.quit();
 
-  const later = await start(engine, dir);
-  const north = await later.chat();
-  expect(later.sent).toEqual([]);
-  await north.press();
-  await north.close();
-  const south = await later.chat("t2");
-  await south.press();
-  expect(later.deliveries).toEqual([
-    { key: "t1", ids: [left, next] },
-    { key: "t2", ids: [away] },
-  ]);
-  expect(later.sent).toEqual([
-    { text: "North", files: ["left", "next"] },
-    { text: "South", files: ["away"] },
-  ]);
-  expect(inFolder(dir)).toEqual([]);
-  await later.quit();
-});
+    const later = await start(engine, dir);
+    const north = await later.chat();
+    expect(later.sent).toEqual([]);
+    await north.press();
+    await north.close();
+    const south = await later.chat("t2");
+    await south.press();
+    expect(later.deliveries).toEqual([
+      { key: "t1", ids: [left, next] },
+      { key: "t2", ids: [away] },
+    ]);
+    expect(later.sent).toEqual([
+      { text: "North", files: ["left", "next"] },
+      { text: "South", files: ["away"] },
+    ]);
+    expect(inFolder(dir)).toEqual([]);
+    await later.quit();
+  },
+);
 
 it("#6484: a stale Choose again cannot replace another task's failed file", async () => {
   const [engine, dir] = [engineId(), folder()];
