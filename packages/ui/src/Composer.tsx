@@ -74,7 +74,7 @@ import {
   type HandTo,
 } from "./hand-to.ts";
 import { waitingComputer } from "./bots/works-on-words.ts";
-import { endWhy, moveWhy, onWhy, whyBack, type Why } from "./draft-why.ts";
+import { checkDictated, endWhy, moveWhy, onWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
 import { answersOf, typedDraft } from "./cards/question-draft.ts";
 import { pressQuestion } from "./cards/question-press.ts";
 import {
@@ -608,6 +608,13 @@ export function missingFilesReason(
   return `${parts.join(" ")} Add ${them} again, or remove ${them} to send without ${them}.`;
 }
 
+/**
+ * The words of the draft `home` before dictated ones went over a selection in them, to be put back;
+ * null where nothing was replaced, or it holds a secret answer, which is never kept.
+ */
+const replacedIn = (home: string, draft: string, { start, end }: { start: number; end: number }) =>
+  start < end && secretAnswerTo(home) === null ? draft : null;
+
 export type AddDraft = (words: string, keys: readonly string[]) => void;
 export type AttachFiles = (files: FileList) => void;
 
@@ -702,6 +709,10 @@ export type Notice = {
   edits?: string;
   /** Said of words that are back in the box: kept with them (`draft-why.ts`). */
   back?: true;
+  /** Something to look at, where nothing went wrong. */
+  tone?: "warn";
+  /** The draft's words from before what is said of it: Restore original puts them back. */
+  original?: string;
 };
 
 // A pure module's, so the phone says it in the same words (`live.ts`).
@@ -1703,6 +1714,7 @@ export function Composer({
       keptRecording = null;
     }
     return () => {
+      const unsure = dictation.provisional();
       const words = dictation.leave();
       const left = dictation.view();
       if (left.phase === "off" && left.kept)
@@ -1725,6 +1737,7 @@ export function Composer({
       const { answers } = at.current;
       writeWords(home, text, { answers, ...(answers === null && { mixed: true }) });
       draftWritten(home);
+      if (unsure) sayWhy(home, checkDictated(replacedIn(home, draft, at.current)));
     };
   }, [dictation]);
   const listening = dictating.phase !== "off";
@@ -1751,8 +1764,13 @@ export function Composer({
   useLayoutEffect(() => {
     if (!dictation) return;
     const closed = () => {
+      const unsure = dictation.provisional();
       const words = dictation.leave();
-      if (words) putWords(words);
+      if (!words) return;
+      const home = draftHome(draftNow.current);
+      const draft = readDraft(home);
+      putWords(words);
+      if (unsure) sayWhy(home, checkDictated(replacedIn(home, draft, dictatedAt.current)));
     };
     const hidden = () => {
       if (document.visibilityState === "hidden") closed();
@@ -3717,7 +3735,7 @@ export function Composer({
     noticeRows.push(
       <div
         className="shelf-row"
-        data-tone="danger"
+        data-tone={notice.tone ?? "danger"}
         key={notice.id}
         role="alert"
         // A reason says what to do: it is read whole, on as many lines as that takes.
@@ -3736,6 +3754,24 @@ export function Composer({
             onClick={() => connected && notice.retry?.()}
           >
             Try again
+          </button>
+        )}
+        {notice.original !== undefined && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            // Dictate puts its words where the caret was in the draft as it is now.
+            {...(listening ? { "aria-disabled": true as const } : {})}
+            onClick={() =>
+              !listening &&
+              act(() => {
+                setText(notice.original!, { answers: null });
+                caretAt.current = notice.original!.length;
+              })
+            }
+          >
+            {DICTATION_WORDS.left.restore}
           </button>
         )}
         <button
