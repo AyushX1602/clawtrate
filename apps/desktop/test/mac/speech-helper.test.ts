@@ -680,10 +680,31 @@ describe.runIf(process.platform === "darwin")(
     it.each([
       ["words it never settled", "Tomorrow", null, ["Tomorrow"], { kind: "unconfirmed" }],
       ["nothing heard", "", null, [], { kind: "unheard" }],
-      ["words it settled", "Tomorrow", "Tomorrow before noon.", ["Tomorrow before noon."], null],
+      [
+        "words it settled",
+        "Tomorrow",
+        "final Tomorrow before noon.",
+        ["Tomorrow before noon."],
+        null,
+      ],
+      ["an error after a partial", "Tomorrow", "error", ["Tomorrow"], { kind: "unconfirmed" }],
+      [
+        "an error with more words",
+        "Tomorrow",
+        "words+error Tomorrow at",
+        ["Tomorrow at"],
+        { kind: "unconfirmed" },
+      ],
+      [
+        "a silence error after a partial",
+        "Tomorrow",
+        "silence",
+        ["Tomorrow"],
+        { kind: "unconfirmed" },
+      ],
     ])(
       "#6486: the helper's wait ends before the app's, with %s",
-      async (_, heard, settled, inserted, line) => {
+      async (_, heard, result, inserted, line) => {
         const run = session();
         const put: string[] = [];
         const start = (mode: string) => {
@@ -719,7 +740,7 @@ describe.runIf(process.platform === "darwin")(
           await until(() => capture(run) !== undefined, "the microphone off");
           await sleep(300);
           dictation.done();
-          if (settled) run.event(`final ${settled}`);
+          if (result) run.event(result);
           await until(() => dictation.view().phase === "off", "the end of the dictation");
           expect(put).toEqual(inserted);
           expect(dictation.view()).toEqual({ phase: "off", line });
