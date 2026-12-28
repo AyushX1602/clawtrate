@@ -3083,6 +3083,8 @@ export interface TaskServiceWait {
   service: ChatServiceName;
   /** What the place is called there; null when it has no name to say. */
   place: string | null;
+  /** The Slack workspace a channel is in, where the engine gave its name. Never of direct messages. */
+  workspace?: string;
   /** When the message got here. */
   at: number;
 }
