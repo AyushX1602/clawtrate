@@ -106,6 +106,19 @@ it("#6426: a start is said aloud; a press that finds it running says so on its p
   expect(view.said).toEqual(["Queued Tide check"]);
 });
 
+it("#6426: a press that starts no run says why on its page and its row", async () => {
+  const view = await drawn();
+  await view.press();
+  await view.answer({ status: "refused", error: "Otto has no subscription." });
+  const refused = ["Couldn't start a run: Otto has no subscription."];
+  expect([view.page(), view.row()]).toEqual([refused, refused]);
+  await view.press();
+  expect(view.row()).toEqual([]);
+  await view.answer({ status: "not-sent", reason: "offline" });
+  expect(view.row()).toEqual(["Couldn't start a run: nothing was sent."]);
+  expect(view.said).toEqual([]);
+});
+
 it("#6426: an earlier press's note never clears or stands over a later one's", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const view = await drawn();
