@@ -1449,7 +1449,8 @@ export function FirstRun({
   const openCode = given.find((each) => each.agent === "opencode");
   const freeNow = openCode?.state === "looking" ? offersFree : given.some(canOfferFree);
   if (freeNow !== offersFree) setOffersFree(freeNow);
-  const [more, setMore] = useState(false);
+  // Opened at the row of an agent that isn't there: unfolded.
+  const [more, setMore] = useState(() => opened !== null && folded.includes(opened));
   /** While the folded rows go, after More agents closed. */
   const [closing, setClosing] = useState(false);
   const toggleMore = () => {
@@ -1460,6 +1461,14 @@ export function FirstRun({
     setClosing(true);
     window.setTimeout(() => setClosing(false), FOLD_CLOSE_MS);
   };
+  // Opened at an agent's row: that row in view, however many stand above it.
+  const rows = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (opened !== null)
+      rows.current
+        ?.querySelector(`[data-agent="${opened}"]`)
+        ?.scrollIntoView?.({ block: "nearest" });
+  }, [opened]);
   const agents = [...given].sort(
     (a, b) => place(a.agent) - place(b.agent) || ORDER.indexOf(a.agent) - ORDER.indexOf(b.agent),
   );
@@ -2324,7 +2333,7 @@ export function FirstRun({
             </Button>
           )}
         </div>
-        <ul className="fr-card">
+        <ul className="fr-card" ref={rows}>
           {listed.map((row) => rowOf(row))}
           {tucked.length > 0 && (
             <li className="fr-more" data-testid="more-agents">
