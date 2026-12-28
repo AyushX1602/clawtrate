@@ -157,7 +157,7 @@ for (const [size, theme] of [
       await page.keyboard.type("ot");
       await page.keyboard.press("Enter");
       await expect(page.getByTestId("hand-to")).toHaveText(
-        "Only Otto answers. Everyone on the team can read it.",
+        "Only Otto answers. Any bot on the team may see messages here.",
       );
       await expect(page.getByTestId("send")).toHaveAccessibleName("Send to Otto");
       await expect(box(page)).toHaveValue("How many bathrooms does it have? ");
@@ -288,14 +288,14 @@ for (const [size, theme] of [
       await open(page, "empty", { theme });
       await expect(chat(page)).toContainText("Decide whether a listing is worth a tour");
       await expect(page.getByTestId("team-first")).toHaveText(
-        "Pip answers, or the bot you name with @. Everyone on the team reads this chat.",
+        "Pip answers, or the bot you name with @. Any bot on the team may see messages here.",
       );
       await shot(page, "empty");
       await then(page, "closing", { route: "lead" });
       await expect(page.getByTestId("team-switched")).toHaveCount(0);
       await change(page, "other-route");
       await expect(page.getByTestId("team-switched")).toContainText(
-        "This chat goes on as before: the others get only what Pip sends them. In the Team chat everyone reads along. It starts empty.",
+        "In this chat, your messages still go to Pip by default. Start a message with @ to send just that message to another bot. Any bot on the team may see messages in the Team chat. It starts empty.",
       );
       await shot(page, "switched");
       await page.getByRole("button", { name: "Open Team chat" }).click();
