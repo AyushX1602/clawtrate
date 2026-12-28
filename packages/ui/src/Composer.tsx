@@ -1727,6 +1727,7 @@ export function Composer({
   useEffect(() => {
     const words = takeLinkWords(gatewayId, taskKey);
     if (!words) return;
+    if (words.once && (text === words.text || text.endsWith(`\n\n${words.text}`))) return;
     if (textAlone && (text === "" || words.over?.includes(text))) putDraft(words.text);
     else if (!words.onlyEmpty) appendDraft(words.text, []);
     else return;

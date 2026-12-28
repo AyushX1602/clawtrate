@@ -1874,7 +1874,7 @@ export function Shell({
           taskKey: task.key,
           text: task.words,
           // Pressed again before sending: the box holds them once.
-          over: [task.words],
+          once: true,
         });
       if (onePane) setView("detail");
     };
