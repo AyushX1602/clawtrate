@@ -15,6 +15,7 @@ import {
   taskHandoff,
 } from "../src/turns/handoff.ts";
 import { Live } from "../src/turns/live.ts";
+import { requestFilesText } from "../src/turns/request-files.ts";
 import { createTurnRunner } from "../src/turns/runner.ts";
 import { MAX_ASKED_CHARS } from "../src/wire/frames.ts";
 
@@ -126,7 +127,10 @@ function helper({ open, remote }: { open: boolean; remote: boolean }) {
     const parts = context.split(`${HISTORY_CLOSE}\n\n${HISTORY_OPEN}`);
     expect(parts).toHaveLength(open ? 2 : 1);
     const chat = open ? parts[0]! + HISTORY_CLOSE : "";
-    const brief = context.slice(chat ? chat.length + 2 : 0);
+    // What came with it is told after the brief, which stays exactly as it was.
+    const about = `\n\n${requestFilesText({ file: null, files: [] })}`;
+    expect(context.endsWith(about)).toBe(true);
+    const brief = context.slice(chat ? chat.length + 2 : 0, -about.length);
     expect(context.split(HISTORY_OPEN)).toHaveLength(open ? 3 : 2);
     expect(context.split(HISTORY_CLOSE)).toHaveLength(open ? 3 : 2);
     expect(chat.length).toBeLessThanOrEqual(HANDOFF_MAX_CHARS);
