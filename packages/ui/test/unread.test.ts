@@ -1,6 +1,6 @@
 import type { Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { badgeCount, isUnread, markSeen } from "../src/unread.ts";
+import { badgeCount, isUnread, markSeen, taskReadyToRead } from "../src/unread.ts";
 
 const task = (updatedAt: number, unread = true): Task => ({
   key: "agent:otto:backup-check",
@@ -102,4 +102,14 @@ it("#3617: another person's chat has no place on the badge while it waits for so
   expect(badge({ ...own, cantWrite: true })).toBe(0);
   const mine = { status: "waiting", waitingFor: "approval", cantWrite: true } as const;
   expect(badge({ ...task(100), ...mine })).toBe(1);
+});
+
+it("#6586: desktop waits until the session opened, transcript is ready, and it is not behind the engine", () => {
+  expect(taskReadyToRead(false, false, { status: "ready" })).toBe(false);
+  expect(taskReadyToRead(true, true, { status: "ready" })).toBe(false);
+  expect(taskReadyToRead(true, false, undefined)).toBe(false);
+  expect(taskReadyToRead(true, false, { status: "loading" })).toBe(false);
+  expect(taskReadyToRead(true, false, { status: "error" })).toBe(false);
+  expect(taskReadyToRead(true, false, { status: "ready", behind: true })).toBe(false);
+  expect(taskReadyToRead(true, false, { status: "ready" })).toBe(true);
 });

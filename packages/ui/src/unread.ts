@@ -9,7 +9,22 @@ import {
   waitsForPerson,
   type ClawtrateState,
   type Task,
+  type Transcript,
 } from "@clawtrate/core";
+
+/**
+ * Whether an open desktop/web chat has actually loaded and caught up with the engine,
+ * so automatic read marking may clear its unread state (#6586).
+ */
+export function taskReadyToRead(
+  sessionOpen: boolean,
+  openRefused: boolean,
+  transcript: Pick<Transcript, "status" | "behind"> | undefined,
+): boolean {
+  return (
+    sessionOpen && !openRefused && transcript?.status === "ready" && transcript.behind !== true
+  );
+}
 
 /**
  * When this viewer last read each task, as the task's activity time at that

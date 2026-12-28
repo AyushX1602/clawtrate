@@ -80,7 +80,7 @@ import {
   type Swipe,
 } from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
-import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
+import { badgeCount, quietOnCall, taskReadyToRead, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import { useChatCovered } from "./open-over-window.ts";
 import type { NeedsYouRow } from "./needs-you/words.ts";
@@ -718,10 +718,12 @@ export function Shell({
     [selection.selectBot],
   );
   const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [sessionOpen, setSessionOpen] = useState<string | null>(null);
   const [openedHome, setOpenedHome] = useState(botHomeId);
   if (openedHome !== botHomeId) {
     setOpenedHome(botHomeId);
     setRefusals(new Map());
+    setSessionOpen(null);
   }
   const opens = useRef({ count: 0, latest: new Map<string, number>() });
   const setRefusal = useCallback((key: string, error: string | null) => {
@@ -734,15 +736,17 @@ export function Shell({
     });
   }, []);
   const open = useCallback(
-    (key: string, preview = false): Promise<void> => {
+    (key: string, preview = false): Promise<boolean> => {
       const asked = (opens.current.count += 1);
       opens.current.latest.set(key, asked);
-      const settle = (error: string | null) => {
+      if (!preview) setSessionOpen((cur) => (cur === key ? null : cur));
+      const settle = (error: string | null): boolean => {
         if (bridge.getState().botHomeId !== botHomeId || opens.current.latest.get(key) !== asked)
-          return;
+          return false;
         // Settled: any answer still to come is to an earlier open, and is ignored without it.
         opens.current.latest.delete(key);
         setRefusal(key, error);
+        return error === null;
       };
       return send({
         type: "openSession",
@@ -1316,10 +1320,15 @@ export function Shell({
   }, [newBot, taskKey, bot?.id, interactive, firstTarget, view, composerAsks]);
   useEffect(() => {
     if (!taskKey) return;
+    let active = true;
     shown.current = taskKey;
-    void open(taskKey);
+    void open(taskKey).then((ok) => {
+      if (active && ok) setSessionOpen(taskKey);
+    });
     return () => {
+      active = false;
       shown.current = null;
+      setSessionOpen((cur) => (cur === taskKey ? null : cur));
       if (bridge.getState().botHomeId === botHomeId) doneWith(taskKey);
     };
   }, [taskKey, doneWith, open, bridge, botHomeId]);
@@ -1428,7 +1437,10 @@ export function Shell({
   useEffect(
     () =>
       bridge.onReopenRefused?.((key, error) => {
-        if (shown.current === key && !opens.current.latest.has(key)) setRefusal(key, error);
+        if (shown.current === key && !opens.current.latest.has(key)) {
+          setRefusal(key, error);
+          setSessionOpen((cur) => (cur === key ? null : cur));
+        }
       }),
     [bridge, setRefusal],
   );
@@ -1479,6 +1491,10 @@ export function Shell({
     },
     [readNow],
   );
+  const taskTranscript = taskKey ? state.transcripts[taskKey] : undefined;
+  const taskReady =
+    taskKey !== null &&
+    taskReadyToRead(sessionOpen === taskKey, refusals.has(taskKey), taskTranscript);
   // One effect, so opening a task makes one read however its row changes meanwhile: the
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
   const openedKey = useRef<string | null>(null);
@@ -1487,6 +1503,7 @@ export function Shell({
     if (!conversationVisible) openedKey.current = null;
     if (
       !taskKey ||
+      !taskReady ||
       !connectedNow ||
       savedView ||
       !conversationVisible ||
@@ -1497,7 +1514,16 @@ export function Shell({
       openedKey.current = taskKey;
       readTask(taskKey, true);
     } else if (taskUnread && marker === null) readTask(taskKey, false);
-  }, [taskKey, taskUnread, marker, connectedNow, savedView, readTask, conversationVisible]);
+  }, [
+    taskKey,
+    taskReady,
+    taskUnread,
+    marker,
+    connectedNow,
+    savedView,
+    readTask,
+    conversationVisible,
+  ]);
   // The engine leaves a task some window holds open as it is read. The chat left for a result is
   // held open unseen, so what arrives there marks it unread; going back reads it. Not another
   // person's chat: what is new there is unread for them alone.
@@ -1538,8 +1564,9 @@ export function Shell({
   useEffect(() => {
     if (!taskKey) return;
     return () => {
+      const wasOpened = openedKey.current === taskKey;
       openedKey.current = null;
-      if (visibleRef.current) readTask(taskKey, false);
+      if (visibleRef.current && wasOpened) readTask(taskKey, false);
     };
   }, [taskKey, readTask]);
 
@@ -2513,7 +2540,9 @@ export function Shell({
             error.message.endsWith(NOT_OPEN_IN_VIEW)
           )
             // The guard stays set until this open has answered, as Try again stays shown till then.
-            return open(key);
+            return open(key).then((ok) => {
+              if (ok && shown.current === key) setSessionOpen(key);
+            });
         },
       )
       .finally(() => {
