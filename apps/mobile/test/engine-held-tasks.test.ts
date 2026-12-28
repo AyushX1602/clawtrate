@@ -873,20 +873,48 @@ describe("#6319: Stop and settle puts your waiting messages back in the box", ()
     expect(box().text).toBe("First of all\nOne more thing\nTyped since");
   });
 
-  it("#6319: an engine from before the read asks as before and takes nothing back", async () => {
-    const { chat, renderer, box } = await waiting("First of all");
-    const read = chat.me.client.read.bind(chat.me.client);
-    chat.me.client.read = (kind, payload) =>
+  /** An engine from before the read. */
+  const older = ({ me: { client } }: EngineChat) => {
+    const read = client.read.bind(client);
+    client.read = (kind, payload) =>
       kind === "task.waiting" ? Promise.reject(new NotAvailable()) : read(kind, payload);
+  };
+  const REFUSED = "Couldn't settle Disk space. This task is still working. Stop it first.";
+
+  it("#6319: on an engine from before the read, one that waits leaves the task as it is, and the line says why", async () => {
+    const { chat, renderer, box } = await waiting("First of all");
+    older(chat);
+    await choose(await hold(renderer, chat.key), "Stop and settle…");
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    expect(notice(renderer)).toBe(REFUSED);
+    expect(native.alerts).toEqual([]);
+    expect(chat.sent("task.archive")).toEqual([]);
+    expect(chat.sent("queued.take-back")).toEqual([]);
+    expect(box().text).toBe("Typed since");
+  });
+
+  it("#6319: on an engine from before the read, with none waiting it asks as before, and one that arrives before the answer leaves the task as it is", async () => {
+    const { chat, renderer } = await waiting();
+    older(chat);
     const asked = await stopAndSettle(renderer, chat.key);
     expect(asked.message).toBe(
       "Otto is still working on this task. Settling it will stop this run.",
     );
+    await queue(chat, "One more thing");
     await answer("Stop and settle");
-    await settle(() => chat.sent("task.archive").length === 1);
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    expect(notice(renderer)).toBe(REFUSED);
+    expect(chat.sent("task.archive")).toEqual([]);
+    expect(all(renderer, `task-${chat.key}`)).toHaveLength(1);
+  });
+
+  it("#6319: on an engine from before the read, with none waiting it settles", async () => {
+    const { chat, renderer } = await waiting();
+    older(chat);
+    await stopAndSettle(renderer, chat.key);
+    await answer("Stop and settle");
+    await settle(() => all(renderer, `task-${chat.key}`).length === 0);
     expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
-    expect(chat.sent("queued.take-back")).toEqual([]);
-    expect(box().text).toBe("Typed since");
   });
 });
 

@@ -20,7 +20,6 @@ import {
   CONNECTION_CHANGED_AFTER_SEND,
   createStore,
   gatewayStamp,
-  refusedActiveRun,
   sameStamp,
   type ArchivedList,
   type ArchivedTask,
@@ -604,19 +603,11 @@ export function useTaskActions({
 
   /**
    * The person's own messages waiting in a task on the engine, for Stop and settle to put back
-   * (#6319). Null elsewhere, and on an engine from before that read, which settles as before.
+   * (#6319). Null elsewhere. An engine from before that read refuses unless the open chat shows that
+   * none wait: settling would lose them.
    */
-  const waitingIn = async (key: string, at: GatewayStamp) => {
-    if (!engine) return null;
-    try {
-      const waiting = await send({ type: "waitingToSettle", key, stamp: at });
-      return waiting.older ? null : waiting;
-    } catch (failure) {
-      // That engine's own check, which can't see that none of them wait.
-      if (refusedActiveRun(failure)) return null;
-      throw failure;
-    }
-  };
+  const waitingIn = async (key: string, at: GatewayStamp) =>
+    engine ? send({ type: "waitingToSettle", key, stamp: at }) : null;
   /** Each ahead of the task's box, as a send that came back: words, tasks, files and quotes. */
   const putBack = async (
     key: string,
