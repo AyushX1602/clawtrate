@@ -3923,6 +3923,11 @@ export interface UsageBucketRow {
   runs: number;
   /** Of `runs`, those whose program said what they used: `tokens` sums these alone. */
   counted: number;
+  /**
+   * Of `counted`, those whose program gave a cost and no tokens: what they used in tokens is not
+   * known, and `tokens` has nothing of them. Not there when none did, nor from an older engine.
+   */
+  costOnly?: number;
   /** Of `counted`, those known to have used more than their program said. */
   partly: number;
   /**
@@ -4785,7 +4790,9 @@ export interface LivePiece {
 }
 
 export const ENGINE_PROTOCOL = 1;
-const MAX_NAME_CHARS = 256;
+export const MAX_NAME_CHARS = 256;
+/** An answer to a read longer than this is not sent; the client is told it is too large. */
+export const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 
 /**
  * `owner`: only the owner's secret gives it; a device session never has it. `work`: only a work
