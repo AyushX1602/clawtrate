@@ -109,7 +109,11 @@ export function XlsxBody({ workbook, name }: { workbook: Workbook; name: string 
       >
         {!sheet || !sheet.table.rows.length ? (
           <p className="reader-why" data-testid="xlsx-empty">
-            {!sheet || sheet.empty ? XLSX_WORDS.empty : XLSX_WORDS.blankPreview}
+            {sheet && !sheet.empty
+              ? XLSX_WORDS.blankPreview
+              : sheet?.unsaved.size
+                ? XLSX_WORDS.onlyUnsaved
+                : XLSX_WORDS.empty}
           </p>
         ) : (
           <TableView
@@ -117,6 +121,7 @@ export function XlsxBody({ workbook, name }: { workbook: Workbook; name: string 
             table={sheet.table}
             name={tabbed ? `${name}, ${sheet.name}` : name}
             sheet={sheet.name}
+            unsaved={sheet.unsaved}
             partial={sheet.table.totalRows > sheet.table.rows.length}
           />
         )}
