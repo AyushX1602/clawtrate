@@ -73,13 +73,13 @@ it("#6496: upgrading distinguishes a kept team chat, a deleted chat with only a 
       SELECT value,'lead','Review','Check totals','{}','one-task',value,1,'person',1
       FROM json_each('["chat","deleted","personal"]');
   `);
-  const read = db.prepare("SELECT team_target FROM check_ins WHERE id = ?");
+  const read = db.prepare("SELECT team_target, team_confirm_chat FROM check_ins WHERE id = ?");
   expect(JSON.parse(String(read.get("chat")!.team_target)).slice(0, 3)).toEqual([
     "chat",
     "team",
     "lead",
   ]);
-  expect(read.get("deleted")!.team_target).toBe("unconfirmed");
+  expect(read.get("deleted")).toEqual({ team_target: "unconfirmed", team_confirm_chat: null });
   expect(read.get("personal")!.team_target).toBeNull();
   expect(
     db
@@ -87,4 +87,121 @@ it("#6496: upgrading distinguishes a kept team chat, a deleted chat with only a 
     WHERE kind = 'botTeam.chat' AND status = 'accepted' AND json_extract(made_json, '$[0]') = ?`)
       .get("deleted"),
   ).toEqual({ command_id: "made" });
+});
+
+const original = {
+  id: "team",
+  leadBotId: "lead",
+  route: "open",
+  goal: "Check totals",
+  members: [
+    { botId: "lead", role: "Collect" },
+    { botId: "helper", role: "Check" },
+  ],
+};
+
+/** Same clock time for every edit. Only the sequence tells which team the routine saw. */
+function scheduled(
+  team: typeof original,
+  history:
+    | "kept"
+    | "personal"
+    | "personal saved"
+    | "personal pruned"
+    | "pruned"
+    | "unknown"
+    | "another chat"
+    | "old roles" = "kept",
+) {
+  const personal = history.startsWith("personal");
+  const opening =
+    history === "old roles"
+      ? { ...original, members: [original.members[0]!, { botId: "helper", role: "Draft" }] }
+      : original;
+  const checkIn = {
+    id: "repeat",
+    target: personal ? "new-task" : "one-task",
+    taskId: personal ? null : history === "another chat" ? "other" : "chat",
+  };
+  const task = history === "personal saved" ? "'solo'" : personal ? "NULL" : "'chat'";
+  const db = upgrade(`
+    INSERT INTO bots(id,name,picture_json,agent,permissions,created_at,status)
+      VALUES ('lead','Lead','null','codex','full',0,'ready'),
+             ('helper','Helper','null','codex','full',0,'ready');
+    INSERT INTO tasks(id,bot_id,title,status,created_at,updated_at,last_sequence)
+      VALUES ('chat','lead','Review','idle',1,1,0);
+    INSERT INTO bot_teams(id,name,lead_bot_id,route,goal,revision)
+      VALUES ('team','Renamed','lead','open','Check totals',3);
+    INSERT INTO bot_team_members(team_id,bot_id,role,position)
+      VALUES ('team','lead','Collect',0),('team','helper','Check',1);
+    INSERT INTO bot_team_chats(task_id,team_id,route,members_json)
+      VALUES ('chat','team','open','${JSON.stringify(opening.members)}');
+    INSERT INTO receipts(command_id,kind,accepted_at,result_sequence,status,made_json)
+      VALUES ('made','botTeam.chat',1,1,'accepted','["chat"]');
+    INSERT INTO events(event_id,command_id,kind,occurred_at,payload_json)
+      VALUES ('opened','made','botTeam.created',1,'${JSON.stringify({ team: opening })}'),
+             ('changed','made','botTeam.changed',1,'${JSON.stringify({ team })}'),
+             ('scheduled','made','checkin.created',1,'${JSON.stringify({ checkIn })}'),
+             ('restored','made','botTeam.changed',1,'${JSON.stringify({ team: original })}');
+    INSERT INTO check_ins(id,bot_id,name,text,schedule_json,target,task_id,enabled,made_by,created_at,started_by_task)
+      VALUES ('repeat','lead','Review','Check totals','{}','one-task',${task},1,'bot',1,'chat');
+    ${history.endsWith("pruned") ? "DELETE FROM events WHERE sequence <= 2;" : ""}
+    ${history === "unknown" || history === "personal pruned" ? "DELETE FROM events;" : ""}
+  `);
+  if (history === "personal saved")
+    expect(
+      db.prepare("SELECT value FROM meta WHERE key='routine-first-task:repeat'").get(),
+    ).toEqual({ value: "solo" });
+  return db
+    .prepare("SELECT team_target, team_confirm_chat FROM check_ins WHERE id='repeat'")
+    .get()!;
+}
+
+const edits: [string, Partial<typeof original>][] = [
+  ["role", { members: [original.members[0]!, { botId: "helper", role: "Draft" }] }],
+  ["member", { members: [original.members[0]!, { botId: "other", role: "Check" }] }],
+  ["lead", { leadBotId: "helper" }],
+  ["route", { route: "lead" }],
+  ["goal", { goal: "Write totals" }],
+];
+it.each(edits)(
+  "#6496: restoring the opening %s after scheduling cannot confirm a different team on upgrade",
+  (_, patch) => {
+    expect(scheduled({ ...original, ...patch })).toEqual({
+      team_target: "unconfirmed",
+      team_confirm_chat: JSON.stringify(["chat", "team"]),
+    });
+  },
+);
+
+it("#6496: a name change keeps a proven destination, but a missing revision cannot confirm it", () => {
+  for (const history of ["kept", "old roles"] as const) {
+    const row = scheduled(original, history);
+    expect(JSON.parse(String(row.team_target))[0]).toBe("chat");
+    expect(row.team_confirm_chat).toBeNull();
+  }
+  expect(scheduled(original, "pruned")).toEqual({
+    team_target: "unconfirmed",
+    team_confirm_chat: JSON.stringify(["chat", "team"]),
+  });
+});
+
+it("#6496: a missing or different original chat cannot be offered for confirmation", () => {
+  for (const history of ["unknown", "another chat"] as const)
+    expect(scheduled(original, history)).toEqual({
+      team_target: "unconfirmed",
+      team_confirm_chat: null,
+    });
+});
+
+it("#6496: a fresh-task schedule made from a team chat and changed to reuse its first future task stays personal", () => {
+  for (const history of ["personal", "personal pruned"] as const)
+    expect(scheduled(original, history)).toEqual({ team_target: null, team_confirm_chat: null });
+});
+
+it("#6496: a fresh-task routine that already saved its first solo task keeps it on upgrade", () => {
+  expect(scheduled(original, "personal saved")).toEqual({
+    team_target: null,
+    team_confirm_chat: null,
+  });
 });

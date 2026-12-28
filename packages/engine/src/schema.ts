@@ -2458,9 +2458,10 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // deleted. Compare the material fields, not the team's name or its edit counter.
     sql: `
       ALTER TABLE check_ins ADD COLUMN team_target TEXT;
+      ALTER TABLE check_ins ADD COLUMN team_confirm_chat TEXT;
       ALTER TABLE check_ins ADD COLUMN team_hold TEXT CHECK (team_hold IN ('team', 'team-lost'));
       CREATE VIEW team_routine_chats AS
-        SELECT c.task_id, t.removed_at,
+        SELECT c.task_id, t.removed_at, t.revision,
           json_array(c.task_id, c.team_id, t.lead_bot_id, t.route, t.goal,
             a.person_id, p.role, (
               SELECT json_group_array(json_array(m.bot_id, m.role, b.created_at, b.works_on)
@@ -2488,19 +2489,38 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       -- Older schedules remember the chat, not a team revision. Never ratify a different
       -- roster on upgrade, or an earlier fallback to another task.
       UPDATE check_ins AS i SET team_target = CASE
-        WHEN i.task_id = c.task_id AND c.matches AND c.original_roles THEN c.destination
+        WHEN i.task_id = c.task_id AND c.matches AND (c.revision > 1 OR c.original_roles)
+          THEN c.destination
         ELSE 'unconfirmed' END
       FROM team_routine_chats c
-      WHERE i.target = 'one-task' AND c.task_id =
+      -- A bot can schedule fresh tasks from a team chat. Switching to one task
+      -- before the first run leaves no destination. The origin alone is not one.
+      WHERE i.target = 'one-task' AND i.task_id IS NOT NULL AND c.task_id =
         CASE WHEN i.made_by = 'bot' THEN i.started_by_task ELSE i.task_id END;
 
       -- Deleting a task or purging a removed team drops its chat row. The creation
       -- receipt still identifies a team chat even after its events have been pruned.
       UPDATE check_ins SET team_target = 'unconfirmed'
-      WHERE target = 'one-task' AND team_target IS NULL AND
+      WHERE target = 'one-task' AND task_id IS NOT NULL AND team_target IS NULL AND
         CASE WHEN made_by = 'bot' THEN started_by_task ELSE task_id END IN
           (SELECT json_extract(made_json, '$[0]') FROM receipts
             WHERE kind = 'botTeam.chat' AND status = 'accepted');
+
+      -- A fresh-task routine may already have saved its first personal task after
+      -- switching to one task. Preserve the creation evidence before it is pruned.
+      INSERT OR IGNORE INTO meta(key, value)
+      SELECT 'routine-first-task:' || i.id, i.task_id
+      FROM events e JOIN check_ins i ON i.id = json_extract(e.payload_json, '$.checkIn.id')
+      WHERE e.kind = 'checkin.created' AND json_extract(e.payload_json, '$.checkIn.target') = 'new-task'
+        AND json_extract(e.payload_json, '$.checkIn.taskId') IS NULL
+        AND i.made_by = 'bot' AND i.team_target = 'unconfirmed' AND i.task_id <> i.started_by_task
+        AND NOT EXISTS (SELECT 1 FROM bot_team_chats WHERE task_id = i.task_id)
+        AND NOT EXISTS (SELECT 1 FROM receipts WHERE kind = 'botTeam.chat' AND status = 'accepted'
+          AND json_extract(made_json, '$[0]') = i.task_id);
+      UPDATE check_ins AS i SET team_target = NULL
+      WHERE team_target = 'unconfirmed' AND EXISTS (
+        SELECT 1 FROM meta WHERE key = 'routine-first-task:' || i.id AND value = i.task_id
+      );
 
       -- A brief can already have replaced its task. Its creation event, or an older
       -- run, can still name the original team chat. Do not bless the replacement.
@@ -2517,24 +2537,50 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       FROM originals o JOIN chats c ON c.task_id = o.task_id
       WHERE i.id = o.id AND i.target = 'one-task' AND i.task_id IS NOT o.task_id;
 
-      -- Chats keep roles but not the goal. For revised teams compare the goal at
-      -- creation by sequence, including edits at the same clock time. A rename is safe.
+      -- A chat's opening roles may differ from the ones in force at scheduling.
+      -- For an edited team, compare the last complete team event before the schedule,
+      -- even when several edits shared a clock time. Missing history proves nothing.
       WITH made AS (
-        SELECT sequence, json_extract(payload_json, '$.checkIn.id') AS id
+        SELECT sequence, json_extract(payload_json, '$.checkIn.id') AS id,
+          json_extract(payload_json, '$.checkIn.taskId') AS task_id
         FROM events WHERE kind = 'checkin.created'
+          AND json_extract(payload_json, '$.checkIn.target') = 'one-task'
       ), revisions AS MATERIALIZED (
         SELECT sequence, json_extract(payload_json, '$.team.id') AS team_id,
-          json_extract(payload_json, '$.team.goal') AS goal
+          json_extract(payload_json, '$.team') AS team
         FROM events WHERE kind IN ('botTeam.created', 'botTeam.changed')
       )
       UPDATE check_ins AS i SET team_target = 'unconfirmed'
       FROM bot_team_chats c JOIN bot_teams t ON t.id = c.team_id
       WHERE i.task_id = c.task_id AND i.team_target IS NOT NULL AND t.revision > 1
         AND NOT coalesce((
-          SELECT r.goal IS t.goal FROM revisions r JOIN made ON made.id = i.id
+          SELECT made.task_id = c.task_id
+            AND json_extract(r.team, '$.leadBotId') = t.lead_bot_id
+            AND json_extract(r.team, '$.route') = t.route
+            AND json_type(r.team, '$.goal') IS NOT NULL
+            AND json_extract(r.team, '$.goal') IS t.goal
+            AND json_array_length(r.team, '$.members') =
+              (SELECT count(*) FROM bot_team_members WHERE team_id = t.id)
+            AND NOT EXISTS (
+              SELECT 1 FROM json_each(r.team, '$.members') AS member
+              LEFT JOIN bot_team_members m ON m.team_id = t.id AND m.position = member.key
+              WHERE m.bot_id IS NOT json_extract(member.value, '$.botId')
+                OR m.role IS NOT json_extract(member.value, '$.role')
+            )
+          FROM revisions r JOIN made ON made.id = i.id
           WHERE r.team_id = t.id AND r.sequence < made.sequence
           ORDER BY r.sequence DESC LIMIT 1
         ), 0);
+
+      -- Only a known, surviving original chat can be offered for confirmation.
+      -- Remember its identity separately. It grants no permission to run.
+      UPDATE check_ins AS i SET team_confirm_chat = json_array(c.task_id, c.team_id)
+      FROM events e JOIN bot_team_chats c ON c.task_id = json_extract(e.payload_json, '$.checkIn.taskId')
+        JOIN tasks a ON a.id = c.task_id JOIN bot_teams t ON t.id = c.team_id
+      WHERE e.kind = 'checkin.created' AND json_extract(e.payload_json, '$.checkIn.id') = i.id
+        AND json_extract(e.payload_json, '$.checkIn.target') = 'one-task'
+        AND i.team_target = 'unconfirmed' AND i.task_id = c.task_id AND t.removed_at IS NULL
+        AND (i.made_by <> 'bot' OR i.started_by_task = c.task_id);
     `,
   },
   {
