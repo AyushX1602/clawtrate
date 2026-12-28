@@ -112,8 +112,9 @@ import {
   readDraftApp,
   returnDraftApp,
   writeDraftApp,
+  onUnkept,
   unkeptDrafts,
-  writeDraft,
+  writeEntry,
 } from "./kept-drafts.ts";
 import { asPressed, cameBack, inOrder } from "./came-back.ts";
 import {
@@ -193,9 +194,9 @@ import {
   draftAnswers,
   keptAnswers,
   MEANT_WORDS,
-  moveDraftAnswers,
   setDraftAnswers,
   storeDraftAnswers,
+  together,
   useDraftAnswers,
 } from "./draft-answers.ts";
 import {
@@ -463,7 +464,10 @@ export function followDraft(
   const others = othersWords(was);
   if (answers !== null) putAside(was, others);
   const mine = { text: answers === null ? joined(box.text, others) : box.text, handTo: box.handTo };
-  const othersMeant = others.trim() === "" ? draftAnswers(was) : keptAnswers(was);
+  // What all of it is for in one draft, read before any of it moves.
+  const own = together(draftAnswers(was), ...(others.trim() === "" ? [] : [keptAnswers(was)]));
+  if (holds(there)) theirs.push(draftAnswers(now));
+  const meant = together(own, ...theirs);
   if (holds(there)) {
     markArrived(was);
   } else if (!moveKept(was, now)) {
@@ -471,8 +475,7 @@ export function followDraft(
     arrivedAt.set(now, was);
     movePrivate(now, was);
     // As one draft there, and in this window whatever storage does.
-    writeWords(was, mine.text, { answers, ...mixed });
-    if (othersMeant !== draftAnswers(was)) setDraftAnswers(was, null);
+    writeWords(was, mine.text, { answers, ...mixed, meant: own });
     writeDraftHandTo(was, box.handTo);
     writeDraftChips(was, box.chips);
     writeDraftTasks(was, box.tasks);
@@ -481,7 +484,7 @@ export function followDraft(
   }
   arrivedAt.set(was, now);
   // What went there of a draft that holds a secret answer is what is set aside from it.
-  if (answers !== null && !holds(there)) writeDraft(now, "", false, earlierWords(was));
+  if (answers !== null && !holds(there)) writeEntry(now, "", false, earlierWords(was), own);
   // Taken away first: a full store has room for a draft once, not twice.
   moveEarlier(was, now);
   letGoTyped(was);
@@ -489,7 +492,7 @@ export function followDraft(
     if (box.text) returnDraftApp(now, box.app ?? undefined);
     writeDraftApp(was, null);
   } else if (box.app !== readDraftApp(now)) writeDraftApp(now, box.app);
-  writeDraft(was, "");
+  writeEntry(was, "", false, "", null);
   writeDraftHandTo(was, null);
   writeDraftChips(was, []);
   writeDraftTasks(was, []);
@@ -511,9 +514,8 @@ export function followDraft(
     putAside(now, both.typed);
     text = there.text;
   }
-  writeWords(now, text, { answers, ...mixed, at });
-  if (holds(there)) theirs.push(draftAnswers(now));
-  moveDraftAnswers(was, now, [...theirs, othersMeant]);
+  writeWords(now, text, { answers, ...mixed, at, meant });
+  setDraftAnswers(was, null);
   writeDraftHandTo(now, alone ? mine.handTo : both.handTo);
   const added = box.chips.filter(
     (chip) => !there.chips.some((each) => each.insert === chip.insert),
@@ -609,10 +611,9 @@ export function keepTakenBack(
   else if (kept.typed !== typed.text) writeWords(home, kept.typed, { answers: null });
   const front = kept.typed.trim() ? `${kept.refused}\n\n` : kept.refused;
   writeWords(home, kept.typed.trim() ? front + kept.typed : front, {
-    ...{ answers: null, message: true },
+    ...{ answers: null, message: true, meant: null },
     at: { from: 0, to: front.length },
   });
-  setDraftAnswers(home, null);
   writeDraftHandTo(home, kept.handTo);
   writeDraftTasks(home, [...new Set([...(back.links ?? []), ...readDraftTasks(home)])]);
   const task = home.slice(home.indexOf("|") + 1);
@@ -1117,6 +1118,9 @@ export function Composer({
   }, []);
   const [text, setTextState] = useState(() => readDraft(draftKey));
   const diskFull = useDraftsFull();
+  // The browser's storage refused these words: a restart brings back what is kept there still.
+  const isRefused = () => unkeptDrafts().get(draftKey) === Infinity;
+  const wordsUnkept = useSyncExternalStore(onUnkept, isRefused, isRefused);
   const [restoredApp, setRestoredApp] = useState(() => readDraftApp(draftKey));
   const [sentApp, setSentApp] = useState<string>();
   const besideApp = appId !== sentApp ? appId : undefined;
@@ -1147,7 +1151,6 @@ export function Composer({
       if ((!next && !how.message) || how.sent !== undefined) writeDraftApp(home, null);
       else if (appId && readDraftApp(home) === null)
         writeDraftApp(home, how.message ? "" : (restoredApp ?? besideApp ?? ""));
-      storeDraftAnswers(home);
       draftWritten(home);
     },
     [homeToWrite, appId, besideApp, restoredApp],
@@ -1333,12 +1336,13 @@ export function Composer({
     const home = homeToWrite();
     // With what another window keeps there, which may hold that message too.
     const others = othersWords(home);
+    const meant = together(draftAnswers(home), ...(others === "" ? [] : [keptAnswers(home)]));
     setText("", { answers: null });
     let earlier = takeEarlier(home);
     if (`\n${others}\n`.includes(`\n${earlier}\n`)) earlier = others;
     else if (others !== "") earlier = joined(earlier, others);
     if (earlier === "") return;
-    setText(earlier, { answers: null });
+    setText(earlier, { answers: null, meant });
     caretAt.current = earlier.length;
   }, [homeToWrite, setText]);
   useLayoutEffect(() => {
@@ -1520,10 +1524,15 @@ export function Composer({
       words: string,
       from: "engine edit" | "gateway edit" | "failed send" | "gone chip",
       answers: string | null = null,
+      // What came back was no answer, so what it is in the box with now isn't one either.
+      meant: string | null = null,
     ) => {
       const current = readDraft(draftHome(draftNow.current));
-      const put = (text: string, from: number, to: number) =>
-        setText(text, { answers, ...(answers === null && { message: true }), at: { from, to } });
+      const put = (text: string, start: number, to: number) =>
+        setText(text, {
+          ...{ answers, at: { from: start, to } },
+          ...(answers === null && { message: true, ...(from !== "gone chip" && { meant }) }),
+        });
       if (!current.trim()) {
         // What is typed next goes on after the name put back, not into it.
         const back = from === "gone chip" ? `${words} ` : words;
@@ -1539,9 +1548,6 @@ export function Composer({
         dictatedAt.current = { ...at, start: start + prefix.length, end: end + prefix.length };
         put(prefix + current, 0, prefix.length);
       }
-      // What came back was no answer, so what it is in the box with now isn't one either.
-      if (answers === null && from !== "gone chip")
-        setDraftAnswers(draftHome(draftNow.current), null);
     },
     [setText],
   );
@@ -1551,6 +1557,7 @@ export function Composer({
       meant: Parameters<typeof givenBack>[0],
       from: Parameters<typeof restoreWords>[1],
       answers: string | null = null,
+      question: string | null = null,
     ) => {
       const home = draftHome(draftNow.current);
       const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
@@ -1564,7 +1571,7 @@ export function Composer({
         const { length } = back.refused;
         dictatedAt.current = { ...dictatedAt.current, start: length, end: length };
         setText(back.refused, { answers, at: { from: 0, to: length } });
-      } else restoreWords(back.refused, from, answers);
+      } else restoreWords(back.refused, from, answers, question);
       setHandTo(back.handTo);
     },
     [restoreWords, setText, setHandTo],
@@ -1696,8 +1703,12 @@ export function Composer({
       const { start, end } = dictatedAt.current;
       dictatedAt.current = { ...dictatedAt.current, start: moved(start), end: moved(end) };
       const to = back.from + back.text.length - box.length;
-      setText(back.text, { answers: null, message: true, at: { from: back.from, to } });
-      setDraftAnswers(home, null);
+      setText(back.text, {
+        answers: null,
+        message: true,
+        at: { from: back.from, to },
+        meant: null,
+      });
     },
     [setText],
   );
@@ -1829,7 +1840,10 @@ export function Composer({
       const draft = readDraft(home);
       const placed = placeWords(draft, start, end, words);
       // Said as no answer, it holds a secret one in the box back.
-      const how: Written = { answers, ...(answers === null && { mixed: true }) };
+      const how: Written = {
+        ...{ answers, ...(answers === null && { mixed: true }) },
+        ...(draft.trim() === "" && { meant: begun }),
+      };
       placing.current = how;
       // Before the edit, which may be drawn at once: left for a later drawing, it would move the caret
       // back from what is typed next.
@@ -1841,7 +1855,6 @@ export function Composer({
       }
       placing.current = null;
       if (readDraft(home) !== placed.text) setText(placed.text, how);
-      if (draft.trim() === "") setDraftAnswers(home, begun);
     },
     [setText],
   );
@@ -1887,10 +1900,10 @@ export function Composer({
       draftAnew(home);
       const { answers, begun } = at.current;
       const there = draftAnswers(home);
-      writeWords(home, text, { answers, ...(answers === null && { mixed: true }) });
       // Beside words that aren't this box's, they are an answer only where both are, to one question.
-      const meant = placed || there === begun ? there : null;
-      setDraftAnswers(home, draft.trim() === "" ? begun : meant);
+      const beside = placed ? there : together(there, begun);
+      const meant = draft.trim() === "" ? begun : beside;
+      writeWords(home, text, { answers, ...(answers === null && { mixed: true }), meant });
       draftWritten(home);
       if (unsure) sayWhy(home, checkDictated(replacedIn(home, draft, at.current)));
     };
@@ -2102,8 +2115,8 @@ export function Composer({
       boxEmptied(draftKey, boxAsks);
       // The menu's choice was for the words that are gone. One in place of a secret stays.
       if (boxAsks !== null) setQueueFor((current) => (current === boxAsks ? null : current));
-    } else boxBegun(draftKey);
-  }, [boxEmpty, boxAsks, meantFor, draftKey]);
+    } else boxBegun(draftKey, text);
+  }, [boxEmpty, boxAsks, meantFor, draftKey, text]);
   useLayoutEffect(() => () => boxLeft(draftKey), [draftKey]);
   // What the words the box was emptied of were for: Undo brings that back with them.
   const stood = useRef<{ text: string; meant: string | null } | null>(null);
@@ -2115,20 +2128,19 @@ export function Composer({
       stood.current = null;
     }
   }, [boxEmpty, text, meantFor]);
-  const undoEmptied = (words: string) => {
+  const undoEmptied = (words: string): Pick<Written, "meant"> => {
     const all = emptied.current;
-    if (all.size === 0) return;
+    if (all.size === 0) return {};
     // Emptied letter by letter, all of them are back at once, and nothing names them.
     const [first = null, ...others] = all.values();
     const shared = others.every((each) => each === first) ? first : null;
-    setDraftAnswers(homeToWrite(), all.get(words) ?? (all.has(words) ? null : shared));
+    return { meant: all.get(words) ?? (all.has(words) ? null : shared) };
   };
   /** The person says that the words in the box are the answer after all. */
   const makeAnswer = () => {
     setQueueFor(null);
     // With these words, as another window may keep its own there by now.
-    setText(text, { answers: null });
-    setDraftAnswers(homeToWrite(), boxAsks);
+    setText(text, { answers: null, meant: boxAsks });
   };
   /** And sends them as that. What can't go stays in the box, as the answer. */
   const sendAnswer = () => {
@@ -2521,9 +2533,9 @@ export function Composer({
           const answers = question.questions.some((each) => each.secret) ? question.id : null;
           const now = draftHome(draftNow.current);
           const alone = readDraft(now).trim() === "" || draftAnswers(now) === question.id;
-          restoreMeant({ text: words, handTo: null }, "failed send", answers);
           // Any other is its answer still, unless words for something else are in the box by now.
-          if (answers === null && alone) setDraftAnswers(now, question.id);
+          const meant = alone ? question.id : null;
+          restoreMeant({ text: words, handTo: null }, "failed send", answers, meant);
           onNotice({ title: "Couldn't send this answer.", reason: failed, back: true });
         }
         return;
@@ -4533,9 +4545,9 @@ export function Composer({
             </p>
           )}
           {readingRefused && <p className="attachments-note">{readingRefused}</p>}
-          {diskFull && text !== "" && secret === null && (
+          {(diskFull || wordsUnkept) && text !== "" && secret === null && (
             <p className="attachments-note" role="status">
-              {unkeptNote("full")}
+              {unkeptNote(diskFull ? "full" : "other")}
             </p>
           )}
           {dictating.phase !== "off" && (
@@ -4595,9 +4607,9 @@ export function Composer({
                   answers: secretNow.current,
                   // Undo or Redo.
                   ...(how?.startsWith("history") && wereSecret.current.get(value)),
+                  ...(boxEmpty && how?.startsWith("history") && undoEmptied(value)),
                   at: over !== null && over <= caret ? { from: over, to: caret } : undefined,
                 });
-                if (boxEmpty && how?.startsWith("history")) undoEmptied(value);
                 watchCaret(value, caret);
               }}
               onSelect={(event) => {
