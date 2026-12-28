@@ -1239,6 +1239,39 @@ describe("#6427: a routine another app changed", () => {
     });
   });
 
+  it.each(["before its write", "as it is read back"])(
+    "#6427: a save whose connection comes back without guards %s is saved, and asks about no change",
+    async (when) => {
+      let older = false;
+      const { me, shown } = await twoApps({
+        reshape(frame) {
+          if (!older) return;
+          if (frame.t === "welcome") delete frame.routineGuards;
+          if (frame.t === "answer") delete (frame.value as { changeId?: string } | null)?.changeId;
+        },
+      });
+      const mine = await shown(me);
+      await me.apply({ type: "refreshRoutines" });
+      const written = () => sentOf(me, "checkin.update").length > 0;
+      const release = holdReads(me);
+      const isRead = me.hold.when!;
+      me.hold.when = (frame) => (when === "before its write" || written()) && isRead(frame);
+      const saving = save(me, mine, { name: "Evening check" });
+      await expect.poll(() => me.hold.frames.length).toBeGreaterThan(0);
+      expect(written()).toBe(when !== "before its write");
+      me.sockets.at(-1)!.socket.terminate();
+      await until(me.client, (state) => state.connection.status === "reconnecting");
+      older = true;
+      release();
+      me.clock.advance(RETRY_FIRST_MS);
+      expect(await saving).toMatchObject({ status: "saved", routine: { name: "Evening check" } });
+      expect(me.client.state.connection.routineGuards).toBe(false);
+      expect(
+        sentOf(me, "checkin.update").map((frame) => "ifChange" in (frame.payload as object)),
+      ).toEqual([when !== "before its write"]);
+    },
+  );
+
   it("#6427: an engine that doesn't know guards still saves and deletes, with no guard sent", async () => {
     const { me, other, id, shown } = await twoApps({
       reshape(frame) {

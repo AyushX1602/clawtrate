@@ -873,7 +873,8 @@ export const ROUTINE_COMMANDS = {
     const held = notSent(client, command.stamp, "canManage");
     if (held !== null) return held;
     const { expected } = command;
-    const guards = client.state.connection.routineGuards === true;
+    // Asked again after each read: one can end on a later welcome, from an engine without guards.
+    const guards = () => client.state.connection.routineGuards === true;
     let mine = expected.change;
     try {
       const current = await readOne(client, command.id);
@@ -881,11 +882,11 @@ export const ROUTINE_COMMANDS = {
       if (moved !== null) return moved;
       if (current === null) return { status: "deleted" };
       const routine = routineOf(current);
-      if (!sameFields(fieldsOf(routine), expected) || (guards && routine.change !== mine))
+      if (!sameFields(fieldsOf(routine), expected) || (guards() && routine.change !== mine))
         return { status: "conflict", current: routine };
       const payload = checkInFields(command.edit, changedFields(command.original, command.edit));
       // A routine the engine named no change for takes no guard: it would refuse any.
-      const guard = guards && mine !== undefined ? { ifChange: mine } : {};
+      const guard = guards() && mine !== undefined ? { ifChange: mine } : {};
       if (Object.keys(payload).length > 0)
         [mine] = (
           await client.command("checkin.update", { checkInId: command.id, ...payload, ...guard })
@@ -897,7 +898,7 @@ export const ROUTINE_COMMANDS = {
     }
     const back = await readBack(client, command.id);
     // Changed again since this write: theirs is newer, and not what was saved.
-    return guards && back.status === "saved" && back.routine.change !== mine
+    return guards() && back.status === "saved" && back.routine.change !== mine
       ? changedSince(back)
       : back;
   },

@@ -1,6 +1,13 @@
 import { gatewayStamp, type ClawtrateState, type Routine } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
-import { Modal, ScrollView, useWindowDimensions, View } from "react-native";
+import { type ComponentRef, useEffect, useRef, useState } from "react";
+import {
+  AccessibilityInfo,
+  Modal,
+  type Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
 import { notSentDelete } from "../../../../packages/ui/src/routines/refusals.ts";
 import {
@@ -54,6 +61,11 @@ export function DeleteRoutineSheet({
       mounted.current = false;
     };
   }, []);
+  const cancelButton = useRef<ComponentRef<typeof Pressable>>(null);
+  useEffect(() => {
+    if (askedAgain && cancelButton.current)
+      AccessibilityInfo.sendAccessibilityEvent(cancelButton.current, "focus");
+  }, [askedAgain, asked]);
 
   const needsCheck = status === "unknown" || status === "checking";
   const last = deleteLastRunLine(asked, now);
@@ -243,6 +255,7 @@ export function DeleteRoutineSheet({
                   <>
                     <Button
                       testID="routine-delete-cancel"
+                      ref={cancelButton}
                       label="Cancel"
                       large={stack}
                       disabled={status === "deleting"}

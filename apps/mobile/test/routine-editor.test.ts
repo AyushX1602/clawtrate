@@ -41,6 +41,7 @@ vi.mock("react-native", async () => ({
     addEventListener: () => ({ remove: () => {} }),
     announceForAccessibilityWithOptions: vi.fn(),
     isReduceMotionEnabled: async () => true,
+    sendAccessibilityEvent: vi.fn(),
   },
   AppState: {
     currentState: "active",
@@ -194,7 +195,11 @@ async function render(state: ClawtrateState, id: string | null = null, shape?: W
   );
   await act(async () => {
     if (view) view.update(content);
-    else view = create(content);
+    else
+      view = create(content, {
+        createNodeMock: ({ type, props }) =>
+          type === "Pressable" ? { testID: (props as { testID?: string }).testID } : null,
+      });
   });
 }
 
@@ -552,6 +557,7 @@ it("F-352: a refused delete shows the scrubbed reason and stays open", async () 
 
 it("#6427: Delete is held to the version the sheet showed, and one changed since is asked about again with its new name", async () => {
   vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mockClear();
+  vi.mocked(AccessibilityInfo.sendAccessibilityEvent).mockClear();
   const shown = { ...initialRoutine, change: "change-1" };
   const renamed = { ...shown, name: "Evening notes", change: "change-2" };
   send.mockImplementation(async (command) => {
@@ -563,6 +569,7 @@ it("#6427: Delete is held to the version the sheet showed, and one changed since
   const state = fixture({ admin: true, routines: [shown] });
   await render({ ...state, connection: { ...state.connection, routineGuards: true } }, shown.id);
   await press("routine-delete");
+  expect(AccessibilityInfo.sendAccessibilityEvent).not.toHaveBeenCalled();
   await press("routine-delete-confirm");
 
   // Kept, and nothing says it was deleted: the sheet asks again about the routine as it is now.
@@ -571,6 +578,9 @@ it("#6427: Delete is held to the version the sheet showed, and one changed since
     "This routine changed. Check it before deleting it.",
   );
   expect(textOf(allById("routine-delete-title")[0]!)).toBe("Delete Evening notes?");
+  expect(vi.mocked(AccessibilityInfo.sendAccessibilityEvent).mock.calls).toEqual([
+    [{ testID: "routine-delete-cancel" }, "focus"],
+  ]);
   expect(onBack).not.toHaveBeenCalled();
   expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalled();
 
