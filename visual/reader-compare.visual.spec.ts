@@ -200,6 +200,43 @@ for (const size of [WIDE, PHONE]) {
       await expect(table.locator("tbody tr").first()).toContainText('Price "2" → "1"');
     });
 
+    test("#6367: a very long column heading leaves the changed rows in view", async ({ page }) => {
+      const heading = `SKU ${"of the spring price list ".repeat(200)}end`;
+      const text = csv.text.replace("SKU", heading);
+      await openPair(page, { ...csv, text }, { ...csv, name: "after.csv", text: `${text}\nD,new` });
+      await compareWith(page);
+      await choice(page, 0).click();
+      const comparison = reader(page).getByTestId("compare");
+      await pickFrom(comparison.getByRole("button", { name: /^Match rows by/ }), heading);
+      const table = comparison.locator(".artifact-table");
+      await expect(table.getByRole("columnheader", { name: heading, exact: true })).toBeVisible();
+      await expect(table.getByText("Added · row 5")).toBeInViewport({ ratio: 1 });
+    });
+
+    test("#6367: paging by keyboard keeps focus on a control that still works", async ({
+      page,
+    }) => {
+      const report = (price: number) =>
+        ["SKU,Price", ...Array.from({ length: 26 }, (_, i) => `${i + 1},${price}`)].join("\n");
+      await openPair(
+        page,
+        { ...csv, text: report(1) },
+        { ...csv, name: "after.csv", text: report(2) },
+      );
+      await compareWith(page);
+      await choice(page, 0).click();
+      const comparison = reader(page).getByTestId("compare");
+      await pickFrom(comparison.getByRole("button", { name: /^Match rows by/ }), "SKU");
+      const previous = comparison.getByRole("button", { name: "Previous", exact: true });
+      const next = comparison.getByRole("button", { name: "Next", exact: true });
+      await next.press("Enter");
+      await expect(next).toBeDisabled();
+      await expect(previous).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(previous).toBeDisabled();
+      await expect(next).toBeFocused();
+    });
+
     test("#6367: the open file is identifiable after swapping reports with the same name", async ({
       page,
     }) => {

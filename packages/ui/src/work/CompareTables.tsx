@@ -1,4 +1,5 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Select } from "../bots/parts.tsx";
 import { countWords } from "./compare.ts";
 import { compareTables, shownValue } from "./table-compare.ts";
@@ -20,6 +21,14 @@ export function CompareTables({
   const [start, setStart] = useState(0);
   const result = useMemo(() => compareTables(first, second, key), [first, second, key]);
   const changes = result && typeof result !== "string" ? result.changes : [];
+  const page = (to: number, pressed: HTMLButtonElement) => {
+    flushSync(() => setStart(to));
+    // A disabled button drops keyboard focus: at either end, the other one takes it.
+    if (pressed.disabled)
+      pressed.parentElement
+        ?.querySelector<HTMLButtonElement>("button:enabled")
+        ?.focus({ preventScroll: true });
+  };
   return (
     <>
       <div className="chart-controls">
@@ -60,7 +69,11 @@ export function CompareTables({
           <table aria-label="Row changes">
             <thead>
               <tr>
-                <th>{key}</th>
+                <th>
+                  <div className="compare-key" title={key}>
+                    {key}
+                  </div>
+                </th>
                 <th>Change</th>
                 {first.columns > 1 && <th>Values</th>}
               </tr>
@@ -102,7 +115,7 @@ export function CompareTables({
             type="button"
             className="button"
             disabled={!start}
-            onClick={() => setStart(start - PAGE)}
+            onClick={(event) => page(start - PAGE, event.currentTarget)}
           >
             Previous
           </button>
@@ -113,7 +126,7 @@ export function CompareTables({
             type="button"
             className="button"
             disabled={start + PAGE >= changes.length}
-            onClick={() => setStart(start + PAGE)}
+            onClick={(event) => page(start + PAGE, event.currentTarget)}
           >
             Next
           </button>
