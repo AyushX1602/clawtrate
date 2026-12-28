@@ -50,7 +50,8 @@ function startOfDay(ms: number): number {
 function addDays(ms: number, days: number): number {
   const date = new Date(ms);
   date.setDate(date.getDate() + days);
-  return date.getTime();
+  // A day whose midnight the clocks skip starts at 1:00, and the day after it at midnight again.
+  return startOfDay(date.getTime());
 }
 
 /** "Today", else the day's whole name. */
@@ -183,10 +184,13 @@ export function Calendar({
     days === 3 ? columns : Array.from({ length: 7 }, (_, index) => addDays(weekOf(cursor), index));
   const from = strip[0]!;
   const to = addDays(strip.at(-1)!, 1);
-  const revision = routines.map((each) => `${each.id}:${each.lastRunAt}`).join(",");
+  const revision = routines
+    .map((each) => `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitingSessionKey}`)
+    .join(",");
   const bridge = useBridge();
   const { workMachines } = useClawtrateState();
-  // Read again for other dates, another engine's routines or bot, or as routines run.
+  // Read again for other dates, another engine's routines or bot, or as routines run and
+  // their runs end or wait for an answer.
   const readKey = `${gateway}:${botId ?? ""}:${from}:${to}:${revision}`;
   const [recorded, retry] = useKeyedRead(readKey, () =>
     bridge.invoke({ type: "readCalendarRuns", from, to, ...(botId === null ? {} : { botId }) }),

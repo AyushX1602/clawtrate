@@ -14,23 +14,33 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import type * as RoutineReads from "../src/routines/read.ts";
 import { Editor } from "../src/routines/Editor.tsx";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { act, create, setUpRailWorld, type Renderer } from "./rail-harness.ts";
 
 // The calendar's read answers with what a test gives, an Error as a failed read; any other read
-// stays loading. Every read's command is kept.
-const reads = vi.hoisted(() => ({ calendar: undefined as unknown, sent: [] as BridgeCommand[] }));
-vi.mock("../src/routines/read.ts", () => ({
-  useKeyedRead: (key: string | null, read: () => Promise<unknown>) => {
-    if (key === null) return [{ status: "loading" }, () => {}];
-    const before = reads.sent.length;
-    void read();
-    const value = reads.sent[before]?.type === "readCalendarRuns" ? reads.calendar : undefined;
-    if (value instanceof Error) return [{ status: "error", error: value.message }, () => {}];
-    return [value === undefined ? { status: "loading" } : { status: "ready", value }, () => {}];
-  },
+// stays loading. Every read's command is kept. With `keyed`, the bridge answers and the real hook
+// decides when to read again.
+const reads = vi.hoisted(() => ({
+  calendar: undefined as unknown,
+  sent: [] as BridgeCommand[],
+  keyed: false,
 }));
+vi.mock("../src/routines/read.ts", async (actual) => {
+  const real = await actual<typeof RoutineReads>();
+  return {
+    useKeyedRead: (key: string | null, read: () => Promise<unknown>) => {
+      if (reads.keyed) return real.useKeyedRead(key, read);
+      if (key === null) return [{ status: "loading" }, () => {}];
+      const before = reads.sent.length;
+      void read();
+      const value = reads.sent[before]?.type === "readCalendarRuns" ? reads.calendar : undefined;
+      if (value instanceof Error) return [{ status: "error", error: value.message }, () => {}];
+      return [value === undefined ? { status: "loading" } : { status: "ready", value }, () => {}];
+    },
+  };
+});
 // The server renderer can't draw a portal: draw it in place.
 vi.mock("react-dom", async (actual) => ({
   ...(await actual<object>()),
@@ -138,7 +148,9 @@ const bridgeOf = (state: ClawtrateState) =>
     send: () => new Promise(() => {}),
     invoke: (command: BridgeCommand) => {
       reads.sent.push(command);
-      return new Promise(() => {});
+      return reads.keyed && command.type === "readCalendarRuns"
+        ? Promise.resolve(reads.calendar)
+        : new Promise(() => {});
     },
   }) as unknown as ClawtrateBridge;
 const WEEK: RoutinesNav = { ...ROUTINES_HOME, mode: "week" };
@@ -168,7 +180,11 @@ const week = (calendar: unknown, routines = [figs], nav = WEEK, bots?: Bot[]) =>
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   reads.sent = [];
-  return () => void vi.useRealTimers();
+  reads.keyed = false;
+  return () => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  };
 });
 
 describe("#6385: Calendar's past runs", () => {
@@ -244,6 +260,46 @@ describe("#6385: Calendar's past runs", () => {
     expect(failed).not.toContain("Nothing scheduled.");
     const loading = shown(undefined);
     expect(loading).not.toMatch(/Nothing scheduled|Some runs/u);
+  });
+
+  it("#6385: a run that ends, or waits for an answer, while Calendar is open says so", async () => {
+    reads.keyed = true;
+    const ran = { runId: "now", runAt: at(17, 11), dueAt: at(17, 11) };
+    const running: Routine = { ...figs, lastRunAt: at(17, 11), lastTurn: "running" };
+    let tree!: Renderer;
+    const show = async (routine: Routine, over: Partial<RoutineRun>) => {
+      reads.calendar = { runs: [run({ ...ran, ...over })], partial: false, ids: ["r1"] };
+      const shown = page(stateOf([routine]), WEEK, () => {});
+      await act(async () => void (tree ? tree.update(shown) : (tree = create(shown))));
+      return tree.root
+        .findAll((node) => node.type === "button" && node.props["data-testid"] === "occurrence")
+        .map((node) => String(node.props["aria-label"]).replaceAll("\u202f", " "))
+        .find((name) => name.includes("Dec 17 11:00 AM"));
+    };
+    const name = "Water the figs, Otto, Thu Dec 17 11:00 AM";
+    expect(await show(running, { turn: "running" })).toBe(`${name}, Running`);
+    const asked = { ...running, waitingSessionKey: "task-1" };
+    expect(await show(asked, { turn: "running", waiting: true })).toBe(`${name}, Waiting for you`);
+    expect(await show({ ...running, lastTurn: "done" }, { turn: "done" })).toBe(`${name}, Done`);
+    await act(() => tree.unmount());
+  });
+
+  it("#6385: a run just after midnight is on its own day when the clocks skipped the midnight before", () => {
+    vi.stubEnv("TZ", "America/Santiago");
+    // Sunday, Sep 6, 2026 starts at 1:00 AM there.
+    vi.setSystemTime(new Date(2026, 8, 6, 12));
+    const due = new Date(2026, 8, 7, 0, 30).getTime();
+    const schedule = { ...figs.schedule, kind: "at" as const, everyMs: null };
+    const once: Routine = {
+      ...figs,
+      schedule: { ...schedule, at: new Date(due).toISOString() },
+      nextRunAt: due,
+    };
+    const html = week({ runs: [], partial: false, ids: ["r1"] }, [once]);
+    expect(html).not.toContain("Sun Sep 6 12:30 AM");
+    expect(
+      week({ runs: [], partial: false, ids: ["r1"] }, [once], { ...WEEK, mode: "3day" }),
+    ).toContain('aria-label="Water the figs, Otto, Mon Sep 7 12:30 AM"');
   });
 
   it("#6385: one bot's calendar asks for that bot's runs", () => {
