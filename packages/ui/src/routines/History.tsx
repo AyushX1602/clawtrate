@@ -7,6 +7,7 @@ import {
   type Bot,
   type RoutineHistory,
   type RoutineHistoryRun,
+  type RoutineRun,
 } from "@clawtrate/core";
 import { useState } from "react";
 import { Avatar } from "../Avatar.tsx";
@@ -24,10 +25,11 @@ const clock = (ms: number) =>
     minute: "2-digit",
   }).format(ms);
 
-/** How a run went, in a few words, and the tone it takes. */
-function outcomeOf(
-  run: RoutineHistoryRun,
+/** How a run went, in a few words, and the tone it takes; once it went well, `reply` if given. */
+export function outcomeOf(
+  run: RoutineRun,
   wait: string | undefined,
+  reply: string | null = null,
 ): { text: string; tone?: "warn" | "danger" } {
   if (run.waiting) return { text: "Waiting for you", tone: "warn" };
   if (run.status !== "ok") {
@@ -35,8 +37,10 @@ function outcomeOf(
     return { text, ...(mark === "failed" ? { tone: "danger" as const } : {}) };
   }
   if (run.turn === "running") return { text: wait ?? ENGINE_RUN.running };
-  // A run's reply, as its bot began it; else how its turn ended.
-  return { text: run.summary ?? ENGINE_RUN[run.turn ?? "started"] };
+  // Its reply may say otherwise, so what was recorded comes first.
+  if (run.turn === "no-brief")
+    return { text: [ENGINE_RUN["no-brief"], reply].filter(Boolean).join(" · ") };
+  return { text: reply ?? ENGINE_RUN[run.turn ?? "started"] };
 }
 
 export function History({
@@ -136,7 +140,8 @@ export function History({
             {runs.map((run) => {
               const owner = ownerOf(run.botId);
               const wait = awayWait(workMachines, run);
-              const outcome = outcomeOf(run, wait);
+              // A run's reply, as its bot began it; else how its turn ended.
+              const outcome = outcomeOf(run, wait, run.summary);
               const at = clock(run.runAt);
               return (
                 <li key={runKey(run.jobId, run.runId, run.runAt)}>

@@ -281,6 +281,31 @@ describe("#3617: each person writes only in their own chats", () => {
     }
   });
 
+  it("#6634: only the chat's writer can attach or clear a page's app", async () => {
+    const e = await engine();
+    e.team();
+    const taskId = e.chat(FROM.kit);
+    const { events } = e.done("file.send", {
+      taskId,
+      name: "Page.html",
+      type: "application/vnd.clawtrate.page",
+      size: 3,
+      hash: "a".repeat(64),
+      caption: "",
+    });
+    const fileId = (events[0]!.payload.file as Frame).id;
+    const page = { taskId, fileId };
+    const { me, kit } = e.peers;
+    expect(await request(me, "app.save-page", page)).toMatchObject(chatOf("kit"));
+    const appId = e.done("app.save-page", { ...page, source: "<p>" }, FROM.kit).receipt.made[0];
+    e.done("app.remove", { appId }, FROM.kit);
+    for (const kind of ["app.restore", "app.purge"])
+      expect(await request(me, kind, { appId, taskId: e.chat(FROM.me) })).toMatchObject(
+        chatOf("kit"),
+      );
+    expect(await request(kit, "app.purge", { appId })).toMatchObject({ ok: true });
+  });
+
   it("#3617: a new name of the owner's or a person's is in whose chat it is", async () => {
     const e = await engine();
     e.team();
@@ -406,21 +431,26 @@ const WRITES_NOT = [
   // The run, and what waits or is there: whose each is decides (`notTheirs`), and a card has its own
   // rule (`maySettle`).
   ...["turn.stop", "turn.retry.cancel", "queued.cancel", "message.delete", "message.unlink"],
-  ...["message.react", "request.answer", "request.skip", "botTeam.stop"],
+  ...["message.react", "message.save", "request.answer", "request.skip", "botTeam.stop"],
   // A chat's own name, place and model.
   ...["task.rename", "task.name.again", "task.pin", "task.mark", "task.unseen", "task.archive"],
   ...["tasks.archive", "tasks.restore"],
   ...["task.present"],
   ...["task.restore", "task.delete", "task.model.set"],
+  // The app's own records, settings and versions leave its chat alone.
+  ...["app.save", "app.rename", "app.pin", "app.opened", "app.remove", "app.write", "app.undo"],
+  ...["app.values.set", "app.version.use", "app.version.setAside", "app.access.set"],
   // A file on from its first piece, by the person who began it.
   ...["file.put.piece", "file.put.end", "file.keep", "file.drop"],
   // A call on from its start.
   ...["call.settle", "call.end", "call.heard", "call.feedback"],
   // A routine's words and Run now go by whose the routine is, and the rest of it by the role.
-  ...["checkin.update", "checkin.line.undo", "checkin.run", "checkin.keep", "checkin.claim"],
+  ...["checkin.update", "checkin.line.undo", "checkin.run"],
+  ...["checkin.keep", "checkin.claim", "checkin.confirmTeam"],
   ...["checkin.enable", "checkin.disable", "checkin.remove", "checkin.restore"],
   // A chat's notes go by whose the chat is, where they are changed.
-  ...["bot.memory.item", "bot.memory.restore", "bot.memory.revert", "bot.memory.add"],
+  ...["bot.memory.item", "bot.memory.edit", "bot.memory.restore", "bot.memory.revert"],
+  ...["bot.memory.add", "bot.memory.write", "bot.memory.remove", "bot.memory.put-back"],
   // Bots, and what they have.
   ...["bot.create", "bot.duplicate", "bot.rename", "bot.rename.undo", "bot.runs-on.undo"],
   ...["bot.run-setting.undo", "bot.setting.undo", "bot.make.undo", "bot.update", "bot.relocate"],
@@ -429,7 +459,8 @@ const WRITES_NOT = [
   ...["bot.skill.add", "bot.skill.remove", "bot.skill.undo", "botTeam.create", "botTeam.update"],
   ...["botTeam.remove", "botTeam.restore", "library.share", "library.edit", "library.rename"],
   ...["library.switch", "library.delete", "library.restore", "library.undo"],
-  ...["profile.memory.item", "profile.memory.add"],
+  ...["profile.memory.item", "profile.memory.edit", "profile.memory.add"],
+  ...["profile.memory.write", "profile.memory.remove", "profile.memory.put-back"],
   // Bringing bots over is the original owner's alone.
   ...["import.start", "import.stop", "import.settle", "import.undo.task"],
   // Agent programs, subscriptions and the question a bot's page asks one.
@@ -463,6 +494,7 @@ const WRITES_NOT = [
   "machine.models",
   ...["settings.set", "setting.undo", "sharing.off", "tunnel.on", "tunnel.off", "tunnel.look"],
   ...["lan.on", "lan.off", "key.renew", "engine.update.check", "engine.update", "computer.set"],
+  "computer.task.end",
   ...["computer.level", "computer.level.undo", "computer.settings", "computer.view"],
   ...["computer.control", "computer.input", "computer.stop"],
 ];
@@ -519,6 +551,7 @@ describe("#3617: a device nobody marked, with a team", () => {
       "limits.read",
       "machine.models",
       "queued.send-now",
+      "queued.send-with",
       "queued.take-back",
       "request.answer",
       "task.present",

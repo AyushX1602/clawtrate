@@ -466,6 +466,16 @@ button.b-job-text {
   color: var(--text);
 }
 
+.b-free-choice {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.b-free-choice .b-hint {
+  color: var(--text);
+}
+
 .b-upload {
   display: flex;
   flex-wrap: wrap;
@@ -3156,10 +3166,17 @@ button.b-open > .icon {
   gap: var(--space-2);
 }
 
-.memory-item textarea {
+/* As tall as its text, from two lines to ten; a longer one scrolls. */
+.memory-item textarea.input {
   min-width: 0;
   width: 100%;
-  resize: vertical;
+  height: auto;
+  min-height: calc(2lh + 20px);
+  max-height: calc(10lh + 20px);
+  padding-block: 10px;
+  line-height: 1.45;
+  field-sizing: content;
+  resize: none;
 }
 
 /* Preview context: a part's name, and its size at the row's right end. */

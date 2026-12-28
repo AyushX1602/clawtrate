@@ -49,7 +49,7 @@ import {
   type From,
   type Speaker,
 } from "../src/turns/speaker.ts";
-import type { MemoryEntry, Scope, ShellWork } from "../src/wire/frames.ts";
+import type { MemoryEntry, Scope, ShellWork, UsageBuckets } from "../src/wire/frames.ts";
 import { CALL_SCOPES, callScope, COMMAND_SCOPES, READ_SCOPES } from "../src/wire/scopes.ts";
 import {
   addDevice,
@@ -543,6 +543,8 @@ describe("#3617: what each role may ask for", () => {
     const look = { kind: "access", computer: "consent", macLevel: "view" };
     expect(who({ action: look })).toEqual(noManager);
     expect(who({ action: { kind: "access", macControl: "asked" } })).toEqual(noManager);
+    // And one more look at it, which the same people may have the bot take.
+    expect(who({ action: { kind: "access", macBlocked: "locked" } })).toEqual(noManager);
   });
 
   it("#3617: a Member can't delete a chat, and a Manager can", async () => {
@@ -1779,6 +1781,7 @@ describe("#3617: what each role may ask for", () => {
       ["call", "engine.update"],
       ["command", "bot.relocate"],
       ["call", "computer.set"],
+      ["call", "computer.task.end"],
       ["call", "computer.level"],
       ["call", "computer.level.undo"],
       ["call", "computer.settings"],
@@ -1904,7 +1907,7 @@ describe("#3617: what each role may ask for", () => {
   it("#3617: only an app that may watch this Mac is told which chat's bot has it, and a Manager's isn't", async () => {
     const e = engine();
     const taskId = e.chat(e.ada);
-    const macSession = { task: () => taskId, subscribe: () => () => {} };
+    const macSession = { task: () => taskId, seen: () => ({}), subscribe: () => () => {} };
     const tools = { listening: () => {}, macSession };
     const manager = deviceOf(e, "kit", DEVICES);
     const second = deviceOf(e, "noor", DEVICES);
@@ -2163,6 +2166,8 @@ describe("#3617: what each role may ask for", () => {
     const installs = { installClawtrate: true };
     const requestId = put(once);
     expect(answer(requestId, "always_allow", installs)).toBe("refused");
+    // Nor the yes for one run that a card with no team has: this one is that already (#6463).
+    expect(answer(requestId, "allow_run", installs)).toBe("refused");
     expect(answer(requestId, "allow_once", installs)).toBe("accepted");
     const confirmed = (id: string) =>
       e
@@ -2221,6 +2226,54 @@ describe("#3617: what each role may ask for", () => {
       });
       for (const peer of [kit!, noor!, me]) expect(await read(peer)).toMatchObject({ ok: true });
     }
+  });
+
+  it("#6504: usage from other agent kinds takes up neither bytes nor rows in an app's answer", async () => {
+    const e = engine();
+    const { port } = await serve(e.record);
+    const legacy = await owner(port, null);
+    const codex = await owner(port, ["codex"]);
+    const now = Date.UTC(2026, 9, 29, 12);
+    const read = async (peer: Peer) => {
+      const answer = await request(peer, "read", "usage.buckets", {
+        range: "24h",
+        zone: "UTC",
+        now,
+        kinds: ["opencode", "kiro"],
+      });
+      expect(answer.ok).toBe(true);
+      return answer.value as UsageBuckets;
+    };
+    const check = async () => {
+      const both = await read(legacy);
+      expect(both.rows.length).toBe(2);
+      expect(both.cut).toBeUndefined();
+      expect(both.rows.some((row) => row.agent === "claude")).toBe(true);
+      const one = await read(codex);
+      expect(one.rows.length).toBe(1);
+      expect(one.rows[0]?.agent).toBe("codex");
+      expect(one.rows[0]?.tokens.read).toBe(17);
+      expect(one.cut).toBeUndefined();
+    };
+    // Enough newer groups to exceed the byte limit alone, then the row limit alone.
+    e.db.exec(`INSERT INTO run_use (turn_id, ended_at, agent, reported, part, tokens_read)
+      VALUES ('old', ${now - 3600000}, 'codex', 1, 0, 17), ('other', ${now}, 'claude', 1, 0, 1);
+      WITH RECURSIVE groups(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM groups WHERE n<9990)
+      INSERT INTO run_use (turn_id, ended_at, agent, bot_id, subscription_id,
+        subscription_name, reported, part)
+      SELECT n, ${now}, CASE n%2 WHEN 0 THEN 'opencode' ELSE 'kiro' END,
+        printf('00000000-0000-4000-8000-%012d', n), '00000000-0000-4000-8000-000000000001',
+        '${"界".repeat(60)}', 0, 0 FROM groups`);
+    await check();
+    e.db.exec(`UPDATE run_use SET subscription_name = NULL;
+      WITH RECURSIVE groups(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM groups WHERE n<12)
+      INSERT INTO run_use (turn_id, ended_at, agent, bot_id, reported, part)
+      SELECT 'extra-' || n, ${now}, 'kiro', 'extra-' || n, 0, 0 FROM groups`);
+    await check();
+    const none = await read(await owner(port, []));
+    expect(none.rows.length).toBe(0);
+    expect(none.ran).toBe(true);
+    expect(none.cut).toBeUndefined();
   });
 
   it("#3617: with a team, a Member who asks for the totals with what was used gets the counts alone", async () => {
@@ -2309,6 +2362,7 @@ describe("#3617: what each role may ask for", () => {
       "checkin.enable",
       "checkin.disable",
       "checkin.keep",
+      "checkin.confirmTeam",
       "checkin.remove",
       "checkin.restore",
       "checkin.line.undo",
@@ -2320,9 +2374,14 @@ describe("#3617: what each role may ask for", () => {
       // It answers everyone but the original owner that it can't be told (`kept-always.test.ts`).
       "bot.kept-always",
       "bot.memory.item",
+      "bot.memory.edit",
+      "bot.memory.remove",
+      "bot.memory.put-back",
+      "bot.memory.source",
       "bot.memory.restore",
       "bot.memory.revert",
       "bot.memory.add",
+      "bot.memory.write",
       "bot.reference.add",
       "bot.reference.remove",
       "bot.skill.add",
@@ -2333,6 +2392,15 @@ describe("#3617: what each role may ask for", () => {
       "botTeam.update",
       "botTeam.remove",
       "botTeam.restore",
+      "app.save",
+      "app.save-page",
+      "app.rename",
+      "app.remove",
+      "app.restore",
+      "app.purge",
+      "app.version.use",
+      "app.version.setAside",
+      "app.access.set",
       "library.share",
       "library.edit",
       "library.rename",
@@ -2345,10 +2413,20 @@ describe("#3617: what each role may ask for", () => {
     // to the original owner (`seesProfile`), Slack and Discord to an owner, or to whoever linked it.
     const heldThere = [
       "profile.memory.item",
+      "profile.memory.edit",
+      "profile.memory.remove",
+      "profile.memory.put-back",
+      "profile.memory.source",
       "profile.memory.add",
+      "profile.memory.write",
       ...Object.keys(CALL_SCOPES).filter((kind) => kind.startsWith("serviceLinks.")),
     ];
     const members = [
+      "app.write",
+      "app.undo",
+      "app.values.set",
+      "app.opened",
+      "app.pin",
       "task.create",
       "message.send",
       "message.settle",
@@ -2357,10 +2435,12 @@ describe("#3617: what each role may ask for", () => {
       "turn.retry.cancel",
       "queued.cancel",
       "queued.send-now",
+      "queued.send-with",
       "queued.take-back",
       "message.delete",
       "message.unlink",
       "message.react",
+      "message.save",
       // Their own message alone, in a chat of theirs (`whose.ts`).
       "message.at-reset",
       "request.answer",
@@ -2399,10 +2479,18 @@ describe("#3617: what each role may ask for", () => {
       "device.owner.drop",
     ];
     const everyone = [
+      "app.get",
+      "app.source",
+      "app.records",
+      "app.changes",
+      "app.activity",
+      "app.export",
+      "apps.removed",
       "bot.files",
       "bot.file",
       "bot.memory",
       "bot.memory.change",
+      "bot.memory.remembered",
       // These answer everyone but the owner with nothing, and do nothing (`bot-changes.test.ts`).
       "bot.changes",
       "bots.changers",
@@ -2421,11 +2509,13 @@ describe("#3617: what each role may ask for", () => {
       "task.exchange",
       "task.item",
       "task.file",
+      "messages.saved",
       "checkins.list",
       "checkin.get",
       "checkin.removed",
       "checkin.runs",
       "checkin.runs.old",
+      "checkin.teamRecovery",
       "checkins.unread",
       "checkins.runs",
       "work.counts",
@@ -4500,7 +4590,7 @@ describe("#3617: the owner's profile on a shared engine", () => {
     });
     e.end(mine.turnId);
     const listed = await list();
-    const chess = listed.find((item) => item.text === "Likes chess.")!.id;
+    const { id: chess, revision } = listed.find((item) => item.text === "Likes chess.")!;
     const plan = listed.find((item) => item.text === PLAN)!.id;
     addPerson(e.db, "sam", "member", Date.now() + 1);
     const before = e.aboutOwner();
@@ -4511,7 +4601,10 @@ describe("#3617: the owner's profile on a shared engine", () => {
     const shut = { ok: false, reason: "Only the owner can change their profile." };
     for (const [kind, payload] of [
       ["bot.memory.add", { scope: "personal", text: "Likes tennis." }],
+      ["bot.memory.write", { scope: "personal", text: "Likes tennis." }],
       ["bot.memory.item", { id: chess, text: null }],
+      ["bot.memory.edit", { id: chess, revision, text: "Likes golf." }],
+      ["bot.memory.remove", { id: chess, revision }],
       ["bot.memory.restore", { turnId, text: TEA }],
       ["bot.memory.revert", { turnId, text: "Likes folk." }],
     ] as const)
@@ -4519,6 +4612,11 @@ describe("#3617: the owner's profile on a shared engine", () => {
         shut,
       );
     expect(e.aboutOwner()).toBe(before);
+    // Nor is it given what the file holds.
+    const chessSource = { botId: e.ada, id: chess, revision };
+    const read = await request(kits, "read", "bot.memory.source", chessSource);
+    expect(read).toMatchObject(shut);
+    expect(read).not.toHaveProperty("value");
     // The answer is the same whatever words a device guesses.
     const guess = { botId: e.ada, turnId, text: "Likes golf." };
     expect(await request(kits, "call", "bot.memory.restore", guess)).toMatchObject(shut);
@@ -4603,6 +4701,21 @@ describe("#3617: a chat's notes on a shared engine", () => {
           ok: false,
           reason: `This is ${whose}'s chat. Only ${whose} can write here.`,
         });
+      // An edit of the note as it is listed now, and the read it would start from.
+      const [note] = await listed(other);
+      const about = { botId: e.ada, id: note!.id, revision: note!.revision };
+      for (const [t, kind] of [
+        ["read", "bot.memory.source"],
+        ["call", "bot.memory.edit"],
+        ["call", "bot.memory.remove"],
+      ] as const)
+        expect(
+          await request(other, t, kind, { ...about, text: "Leave at ten." }),
+          `${kind} in ${whose}'s`,
+        ).toMatchObject({
+          ok: false,
+          reason: `This is ${whose}'s chat. Only ${whose} can write here.`,
+        });
       expect(notes()).toBe(before);
       // The bot's own memory is not one chat's.
       const own = { botId: e.ada, scope: "bot", text: `Is ${whose}'s too.` };
@@ -4672,6 +4785,10 @@ describe("#3617: a chat's notes on a shared engine", () => {
     expect(await add(me, "Leave at nine.")).toMatchObject({
       reason: "This is theo's chat. Only theo can write here.",
     });
+    const typed = { botId: e.ada, scope: "task", taskId, text: "Leave at nine.\nBy bus." };
+    expect(await request(me, "call", "bot.memory.write", typed)).toMatchObject({
+      reason: "This is theo's chat. Only theo can write here.",
+    });
     e.db.exec("UPDATE people SET removed_at = 5 WHERE id = 'theo'");
     expect(await add(kits, "Leave at nine.")).toMatchObject({
       reason: "This is the owner's chat. Only the owner can write here.",
@@ -4736,9 +4853,17 @@ describe("#4658: the owner's profile read on its own, for Settings", () => {
       ["profile.memory.item", { id: tea!.id, text: "Likes milk." }],
       // The same whatever it guesses.
       ["profile.memory.item", { id: "guess", text: null }],
+      ["profile.memory.edit", { id: tea!.id, revision: tea!.revision, text: "Likes milk." }],
+      ["profile.memory.remove", { id: tea!.id, revision: tea!.revision }],
+      ["profile.memory.put-back", { undo: "guess", text: TEA }],
       ["profile.memory.add", { text: TEA }],
+      ["profile.memory.write", { text: TEA }],
     ] as const)
       expect(await request(kits, "call", kind, payload), kind).toMatchObject(shut);
+    const about = { id: tea!.id, revision: tea!.revision };
+    const source = await request(kits, "read", "profile.memory.source", about);
+    expect(source).toMatchObject({ ok: false, reason: "Only the owner can see their profile." });
+    expect(source).not.toHaveProperty("value");
     expect(e.aboutOwner()).toBe(before);
     expect((await e.list(e.me)).items).toHaveLength(1);
 
@@ -4777,9 +4902,12 @@ describe("#4658: the owner's profile read on its own, for Settings", () => {
     expect(await e.list(e.me)).toEqual({ items: [], unread: [] });
     const add = { text: "Likes green tea." };
     expect(await request(e.me, "call", "profile.memory.add", add)).toMatchObject({ ok: true });
-    expect((await e.list(e.me)).items).toMatchObject([
-      { id: green!.id, text: "Likes green tea.", source: { by: "person" } },
-    ]);
+    const { items } = await e.list(e.me);
+    expect(items).toMatchObject([{ text: "Likes green tea.", source: { by: "person" } }]);
+    // The same words again are another fact: nothing asked of the removed one changes it (#6687).
+    expect(items[0]!.id).not.toBe(green!.id);
+    expect(await change(green!.id, null)).toMatchObject({ ok: false });
+    expect((await e.list(e.me)).items).toEqual(items);
   });
 
   it("#4658: a profile that can't be read lists nothing and says why", async () => {

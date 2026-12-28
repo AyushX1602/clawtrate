@@ -16,8 +16,8 @@ import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
 import { initialAccountsState, type AccountsState, type CatalogModel } from "./accounts.ts";
-import { initialRoutinesState, type RoutinesState } from "./routines.ts";
-import type { ApprovalCard } from "./approvals.ts";
+import { initialRoutinesState, type RoutineSchedule, type RoutinesState } from "./routines.ts";
+import type { ApprovalAction, ApprovalCard } from "./approvals.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import type { TaskActivity } from "./runs.ts";
 import type { SkillNote } from "./skill-notes.ts";
@@ -143,6 +143,8 @@ export type ConnectionState = {
   macComputer?: boolean;
   /** A paired manager can grant bot access without a viewer. */
   macAccessOnly?: boolean;
+  /** The engine says which tasks have a yes of their own to its Mac, and can end one's. */
+  macTaskAccess?: boolean;
   /** A read-only virtual display, available to a paired manager. */
   virtualScreen?: boolean;
   /**
@@ -216,6 +218,17 @@ export type ConnectionState = {
    * welcome's `queueSends`). False on an engine from before, which steers such a message.
    */
   queueSends?: boolean;
+  /**
+   * The engine can hold a message sent again to the plan and computer its failed run had (its
+   * welcome's `sendsAsRun`). False on an engine from before, which runs it wherever the bot is now.
+   */
+  sendsAsRun?: boolean;
+  /**
+   * A message that waits for a run goes on what its bot ran on as it was sent, or asks (its
+   * welcome's `waitsAsSent`). False on an engine from before, which runs it on whatever the bot has
+   * by then: nothing is promised of it there.
+   */
+  waitsAsSent?: boolean;
   /**
    * The engine sends a person's message straight to another bot (its welcome's `handTo`), to a
    * connection that may operate. False on a gateway and on an engine from before: "@" only names a
@@ -314,6 +327,8 @@ export type ConnectionState = {
   tunnel?: TunnelState;
   /** On the engine: its owner marked this device as theirs. Never on their own app (`scopes`). */
   ownersDevice?: true;
+  /** For viewers who can save answers: the last task deletion sequence since startup, or zero. */
+  savedAnswers?: number;
   /** On an engine with a team: this person's role may not change the turn limit. */
   cantSetTurnLimit?: true;
   /**
@@ -328,6 +343,8 @@ export type ConnectionState = {
    * changes nothing else. `canManage` is false with it.
    */
   onlyReads?: true;
+  /** An older engine counts a chat held out of sight as read. The window marks new replies there. */
+  needsUnreadMark?: true;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
   /** On the engine, this device's wait for a yes after it gave its code, and how it ended. */
@@ -472,6 +489,13 @@ export type AllowedAction = (
 /** The other bots a bot takes no new task from, as the engine keeps it: `all`, or their ids. */
 export type BotClosedTo = "all" | readonly string[];
 
+/**
+ * A subscription that turns of a bot's tasks began on (`GatewayAccount.subscription`), and those
+ * tasks (`Task.key`): they finish there though the bot has moved since. A bot can have several, each
+ * once. `removed`: that one is gone, and was this agent's, by this name.
+ */
+export type JobsOn = { id: string; removed?: { agent: string; name: string }; tasks: string[] };
+
 export type Bot = {
   /** Where its folder should be on the engine's machine, as shown, only while it is missing. */
   missingFolder?: string;
@@ -590,6 +614,8 @@ export type Bot = {
   weekLimit?: WeekLimit | null;
   /** On the engine, when its last counted run ended: `readBotWeek` has more to say from then on. */
   usedAt?: number;
+  /** On the engine, where its running tasks run; absent while none runs on the engine's computer. */
+  jobsOn?: JobsOn[];
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
   /**
@@ -707,6 +733,8 @@ export type TaskAskingAction = {
   macLevel?: "view";
   /** The bot asks for control of the Mac it may only look at (`ApprovalAction.macControl`). */
   macControl?: "asked" | "given";
+  /** The bot waits for a Mac it couldn't start using (`ApprovalAction.macBlocked`). */
+  macBlocked?: NonNullable<ApprovalAction["macBlocked"]>;
   command?: string;
   paths?: string[];
   tool?: string;
@@ -732,6 +760,8 @@ export type TaskAsking = {
   stopAsking?: true;
   /** A question's `prompt` is its words: the engine has read its Markdown. */
   inWords?: true;
+  /** What a command changes or only reads (`commandTitle`), read from all of it. */
+  title?: string;
 };
 
 export type Task = {
@@ -786,6 +816,10 @@ export type Task = {
    * none: a read made on opening names it, so it never clears a newer "Mark as unread".
    */
   unreadMarker?: number | null;
+  /** The last event this viewer saw for the task, before sending its read. */
+  readThrough?: number;
+  /** The last reply can grow without changing the time it was first shown. */
+  replyInProgress?: true;
   /**
    * The reasoning effort the task asks for (`thinkingLevel` on its session
    * row), as the gateway names it. Absent when the task records none.
@@ -871,10 +905,19 @@ export type Task = {
    */
   usesMac?: true;
   /**
+   * Beside `usesMac`, once its bot was given a picture of that Mac in this run. Absent until then,
+   * and from an engine that doesn't say.
+   */
+  sawMac?: true;
+  /** Beside `usesMac`, while the run waits for macOS to give this permission. */
+  macNeeds?: "accessibility" | "recording";
+  /**
    * On the engine, its own yes to the engine's Mac stands (“Allow for this task”): its bot goes
    * ahead there without asking. Present only on a connection that may change Mac access.
    */
   mayUseMac?: true;
+  /** On the engine, when it was made. Present only with `mayUseMac`, to tell tasks of one title apart. */
+  createdAt?: number;
   /**
    * On the engine, with a team, to a Member: the chat isn't theirs to rename, pin, archive, bring
    * back or give another model.
@@ -1100,6 +1143,25 @@ export type MissedRun = {
 };
 
 /**
+ * A routine its bot scheduled, as it was saved then, whatever has become of it since. `routineId` is
+ * the one thing that says which it is: another can have its name, its time and its words.
+ */
+export type RoutineMade = {
+  routineId: string;
+  /** The run that scheduled it. */
+  runId?: string;
+  name: string;
+  schedule: RoutineSchedule;
+  /** Its instructions: whole, or their start with `textCut`. */
+  text: string;
+  /** Its instructions go on; `readHistoryItem` reads them whole. */
+  textCut?: true;
+  /** Each run goes to a new task. */
+  newTask?: true;
+  firstRunAt: number | null;
+};
+
+/**
  * A bot's own change to its daily run limit, or to its weekly limit in tokens, as its line says it:
  * lowered from `from` to `to`, or a first one, with no `from`. `undoRunSetting` naming `changeId`
  * puts back what was there.
@@ -1292,6 +1354,8 @@ export type TranscriptItem = {
   unfinishedIn?: string;
   /** A missed run keeps its system text in blocks for readers that don't format it. */
   missedRun?: MissedRun;
+  /** On the engine, the line of a routine the bot scheduled; its text stays in blocks too. */
+  routineMade?: RoutineMade;
   /** On the engine, a line that says the bot has used this many runs, its limit for the day. */
   runsUsed?: number;
   /** On the engine, a line that says the bot lowered one of its own limits; its text is in blocks. */
@@ -1340,6 +1404,8 @@ export type TranscriptItem = {
    * marked them.
    */
   progress?: true;
+  /** For a reply with a run, Save answer must still wait for the run to finish. */
+  answerToSave?: true;
   /**
    * On the engine, a brief a brief routine's run published, kept on its bot's reply beside the
    * reply's words (a whole markdown brief, which is what an app that reads no brief shows). Absent
@@ -1480,6 +1546,23 @@ export type AnsweredQuestion = {
  */
 export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro" | "copilot";
 
+/**
+ * What the person saw a bot would run on, as one choice: made, moved or brought over on exactly
+ * this, or not at all, and the engine then says what changed. `engine` is the computer's, by its id.
+ * `model` is the whole id; null for an agent's own pick that needs none chosen, or whose list named
+ * none. `note`: what was shown of its cost. `unlisted`: typed, where the list didn't have it.
+ */
+export type ReviewedStart = {
+  engine: string;
+  agent: EngineAgentKind;
+  subscription: string;
+  model: string | null;
+  effort: string | null;
+  permissions: "full" | "ask";
+  note?: string;
+  unlisted?: true;
+};
+
 /** A kind of account an agent's sign-in can be for. */
 export type SignInAccount = "google" | "github" | "builder-id";
 
@@ -1518,6 +1601,12 @@ export type EngineAgent = {
    */
   signInCommand?: string;
   installing: boolean;
+  /** What an install does now, while the engine knows it. */
+  installStep?: InstallStep;
+  /** The size of its download, in the installer's own words, when it gives one. */
+  installSize?: string;
+  /** It has gone on for half a minute. */
+  installSlow?: true;
   /** An install started earlier that never finished: the person runs `installCommand`. */
   installUnfinished: boolean;
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
@@ -1713,11 +1802,19 @@ export type ImportResult = {
     items?: ImportLeftItem[];
     paused?: number;
     added?: number;
+    /** Why no bot was made for it, in the engine's words. */
+    refused?: string;
   }[];
 };
 
 /** One thing that stayed behind: its code in `left`, where it was, and how many it counts for. */
 export type ImportLeftItem = { code: string; where: string; count?: number };
+
+/**
+ * A step of an install: the engine fetches its maker's installer, that downloads the program and
+ * puts it in place, and the engine looks whether it is there.
+ */
+export type InstallStep = "fetch" | "download" | "place" | "check";
 
 /** How `installAgent` or `updateAgent` ended: the engine's own answer. */
 export type AgentInstallEnd =
@@ -1733,6 +1830,8 @@ export type AgentInstallEnd =
         | "not-supported"
         | "download-failed"
         | "cannot-start";
+      /** With `timed-out` and `installer-failed`: the last step the installer named, if any. */
+      during?: InstallStep;
     };
 
 /** The longest question `askAgent` takes, as the engine bounds it. */
@@ -2506,6 +2605,8 @@ export type ClawtrateState = {
    * aborts it (F-100). Clawtrate's own wall-clock limit, kept by the host; 50 by default.
    */
   turnLimitMinutes?: number;
+  /** Saved for this computer, including when no bot was created. Older engines can only set it. */
+  freeModelChoice?: "chosen" | "legacy";
   /** On the engine, whether its owner lets its bots use T3 Code; absent while never on here. */
   t3Code?: boolean;
   /** On the engine, each agent's program on its computer, as the engine last looked at it. */
@@ -2516,6 +2617,8 @@ export type ClawtrateState = {
   botsElsewhere?: true;
   /** With a team, this person makes no bot on this engine, also where it has none yet. */
   cantMakeBots?: true;
+  /** The engine holds a bot to what the person saw (`ReviewedStart`); absent from one before that. */
+  reviewsStarts?: true;
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
   /** On an engine that moves this computer's bots to another it joined: whether it has, and the move. */
@@ -3075,6 +3178,8 @@ export interface TaskServiceWait {
   service: ChatServiceName;
   /** What the place is called there; null when it has no name to say. */
   place: string | null;
+  /** The Slack workspace a channel is in, where the engine gave its name. Never of direct messages. */
+  workspace?: string;
   /** When the message got here. */
   at: number;
 }

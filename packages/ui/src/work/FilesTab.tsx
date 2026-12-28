@@ -5,6 +5,7 @@
 import {
   commandsSince,
   fileMarks,
+  type Bot,
   type ClawtrateBridge,
   type FileMark,
   type TaskFile,
@@ -40,6 +41,7 @@ import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
 import { folderOf, shownFolder, taskFileKey, uncheckedSentence } from "./files-format.ts";
 import { choose, type FileRequest, type StepRef } from "./links.tsx";
 import { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
+import { senderName } from "./file-sender.ts";
 import { ArtifactReader } from "./ArtifactReader.tsx";
 import { Reader } from "./Reader.tsx";
 import {
@@ -51,7 +53,7 @@ import {
   steppedRequest,
   type ReaderPlace,
 } from "./reader-steps.ts";
-import { comparableName } from "./artifact.ts";
+import { comparisonKind } from "./artifact.ts";
 import { isGone, useGoneChanges } from "./cited-place.ts";
 import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
 import {
@@ -152,11 +154,12 @@ export function shownLevels(
   return kept.length > 0 ? kept : [{ kind: "task" }];
 }
 
-/** The other text files handed over in this task, to compare the open one with (F-638). */
+/** The other files handed over in this task, to compare the open one with (F-638). */
 export function filesToCompare(
   transcript: Transcript,
   rows: readonly SentRow[],
   request: Pick<ArtifactRequest, "taskKey" | "file">,
+  kind: "table" | "text",
 ) {
   if (transcript.sessionKey !== request.taskKey) return [];
   // Keep the whole loaded conversation, even past the Sent in chat limit. Its older rows
@@ -167,7 +170,7 @@ export function filesToCompare(
   return files.filter(({ file }) => {
     if (seen.has(file.artifactId)) return false;
     seen.add(file.artifactId);
-    return opens(file) && !isGone(file) && comparableName(file.name, file.mimeType);
+    return opens(file) && !isGone(file) && comparisonKind(file.name, file.mimeType) === kind;
   });
 }
 
@@ -202,6 +205,7 @@ export function FilesTab({
   bridge,
   botId,
   bot,
+  bots,
   taskKey,
   transcript,
   visible,
@@ -224,6 +228,8 @@ export function FilesTab({
   bridge: ClawtrateBridge;
   botId: string;
   bot: string;
+  /** The bots listed now, to name the one that sent a file. */
+  bots: readonly Bot[];
   taskKey: string;
   transcript: Transcript | undefined;
   visible: boolean;
@@ -431,9 +437,9 @@ export function FilesTab({
         ? sentPlace(sent.rows, level.request.file)
         : placeOf(transcript, level.request)
       : null;
-  const others =
+  const others = (kind: "table" | "text") =>
     level.kind === "artifact" && level.request.taskKey === taskKey && transcript
-      ? filesToCompare(transcript, sent.rows, level.request)
+      ? filesToCompare(transcript, sent.rows, level.request, kind)
       : [];
   const stepFocus = useRef<Step | null>(null);
   const lostStepFocus = useRef(false);
@@ -781,6 +787,7 @@ export function FilesTab({
           bridge={bridge}
           request={level.request}
           bot={bot}
+          sender={senderName(level.request.sender, bot, bots)}
           backLabel={backLabel(stack)}
           onBack={back}
           onShowInChat={onShowArtifact}
@@ -967,12 +974,11 @@ function TaskLevel({
   const pathOf = (file: TaskFile) => file.path;
 
   // Pins: a listed file the task changed or read by its path in the workspace, one sent in chat as
-  // that file in this task. A file still being written, or gone, has none.
+  // that file in this task. A file still being written has none. One that is gone keeps the pin it
+  // has, by its name, until the person unpins it: the same file back at its place is pinned again.
   const listed = new Set(all);
   const taskPin = (file: TaskFile) =>
-    list && pins.available && !file.missing && listed.has(file)
-      ? taskFilePin(file, list, taskKey)
-      : null;
+    list && pins.available && listed.has(file) ? taskFilePin(file, list, taskKey) : null;
   // A document's pin is kept under its first format's key and holds while any format's is pinned.
   const sentPin = (entry: SentEntry): { key: string; also: string[] } | null => {
     if (!pins.available) return null;
@@ -1023,17 +1029,6 @@ function TaskLevel({
   const shown = pinned.length + changed.length + read.length + sentRows.length;
   const narrowed = narrowing(filter);
 
-  // A pinned file that is gone loses its pin without a word.
-  const { rankOf: pinRank, drop } = pins;
-  useEffect(() => {
-    if (!list) return;
-    const gone = list.files
-      .filter((file) => file.missing)
-      .map((file) => taskFilePin(file, list, taskKey))
-      .filter((key): key is string => key !== null && pinRank(key) !== undefined);
-    if (gone.length) drop(gone);
-  }, [list, taskKey, pinRank, drop]);
-
   // A press pins or unpins; focus stays on that row's pin, and a pin brings the list to its top.
   const listRef = useRef<HTMLDivElement>(null);
   const pressed = useRef<{ key: string; at: number; pinning: boolean } | null>(null);
@@ -1081,6 +1076,7 @@ function TaskLevel({
     occurrences.set(key, count + 1);
     return `${count}:${key}`;
   };
+  const away = pinned.filter((each) => each.file?.missing === true);
   // Pinned files first, then what the bot handed over in this task (F-635).
   const pinnedGroup = pinned.length > 0 && (
     <>
@@ -1111,6 +1107,20 @@ function TaskLevel({
           ),
         )}
       </ul>
+      {away.length > 0 && (
+        <div className="files-alert" data-tone="quiet" data-testid="library-pins-missing">
+          <span className="library-pin-note">
+            {away.length === 1
+              ? `${away[0]!.name} isn't there now. It stays pinned until you unpin it.`
+              : `${away.length} pinned files aren't there now. They stay pinned until you unpin them.`}
+          </span>
+          {online && !error && (
+            <button type="button" className="button" onClick={files.refresh} disabled={loading}>
+              Check again
+            </button>
+          )}
+        </div>
+      )}
     </>
   );
   // Keep the same rows mounted while the task list loads or fails. The sent group goes
@@ -1132,7 +1142,8 @@ function TaskLevel({
       />
     </Fragment>
   );
-  const pinFor = (file: TaskFile) => rowPin(taskPin(file));
+  // Only unpinned rows use pinFor. A missing file can lose an existing pin but cannot gain one.
+  const pinFor = (file: TaskFile) => (file.missing ? undefined : rowPin(taskPin(file)));
   const commands =
     list && transcript && commandsSince(transcript, list.checkedAt)
       ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
@@ -1238,7 +1249,7 @@ function TaskLevel({
           <span className="empty-mark">
             <PinIcon />
           </span>
-          <h3>No pinned files</h3>
+          <h3>{unchecked ? "No pins among the files checked" : "No pinned files"}</h3>
           <button type="button" className="button" onClick={() => onFilter(NO_FILTER)}>
             Show all files
           </button>
@@ -1260,7 +1271,10 @@ function TaskLevel({
             <FileIcon />
           </span>
           <h3>No files yet</h3>
-          <p>Files {bot} reads or writes in this task appear here.</p>
+          <p>
+            Files {bot} sends in chat, and files recorded as changed in this task, appear here. A
+            file it only reads, or uses in a command, may not be listed.
+          </p>
         </div>
       ) : (
         <div

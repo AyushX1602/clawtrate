@@ -188,7 +188,7 @@ describe("Run now on a missed run's line", () => {
     expect(line.words()).toContain("Starting…");
     await line.answer({ status: "started", runId: null });
     expect(line.button()).toBeUndefined();
-    expect(line.said).toContain("Queued Morning brief");
+    expect(line.said).toContain("Queued Morning brief for ada");
   });
 
   it("#5255: a run that started is said under the line, with the way to its own chat", async () => {
@@ -229,6 +229,15 @@ describe("Run now on a missed run's line", () => {
     await line.answer({ status: "refused", error: "Ada has no subscription." });
     expect(line.words()).toContain("Couldn't start a run: Ada has no subscription.");
     expect(line.button()!.props.disabled).toBe(false);
+  });
+
+  it("#6426: a press that finds it already running says so, and opens no run", async () => {
+    const line = await drawn();
+    await line.press();
+    await line.answer({ status: "already-running" });
+    expect(line.words()).toContain("Already running");
+    expect(line.button()!.props.disabled).toBe(false);
+    expect(line.said).toEqual([]);
   });
 
   it("#5255: a paused routine runs once, and stays paused", async () => {
