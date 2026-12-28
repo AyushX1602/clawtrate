@@ -178,6 +178,7 @@ import {
   resentCopies,
   sendingLineFor,
   shelfMessages,
+  pausedOn,
   statusLineFor,
   steersOutside,
   stopNotice,
@@ -850,6 +851,7 @@ const TranscriptView = memo(function TranscriptView({
   // change any runs. Keep their feeds and the messages that read them intact.
   // A step that ended at once keeps its running words for a moment, in its card and in this line.
   const quick = useQuickSteps(transcript.runs, liveOptions.current);
+  const waitsOn = pausedOn(task, bot, connection);
   const live = useMemo(
     () =>
       buildLive(bot, task, transcript, {
@@ -862,6 +864,7 @@ const TranscriptView = memo(function TranscriptView({
         thinking: thinkingShown,
         nothingNewFor,
         personAtMac: task.personAtMac,
+        pausedOn: waitsOn,
         loadsTools: task.loadsTools,
         team: teamQuiet,
       }),
@@ -872,6 +875,7 @@ const TranscriptView = memo(function TranscriptView({
       liveOptions,
       leaving,
       connection.engine,
+      waitsOn,
       reading,
       commandsShown,
       thinkingShown,
@@ -2142,6 +2146,8 @@ type LiveOptions = {
   nothingNewFor?: number | null;
   /** The bot waits while someone uses its Mac. */
   personAtMac?: boolean | undefined;
+  /** The computer the bot waits for while someone has control of it. */
+  pausedOn?: string | undefined;
   /** The run waits while OpenCode loads the person's own tools. */
   loadsTools?: boolean | undefined;
   /** The calls that have just ended and still say they run (`useQuickSteps`). */
@@ -2428,7 +2434,11 @@ export function buildLive(
     // In a bot team's open chat the team's line says who works. With commands shown, what the lead
     // does is still under a line of its own.
     const phrase =
-      !options.team || !!status.thought || !!options.personAtMac || !!options.loadsTools;
+      !options.team ||
+      !!status.thought ||
+      !!options.pausedOn ||
+      !!options.personAtMac ||
+      !!options.loadsTools;
     if (phrase || !options.quiet)
       statusRows.push(
         <WorkingLine
