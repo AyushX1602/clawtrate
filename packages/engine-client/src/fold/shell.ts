@@ -211,6 +211,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
             ...(COMPUTER.includes(action.computer!) ? { computer: action.computer! } : {}),
             ...(action.macLevel === "view" ? { macLevel: action.macLevel } : {}),
             ...(action.macControl === "asked" ? { macControl: action.macControl } : {}),
+            ...(words(action.macBlocked) ? { macBlocked: action.macBlocked } : {}),
             ...(words(action.command) ? { command: action.command } : {}),
             ...(Array.isArray(action.paths) && action.paths.every(words)
               ? { paths: [...action.paths] }
