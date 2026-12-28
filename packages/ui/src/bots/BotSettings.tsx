@@ -18,6 +18,8 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { focusUnmoved } from "../chat-focus.ts";
+import { isMembers } from "../access.ts";
+import { ACCESS_WORDS } from "../connections/words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { BackIcon, ChevronIcon, ClockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
@@ -946,6 +948,16 @@ export function BotSettings({
                 announce(runsADay === null ? "Daily run limit off" : "Daily run limit saved");
               }}
             />
+          )}
+          {isMembers(connection) && (
+            <div className="facts b-notify b-fast" data-testid="bot-owner-connects">
+              <div>
+                <span className="b-fast-text">
+                  <span>{ACCESS_WORDS.section}</span>
+                  <span className="b-fast-line">{ACCESS_WORDS.askOwner(name)}</span>
+                </span>
+              </div>
+            </div>
           )}
         </section>
         {places.length > 0 && (

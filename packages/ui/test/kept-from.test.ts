@@ -248,11 +248,72 @@ it("#3617: Connections isn't listed for T3 Code's row alone where only the engin
   });
   // With one person the row says why, as on a phone nobody marked, and its page stays listed.
   expect(seen.one).toEqual({ list: ["Connections"], says: true });
-  for (const who of ["second", "manager", "member"] as const)
+  for (const who of ["second", "manager"] as const)
     expect(seen[who], who).toEqual({ list: [], says: true });
+  // A Member's is listed all the same: it says who connects an account.
+  expect(seen.member).toEqual({ list: ["Connections"], says: true });
   const state = stateFor("one");
   await mount(state, settings(state, "access"), look());
   expect(listed(["Connections"])).toEqual(["Connections"]);
+});
+
+const ASK_OWNER = (bot: string) =>
+  `Ask the owner to connect an account, such as Gmail, and choose what ${bot} can do with it.`;
+
+it("#6561: a Member finds in Settings and on a bot's page who connects an account, with nothing to turn on", async () => {
+  const look = { lookT3Code: { found: false } };
+  const ofT3 = { lookT3Code: { found: true, why: T3_WHY } };
+  const seen = await byPerson(async (who) => {
+    const state = stateFor(who);
+    await mount(state, settings(state, "access"), look);
+    const list = listed(["Connections"]).length === 1;
+    const says = text().includes(ASK_OWNER("each bot"));
+    const adds = offers(["Add an app", "Add app", "Set up a task"]);
+    await mount(state, settings(state, "access"), ofT3);
+    const besideT3 = text().includes(ASK_OWNER("each bot"));
+    await mount(
+      state,
+      createElement(BotSettings, {
+        ...{ bot: state.bots[0]!, accounts: state.accounts, bots: state.bots },
+        ...{ tasks: [], transcripts: {}, connection: state.connection },
+        ...{ visible: true, announce: () => {} },
+      }),
+    );
+    const onBot = parts("bot-owner-connects").map(textOf);
+    return { list, says, adds, besideT3, onBot };
+  });
+  const none = { list: false, says: false, adds: [], besideT3: false, onBot: [] };
+  expect(seen).toEqual({
+    ...{ one: none, second: none, manager: none, nobody: none },
+    member: {
+      ...{ list: true, says: true, adds: [], besideT3: true },
+      onBot: [`Connections${ASK_OWNER("Pip")}`],
+    },
+  });
+});
+
+it("#6561: Settings' search finds Connections by Gmail, email and Google Calendar where it is listed", async () => {
+  const find = async (state: ClawtrateState, value: string) => {
+    await mount(
+      state,
+      createElement(SearchPalette, { state, mac: true, onOpen: () => {}, onClose: () => {} }),
+      { lookT3Code: { found: false } },
+    );
+    const field = shown!.root.findAll((node) => node.type === "input")[0]!;
+    await act(() => (field.props.onChange as (event: object) => void)({ target: { value } }));
+    return shown!.root
+      .findAll((node) => typeof node.type === "string" && node.props.role === "option")
+      .some((row) => textOf(row as Drawn).startsWith("Connections"));
+  };
+  const words = ["Connections", "Gmail", "email", "Google Calendar"];
+  const owner = stateFor("one");
+  const google = { groups: ["mail", "calendar"], disconnect: true };
+  const offered = { ...owner, connection: { ...owner.connection, google } } as ClawtrateState;
+  for (const word of words) {
+    expect(await find(stateFor("member"), word), `member: ${word}`).toBe(true);
+    expect(await find(offered, word), `owner: ${word}`).toBe(true);
+    expect(await find(stateFor("manager"), word), `manager: ${word}`).toBe(false);
+  }
 });
 
 it("#3617: Settings' search finds the way to connect a phone for who may let one in", async () => {

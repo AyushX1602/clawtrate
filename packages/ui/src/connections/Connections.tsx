@@ -19,6 +19,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { isMembers } from "../access.ts";
 import { BACKGROUND_WORDS, backgroundShown } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Avatar } from "../Avatar.tsx";
@@ -996,6 +997,8 @@ export function useConnectionsSection({
     (status === "connecting" || status === "reconnecting" || status === "connected");
   // Only once the engine has said there are none, or shows none, and where one can be connected.
   const none = adds && listedAccounts?.length === 0 && services.places.length === 0 && !t3.row;
+  // A Member is shown no account, and is told who connects one.
+  const member = isMembers(state.connection);
   // Only T3 Code is here, which is one switch for every bot: there is no access to show by bot, and
   // nothing for Activity to read.
   const t3Alone = accounts.length === 0 && !adds && t3.row !== null;
@@ -1056,11 +1059,11 @@ export function useConnectionsSection({
     ),
     body: (
       <>
-        {none ? (
+        {none || (member && !t3.row) ? (
           <NoConnections
             told={state.connections !== undefined}
             notHere={notHere}
-            onAdd={() => setOver("add-app")}
+            onAdd={member ? null : () => setOver("add-app")}
           />
         ) : (
           <div className="cx-by">
@@ -1093,9 +1096,11 @@ export function useConnectionsSection({
                     ? ACCESS_WORDS.notHereYet(notHere)
                     : notYet
                       ? BACKGROUND_WORDS.googleNotYet
-                      : starts || t3Alone
-                        ? undefined
-                        : ACCESS_WORDS.listNote
+                      : member
+                        ? ACCESS_WORDS.askOwner()
+                        : starts || t3Alone
+                          ? undefined
+                          : ACCESS_WORDS.listNote
                 }
               >
                 {starts}
