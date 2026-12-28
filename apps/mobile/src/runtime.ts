@@ -351,7 +351,10 @@ function createRuntime(
         .then(() => {
           if (machines.get().length > 1) removeMachine(ios, shown);
         })
-        .catch(() => {});
+        .catch(() => {
+          // The list's own subscription below skips an ended machine.
+          if (machines.get().includes(shown)) machines.set([...machines.get()]);
+        });
       void drafts.forget().catch(() => {});
       attached.forget();
       forgetKept(client.state.connection.gatewayId ?? joined.engineId ?? null);

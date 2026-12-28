@@ -6,7 +6,7 @@
 // it, a quote, backslash or control character escaped, and also as the gateway's own
 // redaction shortens it around "…" (`scrubHeld`).
 
-import { HELD_MARK, scrubHeld } from "@clawtrate/core";
+import { HELD_MARK, heldSpans, scrubHeld } from "@clawtrate/core";
 
 export const REDACTED = HELD_MARK;
 
@@ -73,40 +73,35 @@ export function generationOf(redact: (text: string) => string): number {
 const LEAD = /^\s*(?:…|\.\.\.)?/u;
 const TRAIL = /(?:…|\.\.\.)?\s*$/u;
 
+/** Upper case for ASCII letters alone, so each place in it is the same place in `text`. */
+const upper = (text: string) => text.replace(/[a-z]+/g, (letters) => letters.toUpperCase());
+
 export function createSecrets(): Secrets {
   const known = new Set<string>();
   /** The codes of engines' links, upper case as `parseEngineLink` gives them. */
   const codes = new Set<string>();
   let generation = 0;
-  /**
-   * Each credential as written and as JSON text writes it, and each code as `text` spells it: a
-   * code reads the same in any case, so a person may type it in any.
-   */
-  const forms = (text = "") => {
-    // Only ASCII letters change case here, so each place in `upper` is the same place in `text`.
-    const upper = text.replace(/[a-z]+/g, (letters) => letters.toUpperCase());
-    const spelled: string[] = [];
-    for (const code of codes)
-      for (let at = upper.indexOf(code); at >= 0; at = upper.indexOf(code, at + 1))
-        spelled.push(text.slice(at, at + code.length));
-    return [
-      ...new Set([
-        ...[...known].flatMap((secret) => [secret, JSON.stringify(secret).slice(1, -1)]),
-        ...spelled,
-      ]),
-    ];
-  };
-  const redact = (text: string) => scrubHeld(text, forms(text), REDACTED);
-  /** The longest piece of a credential, at least `PIECE_CHARS` long, that `fits` the edge. */
-  const piece = (held: string[], fits: (form: string, length: number) => boolean) => {
+  /** Each credential as written and as JSON text writes it. */
+  const forms = () => [
+    ...new Set([...known].flatMap((secret) => [secret, JSON.stringify(secret).slice(1, -1)])),
+  ];
+  /** Each credential's spans in `text`, and each code's in any case, as a person may type it in any. */
+  const scrub = (text: string, edges: readonly (readonly [number, number])[] = []) =>
+    scrubHeld(text, forms(), REDACTED, [...edges, ...heldSpans(upper(text), [...codes])]);
+  const redact = (text: string) => scrub(text);
+  /** The longest piece of a credential, at least `PIECE_CHARS` long, that `fits` the edge of `text`. */
+  const piece = (text: string, fits: (text: string, form: string, length: number) => boolean) => {
     let longest = 0;
-    for (const form of held)
-      for (let length = form.length - 1; length >= PIECE_CHARS && length > longest; length -= 1)
-        if (fits(form, length)) longest = length;
+    for (const [shown, held] of [
+      [text, forms()],
+      [upper(text), codes],
+    ] as const)
+      for (const form of held)
+        for (let length = form.length - 1; length >= PIECE_CHARS && length > longest; length -= 1)
+          if (fits(shown, form, length)) longest = length;
     return longest;
   };
   const excerpt = (text: string) => {
-    const held = forms(text);
     const lead = LEAD.exec(text)![0].length;
     const body = text.slice(lead, text.length - TRAIL.exec(text.slice(lead))![0].length);
     // The end of a credential where the excerpt starts, and its start where the excerpt ends,
@@ -115,8 +110,8 @@ export function createSecrets(): Secrets {
     // credential with a space in it may have been cut there.
     const edges: [number, number][] = [];
     for (const space of new Set([/^\s*/u.exec(body)![0].length, 0])) {
-      const start = piece(held, (form, length) =>
-        body.startsWith(form.slice(form.length - length), space),
+      const start = piece(body, (shown, form, length) =>
+        shown.startsWith(form.slice(form.length - length), space),
       );
       if (!start) continue;
       edges.push([lead + space, lead + space + start]);
@@ -124,12 +119,12 @@ export function createSecrets(): Secrets {
     }
     for (const space of new Set([/\s*$/u.exec(body)![0].length, 0])) {
       const stop = body.length - space;
-      const end = piece(held, (form, length) => body.endsWith(form.slice(0, length), stop));
+      const end = piece(body, (shown, form, length) => shown.endsWith(form.slice(0, length), stop));
       if (!end) continue;
       edges.push([lead + stop - end, lead + stop]);
       break;
     }
-    return scrubHeld(text, held, REDACTED, edges);
+    return scrub(text, edges);
   };
   generations.set(redact, () => generation);
   return {

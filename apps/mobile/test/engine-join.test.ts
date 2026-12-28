@@ -444,6 +444,9 @@ describe("an engine's link", () => {
     for (const shown of [typed, CODE, CODE.toLowerCase()]) {
       expect(secrets.redact(`refused ${shown}, then ${shown}.`)).toBe("refused •••, then •••.");
       expect(secrets.excerpt(`… sent ${shown} …`)).toBe("… sent ••• …");
+      // Shortened around an ellipsis, and cut by an excerpt's edges.
+      expect(secrets.redact(`sent ${shown.slice(0, 6)}…${shown.slice(-4)}.`)).toBe("sent •••.");
+      expect(secrets.excerpt(`${shown.slice(8)} or ${shown.slice(0, 8)}`)).toBe("••• or •••");
     }
   });
 
@@ -1038,77 +1041,95 @@ describe("joining an engine by its link", () => {
     }
   });
 
-  it("#2074: keeps listing a machine whose ended session the Keychain kept, until Forget deletes it", async () => {
-    vi.resetModules();
-    const ios = (await import("../src/host/index.ts")).createIosHost();
-    const before = ios.engineSessions;
-    let kept: string | null = null;
-    let refused = 0;
-    let refuses = false;
-    const write = async (value: string | null) => {
-      if (refuses) {
-        refused += 1;
-        throw new Error("The Keychain refused the write.");
-      }
-      kept = value;
-    };
-    ios.engineSessions = createEngineSessions(
-      {
-        getItem: () => kept,
-        setItemAsync: (_, value) => write(value),
-        deleteItemAsync: () => write(null),
-      },
-      7,
-      ios.secrets.learn,
-      settings(),
-    );
-    const app = await import("../src/runtime.ts");
-    let phone = app.startRuntime();
-    try {
-      const owners: Peer[] = [];
-      for (let made = 0; made < 2; made += 1) {
-        const { address } = await scriptedEngine([]);
-        const owner = await peer(address);
-        await connected(owner.client);
-        const host = new URL(address).host;
-        const { code } = (await owner.client.call("device.code.create", { host })) as {
-          code: string;
-        };
-        expect(await redeem(phone.setupCodes!, pairLink(host, code))).toBe("paired");
-        phone = app.shownRuntime.get();
-        await whenState(phone.client.store, (state) => state.connection.status === "connected");
-        owners.push(owner);
-      }
-      const [first, second] = phone.machines!.get();
-      const saved = ios.engineSessions.read();
-      expect(saved).toHaveLength(2);
-
-      refuses = true;
-      await owners[0]!.client.call("device.revoke", { deviceId: saved[0]!.id });
-      await whenState(
-        first!.client.store,
-        (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
-      );
-      await vi.waitFor(() => expect(refused).toBe(1));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      // Still listed, on the screen whose Forget deletes it and says when that fails.
-      expect(phone.machines!.get()).toEqual([first, second]);
-      expect(ios.engineSessions.read()).toEqual(saved);
-
-      refuses = false;
-      await first!.engineSession!.forget();
-      expect(ios.engineSessions.read()).toEqual([saved[1]]);
-      expect(phone.machines!.get()).toEqual([second]);
-    } finally {
-      for (const each of app.shownRuntime.get().machines?.get() ?? []) each.client.stop();
-      phone.client.stop();
-      ios.engineSessions = before;
-      host.keychain.clear();
-      host.settings.clear();
-      host.opened = [];
+  it.each([
+    ["another", 0],
+    ["the active", 1],
+  ])(
+    "#2074: keeps listing %s machine whose ended session the Keychain kept, until Forget deletes it",
+    async (_, at) => {
       vi.resetModules();
-    }
-  });
+      const ios = (await import("../src/host/index.ts")).createIosHost();
+      const before = ios.engineSessions;
+      let kept: string | null = null;
+      let refused = 0;
+      let refuses = false;
+      const write = async (value: string | null) => {
+        if (refuses) {
+          refused += 1;
+          throw new Error("The Keychain refused the write.");
+        }
+        kept = value;
+      };
+      ios.engineSessions = createEngineSessions(
+        {
+          getItem: () => kept,
+          setItemAsync: (_, value) => write(value),
+          deleteItemAsync: () => write(null),
+        },
+        7,
+        ios.secrets.learn,
+        settings(),
+      );
+      const app = await import("../src/runtime.ts");
+      let phone = app.startRuntime();
+      try {
+        const owners: Peer[] = [];
+        for (let made = 0; made < 2; made += 1) {
+          const { address } = await scriptedEngine([]);
+          const owner = await peer(address);
+          await connected(owner.client);
+          const host = new URL(address).host;
+          const { code } = (await owner.client.call("device.code.create", { host })) as {
+            code: string;
+          };
+          expect(await redeem(phone.setupCodes!, pairLink(host, code))).toBe("paired");
+          phone = app.shownRuntime.get();
+          await whenState(phone.client.store, (state) => state.connection.status === "connected");
+          owners.push(owner);
+        }
+        const listed = phone.machines!.get();
+        const gone = listed[at]!;
+        const other = listed[1 - at]!;
+        expect(phone).toBe(listed[1]);
+        let drawn: string | undefined;
+        phone.machines!.subscribe(() => (drawn = gone.client.state.connection.error?.code));
+        const saved = ios.engineSessions.read();
+        expect(saved).toHaveLength(2);
+
+        refuses = true;
+        await owners[at]!.client.call("device.revoke", { deviceId: saved[at]!.id });
+        await whenState(
+          gone.client.store,
+          (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+        );
+        await vi.waitFor(() => expect(refused).toBe(1));
+        // The list says so again, so its rows are drawn with the session ended.
+        await vi.waitFor(() => expect(drawn).toBe(DEVICE_SESSION_ENDED));
+        await expect(gone.engineSession!.forget()).rejects.toThrow(
+          "The Keychain refused the write.",
+        );
+        expect(refused).toBeGreaterThan(1);
+        // Still listed, so Forget can be tried again, beside the one that still answers.
+        expect(phone.machines!.get()).toEqual(listed);
+        expect(ios.engineSessions.read()).toEqual(saved);
+        expect(other.client.state.connection.status).toBe("connected");
+
+        refuses = false;
+        await gone.engineSession!.forget();
+        expect(ios.engineSessions.read()).toEqual([saved[1 - at]]);
+        expect(phone.machines!.get()).toEqual([other]);
+        expect(app.shownRuntime.get()).toBe(other);
+      } finally {
+        for (const each of app.shownRuntime.get().machines?.get() ?? []) each.client.stop();
+        phone.client.stop();
+        ios.engineSessions = before;
+        host.keychain.clear();
+        host.settings.clear();
+        host.opened = [];
+        vi.resetModules();
+      }
+    },
+  );
 
   it("revokes the session a second link replaces, and keeps the new one", async () => {
     const first = codes();
