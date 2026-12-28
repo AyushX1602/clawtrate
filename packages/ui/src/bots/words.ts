@@ -484,7 +484,11 @@ export function firstModel(
 /** Time before an interrupted first setup offers a retry. */
 export const FIRST_BOT_RECONNECT_WAIT_MS = 45_000;
 
-/** A shared, signed-in account and a model the gateway offers for its provider. */
+/**
+ * A shared, signed-in account and a model the gateway offers for its provider. First setup has no
+ * model menu, so it never starts on a free model, the only kind with a `note` of its terms, where
+ * the person's own provider offers one.
+ */
 export function firstBotModel(accounts: AccountsState, signedIn: string | null) {
   const named = signedIn ?? defaultAccount(accounts);
   const eligible = accounts.accounts.filter(
@@ -502,9 +506,14 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
   );
   const withModel = (account: GatewayAccount | undefined) => {
     if (!account) return null;
-    const model = accounts.firstBotModels
+    const offered = withModelsOf(accounts, account.id);
+    const starts = accounts.firstBotModels
       ? (accounts.firstBotModels.find((row) => row.provider === account.provider)?.model ?? null)
-      : firstModel(withModelsOf(accounts, account.id), account.provider, true);
+      : firstModel(offered, account.provider, true);
+    const rows = modelsOf(offered, account.provider);
+    const own = rows.find((row) => row.available && row.note === undefined);
+    const free = rows.find((row) => row.id === starts)?.note !== undefined;
+    const model = free && own ? own.id : starts;
     return model ? { account, model } : null;
   };
   const preferred = withModel(eligible.find((account) => account.id === named));

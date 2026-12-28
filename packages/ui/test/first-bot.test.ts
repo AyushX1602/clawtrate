@@ -46,6 +46,21 @@ const state: AccountsState = {
 };
 
 describe("F-504: the first bot's account and model", () => {
+  it("#6452: starts on the person's own provider, not on a free model OpenCode has as its default", () => {
+    const free = (id: string) => ({ ...catalog("opencode", id), note: "Free. Its maker may use." });
+    const start = (...models: AccountsState["models"]) =>
+      firstBotModel(
+        { ...initialAccountsState, accounts: [account("opencode:opencode")], models },
+        "opencode:opencode",
+      )?.model;
+    const own = catalog("opencode", "studio/standard");
+    const off = catalog("opencode", "studio/off", false);
+    expect(start(free("default"), free("opencode/demo-free"), off, own)).toBe("studio/standard");
+    expect(start(catalog("opencode", "default"), free("opencode/demo-free"), own)).toBe("default");
+    // With only free models, on them: the person has said yes to those first.
+    expect(start(free("default"), free("opencode/demo-free"))).toBe("default");
+  });
+
   it("cannot use a gateway default without an account for it", () => {
     expect(firstBotModel(state, null)).toBeNull();
     expect(firstBotModel({ ...state, accounts: [account("globex:new")] }, null)?.model).toBe(

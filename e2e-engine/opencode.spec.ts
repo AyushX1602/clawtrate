@@ -245,3 +245,51 @@ test("F-754: a bot made on OpenCode starts on its own model, answers, and shows 
     await engine.close();
   }
 });
+
+test("#6452: a first bot on OpenCode sends its first message and file to the person's own provider, not to the free model OpenCode has as its default", async ({
+  page,
+}) => {
+  const engine = await startOpenCodeEngine("not-found");
+  try {
+    // The person's own provider is signed in, and OpenCode still picks one of its free models.
+    const model = { efforts: [], fast: false };
+    engine.opencode.models = [
+      { ...model, id: "opencode/demo-free", name: "Demo Free", isDefault: true, free: true },
+      { ...model, id: "studio/standard", name: "Studio Standard", isDefault: false },
+    ];
+    engine.set("ready");
+    await engine.open(page);
+    const first = page.getByTestId("first-run");
+    const row = first.locator('[data-agent="opencode"]');
+    await expect(row).toHaveAttribute("data-state", "ready");
+    await expect(row.getByText("Your providers in OpenCode")).toBeVisible();
+    await first.getByRole("button", { name: "Start" }).click();
+    const dialog = page.getByTestId("new-bot");
+    // Claude Code can answer too, and is where first setup starts.
+    await expect(dialog.locator('[data-value="claude:claude"]')).toBeEnabled();
+    const choice = dialog.locator('[data-value="opencode:opencode"]');
+    await choice.click();
+    await expect(choice).toBeChecked();
+    await dialog.getByTestId("create").click();
+    await expect(dialog).toHaveCount(0);
+
+    const order = "12 mugs, 4 saucers.\n";
+    await page.locator('.composer input[type="file"]').setInputFiles({
+      ...{ name: "order.txt", mimeType: "text/plain" },
+      buffer: Buffer.from(order),
+    });
+    await expect(page.locator(".composer .attachments .chip")).toContainText("order.txt");
+    await page.getByTestId("composer-input").fill("Total this order.");
+    expect(engine.opened).toEqual([]);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByTestId("transcript").getByText(REPLY, { exact: true })).toBeVisible();
+    expect(engine.turns).toEqual([
+      { agent: "opencode", text: "Total this order.", files: [order] },
+    ]);
+    expect(engine.opened).toEqual([
+      { agent: "opencode", model: "studio/standard", permissionMode: "ask" },
+    ]);
+  } finally {
+    await engine.close();
+  }
+});
