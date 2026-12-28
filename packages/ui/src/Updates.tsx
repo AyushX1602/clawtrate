@@ -484,6 +484,8 @@ export function EngineUpdate({
     result !== null ? { title: updatedSaid(result), actions: [] } : engineCard(engine, state);
   const scene = result !== null ? "updated" : repairFor(state.engineUpdate);
   const row = useRef<HTMLDivElement>(null);
+  /** The card's height where the wait was chosen, kept until the update ends. */
+  const [held, setHeld] = useState(0);
   const placed = useCallback(
     (node: HTMLDivElement | null) => {
       row.current = node;
@@ -513,6 +515,11 @@ export function EngineUpdate({
       ref={placed}
       className="settings-card-row engine-update"
       data-scene={visible && scene ? scene : undefined}
+      // The warning goes with the choice. A shorter card would bring the next computer's row up
+      // under a second press.
+      style={{
+        minHeight: card.busy || card.actions[0]?.send === "now" ? held || undefined : undefined,
+      }}
       aria-busy={card.busy}
       tabIndex={-1}
       role="group"
@@ -544,6 +551,8 @@ export function EngineUpdate({
                   // would expose the sidebar. Keyboard presses and retries still close it.
                   const pointerChoice =
                     event.detail > 0 && card.actions.some((action) => action.send === "now");
+                  if (send === "update" && pointerChoice)
+                    setHeld(row.current?.getBoundingClientRect().height ?? 0);
                   if (
                     send === "dismiss" ||
                     (send === "update" && !pointerChoice && workingBots(state))

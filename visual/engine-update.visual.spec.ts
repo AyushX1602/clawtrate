@@ -4,7 +4,7 @@
 // apps/desktop/src/fixture/engine-update.ts). Devbox's engine is 0.0.9, the app 0.1.0. Dark at 1440
 // and at phone width; the strip while the engine restarts and on an ordinary drop in light too.
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
-import type { ClawtrateState, EngineUpdateState } from "../packages/core/src/types.ts";
+import type { BotHome, ClawtrateState, EngineUpdateState } from "../packages/core/src/types.ts";
 import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -877,6 +877,88 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(page, shot("drop"));
       });
     });
+
+/** Another computer beside Devbox, so its row stands under the update's card. */
+async function withHomelab(page: Page) {
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    const home = (id: string, change: Partial<BotHome>): BotHome => ({
+      ...{ id, name: id, kind: "code", current: false, connected: true },
+      ...{ gatewayId: `${id}-engine`, bots: [], tasksByBot: {} },
+      ...change,
+    });
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      botHomeId: "Devbox",
+      botHomes: [
+        home("Devbox", {
+          current: true,
+          gatewayId: state.connection.gatewayId,
+          bots: state.bots,
+          tasksByBot: state.tasksByBot,
+        }),
+        home("homelab", { kind: "ssh", engineVersion: "0.0.9" }),
+      ],
+      connection: {
+        ...state.connection,
+        otherComputer: { name: "Devbox", host: "devbox.example", current: true, here: "this Mac" },
+      },
+    }));
+  });
+}
+
+for (const size of SIZES)
+  test.describe(`${size.name} dark: another computer under the update`, () => {
+    test.use(contextFor(size, "dark"));
+
+    for (const up of [2, 6, 12])
+      test(`#6489: a second press ${up}px above the button's lower edge opens nothing`, async ({
+        page,
+      }) => {
+        await open(page, "working");
+        await withHomelab(page);
+        await openUpdates(page);
+        const row = card(page);
+        const other = page.getByTestId("updates-other-computer");
+        const defer = row.getByRole("button", { name: "Update when it finishes" });
+        await defer.scrollIntoViewIfNeeded();
+        const { x, y, width, height } = (await defer.boundingBox())!;
+        const next = (await other.boundingBox())!.y;
+        const tall = (await row.boundingBox())!.height;
+        const point = { x: x + width / 2, y: y + height - up };
+        const press = () =>
+          size.phone ? page.touchscreen.tap(point.x, point.y) : page.mouse.click(point.x, point.y);
+
+        await press();
+        const cancel = row.getByRole("button", { name: "Cancel" });
+        await expect(cancel).toBeVisible();
+        // On a phone the two buttons stand one above the other, so the card grows instead.
+        expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(tall);
+        const after = (await other.boundingBox())!.y;
+        if (size.phone) expect(after).toBeGreaterThanOrEqual(next);
+        else expect(after).toBeCloseTo(next, 1);
+        // What the second press lands on: the card, and nothing in it to press.
+        expect(
+          await row.evaluate((el, p) => {
+            const hit = document.elementFromPoint(p.x, p.y);
+            return el.contains(hit) && !hit?.closest("button");
+          }, point),
+        ).toBe(true);
+        await press();
+        await expect(page.locator("#b-section-title")).toHaveText("Updates");
+        await expect(row).toContainText("updates once Otto finishes");
+        expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+
+        // Pressed on purpose, the row and the buttons still answer at once.
+        await cancel.click();
+        await expect(defer).toBeVisible();
+        expect((await sent(page))[1]).toEqual({ type: "dismissEngineUpdate" });
+        await other.click();
+        await expect(page.locator("#b-section-title")).toContainText("homelab");
+      });
+  });
 
 test("#3652: with app release notes in a short window the engine action and repair stay reachable", async ({
   page,
