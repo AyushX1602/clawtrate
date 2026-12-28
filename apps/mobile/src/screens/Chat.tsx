@@ -1469,9 +1469,9 @@ export function Chat({
     targetId ? questions.subscribe : drafts.subscribe,
     () => !!targetId && questions.get(questionKey(draftKey, targetId)).sending,
   );
-  // Answer or Own answer was pressed: the card comes into view once the keyboard leaves it room,
-  // unless the reader drags first (`revealAnswered`).
-  const answerAsked = useRef(false);
+  // The card Answer or Own answer was pressed on: it comes into view once the keyboard leaves it
+  // room (`revealAnswered`), unless the reader drags first or the box no longer answers it.
+  const answerAsked = useRef<string | null>(null);
   const switchAnswer = (id: string, active: boolean) => {
     if (sendingAnswer || questions.get(questionKey(draftKey, id)).sending) return;
     // Words typed for a secret go as nothing else until the box is empty (#5923).
@@ -1493,8 +1493,8 @@ export function Chat({
       undefined,
       active ? (aside ? { answer: id, aside } : id) : { separateFor: id },
     );
+    answerAsked.current = active ? id : null;
     if (!active) return;
-    answerAsked.current = true;
     setFocusAt((count) => count + 1);
   };
   const shelf = useShelf({
@@ -2131,19 +2131,22 @@ export function Chat({
       scrollY.current = y;
     });
   };
+  const takeAsked = () => {
+    const asked = answerAsked.current === answering?.id;
+    answerAsked.current = null;
+    return asked;
+  };
   // Once the keyboard has risen, and the list's foot with it.
-  const revealNow = useRef<(card: boolean) => void>(revealField);
+  const revealNow = useRef<(atEnd: boolean) => void>(revealField);
   useLayoutEffect(() => {
-    revealNow.current = (card) => {
+    revealNow.current = (atEnd) => {
       revealField();
-      if (card) revealAnswered();
+      if (takeAsked() || atEnd) revealAnswered();
     };
   });
   // With the keyboard already up no keyboardDidShow comes: the card comes into view as pressed.
   useEffect(() => {
-    if (!answerAsked.current || keyboardHeight === 0) return;
-    answerAsked.current = false;
-    revealAnswered();
+    if (keyboardHeight > 0 && takeAsked()) revealAnswered();
   }, [focusAt]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     // The new inset can put the old end off screen before the keyboard finishes rising.
@@ -2152,8 +2155,7 @@ export function Chat({
       followed = following.current && !moving.current ? drags.current : null;
     });
     const shown = Keyboard.addListener("keyboardDidShow", () => {
-      revealNow.current(followed === drags.current || answerAsked.current);
-      answerAsked.current = false;
+      revealNow.current(followed === drags.current);
       followed = null;
     });
     return () => {
@@ -3068,7 +3070,7 @@ export function Chat({
               setHolding(false);
               bringCard.current = false;
               brought.current = null;
-              answerAsked.current = false;
+              answerAsked.current = null;
               if (resumeAt.current) endRestore();
               // A message opened from Search that hasn't been brought in yet stays where it is.
               cancelJump();

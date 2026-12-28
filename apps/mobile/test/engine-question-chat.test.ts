@@ -192,15 +192,16 @@ function fakePickers() {
  * The bot answered your first message, and asks in the turn of your second; the chat is drawn
  * with its card open. With `reply`, the second is a reply to the bot's answer, sent from another
  * client, so the answer has a thread. With `file`, the chat opens with a file already attached.
- * `more` gives the chat more props and the runtime more of its parts.
+ * `more` gives the chat more props and the runtime more of its parts, and `after` is the turn of
+ * your third message.
  */
 async function asked(
   steps = ASKING,
   reply = false,
   file = false,
-  more: { props?: object; runtime?: Partial<Runtime> } = {},
+  more: { props?: object; runtime?: Partial<Runtime>; after?: ScriptStep[] } = {},
 ) {
-  const chat = await engineChat([ANSWERED, steps, AFTER]);
+  const chat = await engineChat([ANSWERED, steps, more.after ?? AFTER]);
   const transcript = () => chat.me.client.state.transcripts[chat.key]!;
   const send = (text: string, replyToId?: string) =>
     chat.session.apply({
@@ -999,6 +1000,50 @@ describe("a bot's question card in a chat on the engine", () => {
     // The whole card, 8 points clear of the bar: 550 + 280 + 8 - (652 - 336).
     expect(scrolledTo()).toEqual([522]);
   });
+
+  it.each([
+    ["is cleared", "answer-clear"],
+    ["settles", "question-option-A"],
+  ])(
+    "#6442: Own answer on a stopped run's question that %s before the keyboard has risen brings no other question into view",
+    async (_, before) => {
+      const { chat, renderer, transcript } = await asked(ASKING, false, false, { after: ASKING });
+      const { scrolled, keyboard } = await laidOut(renderer, 100);
+      const { id, runId } = transcript().questions[0]!;
+      await act(async () => {
+        await chat.session.apply({ type: "stopRun", key: chat.key, runId: runId! });
+        await until(() => transcript().runs.find((run) => run.id === runId)?.state === "stopped");
+        await chat.session.apply({
+          type: "sendMessage",
+          key: chat.key,
+          text: "And Sunday?",
+          mode: "auto",
+          attachmentIds: [],
+        });
+      });
+      await settle(() => all(renderer, "question-card").length === 2);
+      let row = all(renderer, "question-card").at(-1)!.parent!;
+      while (!row.props.onLayout) row = row.parent!;
+      await act(async () =>
+        row.props.onLayout({ nativeEvent: { layout: { x: 0, y: 700, width: 358, height: 300 } } }),
+      );
+      await scrolled(100);
+      await press(all(renderer, "question-own")[0]!);
+      await focusField(renderer);
+      scrollTo.mockClear();
+      await keyboard("keyboardWillShow");
+      await press(all(renderer, before)[0]!);
+      if (before !== "answer-clear")
+        await settle(
+          () => transcript().questions.find((card) => card.id === id)?.status === "answered",
+        );
+      // The box now answers the run going on, whose question nobody pressed for.
+      expect(one(renderer, "composer-field").props.placeholder).toBe("Your answer");
+      await keyboard("keyboardDidShow");
+      await sleep(5);
+      expect(scrollTo).not.toHaveBeenCalled();
+    },
+  );
 
   it("a hold on a message above the card offers the message's actions, no Reply, and leaves the card as it is", async () => {
     const { chat, renderer, transcript } = await asked();
