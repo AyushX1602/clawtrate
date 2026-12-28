@@ -773,6 +773,7 @@ export const RUN: Bound = flagged<Run>()({
   unansweredInHistory: FLAG,
   answeredInHistory: FLAG,
   gaveBack: FLAG,
+  endedOnNo: ENUM,
   restarted: FLAG,
   recovery: runRecovery,
   anchorKeyed: FLAG,
