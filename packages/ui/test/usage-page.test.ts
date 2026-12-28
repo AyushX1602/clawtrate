@@ -513,10 +513,11 @@ describe("#6598: grouped others line distinguishes unreported runs from idle zer
     partly: 0,
   });
 
-  const baseHistory = (rows: UsageHistoryRow[]): UsageHistory => ({
+  const baseHistory = (rows: UsageHistoryRow[], cut?: number): UsageHistory => ({
     range: "24h",
     starts: [0, 3600_000, 7200_000, 10800_000],
     countedFrom: 0,
+    ...(cut !== undefined && { cut }),
     rows,
   });
 
@@ -581,5 +582,31 @@ describe("#6598: grouped others line distinguishes unreported runs from idle zer
     ).find((line) => line.key === OTHERS)!;
     expect(others.values).toEqual([0, 25, 0]);
     expect(others.missing).toEqual([null, null, null]);
+  });
+
+  it("keeps omitted buckets omitted for grouped others when the first two buckets lie before cut", () => {
+    const rows: UsageHistoryRow[] = [
+      row(2, "bot-1", { read: 500 }),
+      row(2, "bot-2", { read: 400 }),
+      row(2, "bot-3", { read: 300 }),
+      row(2, "bot-4", { read: 200 }),
+      row(2, "bot-5", { read: 100 }),
+      row(2, "bot-6", { read: 50 }),
+      row(2, "bot-7", { read: 25 }),
+    ];
+    const report = usageReport(baseHistory(rows, 7200_000), {
+      figure: "total",
+      grouping: "bot",
+      accounts: null,
+    });
+    const drawn = drawnLines(
+      report.lines,
+      (line) => line.key,
+      () => 1,
+    );
+    const others = drawn.find((line) => line.key === OTHERS)!;
+    expect(others.name).toBe("2 others");
+    expect(others.values).toEqual([null, null, 75]);
+    expect(others.missing).toEqual(["omitted", "omitted", null]);
   });
 });

@@ -327,9 +327,11 @@ export function drawnLines(
             if (missingReasons.length > 0 && !hasKnown) {
               const reason: Missing = missingReasons.includes("uncounted")
                 ? "uncounted"
-                : missingReasons.includes("unpriced")
-                  ? "unpriced"
-                  : "unreported";
+                : missingReasons.includes("omitted")
+                  ? "omitted"
+                  : missingReasons.includes("unpriced")
+                    ? "unpriced"
+                    : "unreported";
               return { value: null, missing: reason };
             }
             return {
