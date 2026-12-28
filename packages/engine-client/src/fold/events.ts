@@ -1174,6 +1174,9 @@ export const PROJECT: Record<string, Projector> = {
           ? { t3Code: payload.t3Code }
           : {}),
         ...(Array.isArray(payload.files) ? { files: payload.files as AskedFile[] } : {}),
+        ...(payload.toBot == null
+          ? {}
+          : { toBot: payload.toBot as NonNullable<AgentRequest["toBot"]> }),
         ...(payload.you === undefined
           ? {}
           : { you: payload.you as NonNullable<AgentRequest["you"]> }),
