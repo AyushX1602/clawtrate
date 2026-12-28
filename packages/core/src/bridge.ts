@@ -1827,7 +1827,7 @@ export type BridgeCommand =
   /** Delete a task and its transcript, stopping an active run first. `stamp` as for archiving. */
   | { type: "deleteTask"; key: string; stamp: GatewayStamp }
   /** A bot's archived tasks, read now, the newest first; with `after`, those archived before it. */
-  | { type: "listArchived"; botId: string; after?: ArchivedPlace }
+  | { type: "listArchived"; botId: string; after?: ArchivedPlace; stamp?: HelloStamp }
   /**
    * Change the rail's arrangement on the gateway; `base` is this device's, used when the gateway
    * holds none. With `stamp` (where the arrangement was read), as for archiving.
@@ -6223,7 +6223,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "newMainTask":
       return { type: command.type, botId: botId(command.botId) };
     case "listArchived": {
-      const list = { type: command.type, botId: botId(command.botId) };
+      const list = {
+        type: command.type,
+        botId: botId(command.botId),
+        ...(command.stamp === undefined ? {} : { stamp: phoneStampOf(command.stamp) }),
+      };
       if (command.after === undefined) return list;
       const after = asRecord(command.after);
       if (!after || !Number.isSafeInteger(after.archivedAt)) throw new Error("invalid place");
