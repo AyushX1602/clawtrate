@@ -616,6 +616,87 @@ describe("the archive of what a bot forgot", () => {
     expect(readFileSync(file, "utf8")).toBe(first + last);
   });
 
+  it.each([
+    ["one file", false],
+    ["both of the bot's files", true],
+  ])(
+    "#6451: of two notes that differ in a line break, Forget takes the one named, in %s",
+    (_where, apart) => {
+      const { place, botsRoot, id } = setUp();
+      const files = ["MEMORY.md", "USER.md"].map((name) => join(botsRoot, id, name));
+      const read = () => files.map((file) => readFileSync(file, "utf8")).join("");
+      const by = { ...READER, botId: id };
+      const [one, two] = ["- Oak shelf. Left side.\n", "\n- Oak shelf.\n  Left side.\n"] as const;
+      const reset = () => {
+        writeFileSync(files[0]!, apart ? one : one + two);
+        writeFileSync(files[1]!, apart ? two : "");
+      };
+      reset();
+      // As it is listed, as its file has it, and by its id.
+      const listed = listMemory(place, id).items.find((each) => each.text.includes("\n"))!;
+      for (const named of [listed.text, "Oak shelf.\r\n  Left side.", listed.id]) {
+        expect(forget(place, id, TASK, "bot", named, by, 2000)?.text).toBe(
+          "Oak shelf.\nLeft side.",
+        );
+        expect(read()).toBe(`${one}\n`);
+        reset();
+      }
+      forget(place, id, TASK, "bot", "Oak shelf. Left side.", by, 2000);
+      expect(read()).toBe(two);
+    },
+  );
+
+  it("#6451: Forget takes neither of two notes when the words given could be either", () => {
+    const { place, botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    const content = "- Oak shelf.\n  Left side.\n- Oak\n  shelf. Left side.\n";
+    writeFileSync(file, content);
+    const by = { ...READER, botId: id };
+    expect(() => forget(place, id, TASK, "bot", "Oak shelf. Left side.", by, 2000)).toThrow(
+      /more than one note reads like that/,
+    );
+    expect(readFileSync(file, "utf8")).toBe(content);
+  });
+
+  it.each(["- Tea.\n", "- [Tea](https://example.com/tea).\n"])(
+    "#6429: Undo adds no second copy of a note the bot remembered again (%j)",
+    (tea) => {
+      const { place, botsRoot, id } = setUp();
+      const file = join(botsRoot, id, "MEMORY.md");
+      const by = { ...READER, botId: id };
+      const again = { ...by, turnId: "turn-3" };
+      writeFileSync(file, `${tea}- Coffee.\n`);
+      forget(place, id, TASK, "bot", "Tea.", by, 2000);
+      remember(place, id, TASK, "bot", "Tea.", again, 3000);
+      const now = "- Coffee.\n\n- Tea.\n";
+      expect(() => restore(place, id, "turn-2", "Tea.")).toThrow(/saved again since/);
+      expect(readFileSync(file, "utf8")).toBe(now);
+      expect(listMemory(place, id).items[1]).toMatchObject({ source: again, updatedAt: 3000 });
+      // Nor when the newer one was forgotten too: one Undo brings one back.
+      forget(place, id, TASK, "bot", "Tea.", again, 4000);
+      restore(place, id, "turn-2", "Tea.");
+      expect(readFileSync(file, "utf8")).toBe(`${tea}- Coffee.\n\n`);
+      expect(() => restore(place, id, "turn-3", "Tea.")).toThrow(/saved again since/);
+      expect(readFileSync(file, "utf8")).toBe(`${tea}- Coffee.\n\n`);
+    },
+  );
+
+  it.each([
+    ["the first forgotten first", ["turn-2", "turn-3"]],
+    ["the last forgotten first", ["turn-3", "turn-2"]],
+  ])("#6429: two links with one name both come back, %s", (_order, turns) => {
+    const { place, botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    const content = "- [Hall](https://example.com/a)\n- [Hall](https://example.com/b)\n";
+    writeFileSync(file, content);
+    for (const turnId of ["turn-2", "turn-3"])
+      forget(place, id, TASK, "bot", "Hall", { ...READER, botId: id, turnId }, 2000);
+    for (const turnId of turns) restore(place, id, turnId, "Hall");
+    expect(readFileSync(file, "utf8").split("\n").toSorted()).toEqual(
+      content.split("\n").toSorted(),
+    );
+  });
+
   it("#6429: later cuts on both sides lose the place until Undo goes in reverse order", () => {
     const { place, botsRoot, id } = setUp();
     const file = join(botsRoot, id, "MEMORY.md");

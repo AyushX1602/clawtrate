@@ -812,6 +812,40 @@ function recordReplaced(
   return line;
 }
 
+/** A text with each line as an item's text has it: what tells two apart that read the same on one line. */
+const inLines = (text: string): string =>
+  text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .join("\n")
+    .trim();
+
+/**
+ * The item of a file that `named` is the id or text of: `exact`, line breaks and spacing with it, or
+ * else as one line. Refused when that could be one of several that differ.
+ */
+function itemNamed(
+  key: string,
+  content: string,
+  named: string,
+  exact: boolean,
+): MemoryItem | undefined {
+  const items = memoryItems(content);
+  if (exact) {
+    const text = inLines(named);
+    return items.find((each) => each.text === text || itemId(key, each.text) === text);
+  }
+  const line = oneLine(named);
+  const [found, ...others] = items.filter((each) => oneLine(each.text) === line);
+  if (others.some((each) => each.text !== found?.text)) {
+    throw new BotError(
+      "invalid",
+      "more than one note reads like that, so nothing was forgotten. Name it with its own line breaks",
+    );
+  }
+  return found;
+}
+
 /**
  * Moves from the scope's files to its archive the item whose id or text is `item`, as `source`:
  * its text and the id of its entry, or undefined when none is there. Scope `bot` looks in
@@ -827,9 +861,10 @@ export function forget(
   at: number,
   row?: string,
 ): { text: string; id: string } | undefined {
-  const wanted = oneLine(item);
   const files = scope === "bot" ? [...BOT_FILES].reverse() : [fileFor(scope, taskId)];
-  for (const file of files) {
+  // The very item in any of the files comes before one that only reads the same on one line.
+  const looks = [true, false].flatMap((exact) => files.map((file) => ({ file, exact })));
+  for (const { file, exact } of looks) {
     const key = keyOf(botId, file);
     let gone: { text: string; id: string } | undefined;
     let line: string | undefined;
@@ -841,9 +876,7 @@ export function forget(
         botId,
         file,
         (content) => {
-          const found = memoryItems(content).find(
-            (each) => oneLine(each.text) === wanted || itemId(key, each.text) === wanted,
-          );
+          const found = itemNamed(key, content, item, exact);
           if (found === undefined) return undefined;
           const rest = cutMemoryItem(content, found);
           if (rest !== undefined && holdsExactly(place, botId, file, content)) {
@@ -998,6 +1031,15 @@ export function restore(
       if (cut !== undefined) {
         if (hash === cut.before) throw back();
         if (hash === null) throw changedFile();
+        // The same words there now are another copy that stood beside it, which who saved it and when
+        // tells, or were saved again since.
+        const there = place.record.memoryRows().kept(cut.key).get(entry.text);
+        if (there !== undefined && !sameKept(there, saved)) {
+          throw new BotError(
+            "invalid",
+            "that memory was saved again since, so nothing was put back",
+          );
+        }
         const next = insertMemoryItem(content, gapAt(content, cut), cut.text, entry.text);
         if (next === undefined) throw changedFile();
         return next;
