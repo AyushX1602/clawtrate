@@ -2809,7 +2809,7 @@ export interface MemoryCut {
 
 /** One memory item, as `bot.memory` lists it. */
 export interface MemoryEntry {
-  /** The same while its file and text stay the same: what `bot.memory.item` names. */
+  /** The same while it stays the same item with the same text: what `bot.memory.item` names. */
   id: string;
   /** This item in this version of its file: what `bot.memory.source` and `.edit` name with `id`. */
   revision?: string;
@@ -2828,7 +2828,21 @@ export interface MemoryEntry {
   source: MemorySource;
   /** When it was last saved, or, from "earlier", when its file last changed. */
   updatedAt: number;
+  /**
+   * The item's own for as long as it lives, whatever it reads, and never another's (#6687): what an
+   * edit and a removal hold it to. Missing only on one the engine hasn't taken in yet.
+   */
+  entryId?: string;
 }
+
+/**
+ * What `bot.memory.remembered` answers (#6687): the item one call of `remember` saved, as it is now,
+ * `changed` when it reads otherwise than when it was saved; `gone` once it was removed; `unknown`
+ * where the engine can't tell which it is, as for a call from before it kept that.
+ */
+export type RememberedEntry =
+  | { state: "here"; entry: MemoryEntry; changed?: true }
+  | { state: "gone" | "unknown" };
 
 /**
  * One labelled piece of the text a bot's session opens with: the pieces, in order, are that text.
@@ -2873,8 +2887,9 @@ export interface BotReferences {
   files: { name: string; size: number; addedAt: number; missing?: true; imported?: true }[];
   memory: {
     id: string;
-    /** As listed with it (`MemoryEntry.revision`): Remove takes this very item, and no other. */
+    /** As listed with it (`MemoryEntry`): Remove takes this very item, and no other. */
     revision?: string;
+    entryId?: string;
     scope: MemoryScope;
     taskId?: string;
     cantChange?: true;

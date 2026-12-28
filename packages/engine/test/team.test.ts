@@ -2420,6 +2420,7 @@ describe("#3617: what each role may ask for", () => {
       "bot.file",
       "bot.memory",
       "bot.memory.change",
+      "bot.memory.remembered",
       // These answer everyone but the owner with nothing, and do nothing (`bot-changes.test.ts`).
       "bot.changes",
       "bots.changers",
@@ -4831,9 +4832,12 @@ describe("#4658: the owner's profile read on its own, for Settings", () => {
     expect(await e.list(e.me)).toEqual({ items: [], unread: [] });
     const add = { text: "Likes green tea." };
     expect(await request(e.me, "call", "profile.memory.add", add)).toMatchObject({ ok: true });
-    expect((await e.list(e.me)).items).toMatchObject([
-      { id: green!.id, text: "Likes green tea.", source: { by: "person" } },
-    ]);
+    const { items } = await e.list(e.me);
+    expect(items).toMatchObject([{ text: "Likes green tea.", source: { by: "person" } }]);
+    // The same words again are another fact: nothing asked of the removed one changes it (#6687).
+    expect(items[0]!.id).not.toBe(green!.id);
+    expect(await change(green!.id, null)).toMatchObject({ ok: false });
+    expect((await e.list(e.me)).items).toEqual(items);
   });
 
   it("#4658: a profile that can't be read lists nothing and says why", async () => {
