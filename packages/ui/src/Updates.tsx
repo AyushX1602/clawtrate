@@ -536,12 +536,18 @@ export function EngineUpdate({
                 ref={focusResultOnRemoval}
                 key={label}
                 type="button"
+                data-send={send}
                 className="button"
                 data-variant={filled && !quiet ? "primary" : undefined}
                 onClick={(event) => {
-                  // A deferred update may wait a long time. Leave the panel up for an
-                  // immediate update so the person can follow it through the restart.
-                  if (send === "dismiss" || (send === "update" && workingBots(state)))
+                  // Keep the waiting card under a second click or tap. Closing the panel
+                  // would expose the sidebar. Keyboard presses and retries still close it.
+                  const pointerChoice =
+                    event.detail > 0 && card.actions.some((action) => action.send === "now");
+                  if (
+                    send === "dismiss" ||
+                    (send === "update" && !pointerChoice && workingBots(state))
+                  )
                     event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
                   void bridge
                     .invoke(

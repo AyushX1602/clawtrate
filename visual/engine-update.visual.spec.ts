@@ -265,10 +265,131 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ]);
       await expect(filled(surface)).toHaveText(["Update when it finishes"]);
       await picture(surface, shot("working"));
-      await surface.getByRole("button", { name: "Update when it finishes" }).click();
+      // Keyboard activation still closes the panel and returns focus to the title bar.
+      await surface.getByRole("button", { name: "Update when it finishes" }).press("Enter");
       expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
       await waiting(page);
       await expect(button(page)).toBeFocused();
+    });
+
+    for (const [app, offer] of [
+      ["nothing-newer", "only the engine update"],
+      ["offered", "both updates"],
+    ] as const)
+      test(`#6489: pressing twice with ${offer} keeps the wait open over the sidebar`, async ({
+        page,
+      }) => {
+        await openFixture(
+          page,
+          `scene=main&engine=on&panel=closed&${OTTO_DISK}&updates=${app}&engineupdate=working`,
+        );
+        await showList(page);
+        const surface = await openPanel(page);
+        const defer = surface.getByRole("button", { name: "Update when it finishes" });
+        await defer.scrollIntoViewIfNeeded();
+        const { x, y, width, height } = (await defer.boundingBox())!;
+        const point = { x: x + width * 0.35, y: y + height * 0.68 };
+        const press = () =>
+          size.phone ? page.touchscreen.tap(point.x, point.y) : page.mouse.click(point.x, point.y);
+        const railActions = () =>
+          page.evaluate(() =>
+            (
+              window as unknown as { clawtrateFixture: { sent: BridgeCommand[] } }
+            ).clawtrateFixture.sent.filter(({ type }) =>
+              ["newTask", "createBot", "openSession", "renameTask"].includes(type),
+            ),
+          );
+        const before = await railActions();
+
+        // Press the original coordinates again without reopening or finding another button.
+        await press();
+        await expect.poll(() => sent(page)).toEqual([{ type: "updateEngine" }]);
+        await press();
+        expect(await railActions()).toEqual(before);
+        await expect(page.getByRole("dialog", { name: "New bot" })).toHaveCount(0);
+        await expect(surface).toContainText("updates once Otto finishes");
+        expect(
+          await surface.evaluate(
+            (el, p) => el.contains(document.elementFromPoint(p.x, p.y)),
+            point,
+          ),
+        ).toBe(true);
+        expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+        await surface.getByRole("button", { name: "Cancel" }).click();
+        await expect(button(page)).toBeFocused();
+        expect((await sent(page)).slice(0, 2)).toEqual([
+          { type: "updateEngine" },
+          { type: "dismissEngineUpdate" },
+        ]);
+      });
+
+    test("#6489: pressing the same spot again keeps the update waiting for Otto", async ({
+      page,
+    }) => {
+      await open(page, "working");
+      await openUpdates(page);
+      const row = card(page);
+      const defer = row.getByRole("button", { name: "Update when it finishes" });
+      await defer.scrollIntoViewIfNeeded();
+      const { x, y, width, height } = (await defer.boundingBox())!;
+      const press = (across: number, down: number) =>
+        size.phone
+          ? page.touchscreen.tap(x + width * across, y + height * down)
+          : page.mouse.click(x + width * across, y + height * down);
+
+      // Separate presses can both have click detail 1 when the target changes.
+      await press(0.5, 0.28);
+      const now = row.getByRole("button", { name: "Update now" });
+      const cancel = row.getByRole("button", { name: "Cancel" });
+      await expect(cancel).toBeVisible();
+      await press(0.5, 0.28);
+      expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+      await expect(row).toContainText("updates once Otto finishes");
+
+      // A second bot starts while we wait. Even if the title wraps, both actions
+      // must stay clear of the whole area where the person chose to wait.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          tasksByBot: {
+            ...state.tasksByBot,
+            pip: state.tasksByBot.pip!.map((task, index) =>
+              index === 0 ? { ...task, status: "queued" } : task,
+            ),
+          },
+        }));
+      });
+      await expect(row).toContainText("Otto and Pip finish");
+      for (const choice of [now, cancel])
+        expect((await choice.boundingBox())!.x).toBeGreaterThanOrEqual(x + width);
+      await press(0.1, 0.15);
+      await press(0.9, 0.5);
+      expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+      await now.click();
+      expect(await sent(page)).toEqual([
+        { type: "updateEngine" },
+        { type: "updateEngine", now: true },
+      ]);
+    });
+
+    test("#6489: repeating Enter after deferring leaves the wait in place until Cancel", async ({
+      page,
+    }) => {
+      await open(page, "working");
+      await openUpdates(page);
+      const row = card(page);
+      await row.getByRole("button", { name: "Update when it finishes" }).press("Enter");
+      await expect(row).toBeFocused();
+      await page.keyboard.press("Enter");
+      expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+      await row.getByRole("button", { name: "Cancel" }).press("Space");
+      expect((await sent(page)).slice(0, 2)).toEqual([
+        { type: "updateEngine" },
+        { type: "dismissEngineUpdate" },
+      ]);
     });
 
     test("F-790: waiting: the button opens the wait, with Update now and Cancel", async ({
