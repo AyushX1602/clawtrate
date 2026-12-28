@@ -582,16 +582,15 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
         const settings = panel.getByRole("button", { name: "Open System Settings" });
         const opened = () =>
           page.evaluate(
-            () =>
-              (window as unknown as { clawtratePanesOpened: string[] }).clawtratePanesOpened.length,
+            () => (window as unknown as { clawtratePanesOpened: string[] }).clawtratePanesOpened,
           );
         // Looking opens nothing, and only the Mac's own app can open its settings.
-        expect(await opened()).toBe(0);
+        expect(await opened()).toEqual([]);
         await picture(panel, `mac-${paired ? "paired-" : ""}view-recording-dark-${size.name}.png`);
         if (paired) await expect(settings).toHaveCount(0);
         else {
           await settings.click();
-          expect(await opened()).toBe(1);
+          expect(await opened()).toEqual(["recording"]);
         }
         await panel.getByRole("button", { name: "Back" }).click();
         await expect(panel).not.toBeVisible();
