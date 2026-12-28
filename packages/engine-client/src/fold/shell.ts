@@ -547,6 +547,7 @@ export function foldShell(
   const tunnel = owner && full ? tunnelOf(full) : lookedTunnel(shell.tunnel);
   const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   const ownersDevice = shell.ownersDevice === true;
+  const savedAnswers = typeof shell.savedAnswers === "number" ? shell.savedAnswers : undefined;
   const makesNone = shell.cantMakeBots === true;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
@@ -559,6 +560,7 @@ export function foldShell(
     (didOnlyRead ? state.connection.scopes.includes("manage") : state.connection.canManage);
   const sameOwner =
     ownersDevice === (state.connection.ownersDevice === true) &&
+    savedAnswers === state.connection.savedAnswers &&
     cantSetTurnLimit === (state.connection.cantSetTurnLimit === true) &&
     cantRunComputer === (state.connection.cantRunComputer === true) &&
     ownersAlone === (state.connection.ownersAlone === true) &&
@@ -602,6 +604,7 @@ export function foldShell(
     lan: _gone,
     tunnel: _tunnel,
     ownersDevice: _was,
+    savedAnswers: _saved,
     cantSetTurnLimit: _limit,
     cantRunComputer: _runs,
     ownersAlone: _alone,
@@ -636,6 +639,7 @@ export function foldShell(
             ...(lan && { lan }),
             ...(tunnel && { tunnel }),
             ...(ownersDevice && { ownersDevice }),
+            ...(savedAnswers !== undefined && { savedAnswers }),
             ...(cantSetTurnLimit && { cantSetTurnLimit }),
             ...(cantRunComputer && { cantRunComputer }),
             ...(ownersAlone && { ownersAlone }),
