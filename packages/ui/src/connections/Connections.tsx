@@ -1009,9 +1009,14 @@ export function useConnectionsSection({
       ? (state.connection.computer ?? "this computer")
       : undefined;
   // Its chat opens with the question begun, in a message box that holds nothing; nothing is sent.
+  // Not for a Member: the bot's main chat isn't theirs to write in.
   const askedBot = bots.find((each) => each.id === cameFrom) ?? bots[0];
   const askBot =
-    openBot !== null && gatewayId !== null && state.connection.canOperate && askedBot !== undefined
+    openBot !== null &&
+    gatewayId !== null &&
+    state.connection.canOperate &&
+    !member &&
+    askedBot !== undefined
       ? () => {
           const taskKey = botMainConversationKey(askedBot.id, state.tasksByBot[askedBot.id]);
           addLinkWords({ gatewayId, taskKey, text: TASK_WORDS.otherAsk, onlyEmpty: true });

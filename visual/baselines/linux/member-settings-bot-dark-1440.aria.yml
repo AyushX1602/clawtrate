@@ -8,7 +8,6 @@
       - heading "Bots" [level=2]
       - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
-      - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:

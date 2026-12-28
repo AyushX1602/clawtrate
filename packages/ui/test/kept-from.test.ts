@@ -18,7 +18,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import type * as React from "react";
-import { createElement } from "react";
+import { cloneElement, createElement } from "react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { foldShell } from "../../engine-client/src/fold/shell.ts";
@@ -257,6 +257,30 @@ it("#3617: Connections isn't listed for T3 Code's row alone where only the engin
   expect(listed(["Connections"])).toEqual(["Connections"]);
 });
 
+/** App.tsx gives Settings a way to open a bot's chat, for a person in any role. */
+const inApp = (state: ClawtrateState, section: SettingsSection, onOpenBot: (id: string) => void) =>
+  cloneElement(settings(state, section), { onOpenBot });
+const OTHER_APP = "Looking for another app?";
+
+it("#6561: beside T3 Code a Member isn't sent to a bot's chat they can't write in, and others are", async () => {
+  const look = { lookT3Code: { found: true, why: T3_WHY } };
+  const seen = await byPerson(async (who) => {
+    const state = stateFor(who);
+    const opened: string[] = [];
+    await mount(
+      state,
+      inApp(state, "access", (id) => opened.push(id)),
+      look,
+    );
+    const offered = offers([OTHER_APP]).length === 1;
+    if (offered) await press(OTHER_APP);
+    return { offered, opened, t3: text().includes(T3_WHY) };
+  });
+  const sent = { offered: true, opened: ["pip"], t3: true };
+  expect(seen.member).toEqual({ offered: false, opened: [], t3: true });
+  for (const who of ["one", "second", "manager"] as const) expect(seen[who], who).toEqual(sent);
+});
+
 const ASK_OWNER = (bot: string) =>
   `Ask the owner to connect an account, such as Gmail, and choose what ${bot} can do with it.`;
 
@@ -292,19 +316,36 @@ it("#6561: a Member finds in Settings and on a bot's page who connects an accoun
   });
 });
 
+/** Whether search offers Connections for `value`, where T3 Code isn't installed. */
+const find = async (state: ClawtrateState, value: string) => {
+  await mount(
+    state,
+    createElement(SearchPalette, { state, mac: true, onOpen: () => {}, onClose: () => {} }),
+    { lookT3Code: { found: false } },
+  );
+  const field = shown!.root.findAll((node) => node.type === "input")[0]!;
+  await act(() => (field.props.onChange as (event: object) => void)({ target: { value } }));
+  return shown!.root
+    .findAll((node) => typeof node.type === "string" && node.props.role === "option")
+    .some((row) => textOf(row as Drawn).startsWith("Connections"));
+};
+
+it("#6561: search finds Connections on this Mac's background bots while Settings lists it to say why it has no accounts", async () => {
+  const { connection, ...rest } = stateFor("one");
+  const { otherComputer: _, ...here } = connection;
+  for (const googleAccounts of [false, true]) {
+    const state = {
+      ...rest,
+      connection: { ...here, googleAccounts, backgroundEngine: { state: "open", app: "on" } },
+    } as unknown as ClawtrateState;
+    await mount(state, settings(state, "general"), { lookT3Code: { found: false } });
+    expect(listed(["Connections"]).length === 1).toBe(!googleAccounts);
+    expect(await find(state, "Connections")).toBe(!googleAccounts);
+    expect(await find(state, "Gmail")).toBe(!googleAccounts);
+  }
+});
+
 it("#6561: Settings' search finds Connections by Gmail, email and Google Calendar where it is listed", async () => {
-  const find = async (state: ClawtrateState, value: string) => {
-    await mount(
-      state,
-      createElement(SearchPalette, { state, mac: true, onOpen: () => {}, onClose: () => {} }),
-      { lookT3Code: { found: false } },
-    );
-    const field = shown!.root.findAll((node) => node.type === "input")[0]!;
-    await act(() => (field.props.onChange as (event: object) => void)({ target: { value } }));
-    return shown!.root
-      .findAll((node) => typeof node.type === "string" && node.props.role === "option")
-      .some((row) => textOf(row as Drawn).startsWith("Connections"));
-  };
   const words = ["Connections", "Gmail", "email", "Google Calendar"];
   const owner = stateFor("one");
   const google = { groups: ["mail", "calendar"], disconnect: true };

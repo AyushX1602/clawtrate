@@ -49,10 +49,13 @@ const COMMAND: Partial<Bot> = {
 /** What the engine says to each: a Manager, a Member, an Owner beside the first, a device nobody marked. */
 const TOLD = {
   manager: { cantRunComputer: true, ownersAlone: true, canManage: true },
-  member: { cantRunComputer: true, ownersAlone: true, canManage: false },
+  member: {
+    ...{ cantRunComputer: true, ownersAlone: true, canManage: false },
+    ...{ scopes: ["read", "operate"], macComputer: false },
+  },
   owner: { ownersAlone: true, canManage: true },
   nobody: { onlyReads: true, ownersAlone: true, canManage: false },
-} as const satisfies Record<string, Partial<ClawtrateState["connection"]>>;
+} satisfies Record<string, Partial<ClawtrateState["connection"]>>;
 
 /** The person at this app has become a Manager. */
 const becomesManager = (page: Page) =>
@@ -77,7 +80,7 @@ async function appOf(
 ) {
   await openFixture(page, `${ON}&${panel}`, "dark");
   await page.evaluate(
-    ({ paired, allows, at, told }) => {
+    ({ paired, allows, at, told, makesNone }) => {
       type Command = { type: string };
       const fixture = (
         window as unknown as {
@@ -118,6 +121,7 @@ async function appOf(
       });
       fixture.setState((state: ClawtrateState) => ({
         ...state,
+        ...(makesNone && { cantMakeBots: true as const }),
         connection: {
           ...state.connection,
           ...{ engine: true, computer: "studio", gatewayName: "studio" },
@@ -165,7 +169,7 @@ async function appOf(
         },
       }));
     },
-    { paired: PAIRED, allows, at: AT, told: TOLD[who] },
+    { paired: PAIRED, allows, at: AT, told: TOLD[who], makesNone: who === "member" },
   );
 }
 
