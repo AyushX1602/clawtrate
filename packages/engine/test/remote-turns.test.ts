@@ -2238,6 +2238,39 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await settle(() => expect(closed).toBe(true));
   });
 
+  it.each([false, true])(
+    "#6368: the home links only a complete reply from a machine (unfinished %s)",
+    async (unfinished) => {
+      const at = await machineAndHome(
+        scripted([
+          {
+            type: "ask",
+            id: "bed",
+            kind: "question",
+            prompt: "Which bed?",
+            options: [{ id: "north", label: "North bed" }],
+          },
+          { type: "say", pieces: ["Watered ", "the bed."], ...(unfinished && { unfinished }) },
+        ]),
+      );
+      await at.send("Water a bed.");
+      await settle(async () =>
+        expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([{ status: "open" }]),
+      );
+      const [turn] = await at.turns();
+      const answer = { turnId: turn!.id, requestId: "bed", answer: { optionId: "north" } };
+      expect(await command(at.me, "request.answer", answer)).toMatchObject({ ok: true });
+      await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+      const { messages } = await snapshot(at.me, at.taskId);
+      const given = messages.find((message) => message.answers)?.answers;
+      expect(given).toMatchObject({ requestId: "bed" });
+      const reply = messages.at(-1)!;
+      expect(reply).toMatchObject({ role: "bot", text: "Watered the bed." });
+      if (unfinished) expect(given).not.toHaveProperty("replyId");
+      else expect(given).toHaveProperty("replyId", reply.id);
+    },
+  );
+
   it("#2531: an approval waits for the person there, and their answer reaches the machine", async () => {
     const agent = scripted([
       {
@@ -5130,6 +5163,17 @@ describe("the home's remote adapter", () => {
     release.resolve();
     await new Promise((resolve) => setImmediate(resolve));
     expect(kept).toEqual([]);
+  });
+
+  it("#6368: an older machine cannot confirm the end of a stream", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const part = { type: "message", turnId: "t1", id: "m1", text: "Half of the" };
+    at.event({ ...part, streaming: true });
+    at.event({ ...part, streaming: false });
+    expect(at.seen.at(-1)).toMatchObject({ streaming: false, unfinished: true });
+    at.event({ ...part, id: "m2", text: "Done.", streaming: false, whole: true });
+    expect(at.seen.at(-1)).toEqual({ ...part, id: "m2", text: "Done.", streaming: false });
   });
 
   it("#2531: a message from a machine longer than a run takes ends its turn, and closes its session there as here", async () => {
