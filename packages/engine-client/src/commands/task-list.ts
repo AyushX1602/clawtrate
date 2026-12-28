@@ -156,10 +156,24 @@ export const TASK_LIST_COMMANDS = {
   },
   async markTask(command, { client }) {
     if (command.opened) {
-      // The read of opening a task: only while this connection writes, and only of an unread one.
-      if (!client.state.connection.canOperate || listed(client, command.key)?.unread !== true)
-        return;
-    } else heldTo(client, command.stamp);
+      // Another device may have marked it unread since the viewer opened it.
+      if (!client.state.connection.canOperate) return;
+      const task = listed(client, command.key);
+      if (!task?.unread || (task.unreadMarker ?? undefined) !== command.unreadMarker) return;
+      // A reply can arrive after this device leaves. Never replay the old read on reconnect.
+      await client.commandOnce(
+        "task.mark",
+        {
+          taskId: command.key,
+          unread: command.unread,
+          ifMarkedAt: command.unreadMarker ?? null,
+          readThrough: command.readThrough ?? task.readThrough,
+        },
+        `read:${randomHex()}`,
+      );
+      return;
+    }
+    heldTo(client, command.stamp);
     await client.command("task.mark", { taskId: command.key, unread: command.unread });
   },
   async waitingToSettle({ key, stamp }, { client }) {

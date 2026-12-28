@@ -1795,10 +1795,17 @@ export type BridgeCommand =
   | { type: "pinTask"; key: string; pinned: boolean; stamp: GatewayStamp }
   /**
    * Mark unread or read; `opened` is the read of opening a task, made only while the connection
-   * writes, so it asks for no access and carries no stamp. The person's mark has `stamp` as for
-   * archiving.
+   * writes. It carries the unread marker the viewer saw, omitted for an unmarked reply.
+   * The person's mark has `stamp` as for archiving.
    */
-  | { type: "markTask"; key: string; unread: boolean; opened: true }
+  | {
+      type: "markTask";
+      key: string;
+      unread: boolean;
+      opened: true;
+      unreadMarker?: number;
+      readThrough?: number;
+    }
   | { type: "markTask"; key: string; unread: boolean; opened: false; stamp: GatewayStamp }
   /**
    * Archive; `stop` stops an active run first ("Stop and archive"). `stamp` is where the rail
@@ -6256,9 +6263,22 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "markTask": {
       const key = sessionKey(command.key);
       const unread = flag(command.unread);
-      return command.opened !== undefined && flag(command.opened)
-        ? { type: "markTask", key, unread, opened: true }
-        : { type: "markTask", key, unread, opened: false, stamp: gatewayStampOf(command.stamp) };
+      if (command.opened !== undefined && flag(command.opened)) {
+        const { unreadMarker, readThrough } = command;
+        return {
+          type: "markTask",
+          key,
+          unread,
+          opened: true,
+          ...(unreadMarker !== undefined && {
+            unreadMarker: count(unreadMarker, Number.MAX_SAFE_INTEGER, "unread marker"),
+          }),
+          ...(readThrough !== undefined && {
+            readThrough: count(readThrough, Number.MAX_SAFE_INTEGER, "read sequence"),
+          }),
+        };
+      }
+      return { type: "markTask", key, unread, opened: false, stamp: gatewayStampOf(command.stamp) };
     }
     case "archiveTask":
       return {
