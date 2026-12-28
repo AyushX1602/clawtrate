@@ -169,6 +169,9 @@ export interface AppDetail extends AppSummary {
 /** A removed app, until it is put back or deleted for good. */
 export interface RemovedApp extends AppSummary {
   removedAt: number;
+  purgedAt: number;
+  readOnly?: true;
+  recordCount: number;
 }
 
 /** One change of its records, for its activity. */
@@ -181,6 +184,8 @@ export interface AppChange {
   collection: string;
   /** The record in a few words, as it was then. */
   title: string;
+  /** The other leading values, or each changed field with its previous value. */
+  fields: { label: string; type: AppFieldType; value: AppValue; before?: AppValue }[];
   undoable: boolean;
 }
 
@@ -214,6 +219,16 @@ export interface AppRecordsPage {
   next: string | null;
   /** The change these are as of. */
   changed: number;
+}
+
+export interface AppExport extends AppRecordsPage {
+  /** Only on the first page. */
+  app?: Pick<AppSummary, "name" | "icon" | "tint" | "version"> & {
+    collections: AppCollection[];
+    source: string;
+    kind: "jsx" | "html";
+    values?: PageValues;
+  };
 }
 
 /**
