@@ -469,6 +469,9 @@ export class EngineRecord {
         ...afterValues(pages.after),
         pages.limit + 1,
       );
+    // Inside a character, the words and every later offset would come out wrong.
+    if (offset && ((rows[0]?.chunk as Uint8Array | undefined)?.[0] ?? 0) >> 6 === 0b10)
+      return { refused: "Bad read." };
     const answers = rows.slice(0, pages.limit).map((row) => {
       const chunk = row.chunk as Uint8Array;
       const text = Array.from(Buffer.from(chunk).toString("utf8")).slice(0, chars).join("");

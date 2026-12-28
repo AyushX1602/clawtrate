@@ -207,6 +207,20 @@ it("#6512: saved answers exclude running, stopped and progress messages and boun
   ]);
 });
 
+it("#6512: a saved answer can't be read from inside a character", async () => {
+  const e = await engine();
+  const { me } = e.peers;
+  const turnId = e.running(e.chat(FROM.me), FROM.me);
+  const messageId = randomUUID();
+  e.done("turn.message", { turnId, messageId, text: "𐐀Here.", whole: true });
+  e.end(turnId);
+  expect(await me.call("message.save", { messageId, saved: true })).toMatchObject({ ok: true });
+  const read = (offset: number) => request(me, "messages.saved", { messageId, offset }, "read");
+  for (const offset of [1, 2, 3]) expect(await read(offset)).toMatchObject({ ok: false });
+  expect(await read(4)).toMatchObject({ value: { answers: [{ text: "Here." }] } });
+  expect(await read(9)).toMatchObject({ value: { answers: [{ text: "" }] } });
+});
+
 it("#6512: a bot missing its folder still has readable answers to save and read", async () => {
   const e = await engine();
   const { taskId, messageId } = e.answered(FROM.me);
