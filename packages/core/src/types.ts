@@ -16,7 +16,7 @@ import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
 import { initialAccountsState, type AccountsState, type CatalogModel } from "./accounts.ts";
-import { initialRoutinesState, type RoutinesState } from "./routines.ts";
+import { initialRoutinesState, type RoutineSchedule, type RoutinesState } from "./routines.ts";
 import type { ApprovalAction, ApprovalCard } from "./approvals.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import type { TaskActivity } from "./runs.ts";
@@ -1128,6 +1128,25 @@ export type MissedRun = {
 };
 
 /**
+ * A routine its bot scheduled, as it was saved then, whatever has become of it since. `routineId` is
+ * the one thing that says which it is: another can have its name, its time and its words.
+ */
+export type RoutineMade = {
+  routineId: string;
+  /** The run that scheduled it. */
+  runId?: string;
+  name: string;
+  schedule: RoutineSchedule;
+  /** Its instructions: whole, or their start with `textCut`. */
+  text: string;
+  /** Its instructions go on; `readHistoryItem` reads them whole. */
+  textCut?: true;
+  /** Each run goes to a new task. */
+  newTask?: true;
+  firstRunAt: number | null;
+};
+
+/**
  * A bot's own change to its daily run limit, or to its weekly limit in tokens, as its line says it:
  * lowered from `from` to `to`, or a first one, with no `from`. `undoRunSetting` naming `changeId`
  * puts back what was there.
@@ -1320,6 +1339,8 @@ export type TranscriptItem = {
   unfinishedIn?: string;
   /** A missed run keeps its system text in blocks for readers that don't format it. */
   missedRun?: MissedRun;
+  /** On the engine, the line of a routine the bot scheduled; its text stays in blocks too. */
+  routineMade?: RoutineMade;
   /** On the engine, a line that says the bot has used this many runs, its limit for the day. */
   runsUsed?: number;
   /** On the engine, a line that says the bot lowered one of its own limits; its text is in blocks. */
