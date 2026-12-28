@@ -955,8 +955,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           url: push.url,
           clock,
           gone: (id, address) => devices.dropPush(id, address),
-          keeps: (id, address) =>
-            devices.pushTargets().some((each) => each.id === id && each.address === address),
+          kept: (id, address) =>
+            devices.pushTargets().find((each) => each.id === id && each.address === address),
           ...(push.log === undefined ? {} : { log: push.log }),
         });
   const deviceConnected = (id: string): boolean =>
