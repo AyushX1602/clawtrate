@@ -458,12 +458,19 @@ export function followDraft(
 /** What Edit gives back of a waiting message. */
 type TakenBack = { text: string; attachments: AttachmentInfo[]; links?: string[] };
 /** The copy of one that is on its way out of its chat, and the id it goes out under. */
-export type KeptEdit = Pick<ReturnType<typeof keepSend>, "leaves" | "settled"> & { id: string };
+export type KeptEdit = Pick<ReturnType<typeof keepSend>, "kept" | "gone" | "leaves" | "settled"> & {
+  id: string;
+  /** Asked for before under this id, and it isn't known yet what became of it. */
+  again: boolean;
+  /** Has it wait beside the box, taken back, until the box is free for it. False with none kept. */
+  beside: () => boolean;
+};
 
 /**
  * Keeps what Edit takes out of the chat `taskKey` until its draft has it (#5884), as a message on
  * its way is kept: with its answer lost, it is asked for and comes back as one does. Null away from
- * the engine. `queueFor`: the question it goes on waiting behind.
+ * the engine. `queueFor`: the question it goes on waiting behind. `how`: the id it was asked for
+ * under before, when it was written, and its place where the engine doesn't say (`KeptSend.left`).
  */
 export function keepEdit(
   scope: string | null | undefined,
@@ -471,24 +478,30 @@ export function keepEdit(
   message: Pick<OutgoingMessage, "id" | "quotes">,
   back: TakenBack,
   queueFor: string | null = null,
+  how: { id?: string; at?: number; left?: number } = {},
 ): KeptEdit | null {
   if (!keepsFilesAway(scope)) return null;
   const { words, quotes } = recalled(back.text);
-  const id = randomId();
+  const { id = randomId(), at = Date.now(), left } = how;
+  const files = back.attachments.map((info) => ({
+    name: info.fileName,
+    mimeType: info.mimeType,
+    bytes: info.sizeBytes,
+    info,
+  }));
   const kept = keepSend(draftHome(`${scope}|${taskKey}`), {
-    ...{ id, at: Date.now(), edit: message.id, emptied: true, text: words, handTo: null },
+    ...{ id, at, edit: message.id, emptied: true, text: words, handTo: null },
     ...(queueFor !== null && { queueFor }),
+    ...(left !== undefined && { left }),
     chips: [],
     tasks: back.links ?? [],
-    files: back.attachments.map((info) => ({
-      name: info.fileName,
-      mimeType: info.mimeType,
-      bytes: info.sizeBytes,
-      info,
-    })),
+    files,
     quotes: heldAgain(quotes, message.quotes),
   });
-  return { id, leaves: kept.leaves, settled: kept.settled };
+  // With no room to say why it is back, it stays kept, and its chat asks for it.
+  const beside = () => kept.waits({ title: TAKEN_BACK, reason: null }, files) || kept.leaves();
+  const { gone, leaves, settled } = kept;
+  return { id, again: how.id !== undefined, kept: kept.kept, gone, beside, leaves, settled };
 }
 
 /**
@@ -1532,7 +1545,7 @@ export function Composer({
   );
   /** Null once it is in its chat or back in the box, else why it is back while it waits for that. */
   const comeBack = useCallback(
-    (send: KeptSend, became: Became) => {
+    (send: KeptSend, became: Became, behind: boolean) => {
       const home = draftHome(draftNow.current);
       // Ended before the box was emptied: its words are there still.
       const there =
@@ -1559,7 +1572,7 @@ export function Composer({
         keptOut.current = true;
         return why;
       }
-      if (!there && boxTaken(send.handTo, queuedOn)) return why;
+      if (!there && (behind || boxTaken(send.handTo, queuedOn))) return why;
       if (!there) {
         if (send.text !== "") restoreSent(send.at, send.text);
         setHandTo(send.handTo);

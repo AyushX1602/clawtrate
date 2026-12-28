@@ -129,7 +129,7 @@ import {
   useAllBots,
 } from "./RailParts.tsx";
 import { useNamesFirst } from "./rail-width.ts";
-import { takeBackBeforeSettling } from "./settle-waiting.ts";
+import { draftGoesElsewhere, takeBackBeforeSettling } from "./settle-waiting.ts";
 import { fromSidebar, type Arrangement } from "./arrangement.ts";
 import { arrange, readRoster, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
 import { edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
@@ -1787,7 +1787,8 @@ export const Rail = memo(function Rail({
       const waiting = connection.engine
         ? await bridge.invoke({ type: "waitingToSettle", key: task.key, stamp })
         : { count: 0, last: null };
-      const question = stopAndSettleQuestion(task.title, bot.name, waiting.count);
+      const apart = draftGoesElsewhere(stamp, task.key);
+      const question = stopAndSettleQuestion(task.title, bot.name, waiting.count, apart);
       setDialog({
         botId: bot.id,
         title: question.title,
