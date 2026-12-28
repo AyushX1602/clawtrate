@@ -241,7 +241,7 @@ export const listApps = defineTool({
         context.taskId,
       );
     const text = apps.length === 0 ? "There is no app you can use yet." : JSON.stringify(apps);
-    return making ? `${text}\n\n${MAKING}` : text;
+    return making ? { text: `${text}\n\n${MAKING}`, title: "App guide" } : text;
   },
 });
 
