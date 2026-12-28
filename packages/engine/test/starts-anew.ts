@@ -1,7 +1,7 @@
 // The scripted agent behind a session that has to start anew before it takes its first message, as
 // Codex does once its settings changed (#6335): the program before is still ending, or the new one
-// says nothing yet. A Stop meanwhile ends the start as an adapter does: the turn stops, and the
-// session closes with nothing given.
+// says nothing yet. A Stop meanwhile ends the start as an adapter does: the turn stops with
+// nothing given, and the session stays open.
 import type { AgentAdapter, AgentEvent, ScriptedAgent } from "@clawtrate/agents";
 
 /** `agent` takes its first message once `anew` resolves; `program.starting` says it waits for that. */
@@ -40,7 +40,7 @@ export function startsAnew(agent: ScriptedAgent, anew: Promise<void>) {
                 outcome: "stopped",
               } as const;
               for (const listener of [...listeners]) listener(ended);
-              return session.close();
+              return;
             }
           }
           return session.startTurn(turn);

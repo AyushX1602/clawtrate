@@ -83,6 +83,8 @@ export class FakeCodex {
   readonly adapter: CodexAdapter;
   #say: (frame: unknown) => void = () => {};
   #trace: (line: unknown) => void = () => {};
+  /** The Codex last started ends. */
+  end: () => void = () => {};
 
   constructor(person: Person = {}) {
     this.person = person;
@@ -142,6 +144,7 @@ export class FakeCodex {
         return () => exits.delete(listener);
       },
     };
+    this.end = () => end({ status: "cancelled" });
     this.#say = (frame) => listeners.forEach((listener) => listener(frame));
     return {
       transport,

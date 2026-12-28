@@ -118,7 +118,7 @@ it.each<[string, (launched: number) => Person, (codex: FakeCodex, launched: numb
     (codex, launched) => codex.launches.length === launched + 1,
   ],
 ])(
-  "#6335: a Stop while a made-up Codex starts anew, %s, ends the run as stopped at once",
+  "#6335: a Stop while a made-up Codex starts anew, %s, ends the run as stopped at once, and the next message goes",
   async (_what, person, starting) => {
     const codex = new FakeCodex();
     const bot = taskOn(codex.adapter, true);
@@ -137,5 +137,12 @@ it.each<[string, (launched: number) => Person, (codex: FakeCodex, launched: numb
     expect(bot.turns()[1]).toMatchObject({ failureMessage: null });
     expect(starts()).toBe(1);
     expect(codex.stops).toBe(codex.launches.length);
+
+    codex.end();
+    codex.person = { settings: SHELF };
+    bot.commit("message.send", { text: "And the venue." });
+    await until(() => starts() === 2);
+    codex.say("turn/completed", { turn: { id: "turn", status: "completed" } });
+    await until(() => bot.turns()[2]?.status === "finished");
   },
 );
