@@ -345,9 +345,17 @@ function savesFile(frame: ClientFrame & { t: "read" | "call" }): boolean {
   return (
     frame.kind === "bot.file.write" ||
     frame.kind === "bot.memory.item" ||
+    frame.kind === "bot.memory.edit" ||
+    frame.kind === "bot.memory.remove" ||
+    frame.kind === "bot.memory.put-back" ||
     frame.kind === "bot.memory.add" ||
+    frame.kind === "bot.memory.write" ||
     frame.kind === "profile.memory.item" ||
-    frame.kind === "profile.memory.add"
+    frame.kind === "profile.memory.edit" ||
+    frame.kind === "profile.memory.remove" ||
+    frame.kind === "profile.memory.put-back" ||
+    frame.kind === "profile.memory.add" ||
+    frame.kind === "profile.memory.write"
   );
 }
 
