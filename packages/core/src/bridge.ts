@@ -1081,7 +1081,15 @@ export type BridgeCommand =
    * engine, each added subscription is also looked at on its own folder. `fresh`, from a person's
    * Check again: on the engine, the agents are looked at again however recent the last look.
    */
-  | { type: "refreshAccounts"; named?: true; fresh?: true }
+  | { type: "refreshAccounts"; named?: true; fresh?: true; subscription?: never; stamp?: never }
+  /** Check just the named subscription on the engine where the person saw it. */
+  | {
+      type: "refreshAccounts";
+      fresh: true;
+      subscription: string;
+      stamp: GatewayStamp;
+      named?: never;
+    }
   /** Ask the gateway's finder for model accounts on its computer: admin, once a connection. */
   | { type: "findAccounts" }
   /**
@@ -2282,7 +2290,8 @@ export type BridgeResultByType = {
   runRoutineNow: RoutineRunNow;
   removeRoutine: RoutineRemove;
   restoreRoutine: RoutineRestore;
-  refreshAccounts: void;
+  /** Only a check of one named subscription returns its answer. */
+  refreshAccounts: { subscription: string; agent: string; state: string } | void;
   checkClaudeCode: ClaudeCodeCheck;
   useClaudeCode: ClaudeCodeMove;
   undoClaudeCode: ClaudeCodeUndo;
@@ -4427,6 +4436,18 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "claudeCodeSetUp":
       return { type: "claudeCodeSetUp" };
     case "refreshAccounts":
+      if ("subscription" in command || "stamp" in command) {
+        only(command, ["type", "fresh", "subscription", "stamp"]);
+        const subscription = id(command.subscription, "subscription");
+        const stamp = gatewayStampOf(command.stamp);
+        if (
+          command.fresh !== true ||
+          subscription.trim() !== subscription ||
+          !stamp.gatewayId?.trim()
+        )
+          throw new Error("invalid subscription check");
+        return { type: command.type, fresh: true, subscription, stamp };
+      }
       return {
         type: command.type,
         ...(command.named === true ? { named: true as const } : {}),
