@@ -367,7 +367,10 @@ export function askedBefore(
       asked.files.every(
         ({ id, name }, at) => name === files[at]!.name && state.fileHash(id) === files[at]!.hash,
       );
-    if (!same || asked.text !== body) continue;
+    if (!same) continue;
+    // Keep the same retry match as before the record kept outer whitespace in a brief.
+    const previous = ask.tool === "message_bot" ? asked.text.trim() : asked.text;
+    if (previous !== body) continue;
     // A retry must neither read a reply from another computer nor repeat the request.
     if (turn.worksOn !== undefined && ran.worksOn !== turn.worksOn) return OTHER_COMPUTER;
     return handoff;

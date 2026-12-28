@@ -511,6 +511,21 @@ describe("a turn retried after a usage limit asks another bot once (#3863)", () 
     expect(e.started("bo")).toHaveLength(2);
   });
 
+  it("#6522: a retry finds the original indented brief even after the sender trims it", async () => {
+    const e = retried();
+    const a = e.ada();
+    const message = `    ${ASK}\n`;
+    await e.call(a.taskId, a.turnId, messageBot, { bot: "Bo", message });
+    const [bo] = e.started("bo");
+    expect(e.record().snapshot(bo!.id).messages[0]!.text).toBe(message);
+    e.limit(a.turnId);
+
+    const retry = e.retry(a.turnId);
+    const found = await e.call(a.taskId, retry, messageBot, { bot: "Bo", message: ASK });
+    expect(found).toEqual({ text: `Started task ${bo!.id} of Bo.` });
+    expect(e.started("bo")).toHaveLength(1);
+  });
+
   it("#3863: a retry that asks something different, or asks a different bot, makes a new request", async () => {
     const e = retried();
     const a = e.ada();
