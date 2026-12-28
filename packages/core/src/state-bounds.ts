@@ -1753,6 +1753,7 @@ const connection = object<ConnectionState>()({
   cantRunComputer: FLAG,
   ownersAlone: FLAG,
   onlyReads: FLAG,
+  needsUnreadMark: FLAG,
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
   join: joinWait,
   wait: object<MachineWait>()({
