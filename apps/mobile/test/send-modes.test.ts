@@ -1721,6 +1721,87 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     expect(now().runs).toHaveLength(2);
   });
 
+  it("#6526: with no room to keep its copy, Edit takes nothing out and says so under the message, and no copy is left to take it out later", async () => {
+    const storage = memoryStorage();
+    const { set } = storage;
+    storage.set = (key, value) =>
+      value.includes('"edits"') ? Promise.reject(new Error("full")) : set(key, value);
+    const task = await opened();
+    const drawn = await draw(task, storage);
+    await working(drawn, task);
+    await task.start("Then the backups");
+    await settle(() => queued(task).length === 1);
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => all(drawn, "outgoing-note").length === 1);
+    expect(texts(drawn, "outgoing-note")).toEqual([SHELF_WORDS.notKept]);
+    expect(takes(task)).toEqual([]);
+    expect(queued(task)).toEqual(["Then the backups"]);
+    expect(field(drawn).props.value).toBe("");
+    // The store takes the next draft, so nothing of the Edit is still being written.
+    await type(drawn, "Draft");
+    await settle(() => [...storage.data.values()].some((each) => each.includes("Draft")));
+  });
+
+  it("#6526: its words land and its copy goes in one write, so the app ending at any moment brings them back once", async () => {
+    const storage = memoryStorage();
+    const { set } = storage;
+    const written: string[] = [];
+    storage.set = (key, value) => {
+      written.push(value);
+      return set(key, value);
+    };
+    const task = await opened();
+    const drawn = await draw(task, storage);
+    await working(drawn, task);
+    await type(drawn, "Later");
+    await press(one(drawn, "send"));
+    await settle(() => queued(task).length === 1);
+    // The engine's answer comes before the chat says the message left it.
+    task.chat.held.hold((frame) => frame.t === "task.events");
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => field(drawn).props.value === "Later");
+    await act(() => task.chat.held.release());
+    await settle(() => queued(task).length === 0);
+    await act(() => sleep(20));
+    expect(written.some((each) => each.includes('"edits"'))).toBe(true);
+    expect(written.at(-1)).not.toContain('"edits"');
+    expect(written.filter((each) => each.split("Later").length > 2)).toEqual([]);
+  });
+
+  it("#6526: one with passages is refused before a copy is kept, so a relaunch can't take it out without them", async () => {
+    const storage = memoryStorage();
+    const { set } = storage;
+    const written: string[] = [];
+    storage.set = (key, value) => {
+      written.push(value);
+      return set(key, value);
+    };
+    const task = await opened();
+    const drawn = await draw(task, storage);
+    const answer = task.transcript().items.find((item) => item.role === "assistant")!.messageId!;
+    await working(drawn, task);
+    // Sent from another device.
+    await act(async () => {
+      await task.chat.session.apply({
+        type: "sendMessage",
+        key: task.chat.key,
+        text: "Is it",
+        mode: "auto",
+        attachmentIds: [],
+        quotes: [{ messageId: answer, text: "looks dry", at: 9, comment: "" }],
+      });
+    });
+    await settle(() => queued(task).length === 1);
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => all(drawn, "outgoing-note").length === 1);
+    expect(texts(drawn, "outgoing-note")).toEqual([
+      "Edit this message on a device that supports reply quotes.",
+    ]);
+    expect(written.filter((each) => each.includes('"edits"'))).toEqual([]);
+    expect(takes(task)).toEqual([]);
+    expect(queued(task)).toEqual(["Is it"]);
+  });
+
   it("F-067: a queued reply offers no Edit, which would lose the message it answers, and goes with its parent; Edit still takes back a queued message that replies to none", async () => {
     const task = await opened();
     const drawn = await draw(task);

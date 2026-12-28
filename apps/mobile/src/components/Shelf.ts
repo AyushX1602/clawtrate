@@ -42,6 +42,8 @@ export const SHELF_WORDS = {
   notEmpty: "The field already has something in it. Send or clear it, then Edit.",
   /** Edit couldn't copy the message's files to the app's own: it stays as it was. */
   notCopied: "Its files couldn't be copied here to edit, so the message stays as it was.",
+  /** Edit couldn't keep a copy of the message first: it stays as it was. */
+  notKept: "It couldn't be saved here to edit, so the message stays as it was.",
   /** Edit of a reply while a question holds the field, which would hide what it answers. */
   questionOpen: "A question is open. Answer it, then Edit this reply.",
 } as const;
@@ -142,13 +144,14 @@ export function useShelf(chat: {
     const editId = engine ? randomId() : undefined;
     if (editId) {
       const look = await send({ ...taking, look: true });
-      await drafts.keepEdit(key, {
+      const kept = await drafts.keepEdit(key, {
         id: editId,
         message: messageId,
         text: pressed?.words ?? look.text,
         chip: pressed?.chip ?? null,
         taskKeys: pressed?.taskKeys ?? look.links ?? [],
       });
+      if (!kept) throw new Error(SHELF_WORDS.notKept);
     }
     const back = await send({ ...taking, ...(editId && { editId }) }).catch((error: unknown) => {
       copies.discard();
@@ -172,6 +175,9 @@ export function useShelf(chat: {
     // and a reply chosen meanwhile stays the reply.
     if (mounted.current) latest.current.onEdited(latest.current.replying === null ? quote : null);
     copies.keep(key, back.attachments);
+    // The copy goes as its words land, in one write: an app that ends between two would bring them
+    // back again.
+    if (editId) return void drafts.editEnded(editId, true);
     const put = returnedDraft({ text: drafts.get(key), chip: drafts.chip(key) }, [{ words, chip }]);
     // A message this composer didn't send keeps the tasks it links, which the engine took off its
     // words.
@@ -182,7 +188,6 @@ export function useShelf(chat: {
       put.chip,
       linked && [...new Set([...linked, ...drafts.taskKeys(key)])],
     );
-    if (editId) drafts.editEnded(editId);
   };
 
   const act = (messageId: string, command: MessageCommand) => {

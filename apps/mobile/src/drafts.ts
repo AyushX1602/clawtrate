@@ -197,10 +197,11 @@ export type Drafts = {
   ): Held;
   /**
    * Keep what Edit takes out of the chat of the draft `key`, across launches too, until
-   * `editEnded`; settles once the store took it or refused it. While kept, it stands for the words
-   * held for its message: a launch brings them back only through it.
+   * `editEnded`. False when the store refused it: nothing of it is kept, and its message must stay.
+   * While kept, it stands for the words held for its message: a launch brings them back only
+   * through it.
    */
-  keepEdit(key: string, edit: KeptEdit): Promise<void>;
+  keepEdit(key: string, edit: KeptEdit): Promise<boolean>;
   /** The answer to the Edit `id` was lost: its message may be out of its chat, and not in the box. */
   editLost(id: string): void;
   /** Those of the draft `key` whose answer was lost, here or before iOS ended the app. */
@@ -833,7 +834,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     } else {
       const now = { text: get(key), chip: chips.get(key) ?? null };
       const draft = returnedDraft(now, [{ words: each.text, chip: each.chip }]);
-      assign(key, draft.text);
+      assign(key, draft.text, separate(key));
       assignChip(key, draft.chip);
     }
     if (each.taskKeys.length === 0) return;
@@ -1151,7 +1152,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     keepEdit: async (key, edit) => {
       edits.set(edit.id, { key, edit, lost: false });
-      await write();
+      if (await write()) return true;
+      // Also from a write already on its way with it.
+      edits.delete(edit.id);
+      void write();
+      return false;
     },
     editLost: (id) => {
       const each = edits.get(id);
@@ -1165,7 +1170,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       const each = edits.get(id);
       if (!each) return false;
       edits.delete(id);
-      if (back) bringBack({ ...each.edit, drafted: NO_TASKS }, each.key);
+      if (back) {
+        // Its row may still be in the chat: held too, a launch would bring the words back twice.
+        held = held.filter((other) => other.id !== each.edit.message);
+        bringBack({ ...each.edit, drafted: NO_TASKS }, each.key);
+      }
       void write();
       notify();
       return true;
