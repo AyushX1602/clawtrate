@@ -1996,6 +1996,7 @@ const task = flagged<Task>()({
       stands: ENUM,
       service: ENUM,
       place: NAME,
+      workspace: NAME,
       at: NUMBER,
     }),
   ),

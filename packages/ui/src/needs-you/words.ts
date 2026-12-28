@@ -136,8 +136,10 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
   const from = `${botName} · ${row.taskTitle}`;
   return {
     kind: settled ? NO_LONGER_WAITING : kind,
-    // It names a site, so the row shows it to its end.
-    ...(webAsk(asking.action, asking.prompt) && { whole: true }),
+    // It names a site, or the workspace its reply goes to, so the row shows it to its end.
+    ...((webAsk(asking.action, asking.prompt) || (row.service?.workspace && !settled)) && {
+      whole: true,
+    }),
     decision,
     change: settled ? null : change,
     from,
