@@ -1892,6 +1892,44 @@ describe("a scheduled brief that skips empty mornings", () => {
     },
   );
 
+  it.each(["changed job", "deleted chat"])(
+    "#5962: a restart on the next morning drops the pending slot of a %s and still runs that morning once",
+    (change) => {
+      const { e, first, checkInId } = morning(true, [{ kind: "overnight" }]);
+      e.publish(first);
+      e.end(first);
+      const current = () => e.record().view((state) => state.checkIn(checkInId)!);
+      const slot = current().nextRunAt!;
+      const clock = manualClock();
+      e.advance(slot - e.now());
+      clock.jump(slot);
+      const pending = createCheckInScheduler({
+        record: e.record(),
+        clock,
+        briefs: { prepare: () => {}, prepareBrief: () => async () => {} },
+      });
+      pending.tick();
+      if (change === "changed job") e.ok("checkin.update", { checkInId, text: "Replacement." });
+      else e.ok("task.delete", { taskId: first.taskId });
+      expect(current().nextRunAt).toBe(slot);
+      pending.stop();
+      e.reopen();
+      clock.jump(DAY);
+      e.advance(DAY);
+      const events: StoredEvent[] = [];
+      const stop = e.record().subscribe((event) => events.push(event));
+      const scheduler = createCheckInScheduler({ record: e.record(), clock });
+      for (let tick = 0; tick < 3; tick++) scheduler.tick();
+      stop();
+      expect(events.filter((event) => event.kind === "checkin.ran")).toMatchObject([
+        { payload: { run: { slot, status: "failed", taskId: null } } },
+        { payload: { run: { slot: slot + DAY, status: "sent" } } },
+      ]);
+      expect(events.filter((event) => event.kind === "message.sent")).toHaveLength(1);
+      expect(current().nextRunAt).toBe(slot + 2 * DAY);
+    },
+  );
+
   it("#5962: a routine ten days away leaves the next two mornings empty", () => {
     const { e, first, fire } = morning(true, [{ kind: "routines" }]);
     e.publish(first);

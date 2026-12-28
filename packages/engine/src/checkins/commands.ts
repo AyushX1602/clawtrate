@@ -30,6 +30,7 @@ import type {
 import {
   BOT_MIN_EVERY_MS,
   isTooSoonAfter,
+  MISSED_GRACE_MS,
   nextRun,
   parseSchedule,
   slotToFire,
@@ -352,6 +353,8 @@ function run(
     status = "failed";
     reason = "The routine or its chat changed while the brief was being prepared.";
     taskId = null;
+    // Rejected late, a slot since then may still be on time: it stays due and fires as its own run.
+    next = nextRun(checkIn.schedule, Math.max(due, check.at - MISSED_GRACE_MS - 1));
   } else if (check?.prepared && skipEmpty && state.emptyBrief(checkIn, check.at)) {
     status = "skipped-empty";
     reason = "No updates.";
