@@ -3652,7 +3652,7 @@ describe("the iOS app", () => {
             await reset(() => duoPosture("folded"));
           }
         }
-        if (duo || (!pictures && !atLargest?.check)) return;
+        if (duo) return;
         textSize(largest);
         try {
           if (atLargest?.reveal) await atLargest.reveal();
@@ -3710,6 +3710,8 @@ describe("the iOS app", () => {
             await steps("value-new-bot-ax5", [
               tap({ id: "new-bot-close" }),
               waitFor({ id: "home" }),
+              // Mallow's question can fill Home at this size, with New bot below it.
+              scrollTo({ id: "new-bot-open" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
               tap({ id: "new-bot-open" }),
               waitFor(name),
               still,
@@ -3948,6 +3950,20 @@ describe("the iOS app", () => {
           ),
           ...scrollToChat(fileRow, "DOWN", TRANSCRIPT_SCROLL_MS),
         ]);
+        // The row's label names both whatever is drawn, so read where each sits: the name whole
+        // in the row, and the size after it on the name's line.
+        const at = await layout();
+        const [row, name, size] = ["sent-file", "sent-file-name", "sent-file-size"].map(
+          (id) => at.get(id)?.[0],
+        );
+        if (!row || !name || !size)
+          throw new Error(
+            `The sent file's row, name and size: ${JSON.stringify([row, name, size])}`,
+          );
+        expect(name.x1).toBeGreaterThanOrEqual(row.x1);
+        expect(size.x1).toBeGreaterThan(name.x2);
+        expect(size.x2).toBeLessThanOrEqual(row.x2);
+        expect(Math.abs(size.y1 + size.y2 - (name.y1 + name.y2)) / 2).toBeLessThanOrEqual(2);
         if (!pictures) return;
         await shoot(`chat-sent-file-${duo ? "folded" : "iphone"}`, "dark");
         if (canUnfold) {
