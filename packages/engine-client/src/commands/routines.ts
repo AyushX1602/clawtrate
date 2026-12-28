@@ -103,6 +103,8 @@ type Turn = {
   /** The engine's kind for a failed turn (`FailureKind`). */
   failureKind?: string;
   failureMessage?: string;
+  /** When it ended; null or absent where the engine doesn't say. */
+  endedAt?: number | null;
   waiting?: true;
   /** A visible decision on a helper this turn is waiting for. */
   waitingTaskId?: string;
@@ -301,6 +303,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     deliveryChannel: null,
     nextRunAt: checkIn.nextRunAt,
     lastRunAt: checkIn.lastRunAt,
+    ...(typeof last?.endedAt === "number" ? { lastEndedAt: last.endedAt } : {}),
     lastStatus: failed ? "error" : lastOf(checkIn.lastStatus),
     ...(failed ? {} : skipOf(checkIn.lastStatus, checkIn.lastError)),
     ...failureOf(checkIn.lastStatus, last),
