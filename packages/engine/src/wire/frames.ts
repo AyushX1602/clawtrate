@@ -2592,6 +2592,38 @@ export const isKnown = (value: unknown): value is KnownAgent =>
 /** Why a request naming a known agent this engine does not offer yet is refused. */
 export const NOT_OFFERED_LINE = "This version of Clawtrate can't run that agent.";
 
+/**
+ * What a person saw a bot would run on, sent as one choice: `reviewed` in `bot.create` and in the
+ * `bot.update` that moves a bot, and each source's value in `import.start`'s `agent` map. The engine
+ * makes or moves the bot on exactly this, or refuses and says what changed (`bots/reviewed.ts`).
+ */
+export interface ReviewedStart {
+  /** The computer, by its engine's id. */
+  engine: string;
+  agent: BotAgent;
+  subscription: string;
+  /**
+   * The whole id. Null for the agent's own pick where it needs none chosen, and for one that does
+   * (`CHOICE_REQUIRED`) only while its list named none.
+   */
+  model: string | null;
+  effort: string | null;
+  permissions: "full" | "ask";
+  /** The model's `note`, as shown. */
+  note?: string;
+  /** The person typed the id: the list didn't have it. */
+  unlisted?: true;
+}
+
+/** Ends each refusal of a choice that is gone or changed: an app then offers to look again. */
+export const REVIEW_AGAIN = "Look again before you choose.";
+
+/** Why no new bot is made on OpenCode by its name alone: its own pick can be a free model. */
+export const NOT_REVIEWED = `Nobody was shown the model this bot would start on. ${REVIEW_AGAIN}`;
+
+/** Why a bot already here as its import started isn't made anew: it was removed since. */
+export const REMOVED_SINCE = `The bot that was here was removed since. ${REVIEW_AGAIN}`;
+
 /** Why Undo of an import leaves a chat it added: something was written in it since. */
 export const CHAT_WRITTEN_IN = "That chat has new messages since it was brought over.";
 
@@ -3638,6 +3670,8 @@ export interface EngineSettings {
    * their chats there. Absent until then.
    */
   freeModels?: true;
+  /** The engine accepts settings.set with resetFreeModels for this saved choice. */
+  canResetFreeModels?: true;
 }
 
 /** What `t3code.look` answers: nothing else about T3 Code, such as where it is. */
@@ -4392,6 +4426,8 @@ export interface Shell {
   you?: PersonShown;
   /** With a team, to a Member and any device that is nobody's: no bot is made from here. */
   cantMakeBots?: true;
+  /** It holds a bot to what the person saw (`ReviewedStart`); absent from an engine before that. */
+  reviewsStarts?: true;
   /**
    * With a team, to a device that is nobody's until it is marked: it reads and stops runs, and is
    * refused every other change. Its app offers none.

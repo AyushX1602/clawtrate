@@ -287,6 +287,7 @@ export const BOT_COMMANDS = {
       picture: pictureOf(command.avatar),
       ...(command.permissions === undefined ? {} : { permissions: command.permissions }),
       ...(command.proposal === undefined ? {} : { proposal: command.proposal }),
+      ...(command.reviewed === undefined ? {} : { reviewed: command.reviewed }),
     };
     // Under the Create's own id (#3734), the engine answers a second try with the first one's
     // receipt: the bot it made, or its refusal.
@@ -483,10 +484,12 @@ export const BOT_COMMANDS = {
     const on = runsOn(client, command.account, command.provider);
     const model = modelOf(command.model);
     // With none named, the engine starts the bot on the subscription's own (#2988), as it needs one.
+    // A bot that had none on that agent already gets none there: the person chooses (#6462).
     const starts = model === null && CHOICE_REQUIRED[on.agent];
     await client.command("bot.update", {
       ...{ botId, ...on, effort },
       ...(!starts && { model }),
+      ...(command.reviewed === undefined ? {} : { reviewed: command.reviewed }),
       ...(withoutAsking !== undefined && { withoutAsking }),
     });
   },

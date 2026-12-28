@@ -72,6 +72,7 @@ import {
   type SkillNoteSkill,
 } from "./skill-notes.ts";
 import {
+  DEFAULT_MODEL,
   MAX_ACCOUNT_MODELS,
   MAX_ACCOUNTS,
   MAX_CATALOG_MODELS,
@@ -136,6 +137,7 @@ import {
   scalar,
   text,
   union,
+  unionElse,
   worstCase,
   type Bound,
 } from "./bounds.ts";
@@ -2171,7 +2173,7 @@ const retentionAlarm = object<ClawtrateState["retention"]>()({
 });
 
 // Provider accounts (accounts.ts). Nothing here holds a credential or anything typed.
-const catalogModel = object<CatalogModel>()({
+const listedModel = {
   alias: ID,
   provider: ID,
   id: ID,
@@ -2183,7 +2185,22 @@ const catalogModel = object<CatalogModel>()({
   today: NAME,
   note: NAME,
   noGoogle: FLAG,
-});
+};
+// Only an agent's own pick names the model it starts on, and that row's id is `DEFAULT_MODEL`: no
+// row holds both a program's long id and `startingModelId`.
+const catalogModel = unionElse(
+  "id",
+  {
+    [DEFAULT_MODEL]: object<CatalogModel>()({
+      ...listedModel,
+      id: id(DEFAULT_MODEL.length + 2),
+      // A listed model's id: the engine accepts at most 100 code points (MODEL_TEXT_MAX_CHARS),
+      // each at most six JSON characters, plus the two quotes.
+      startingModelId: id(6 * 100 + 2),
+    }),
+  },
+  object<Omit<CatalogModel, "startingModelId">>()(listedModel),
+);
 const account = object<GatewayAccount>()({
   id: ID,
   provider: ID,
@@ -2563,6 +2580,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     expiresAt: NUMBER,
   }),
   turnLimitMinutes: NUMBER,
+  freeModelChoice: ENUM,
   t3Code: FLAG,
   // One row for each agent kind the engine knows, with room for the ones still to come.
   engineAgents: list(
@@ -2632,6 +2650,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   ),
   botsElsewhere: FLAG,
   cantMakeBots: FLAG,
+  reviewsStarts: FLAG,
   connections: object<ConnectionsState>()({
     reviewed: NUMBER,
     accounts: list(

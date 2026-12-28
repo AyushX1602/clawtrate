@@ -1510,6 +1510,23 @@ export type AnsweredQuestion = {
  */
 export type EngineAgentKind = "claude" | "codex" | "opencode" | "kiro" | "copilot";
 
+/**
+ * What the person saw a bot would run on, as one choice: made, moved or brought over on exactly
+ * this, or not at all, and the engine then says what changed. `engine` is the computer's, by its id.
+ * `model` is the whole id; null for an agent's own pick that needs none chosen, or whose list named
+ * none. `note`: what was shown of its cost. `unlisted`: typed, where the list didn't have it.
+ */
+export type ReviewedStart = {
+  engine: string;
+  agent: EngineAgentKind;
+  subscription: string;
+  model: string | null;
+  effort: string | null;
+  permissions: "full" | "ask";
+  note?: string;
+  unlisted?: true;
+};
+
 /** A kind of account an agent's sign-in can be for. */
 export type SignInAccount = "google" | "github" | "builder-id";
 
@@ -1749,6 +1766,8 @@ export type ImportResult = {
     items?: ImportLeftItem[];
     paused?: number;
     added?: number;
+    /** Why no bot was made for it, in the engine's words. */
+    refused?: string;
   }[];
 };
 
@@ -2550,6 +2569,8 @@ export type ClawtrateState = {
    * aborts it (F-100). Clawtrate's own wall-clock limit, kept by the host; 50 by default.
    */
   turnLimitMinutes?: number;
+  /** Saved for this computer, including when no bot was created. Older engines can only set it. */
+  freeModelChoice?: "chosen" | "legacy";
   /** On the engine, whether its owner lets its bots use T3 Code; absent while never on here. */
   t3Code?: boolean;
   /** On the engine, each agent's program on its computer, as the engine last looked at it. */
@@ -2560,6 +2581,8 @@ export type ClawtrateState = {
   botsElsewhere?: true;
   /** With a team, this person makes no bot on this engine, also where it has none yet. */
   cantMakeBots?: true;
+  /** The engine holds a bot to what the person saw (`ReviewedStart`); absent from one before that. */
+  reviewsStarts?: true;
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
   /** On an engine that moves this computer's bots to another it joined: whether it has, and the move. */
