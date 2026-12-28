@@ -36,6 +36,7 @@ export const XLSX_WORDS = {
   unsavedHeading: (column: number) => `Column ${column}, formula with no saved result`,
   empty: "This sheet is empty.",
   onlyUnsaved: "The formulas in this sheet have no saved results.",
+  unsavedPreview: `The formulas in the first ${MAX_TABLE_ROWS} rows have no saved results. Save gives the whole file.`,
   blankPreview: `The first ${MAX_TABLE_ROWS} rows have no values to show. Save gives the whole file.`,
   unreadable: "This spreadsheet can't be shown here. Save gives the file as it is.",
   sheets: "Sheets",

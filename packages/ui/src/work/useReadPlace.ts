@@ -76,7 +76,8 @@ export function topOf(
     const bottom = marks[last]?.getBoundingClientRect().bottom ?? -Infinity;
     return bottom > edge - held ? { at: last, within: 1, gap: bottom - edge } : null;
   }
-  if (box.top > edge) return { at, within: 0, gap: box.top - edge };
+  // One that starts under the title row keeps its start where it is, as one below the row does.
+  if (box.top > edge - held) return { at, within: 0, gap: box.top - edge };
   const within = box.height > 0 ? (edge - box.top) / box.height : 0;
   return { at, within: Math.min(1, Math.max(0, within)) };
 }

@@ -139,6 +139,21 @@ describe("a spreadsheet read into tables", () => {
     expect(await shown(sheetXml([]))).toContain("This sheet is empty.");
   });
 
+  it("#6464: past the preview's rows, a sheet of formulas with no saved results says so, what the preview covers, and that Save has the rest", async () => {
+    const xml = sheetXml(
+      Array.from({ length: MAX_TABLE_ROWS + 1 }, () => [{ n: "471365", f: "1+1" }]),
+    ).replaceAll("<v>471365</v>", "");
+    const workbook = await one(xml);
+    const [sheet] = workbook.sheets;
+    expect(sheet!.table).toMatchObject({ rows: [], totalRows: MAX_TABLE_ROWS + 1 });
+    expect(sheet).toMatchObject({ empty: false });
+    expect(sheet!.unsaved.size).toBe(MAX_TABLE_ROWS);
+    const markup = renderToStaticMarkup(createElement(XlsxBody, { workbook, name: "fees.xlsx" }));
+    expect(markup).toContain(
+      `The formulas in the first ${MAX_TABLE_ROWS} rows have no saved results. Save gives the whole file.`,
+    );
+  });
+
   it("#6464: a heading that is a formula with no saved result says so, and still names its column", async () => {
     const xml = sheetXml([
       [{ inline: "Shipment" }, { n: "471365", f: "1+1" }, null],

@@ -110,7 +110,9 @@ export function XlsxBody({ workbook, name }: { workbook: Workbook; name: string 
         {!sheet || !sheet.table.rows.length ? (
           <p className="reader-why" data-testid="xlsx-empty">
             {sheet && !sheet.empty
-              ? XLSX_WORDS.blankPreview
+              ? sheet.unsaved.size
+                ? XLSX_WORDS.unsavedPreview
+                : XLSX_WORDS.blankPreview
               : sheet?.unsaved.size
                 ? XLSX_WORDS.onlyUnsaved
                 : XLSX_WORDS.empty}
