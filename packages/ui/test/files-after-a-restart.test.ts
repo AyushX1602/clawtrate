@@ -116,6 +116,9 @@ async function start(engine: string, dir: string | null) {
   const sent: { text: string; files: string[] }[] = [];
   const app = {
     sent,
+    deliveries: [] as { key: string; ids: string[] }[],
+    attached: [] as string[],
+    released: [] as string[],
     /** What the engine makes of a message. */
     answer: async (): Promise<unknown> => ({ messageId: "m2" }),
     /** What it says became of one that an app which ended had on its way. */
@@ -142,9 +145,11 @@ async function start(engine: string, dir: string | null) {
       case "findSent":
         return { found: app.found };
       case "releaseAttachments":
+        app.released.push(...command.attachmentIds);
         return files.release(command.attachmentIds);
       case "sendMessage": {
         const ids = command.attachmentIds ?? [];
+        app.deliveries.push({ key: command.key, ids });
         files.bring(ids, 1);
         const bytes = files.get(ids).map(({ content }) => Buffer.from(content, "base64"));
         sent.push({ text: command.text, files: bytes.map(String) });
@@ -159,7 +164,9 @@ async function start(engine: string, dir: string | null) {
   const attach = async (file: { name: string; type: string; data: ArrayBuffer }) => {
     const meta = { fileName: file.name, mimeType: file.type };
     const encode = () => Buffer.from(file.data).toString("base64");
-    return files.add(meta, file.data.byteLength, encode, undefined, 1);
+    const info = files.add(meta, file.data.byteLength, encode, undefined, 1);
+    app.attached.push(info.id);
+    return info;
   };
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
   const connection = { ...initialState.connection, gatewayId: engine, ...may };
@@ -221,6 +228,23 @@ async function start(engine: string, dir: string | null) {
         await settled();
       },
       loses,
+      async drop(file: File) {
+        await act(() => attachFiles.current!([file] as unknown as FileList));
+        await settled();
+      },
+      /** Keep the handler the person opened, even if the task changes before the choice. */
+      chooseAgain(name: string) {
+        const label = { "aria-label": `Choose again for ${name}` };
+        const [chip] = tree.root.findAll(
+          (node) => node.type === "li" && node.findAllByProps(label).length > 0,
+        );
+        const [input] = chip!.findAll(({ type }) => type === "input");
+        const { onChange } = input!.props as unknown as Pick<Field, "onChange">;
+        return async (file: File) => {
+          await act(() => onChange({ target: { files: [file], value: "" } }));
+          await settled();
+        };
+      },
       /** Adds a file as a drop on the chat or a paste does, and waits for it to be on the disk. */
       async add(name: string, words = "Beds first.", type = "text/plain", written = dir !== null) {
         const [shown, there] = [chips().length, dir === null ? 0 : inFolder(dir).length];
@@ -343,6 +367,104 @@ it.each(FILES)(
     await last.quit();
   },
 );
+
+const mapFile = (text: string) => new File([text], "map.txt", { type: "text/plain" });
+
+it("#6484: a late read cannot undo Choose again after a task switch", async () => {
+  const [engine, dir] = [engineId(), folder()];
+  const app = await start(engine, dir);
+  const at = await app.chat();
+  await at.type("North");
+  await at.add("map.txt", "left");
+  const original = mapFile("past");
+  const late = Promise.withResolvers<ArrayBuffer>();
+  vi.spyOn(original, "arrayBuffer")
+    .mockReturnValueOnce(late.promise)
+    .mockRejectedValue(new Error("Can't read"));
+  await at.drop(original);
+  await at.close();
+
+  const other = await app.chat("t2");
+  await other.type("South");
+  // The first task still has a pending read. Wait just for this task's file.
+  await other.drop(mapFile("away"));
+  await waitUntil(() => other.busy() === 0, "the other task's file saved");
+  await other.close();
+
+  const back = await app.chat();
+  await waitUntil(() => back.has("Choose again for map.txt, 2 of 2"), "the failed second read");
+  const choose = back.chooseAgain("map.txt, 2 of 2");
+  await act(async () => late.resolve(await mapFile("past").arrayBuffer()));
+  await settled();
+  await back.press();
+  expect(app.sent).toEqual([]);
+  expect(back.has("Choose again for map.txt, 2 of 2")).toBe(true);
+  await choose(mapFile("next"));
+  await waitUntil(() => back.loses() === 0, "the replacement saved");
+  const [left, away, past, next] = app.attached;
+  expect(app.attached).toHaveLength(4);
+  expect(app.released).toContain(past);
+  expect(inFolder(dir).sort()).toEqual([left, away, next].sort());
+  await app.quit();
+
+  const later = await start(engine, dir);
+  const north = await later.chat();
+  expect(later.sent).toEqual([]);
+  await north.press();
+  await north.close();
+  const south = await later.chat("t2");
+  await south.press();
+  expect(later.deliveries).toEqual([
+    { key: "t1", ids: [left, next] },
+    { key: "t2", ids: [away] },
+  ]);
+  expect(later.sent).toEqual([
+    { text: "North", files: ["left", "next"] },
+    { text: "South", files: ["away"] },
+  ]);
+  expect(inFolder(dir)).toEqual([]);
+  await later.quit();
+});
+
+it("#6484: a stale Choose again cannot replace another task's failed file", async () => {
+  const [engine, dir] = [engineId(), folder()];
+  const app = await start(engine, dir);
+  const failed = () => {
+    const file = mapFile("lost");
+    vi.spyOn(file, "arrayBuffer").mockRejectedValue(new Error("Can't read"));
+    return file;
+  };
+  const first = await app.chat();
+  await first.drop(failed());
+  const stale = first.chooseAgain("map.txt");
+  await first.close();
+  const other = await app.chat("t2");
+  await other.drop(failed());
+  await stale(mapFile("late"));
+  expect(other.has("Choose again for map.txt")).toBe(true);
+  expect(app.attached).toEqual([]);
+  const west = mapFile("west");
+  const read = Promise.withResolvers<ArrayBuffer>();
+  vi.spyOn(west, "arrayBuffer").mockReturnValue(read.promise);
+  await other.chooseAgain("map.txt")(west);
+  await other.close();
+  const back = await app.chat();
+  await act(async () => read.resolve(await mapFile("west").arrayBuffer()));
+  await settled();
+  expect(back.has("Choose again for map.txt")).toBe(true);
+  await back.chooseAgain("map.txt")(mapFile("east"));
+  await waitUntil(() => back.loses() === 0, "both replacements saved");
+  await app.quit();
+
+  const later = await start(engine, dir);
+  await (await later.chat()).press();
+  await (await later.chat("t2")).press();
+  expect(later.sent).toEqual([
+    { text: "", files: ["east"] },
+    { text: "", files: ["west"] },
+  ]);
+  await later.quit();
+});
 
 it("#6448: a file saved just before the app closes returns even if the box never heard back", async () => {
   const [engine, dir] = [engineId(), folder()];
