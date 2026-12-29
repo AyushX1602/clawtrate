@@ -1592,6 +1592,7 @@ const item = flagged<TranscriptItem>()({
     answer: object<NonNullable<HandedTo["answer"]>>()({
       messageId: BRIEF_ID,
       at: NUMBER,
+      theirId: BRIEF_ID,
     }),
   }),
 });

@@ -675,7 +675,11 @@ function handedOfItem(
       state,
       ...(end !== undefined && { end }),
       ...(answer !== undefined && {
-        answer: { messageId: answer.id, at: answer.createdAt },
+        answer: {
+          messageId: answer.id,
+          at: answer.createdAt,
+          ...(answer.fromMessage !== undefined && { theirId: answer.fromMessage }),
+        },
       }),
     },
   };
