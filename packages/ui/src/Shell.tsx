@@ -73,6 +73,7 @@ import {
 } from "./rail-width.ts";
 import { useRailFold } from "./rail-fold.ts";
 import { readPreference, writePreference } from "./preferences.ts";
+import { listenForShortcuts } from "./window-keys.ts";
 import { Rail } from "./Rail.tsx";
 import { summarize, useSelection } from "./selection.ts";
 import {
@@ -519,8 +520,7 @@ export function Shell({
       event.preventDefault();
       if (!event.repeat) keys.fold();
     };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    return listenForShortcuts(onKey, true);
   }, []);
 
   // Whether Work is a drawer is decided here, from the width of .main-pane, and
@@ -1324,8 +1324,7 @@ export function Shell({
       event.preventDefault();
       if (!event.repeat) openPalette(event.shiftKey ? "themes" : "search");
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
   }, [inert, dialogShown, mac, openPalette]);
   useEffect(() => {
     // A dialog of the shell's keeps ⌘N, as it keeps ⌘K: nothing opens over it.
@@ -1342,8 +1341,7 @@ export function Shell({
         openNewBot();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
   }, [canOpenNewBot, inert, shellDialogOpen, openNewBot]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1390,8 +1388,7 @@ export function Shell({
         }
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
   }, [togglePanel, drawerKeys, wideShown, setPanel, deletingOpen]);
 
   // The engine doesn't mark replies unread while we follow the task. Keep its row as it
@@ -1849,10 +1846,10 @@ export function Shell({
       swipe = next.swipe;
       if (next.step !== 0 && !historyKeys.current.blocked) historyKeys.current.go(next.step);
     };
-    window.addEventListener("keydown", onKey);
+    const stopKeys = listenForShortcuts(onKey);
     window.addEventListener("wheel", onWheel, { passive: true });
     return () => {
-      window.removeEventListener("keydown", onKey);
+      stopKeys();
       window.removeEventListener("wheel", onWheel);
     };
   }, []);
@@ -3029,8 +3026,7 @@ export function Shell({
       event.preventDefault();
       setWorkWide(false);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
   }, [wideShown]);
 
   // Settings' two places: the rail's, where the bots were, and the main pane's, over the chat.
