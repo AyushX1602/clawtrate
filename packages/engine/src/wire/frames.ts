@@ -149,6 +149,11 @@ export interface Message {
    */
   handed?: boolean;
   /**
+   * With `handed`, when that was: what came before it stands above the message, though it was
+   * written earlier when it waited first (#6307). Absent from an engine before it said so.
+   */
+  handedAt?: number;
+  /**
    * The bot whose agent sent it with `message_bot`, or the task's own bot for one it sent with
    * `message_task`; null for anyone else's.
    */
@@ -5441,6 +5446,11 @@ export type ServerFrame =
       items: WorkItem[];
       requests: AgentRequest[];
       earlier: boolean;
+      /**
+       * The person's own messages older than `messages` that still wait for their turn, in their
+       * order. Absent with none, and from an engine from before them.
+       */
+      waits?: Message[];
       /** The calls of the messages it carries, and any call on; absent from an engine before calls. */
       calls?: Call[];
       /** The connection was sent every event before it: the older messages it holds are as they were. */

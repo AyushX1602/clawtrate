@@ -1325,7 +1325,12 @@ const projectors: Record<string, Projector> = {
   "turn.began"(db, event) {
     // The subscription it runs on, kept whatever the bot runs on later, and, for a named one, the
     // folder it was confirmed on then: what a retry of this turn may run in.
-    const { subscriptionId } = event.payload;
+    const { subscriptionId, ordinal } = event.payload;
+    // A message that waited while others ran takes the place where it runs.
+    if (typeof ordinal === "number")
+      db.prepare(
+        "UPDATE messages SET ordinal = ? WHERE id = (SELECT message_id FROM turns WHERE id = ?)",
+      ).run(ordinal, value(event, "turnId"));
     db.prepare(
       `UPDATE turns SET status = 'running', started_at = ?, can_steer = ?, subscription_id = ?
        WHERE id = ?`,
@@ -1558,11 +1563,13 @@ const projectors: Record<string, Projector> = {
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "queuedTurnId"));
     dropSentFor(db, value(event, "queuedTurnId"));
     db.prepare(
-      `UPDATE messages SET status = 'steered', turn_id = ?, calls_before = ?, handed_at = NULL
+      `UPDATE messages SET status = 'steered', turn_id = ?, calls_before = ?, handed_at = NULL,
+         ordinal = COALESCE(?, ordinal)
        WHERE id = ?`,
     ).run(
       value(event, "turnId"),
       typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
+      typeof event.payload.ordinal === "number" ? event.payload.ordinal : null,
       value(event, "messageId"),
     );
   },
