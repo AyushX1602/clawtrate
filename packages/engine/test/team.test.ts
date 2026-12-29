@@ -2410,6 +2410,7 @@ describe("#3617: what each role may ask for", () => {
       "bot.reference.remove",
       "bot.skill.add",
       "bot.skill.remove",
+      "bot.skill.remove-checked",
       "bot.skill.undo",
       "bot.setting.undo",
       "botTeam.create",
@@ -2430,6 +2431,7 @@ describe("#3617: what each role may ask for", () => {
       "library.rename",
       "library.switch",
       "library.delete",
+      "library.delete-checked",
       "library.restore",
       "library.undo",
     ];

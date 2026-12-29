@@ -3154,7 +3154,14 @@ export interface BotReferences {
     from: ReferenceOrigin;
     updatedAt: number;
   }[];
-  steps: { name: string; description: string; from: ReferenceOrigin; addedAt: number }[];
+  steps: {
+    name: string;
+    description: string;
+    from: ReferenceOrigin;
+    addedAt: number;
+    hash?: string;
+    made?: string;
+  }[];
 }
 
 /** A memory file `bot.memory` could not read, beside the items of those it could. */
