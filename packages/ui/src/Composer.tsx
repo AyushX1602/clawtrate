@@ -3154,7 +3154,7 @@ export function Composer({
         if (event.key === "." && !event.shiftKey) {
           if (mayStop) {
             event.preventDefault();
-            stop();
+            if (!event.repeat) stop();
           }
         } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
           event.preventDefault();
@@ -3167,7 +3167,7 @@ export function Composer({
       if (event.key === "." && !event.shiftKey) {
         if (mayStop) {
           event.preventDefault();
-          stop();
+          if (!event.repeat) stop();
         }
       } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
         if (target === focusRef.current) return;
