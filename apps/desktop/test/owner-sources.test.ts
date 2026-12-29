@@ -371,6 +371,8 @@ const ALLOWED: Record<string, string> = {
     "renderer; the tasks the host accepted as open, at most `MAX_VIEWER_OPEN_TASKS`, plus opens in flight",
   "packages/core/src/remote-bridge.ts:createRemoteBridge>reopenRefusals":
     "renderer; one per listener for refused reopens, removed by its unsubscribe",
+  "packages/core/src/remote-bridge.ts:createRemoteBridge>reopenSuccesses":
+    "renderer; one per listener for reopened sessions, removed by its unsubscribe",
   // Hosts.
   "apps/desktop/src/main/index.ts:<anonymous>>agreed":
     "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",

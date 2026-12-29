@@ -11,7 +11,7 @@ import { createElement } from "react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Shell } from "../src/Shell.tsx";
-import { act, create, setUpRailWorld, storage, textOf, waitUntil, type Instance } from "./rail-harness.ts";
+import { act, create, setUpRailWorld, storage, waitUntil } from "./rail-harness.ts";
 
 vi.mock("react-dom", async (actual) => ({
   ...(await actual<object>()),
@@ -49,7 +49,13 @@ async function mountShell(opts: {
   storage.clear();
   storage.set("clawtrate.bot", "otto");
   storage.set("clawtrate.tasks", JSON.stringify({ otto: SECOND }));
-  let choose!: (target: { gatewayId: string | null; botId: string; taskKey: string; sessionId: string; card: null }) => void;
+  let choose!: (target: {
+    gatewayId: string | null;
+    botId: string;
+    taskKey: string;
+    sessionId: string;
+    card: null;
+  }) => void;
   const listeners = new Set<(state: ClawtrateState) => void>();
   const reopenListeners = new Set<(key: string) => void>();
   const markTasks: Extract<BridgeCommand, { type: "markTask" }>[] = [];
@@ -262,13 +268,15 @@ it("#6586: a chat marked unread while still loading stays unread after loading a
 
 it("#6586: a chat that opens after the connection comes back counts as read once shown", async () => {
   let dropped = true;
-  const { markTasks, pushState, openFirstChat, emitReopened, leaveToSecondChat } = await mountShell({
-    firstTask: { unread: true, readThrough: 10 },
-    firstTranscript: { status: "ready" },
-    openSessionHandler: async (key) => {
-      if (dropped && key === FIRST) throw new Error("Not connected");
+  const { markTasks, pushState, openFirstChat, emitReopened, leaveToSecondChat } = await mountShell(
+    {
+      firstTask: { unread: true, readThrough: 10 },
+      firstTranscript: { status: "ready" },
+      openSessionHandler: async (key) => {
+        if (dropped && key === FIRST) throw new Error("Not connected");
+      },
     },
-  });
+  );
   await openFirstChat();
   expect(markTasks.filter((m) => m.key === FIRST)).toEqual([]);
 
