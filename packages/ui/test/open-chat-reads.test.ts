@@ -10,6 +10,8 @@ import {
 import { createElement } from "react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { Conversation } from "../src/Conversation.tsx";
+import { SearchPalette } from "../src/search/SearchPalette.tsx";
 import { Shell } from "../src/Shell.tsx";
 import { act, create, setUpRailWorld, storage, waitUntil } from "./rail-harness.ts";
 
@@ -44,7 +46,7 @@ afterEach(() => end());
 async function mountShell(opts: {
   firstTask: Partial<Task>;
   firstTranscript?: Partial<Transcript>;
-  openSessionHandler?: (key: string) => Promise<void>;
+  openSessionHandler?: (command: Extract<BridgeCommand, { type: "openSession" }>) => Promise<void>;
 }) {
   storage.clear();
   storage.set("clawtrate.bot", "otto");
@@ -58,6 +60,7 @@ async function mountShell(opts: {
   }) => void;
   const listeners = new Set<(state: ClawtrateState) => void>();
   const reopenListeners = new Set<(key: string) => void>();
+  const openSessions: Extract<BridgeCommand, { type: "openSession" }>[] = [];
   const markTasks: Extract<BridgeCommand, { type: "markTask" }>[] = [];
 
   let firstTask: Task = {
@@ -156,7 +159,8 @@ async function mountShell(opts: {
   const bridge = {
     send: async (command: BridgeCommand) => {
       if (command.type === "openSession") {
-        if (opts.openSessionHandler) return opts.openSessionHandler(command.key);
+        openSessions.push(command);
+        if (opts.openSessionHandler) return opts.openSessionHandler(command);
         return;
       }
       if (command.type === "markTask") markTasks.push(command);
@@ -192,9 +196,35 @@ async function mountShell(opts: {
       } as never),
     });
 
+  const transcriptNode = {
+    scrollTop: 0,
+    scrollHeight: 100,
+    clientHeight: 100,
+    querySelectorAll: () => [],
+    focus: () => {},
+    getBoundingClientRect: () => ({ top: 0, bottom: 100 }),
+  };
   let tree!: ReturnType<typeof create>;
   await act(async () => {
-    tree = create(draw());
+    tree = create(draw(), {
+      createNodeMock: (el: { props?: { className?: unknown } }) =>
+        el.props?.className === "main-pane"
+          ? {
+              clientWidth: 1000,
+              getBoundingClientRect: () => ({
+                width: 1000,
+                height: 900,
+                top: 0,
+                bottom: 900,
+                left: 0,
+                right: 1000,
+              }),
+              querySelector: (selector: string) =>
+                selector === ".transcript" ? transcriptNode : null,
+              querySelectorAll: () => [],
+            }
+          : null,
+    });
   });
   end = () => act(async () => tree.unmount());
 
@@ -237,10 +267,35 @@ async function mountShell(opts: {
     });
 
   return {
+    openSessions,
     markTasks,
     pushState,
     openFirstChat: () => selectChat(FIRST),
     leaveToSecondChat: () => selectChat(SECOND),
+    landOnSecondFromSearch: async () => {
+      await act(async () => {
+        const conversation = tree.root.findAll((node) => node.type === Conversation)[0];
+        const onSearch = conversation?.props.onSearch as ((query: string) => void) | undefined;
+        onSearch?.("towpath");
+      });
+      await act(async () => {
+        const palette = tree.root.findAll((node) => node.type === SearchPalette)[0];
+        const onOpen = palette?.props.onOpen as
+          | ((target: unknown, term?: string) => void)
+          | undefined;
+        onOpen?.(
+          { kind: "message", botId: "otto", key: SECOND, messageId: "m1", said: "towpath" },
+          "towpath",
+        );
+      });
+    },
+    clickWayBack: () =>
+      act(async () => {
+        const conversation = tree.root.findAll((node) => node.type === Conversation)[0];
+        const wayBack = conversation?.props.wayBack as { go: () => void } | null | undefined;
+        if (!wayBack) throw new Error("Expected wayBack to be present");
+        wayBack.go();
+      }),
     emitReopened: (key: string) =>
       act(async () => {
         for (const listener of reopenListeners) listener(key);
@@ -248,9 +303,9 @@ async function mountShell(opts: {
   };
 }
 
-it("#6586: a chat marked unread while still loading stays unread after loading and leaving", async () => {
+it("#6586: a chat marked unread while still loading stays unread after loading, replies, and leaving", async () => {
   const { markTasks, pushState, openFirstChat, leaveToSecondChat } = await mountShell({
-    firstTask: { unread: true, unreadMarker: null },
+    firstTask: { unread: true, unreadMarker: null, readThrough: 10 },
     firstTranscript: { status: "loading" },
   });
   await openFirstChat();
@@ -260,10 +315,53 @@ it("#6586: a chat marked unread while still loading stays unread after loading a
   await pushState({ firstTask: { unread: true, unreadMarker: 120 } });
   // Transcript finishes loading.
   await pushState({ firstTranscript: { status: "ready" } });
+  // A subsequent reply while still open must still preserve the newer manual mark.
+  await pushState({ firstTask: { unread: true, unreadMarker: 120, readThrough: 15 } });
   // Leaving the chat must still keep the newer mark unread.
   await leaveToSecondChat();
 
   expect(markTasks.filter((m) => m.key === FIRST)).toEqual([]);
+});
+
+it("#6586: a pre-existing manual unread mark clears once the chat finishes loading", async () => {
+  const { markTasks, pushState, openFirstChat } = await mountShell({
+    firstTask: { unread: true, unreadMarker: 90, readThrough: 10 },
+    firstTranscript: { status: "loading" },
+  });
+  await openFirstChat();
+  expect(markTasks.filter((m) => m.key === FIRST)).toEqual([]);
+
+  await pushState({ firstTranscript: { status: "ready" } });
+  await waitUntil(() => markTasks.some((m) => m.key === FIRST), "pre-existing mark cleared");
+
+  expect(markTasks.filter((m) => m.key === FIRST)).toEqual([
+    {
+      type: "markTask",
+      key: FIRST,
+      unread: false,
+      opened: true,
+      unreadMarker: 90,
+      readThrough: 10,
+    },
+  ]);
+});
+
+it("#6586: a new reply arriving while a read chat is loading is marked read once shown", async () => {
+  const { markTasks, pushState, openFirstChat } = await mountShell({
+    firstTask: { unread: false, unreadMarker: null, readThrough: 10 },
+    firstTranscript: { status: "loading" },
+  });
+  await openFirstChat();
+  expect(markTasks.filter((m) => m.key === FIRST)).toEqual([]);
+
+  // A bot reply arrives while the transcript is still loading, then finishes loading.
+  await pushState({ firstTask: { unread: true, unreadMarker: null, readThrough: 15 } });
+  await pushState({ firstTranscript: { status: "ready" } });
+  await waitUntil(() => markTasks.some((m) => m.key === FIRST), "reply while loading read");
+
+  expect(markTasks.filter((m) => m.key === FIRST)).toEqual([
+    { type: "markTask", key: FIRST, unread: false, opened: true, readThrough: 15 },
+  ]);
 });
 
 it("#6586: a chat that opens after the connection comes back counts as read once shown", async () => {
@@ -272,7 +370,7 @@ it("#6586: a chat that opens after the connection comes back counts as read once
     {
       firstTask: { unread: true, readThrough: 10 },
       firstTranscript: { status: "ready" },
-      openSessionHandler: async (key) => {
+      openSessionHandler: async ({ key }) => {
         if (dropped && key === FIRST) throw new Error("Not connected");
       },
     },
@@ -287,15 +385,56 @@ it("#6586: a chat that opens after the connection comes back counts as read once
   await emitReopened(FIRST);
 
   await waitUntil(() => markTasks.some((m) => m.key === FIRST), "open reconnect marks task read");
-  expect(markTasks.find((m) => m.key === FIRST)).toMatchObject({
-    type: "markTask",
-    key: FIRST,
-    unread: false,
-    opened: true,
-    readThrough: 10,
-  });
+  expect(markTasks.filter((m) => m.key === FIRST)).toEqual([
+    {
+      type: "markTask",
+      key: FIRST,
+      unread: false,
+      opened: true,
+      readThrough: 10,
+    },
+  ]);
 
   await leaveToSecondChat();
+});
+
+it("#6646: Back from Search reads a reply in the held-open chat even while commands are delayed", async () => {
+  let holdOpen = false;
+  const {
+    openSessions,
+    markTasks,
+    pushState,
+    openFirstChat,
+    landOnSecondFromSearch,
+    clickWayBack,
+  } = await mountShell({
+    firstTask: { unread: false, readThrough: 10 },
+    firstTranscript: { status: "ready" },
+    openSessionHandler: async ({ key }) => {
+      if (holdOpen && key === FIRST) return new Promise(() => {});
+    },
+  });
+  await openFirstChat();
+  await waitUntil(() => markTasks.some((m) => m.key === FIRST), "initial open read");
+
+  await landOnSecondFromSearch();
+  expect(openSessions).toContainEqual({
+    type: "openSession",
+    key: FIRST,
+    preview: true,
+    spare: true,
+  });
+  markTasks.length = 0;
+
+  // Outgoing commands are delayed while a new reply arrives in the held-open chat.
+  holdOpen = true;
+  await pushState({ firstTask: { unread: true, readThrough: 20, updatedAt: 200 } });
+  await clickWayBack();
+
+  await waitUntil(() => markTasks.some((m) => m.key === FIRST), "Back reads held-open chat");
+  expect(markTasks.filter((m) => m.key === FIRST)).toEqual([
+    { type: "markTask", key: FIRST, unread: false, opened: true, readThrough: 20 },
+  ]);
 });
 
 it("#6586: a reply that arrives while leaving the chat stays unread", async () => {

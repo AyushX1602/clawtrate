@@ -449,7 +449,7 @@ export function Shell({
     hello: number | null;
     markedWhileLoading?: boolean;
   } | null>(null);
-  const openingMark = useRef<{ key: string; marker: number | null; unread: boolean } | null>(null);
+  const openingMark = useRef<{ key: string; marker: number | null } | null>(null);
   const selection = useSelection(state, interactive, conversationVisible, opened);
   const { bot, task } = selection;
   const [panelOpen, setPanelOpen] = useState(() => readPreference("panel") === "open");
@@ -789,13 +789,15 @@ export function Shell({
     [selection.selectBot],
   );
   const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [sessionOpen, setSessionOpen] = useState<string | null>(null);
+  const [openSessions, setOpenSessions] = useState<ReadonlySet<string>>(() => new Set());
   const [openedHome, setOpenedHome] = useState(botHomeId);
   if (openedHome !== botHomeId) {
     setOpenedHome(botHomeId);
     setRefusals(new Map());
-    setSessionOpen(null);
+    setOpenSessions(new Set());
   }
+  const hostLost = state.connection.error?.code === "HOST_UNREACHABLE";
+  if (hostLost && openSessions.size > 0) setOpenSessions(new Set());
   const opens = useRef({ count: 0, latest: new Map<string, number>() });
   const setRefusal = useCallback((key: string, error: string | null) => {
     setRefusals((now) => {
@@ -806,17 +808,26 @@ export function Shell({
       return next;
     });
   }, []);
+  const setSessionOpen = useCallback((key: string, openNow: boolean) => {
+    setOpenSessions((now) => {
+      if (now.has(key) === openNow) return now;
+      const next = new Set(now);
+      if (openNow) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
   const open = useCallback(
     (key: string, preview = false): Promise<boolean> => {
       const asked = (opens.current.count += 1);
       opens.current.latest.set(key, asked);
-      if (!preview) setSessionOpen((cur) => (cur === key ? null : cur));
       const settle = (error: string | null): boolean => {
         if (bridge.getState().botHomeId !== botHomeId || opens.current.latest.get(key) !== asked)
           return false;
         // Settled: any answer still to come is to an earlier open, and is ignored without it.
         opens.current.latest.delete(key);
         setRefusal(key, error);
+        if (error !== null) setSessionOpen(key, false);
         return error === null;
       };
       return send({
@@ -828,7 +839,7 @@ export function Shell({
         (error: unknown) => settle(error instanceof Error ? error.message : String(error)),
       );
     },
-    [send, setRefusal, bridge, botHomeId],
+    [send, setRefusal, setSessionOpen, bridge, botHomeId],
   );
   const shown = useRef<string | null>(null);
   // Known before the effect below closes the chat a result was opened from.
@@ -839,13 +850,18 @@ export function Shell({
   }, [leftKey]);
   /** Done showing a task: closed, or kept while there is room when the way back goes to it. */
   const doneWith = useCallback(
-    (key: string) =>
+    (key: string) => {
+      const keep = heldOpen.current === key;
+      if (!keep) setSessionOpen(key, false);
       void send(
-        heldOpen.current === key
+        keep
           ? { type: "openSession", key, preview: true, spare: true }
           : { type: "closeSession", key },
-      ).catch(() => {}),
-    [send],
+      ).catch(() => {
+        if (keep && shown.current !== key) setSessionOpen(key, false);
+      });
+    },
+    [send, setSessionOpen],
   );
   const askSetup = (key: string, { ask, bot, away }: HeldAsk, past = false) => {
     if (!stillOnSetupHome() || setupBridge.getState().botHomeId !== state.botHomeId) return;
@@ -1422,15 +1438,15 @@ export function Shell({
     let active = true;
     shown.current = taskKey;
     void open(taskKey).then((ok) => {
-      if (active && ok) setSessionOpen(taskKey);
+      if (active && ok) setSessionOpen(taskKey, true);
     });
     return () => {
       active = false;
       shown.current = null;
-      setSessionOpen((cur) => (cur === taskKey ? null : cur));
       if (bridge.getState().botHomeId === botHomeId) doneWith(taskKey);
+      else setSessionOpen(taskKey, false);
     };
-  }, [taskKey, doneWith, open, bridge, botHomeId]);
+  }, [taskKey, doneWith, open, setSessionOpen, bridge, botHomeId]);
   // File cards can read only an open task. Preview keeps the run's task open
   // without replacing the chat this window remembers.
   const runKey = routines?.run && "sessionKey" in routines.run ? routines.run.sessionKey : null;
@@ -1453,9 +1469,11 @@ export function Shell({
     if (was?.key === leftKey) return;
     const still = () => stillOnMachine() && bridge.getState().botHomeId === botHomeId;
     openLeft.current = leftKey === null ? null : { key: leftKey, still };
-    if (was === null || was.key === taskKey || was.key === previewKey || !was.still()) return;
+    if (was === null || was.key === taskKey || was.key === previewKey) return;
+    setSessionOpen(was.key, false);
+    if (!was.still()) return;
     void send({ type: "closeSession", key: was.key });
-  }, [leftKey, taskKey, previewKey, send, bridge, botHomeId, stillOnMachine]);
+  }, [leftKey, taskKey, previewKey, send, setSessionOpen, bridge, botHomeId, stillOnMachine]);
   // What the engine found to bring over, read when the first run opens, and again on each engine
   // the app connects to (a machine set up from here is another); the run itself is held here, so it
   // carries on after its sheet is closed.
@@ -1536,22 +1554,22 @@ export function Shell({
   useEffect(
     () =>
       bridge.onReopenRefused?.((key, error) => {
-        if (shown.current === key && !opens.current.latest.has(key)) {
-          setRefusal(key, error);
-          setSessionOpen((cur) => (cur === key ? null : cur));
+        if (!opens.current.latest.has(key)) {
+          setSessionOpen(key, false);
+          if (shown.current === key) setRefusal(key, error);
         }
       }),
-    [bridge, setRefusal],
+    [bridge, setRefusal, setSessionOpen],
   );
   useEffect(
     () =>
       bridge.onReopened?.((key) => {
-        if (shown.current === key && !opens.current.latest.has(key)) {
-          setRefusal(key, null);
-          setSessionOpen(key);
+        if (!opens.current.latest.has(key)) {
+          setSessionOpen(key, true);
+          if (shown.current === key) setRefusal(key, null);
         }
       }),
-    [bridge, setRefusal],
+    [bridge, setRefusal, setSessionOpen],
   );
 
   // Opening a task reads it on the gateway too (F-022), and so do new replies while it
@@ -1608,7 +1626,7 @@ export function Shell({
   const taskTranscript = taskKey ? state.transcripts[taskKey] : undefined;
   const taskReady =
     taskKey !== null &&
-    taskReadyToRead(sessionOpen === taskKey, refusals.has(taskKey), taskTranscript);
+    taskReadyToRead(openSessions.has(taskKey), refusals.has(taskKey), taskTranscript);
   // One effect, so opening a task makes one read however its row changes meanwhile: the
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
   const rawThrough = task?.readThrough;
@@ -1620,10 +1638,10 @@ export function Shell({
       opened.current = null;
       openingMark.current = null;
     }
-    // Remember the unread state from when the chat started loading so a mark added while
-    // loading is preserved when the transcript finishes arriving.
+    // Remember the unread marker from when the chat started loading so a newer manual mark
+    // added while loading is preserved when the transcript finishes arriving.
     if (taskKey && conversationVisible && task && openingMark.current?.key !== taskKey) {
-      openingMark.current = { key: taskKey, marker, unread: taskUnread };
+      openingMark.current = { key: taskKey, marker };
     }
     // The preview host can reconnect to the same engine hello. Keep the mark we opened.
     if (!connectedNow && opened.current) opened.current.hello = null;
@@ -1642,13 +1660,14 @@ export function Shell({
       last?.key !== taskKey ||
       (taskUnread && marker === last.marker && (through > last.through || last.hello !== hello))
     ) {
-      const markedWhileLoading =
-        last?.key !== taskKey &&
-        openingMark.current?.key === taskKey &&
-        (marker !== openingMark.current.marker || (!openingMark.current.unread && taskUnread));
+      const opening =
+        last?.key !== taskKey && openingMark.current?.key === taskKey
+          ? openingMark.current.marker
+          : marker;
+      const markedWhileLoading = last?.key !== taskKey && marker !== null && marker !== opening;
       opened.current = {
         key: taskKey,
-        marker,
+        marker: opening,
         through,
         ...(rawThrough !== undefined && { readThrough: rawThrough }),
         hello,
@@ -2856,11 +2875,13 @@ export function Shell({
             shown.current === key &&
             error instanceof Error &&
             error.message.endsWith(NOT_OPEN_IN_VIEW)
-          )
+          ) {
             // The guard stays set until this open has answered, as Try again stays shown till then.
+            setSessionOpen(key, false);
             return open(key).then((ok) => {
-              if (ok && shown.current === key) setSessionOpen(key);
+              if (ok && shown.current === key) setSessionOpen(key, true);
             });
+          }
         },
       )
       .finally(() => {
@@ -2871,7 +2892,7 @@ export function Shell({
         )
           reloading.current = null;
       });
-  }, [taskKey, open, send]);
+  }, [taskKey, open, send, setSessionOpen]);
 
   // A handed-over file belongs to the gateway and the task it was opened from: once either
   // changes, the request is cleared, and nothing of the file is drawn under another bot.
