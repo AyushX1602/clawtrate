@@ -2361,6 +2361,7 @@ const account = object<GatewayAccount>()({
   title: NAME,
   detail: NAME,
   plan: ID,
+  namesNoPaidPlan: FLAG,
   nameMax: NUMBER,
   startsHere: FLAG,
   homeChanged: FLAG,
