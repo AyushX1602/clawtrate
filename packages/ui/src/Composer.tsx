@@ -69,6 +69,7 @@ import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx
 import { requireKeptEdit } from "./edit-waiting.ts";
 import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
+import { useAnswerMask } from "./answer-mask.tsx";
 import { useDraftsFull } from "./draft-copy.ts";
 import { NextRun } from "./NextRun.tsx";
 import {
@@ -2174,6 +2175,12 @@ export function Composer({
   // Said from the moment its question goes, until the box is empty. While one still asks, whatever
   // keeps every message back is why Send waits.
   const secretTo = secretAnswerTo(draftKey);
+  // An answer can outlive its question, including after a refusal or Undo.
+  const privateAnswer = secretTo ?? secret;
+  const { mask, hide: hideAnswer } = useAnswerMask(
+    JSON.stringify([draftKey, secret, boxAsks, privateAnswer]),
+    answering || listening,
+  );
   const secretAsks = transcript?.questions.some(
     // On the engine only the run that asked takes it.
     ({ id, status, runId: by }) =>
@@ -2549,6 +2556,7 @@ export function Composer({
       if (how === "hold" && !quoteOnly && question !== null && handTo === null) {
         takeDraft();
         const words = text;
+        hideAnswer();
         setAnswering(true);
         setText("", { answers: null });
         const failed = await pressQuestion(
@@ -3015,6 +3023,7 @@ export function Composer({
       missingFiles,
       tokens,
       handTo,
+      hideAnswer,
       secretStays,
       linked,
       engine,
@@ -3272,10 +3281,14 @@ export function Composer({
     menuRows.rows !== null &&
     menuRows.loading;
   const pickerOpen =
+    privateAnswer === null &&
     picker !== null &&
     !queryTooLong &&
     (menuLoading || (menuRows !== null && menuRows.error !== null) || shownRows.length > 0);
   const watchCaret = (value: string, caret: number) => {
+    // A menu query goes to the engine. Undo may just have put a secret back, before the next render.
+    if (privateAnswer !== null || isSecretDraft(draftHome(draftNow.current)))
+      return setPicker(null);
     // An "@" query goes on past a space only while it continues the open "@" menu and the list may
     // still hold a match: before it is read, while it may hold more than was read, or while a row
     // read matches. A read that completed with nothing matching closes the menu, the words kept. A
@@ -4251,6 +4264,12 @@ export function Composer({
     [trigger],
   );
 
+  const answerMask = mask(
+    privateAnswer,
+    text,
+    undefined,
+    holding !== null ? holdingId : missingFiles.length ? missingId : undefined,
+  );
   const showMode = view.modeWord !== null && text.trim().length > 0 && handTo === null;
   const botsById = new Map(bots.map((each) => [each.id, each]));
   const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
@@ -4636,7 +4655,11 @@ export function Composer({
           )}
           {dictating.phase !== "off" && (
             <DictationBar
-              view={dictating}
+              view={
+                privateAnswer !== null || dictatedAt.current.answers !== null
+                  ? { ...dictating, words: "" }
+                  : dictating
+              }
               doneRef={doneRef}
               onDone={finishDictation}
               onDiscard={() => dictation?.discard()}
@@ -4672,9 +4695,7 @@ export function Composer({
               value={text}
               placeholder={fieldName}
               aria-label={fieldName}
-              aria-describedby={
-                holding !== null ? holdingId : missingFiles.length ? missingId : undefined
-              }
+              {...answerMask.field}
               data-testid="composer-input"
               readOnly={themeCommand.asking || undefined}
               onChange={(event) => {
@@ -4687,6 +4708,7 @@ export function Composer({
                 const over = selected.current?.of === text ? selected.current.from : null;
                 selected.current = null;
                 const how = (event.nativeEvent as InputEvent | undefined)?.inputType;
+                if (value === "") hideAnswer();
                 setText(value, {
                   answers: secretNow.current,
                   // Undo or Redo.
@@ -4703,7 +4725,7 @@ export function Composer({
                 if (picker) watchCaret(field.value, field.selectionStart ?? field.value.length);
               }}
               onBlur={() => setPicker(null)}
-              aria-autocomplete="list"
+              aria-autocomplete={privateAnswer === null ? "list" : undefined}
               aria-controls={pickerOpen ? "composer-menu" : undefined}
               aria-expanded={pickerOpen}
               aria-activedescendant={
@@ -4714,6 +4736,7 @@ export function Composer({
               onKeyDown={onFieldKey}
               onPaste={onPaste}
             />
+            {answerMask.control}
             {holding !== null && (
               <span id={holdingId} hidden>
                 {holding}
