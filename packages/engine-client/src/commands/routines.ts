@@ -95,6 +95,8 @@ export interface CheckIn {
   madeBy: "person" | "bot" | "import";
   /** For one the import brought over: the product it came from. */
   importedFrom?: "openclaw" | "hermes";
+  /** What it was made from, for one the import or a move brought. */
+  sourceId?: string | null;
   /** A brief's, on an engine that keeps briefs; absent on every other routine. */
   purpose?: "brief";
   reads?: BriefRead[];
@@ -313,6 +315,9 @@ const pauseOf = ({ pausedReason }: CheckIn): Pick<Routine, "pausedReason"> =>
     ? { pausedReason }
     : {};
 
+/** How the source of a routine begins that came with its bot from another computer (`move.ts`). */
+const MOVED_FROM = "machine:";
+
 /** A check-in as a routine, with the turn its last run started. */
 export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
   const cut = checkIn.text.length > MAX_ENGINE_ROUTINE_TEXT_BYTES;
@@ -348,6 +353,7 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     ...pauseOf(checkIn),
     ...(checkIn.unconfirmedTeam === true && { unconfirmedTeam: true as const }),
     ...(checkIn.importedFrom === undefined ? {} : { importedFrom: checkIn.importedFrom }),
+    ...(checkIn.sourceId?.startsWith(MOVED_FROM) && { movedHere: true as const }),
     ...briefFieldsOf(checkIn),
     ...(checkIn.files === undefined ? {} : { files: checkIn.files }),
     ...(checkIn.cantReword === true && { cantReword: true as const }),

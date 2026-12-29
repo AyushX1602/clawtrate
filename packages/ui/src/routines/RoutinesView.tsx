@@ -94,6 +94,7 @@ import {
   zoneCity,
 } from "./schedule.ts";
 import {
+  CAME_OFF,
   deleteGuard,
   folderWaitWords,
   nextRunWords,
@@ -448,7 +449,11 @@ function Page({
             </>
           ) : !routine.enabled ? (
             routine.pausedReason === "imported" ? (
-              BRING_WORDS.routinePaused(routine.importedFrom)
+              routine.movedHere ? (
+                CAME_OFF
+              ) : (
+                BRING_WORDS.routinePaused(routine.importedFrom)
+              )
             ) : (
               "Paused. It won't run until resumed."
             )
