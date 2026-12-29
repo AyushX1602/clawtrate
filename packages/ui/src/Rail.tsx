@@ -203,6 +203,7 @@ import {
 } from "./chat-link-ready.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { chatOn, forgetLastRead } from "./return-place.ts";
+import { leavesHere } from "./gone-chat.ts";
 import { dropQuotes } from "./quotes.ts";
 import { taskDeleted } from "./unsent-here.ts";
 import { recordingIn } from "./Composer.tsx";
@@ -1828,6 +1829,7 @@ export const Rail = memo(function Rail({
     const wasOpen = selection.task?.key === task.key;
     const act = async (stop: boolean) => {
       setSettling((current) => new Set(current).add(task.key));
+      const stays = leavesHere(shown.gatewayId, [task.key]);
       let stoppedRun: boolean;
       try {
         ({ stoppedRun } = await bridge.invoke({
@@ -1837,6 +1839,7 @@ export const Rail = memo(function Rail({
           stamp: await screenStamp(bridge, shown),
         }));
       } catch (failure) {
+        stays();
         notSettling(task.key);
         throw failure;
       }
@@ -1977,6 +1980,7 @@ export const Rail = memo(function Rail({
         confirm: { label: question.confirm, tone: "danger" },
         onConfirm: async () => {
           const choice = selection.choice.current;
+          const stays = leavesHere(shown.gatewayId, [task.key]);
           try {
             await bridge.invoke({
               type: "deleteTask",
@@ -1985,6 +1989,7 @@ export const Rail = memo(function Rail({
               ...(await opened),
             });
           } catch (failure) {
+            stays();
             // The question comes again about the chat as it is now, and says what is new.
             if (refusedNewMessages(failure)) {
               const its = bridge.getState().tasksByBot[bot.id] ?? [];

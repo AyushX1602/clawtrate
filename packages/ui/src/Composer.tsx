@@ -113,6 +113,7 @@ import {
   keptAfterAll,
   keptDraft,
   letGoTyped,
+  showsWords,
   markArrived,
   moveKept,
   needsRecipient,
@@ -376,7 +377,7 @@ export function recordingIn(engineId: string | null, taskKey: string): (() => vo
 }
 /** The composers drawn for each draft key, told when its words or tasks are written for them. */
 const draftReaders = new Map<string, Set<() => void>>();
-function onDraftWritten(key: string, read: () => void): () => void {
+export function onDraftWritten(key: string, read: () => void): () => void {
   const readers = draftReaders.get(key) ?? new Set();
   draftReaders.set(key, readers);
   readers.add(read);
@@ -1249,6 +1250,11 @@ export function Composer({
     },
     [homeToWrite, appId, besideApp, restoredApp],
   );
+  // An answer meant as a secret is shown nowhere else.
+  useLayoutEffect(() => {
+    const home = draftHome(draftKey);
+    showsWords(home, secretAnswerTo(home) === null ? text : "");
+  }, [draftKey, text]);
   // A chip whose thread the engine refused to link, with its words, until it is removed or the
   // composer moves to another task.
   const [refusedLinks, setRefusedLinks] = useState<
