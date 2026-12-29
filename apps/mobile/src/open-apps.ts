@@ -32,6 +32,8 @@ export type OpenApps = {
    * copy of the records that goes with `release`; else every place that holds it has the same one.
    */
   hold(appId: string, trial?: AppCollection[]): { opened: Promise<OpenApp>; release(): void };
+  saveBeforePairing(): Promise<void>;
+  handOver(): Promise<void>;
   /** Settles once this device's engine is there, and rejects only with what the engine said. */
   whenConnected<T>(read: () => Promise<T>): Promise<T>;
   reload(): Promise<void>;
@@ -209,6 +211,7 @@ export function createOpenApps(
             },
           }),
     });
+    if (forgotten) throw new Error("This computer is no longer connected.");
     sessions.add(session);
     session.follow(client.store.get());
     return {
@@ -243,6 +246,20 @@ export function createOpenApps(
 
   const open: OpenApps = {
     whenConnected,
+    async saveBeforePairing() {
+      await saving;
+      if (!unsaved || !loaded) return;
+      save(loaded);
+      await saving;
+      if (unsaved) throw new Error("The app entries could not be saved.");
+    },
+    async handOver() {
+      await this.saveBeforePairing().catch(() => {});
+      while (waiting) await saving;
+      forgotten = true;
+      for (const session of [...sessions]) end(session);
+      await saving;
+    },
     hold(appId, trial) {
       if (trial) {
         const opened = start(appId, trial);
