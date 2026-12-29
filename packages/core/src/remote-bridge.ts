@@ -108,6 +108,7 @@ export function createRemoteBridge(options: RemoteBridgeOptions): Promise<Clawtr
   // lets a late refusal tell its own open from a newer one that re-added the task.
   const wanted = new Map<string, number>();
   const reopenRefusals = new Set<(key: string, error: string) => void>();
+  const reopenSuccesses = new Set<(key: string) => void>();
   const now = options.now ?? (() => Date.now());
   let state: ClawtrateState | null = null;
   let socket: WebSocketLike | null = null;
@@ -155,7 +156,10 @@ export function createRemoteBridge(options: RemoteBridgeOptions): Promise<Clawtr
               write(
                 { type: "openSession", key },
                 {
-                  resolve: () => {},
+                  resolve: () => {
+                    if (wanted.get(key) !== mine) return;
+                    for (const listener of reopenSuccesses) listener(key);
+                  },
                   reject: () => {},
                   refused: (error) => {
                     if (wanted.get(key) !== mine) return;
@@ -258,6 +262,10 @@ export function createRemoteBridge(options: RemoteBridgeOptions): Promise<Clawtr
       onReopenRefused(listener) {
         reopenRefusals.add(listener);
         return () => reopenRefusals.delete(listener);
+      },
+      onReopened(listener) {
+        reopenSuccesses.add(listener);
+        return () => reopenSuccesses.delete(listener);
       },
     });
 

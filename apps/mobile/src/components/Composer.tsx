@@ -54,7 +54,9 @@ import {
   sameStamp,
   takenBackSend,
   THREAD_LINK_WORDS,
+  TICK_MS,
   unansweredSend,
+  UNSURE_MS,
   unsureSend,
   withThreadLinks,
   type Bot,
@@ -144,6 +146,7 @@ import type { ReplyTarget } from "../presentation/message-actions.ts";
 import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
 import { useComposerSkill } from "./useComposerSkill.ts";
 import { ComposerMenu, SkillLine, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
+import { AppTag } from "./AppTile.tsx";
 import { DraftTaskChip } from "./ThreadLink.tsx";
 import { ComposerQuotes } from "./ReplyQuotes.tsx";
 import { QUOTE_WORDS } from "../reply-quotes.ts";
@@ -265,7 +268,7 @@ export const TASK_LINKS_OFFLINE = "Tasks go with a message once you reconnect.";
 
 /** The chips' tasks a send links, only when there are any: a send without chips is unchanged. */
 const linksOf = (linkKeys: string[]) => (linkKeys.length > 0 ? { linkKeys } : {});
-// The task a new task's Send made before its first message was refused, by engine and bot: Send
+// The task a new task's Send made before its first message was refused, by draft: Send
 // again goes into it, with or without files, also once New task has been closed and opened again.
 // shortcut: forgotten when the app ends, so a Send after a relaunch makes another task; keep it
 // with the draft if that matters.
@@ -277,6 +280,12 @@ const madeFor = new Map<string, string>();
 // back after it was handed over says so (`back`) to one still reading its files.
 type Ahead = { handed: Promise<boolean>; ended: Promise<void>; back?: true };
 const aheadIn = new WeakMap<Drafts, Map<string, readonly Ahead[]>>();
+// How long each Edit whose answer was lost has been asked for with a connection, by its id.
+const unanswered = new Map<string, number>();
+
+/** Under a message that came back: `plain`, or, set aside, that it isn't in the box yet. */
+const reasonBack = (drafts: Drafts, key: string, plain: string | null, unsure = false) =>
+  !drafts.setAside(key) ? plain : unsure ? `${W.mayHaveArrived} ${W.afterAnswer}` : W.afterAnswer;
 
 /** What the composer says above its field of a send or a Stop that didn't go as asked. */
 export type ComposerNotice = {
@@ -287,7 +296,10 @@ export type ComposerNotice = {
   quiet?: true;
 };
 
+export type AppEdit = { id: string; remove: () => void };
+
 export function Composer({
+  edit: routeEdit,
   bot,
   firstMessage,
   taskKey,
@@ -305,6 +317,7 @@ export function Composer({
   replyToId = null,
   quote = null,
   focusAt = 0,
+  asideAt = 0,
   outside,
   replyPreview,
   fieldLines,
@@ -351,6 +364,7 @@ export function Composer({
   wait: SendWait | null;
   /** The task its draft is kept for, or `new:<bot>`. */
   draft: string;
+  edit?: AppEdit | undefined;
   /** The chat draws a question this phone can answer: a held message says to answer it there. */
   answersHere?: boolean;
   answer?: QuestionCard | null;
@@ -373,6 +387,8 @@ export function Composer({
   onCreated?: (key: string) => void;
   /** Edit or Own answer asks for the focus, even if the draft did not change. */
   focusAt?: number;
+  /** Counts the messages Edit took back that were set aside for an answer (`Drafts.setAside`). */
+  asideAt?: number;
   /** Start as new task started one with the draft; the reply chosen as it was pressed. */
   onStarted?: (replied: string | null) => void;
   /** Taps on the screen outside the composer: an open "/" or "@" menu closes on one. */
@@ -403,6 +419,13 @@ export function Composer({
   const { key: draftKey } = drafts.place(connection, draft);
   // The draft of where the composer is, read in the render that draws it (`drafts.ts`).
   const text = useSyncExternalStore(drafts.subscribe, () => drafts.get(draftKey));
+  const app = useSyncExternalStore(drafts.subscribe, () => drafts.app(draftKey));
+  const edit =
+    routeEdit?.id ?? (app && client.store.get().apps?.some((each) => each.id === app) ? app : null);
+  const removeApp = () => {
+    routeEdit?.remove();
+    if (app) drafts.set(draftKey, drafts.get(draftKey), undefined, undefined, undefined, null);
+  };
   const returned = useSyncExternalStore(drafts.subscribe, () => drafts.returned(draftKey));
   const lost = useSyncExternalStore(drafts.subscribe, () => drafts.lostFiles(draftKey));
   // The skill or command chosen from "/", kept with the words (`drafts.ts`).
@@ -436,6 +459,14 @@ export function Composer({
   const [focused, setFocused] = useState(false);
   const [notice, setNotice] = useState(kept);
   useEffect(() => onNotice?.(notice), [onNotice, notice]);
+  // Edit's too: the field takes the focus with nothing in it, so VoiceOver hears why.
+  const asideSaid = useRef(asideAt);
+  useEffect(() => {
+    if (asideAt === asideSaid.current) return;
+    asideSaid.current = asideAt;
+    setNotice({ title: W.takenBack, reason: W.afterAnswer, quiet: true });
+    say(`${W.takenBack} ${W.afterAnswer}`);
+  }, [asideAt]);
   // One send at a time: while one is handed over, another press does nothing. A task's message
   // lets go once its words leave the field, and the next waits behind it (`ahead`).
   const sending = useRef(false);
@@ -551,9 +582,8 @@ export function Composer({
     quotes.length > 0;
   // A new task's draft emptied by the person lets go of the task its refused first message made.
   useEffect(() => {
-    if (!taskKey && bot && !hasContent && !sending.current)
-      madeFor.delete(`${connection.gatewayId}|${bot.id}`);
-  }, [taskKey, bot, hasContent, connection.gatewayId]);
+    if (!taskKey && !hasContent && !sending.current) madeFor.delete(draftKey);
+  }, [taskKey, hasContent, draftKey]);
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
   // task just created follows its first message.
   const machines = client.store.get().workMachines;
@@ -780,6 +810,7 @@ export function Composer({
   // a reply, with files or behind a chip, it is a message.
   const stopNow =
     taskKey !== null &&
+    !edit &&
     !replyTo &&
     attach.count === 0 &&
     chip === null &&
@@ -988,6 +1019,7 @@ export function Composer({
       attach.count,
       token,
       replyTo ? chosen : null,
+      edit,
     );
     if (replyTo) latest.current.onReply?.(replyTo, null);
     let handed = (_ok: boolean) => {};
@@ -1013,13 +1045,12 @@ export function Composer({
     };
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const pressedOn = opened;
-    const madeAt = `${connection.gatewayId}|${bot.id}`;
-    const saved = madeFor.get(madeAt);
+    const saved = madeFor.get(where);
     // A task deleted since is not sent into: Send makes another.
     if (saved && !client.store.get().tasksByBot[bot.id]?.some((each) => each.key === saved))
-      madeFor.delete(madeAt);
+      madeFor.delete(where);
     // With any chip, even one only gone, so the chips leave the box with the message.
-    const makeThenSend = !taskKey && (attach.chips.length > 0 || madeFor.has(madeAt));
+    const makeThenSend = !taskKey && (!!edit || attach.chips.length > 0 || madeFor.has(where));
     // What `attached.send` takes now, before any wait: a file picked meanwhile is the next message's.
     const taken = attached.get(where);
     const O = OUTBOX_WORDS;
@@ -1059,6 +1090,7 @@ export function Composer({
             text: body,
             mode: how.mode,
             attachmentIds,
+            ...(edit && { app: edit }),
             ...(replyTo ? { replyToId: replyTo } : {}),
             ...(replies.length > 0 && { quotes: replies }),
             ...linksOf(keys),
@@ -1080,16 +1112,15 @@ export function Composer({
           say(said);
           told.current!.set(messageId, said);
         }
+        routeEdit?.remove();
         onSent?.(replyTo, messageId, replyTo ? chosen : null);
       } else if (makeThenSend) {
         say(first);
         await attached.send(where, async (attachmentIds) => {
-          // createTask takes no files: the task is made empty, then the message goes into it with
-          // them.
+          // createTask takes neither files nor an app.
           const key =
-            madeFor.get(madeAt) ??
-            (await send({ type: "newTask", botId: bot.id, label: null })).key;
-          madeFor.set(madeAt, key);
+            madeFor.get(where) ?? (await send({ type: "newTask", botId: bot.id, label: null })).key;
+          madeFor.set(where, key);
           // A message goes only to a task open in this view; its chat opens it again for itself.
           await send({ type: "openSession", key });
           // Refused, the task made for it stays, and Send again goes into it: a delete sent by
@@ -1103,14 +1134,15 @@ export function Composer({
               text: body,
               mode: "auto",
               attachmentIds,
+              ...(edit && { app: edit }),
               ...linksOf(keys),
             });
           } finally {
             void send({ type: "closeSession", key }).catch(() => {});
           }
         });
-        const key = madeFor.get(madeAt)!;
-        madeFor.delete(madeAt);
+        const key = madeFor.get(where)!;
+        madeFor.delete(where);
         // The bot New task starts with next, once its first message went, on the engine it went to.
         const now = client.store.get().connection;
         if (now.engine && now.gatewayId && now.gatewayId === connection.gatewayId)
@@ -1133,7 +1165,7 @@ export function Composer({
         onCreated?.(key);
       }
     } catch (error) {
-      const made = makeThenSend ? madeFor.get(madeAt) : undefined;
+      const made = makeThenSend ? madeFor.get(where) : undefined;
       // Sent, and no answer came: it stays in the chat, on its way, and isn't given back to be
       // sent twice, nor are the files `attached.send` gave back to the draft. A new task's files
       // went only once its task was made, so that task opens.
@@ -1144,7 +1176,7 @@ export function Composer({
         held.went();
         for (const chip of taken) attached.remove(where, chip.key);
         if (made !== undefined) {
-          madeFor.delete(madeAt);
+          madeFor.delete(where);
           onCreated?.(made);
         }
       }
@@ -1174,12 +1206,12 @@ export function Composer({
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
           setNotice({
             title: backTitle(error, taskKey ? W.notSent : W.notStarted),
-            // Set aside, not in the box, while the box holds words typed for a secret.
-            reason: drafts.secret(where)
-              ? unsureSend(error)
-                ? `${W.mayHaveArrived} ${W.afterAnswer}`
-                : W.afterAnswer
-              : refusalWords(error, redact) || null,
+            reason: reasonBack(
+              drafts,
+              where,
+              refusalWords(error, redact) || null,
+              unsureSend(error),
+            ),
             ...(quiet && { quiet }),
           });
         }
@@ -1303,7 +1335,7 @@ export function Composer({
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
         setNotice({
           title: backTitle(error, M.notStarted),
-          reason: refusalWords(error, redact) || null,
+          reason: reasonBack(drafts, where, refusalWords(error, redact) || null, unsureSend(error)),
           ...(quiet && { quiet }),
         });
       } else {
@@ -1354,11 +1386,47 @@ export function Composer({
     return client.store.subscribe(settle);
   }, [checking, client, send, redact, onStarted]);
 
+  // An Edit whose answer was lost, here or before iOS ended the app (#5884), is asked for under its
+  // own id once the chat may send: taken out, by then or by this asking, its words come back first
+  // in the box, once; one that began to run stays in the chat. Unanswered, it is asked for again on
+  // the next connection, and after `UNSURE_MS` of asking with a connection its words come back as
+  // one that may have arrived, as the Mac's do, and it is asked for no more.
+  const lostEdits = useSyncExternalStore(drafts.subscribe, () => drafts.lostEdits(draftKey).length);
+  useEffect(() => {
+    if (!taskKey || !connected || wait !== null || lostEdits === 0) return;
+    for (const { id, message } of drafts.lostEdits(draftKey))
+      void send({ type: "findSent", key: taskKey, sendId: id, edit: message }).then(
+        ({ found }) => {
+          // An answer after the wait ran out finds its words in the box already.
+          if (drafts.editEnded(id, found !== "sent") && found !== "sent")
+            setNotice({
+              title: W.takenBack,
+              reason: reasonBack(drafts, draftKey, null),
+              quiet: true,
+            });
+        },
+        () => {},
+      );
+    const clock = setInterval(() => {
+      for (const { id } of drafts.lostEdits(draftKey)) {
+        const waited = (unanswered.get(id) ?? 0) + TICK_MS;
+        unanswered.set(id, waited);
+        if (waited < UNSURE_MS) continue;
+        drafts.editEnded(id, true);
+        setNotice({
+          title: W.unsure,
+          reason: reasonBack(drafts, draftKey, W.mayHaveArrived, true),
+        });
+      }
+    }, TICK_MS);
+    return () => clearInterval(clock);
+  }, [taskKey, connected, wait, draftKey, lostEdits, drafts, send]);
+
   // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
   // is what makes it. Its sheet is this composer's own, and goes with it.
   const items =
     !questionId && !sample && taskKey !== null && !bot?.needsSubscription
-      ? sendMenu(view, attach.count > 0, decided)
+      ? sendMenu(view, !!edit || attach.count > 0, decided)
       : [];
   const [owner] = useState(() => ({}));
   const mounted = useRef(false);
@@ -1440,6 +1508,7 @@ export function Composer({
   const showMode = view.modeWord !== null && hasContent && items.length > 0;
   // What stands above the bar keeps the screen's own ground: only the bar floats over the chat.
   const above =
+    !!edit ||
     (asked !== null && wait !== null) ||
     returned ||
     lost ||
@@ -1647,6 +1716,7 @@ export function Composer({
             />
           ))}
         />
+        {edit && <AppTag id={edit} remove={removeApp} />}
         {chipShown && <TokenChip chip={chipShown} onRemove={removeChip} />}
         {commandRefusal && (
           <Txt testID="task-command-refusal" size={S["text-sm"]} color="text-muted">

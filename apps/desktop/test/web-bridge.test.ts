@@ -168,11 +168,17 @@ describe("browser reconnect (F-104)", () => {
         throw new Error("unused");
       },
     });
+    const reopened: string[] = [];
+    const stopReopened = bridge.onReopened?.((key) => reopened.push(key));
     await bridge.send({ type: "openSession", key: "agent:otto:task" });
+    expect(reopened).toEqual([]);
     expect(interest.get("agent:otto:task")).toBe(1);
     sockets[0]!.terminate();
     await until(() => interest.get("agent:otto:task") === 0);
     await until(() => sockets.length === 2 && interest.get("agent:otto:task") === 1);
+    await until(() => reopened.length === 1);
+    expect(reopened).toEqual(["agent:otto:task"]);
+    stopReopened?.();
     // The selected task's commands work again without the interface reopening it.
     await until(() => sockets[1]!.readyState === WebSocket.OPEN);
     const sent = await bridge.invoke({
