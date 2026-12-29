@@ -197,6 +197,7 @@ export function QuoteAction({
   place,
   bot,
   empty,
+  reason,
   full,
   tags,
   send,
@@ -205,6 +206,7 @@ export function QuoteAction({
   place: QuotePlace;
   bot: string;
   empty: boolean;
+  reason: string | null;
   full: boolean;
   /** The engine takes a place that counts the reply's tags. */
   tags: boolean;
@@ -312,6 +314,7 @@ export function QuoteAction({
     };
   }, [selected, editing, wrap]);
   if (!selected) return null;
+  const canSend = empty && reason === null;
   const add = (now: boolean) => {
     const { messageId, text, at, cut, tags: counted } = selected;
     if (
@@ -355,11 +358,12 @@ export function QuoteAction({
               // A held key sends nothing, and adds nothing to the draft (#5578).
               if (event.repeat) return;
               const now = event.metaKey || event.ctrlKey;
-              if (!now || empty) add(now);
+              if (!now || canSend) add(now);
             }}
           />
+          {reason && <div role="status">{reason}</div>}
           <div className="quote-buttons">
-            {empty && (
+            {canSend && (
               <button type="button" className="button" data-size="sm" onClick={() => add(true)}>
                 Send
               </button>
