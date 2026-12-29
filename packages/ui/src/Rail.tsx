@@ -2364,18 +2364,25 @@ export const Rail = memo(function Rail({
       if (inert || composing(event)) return;
       const command = event.metaKey || event.ctrlKey;
       if ((!command && !event.altKey) || modalOver()) return;
-      const typing = (event.target as HTMLElement | null)?.closest?.("input, textarea") != null;
+      const element = event.target as HTMLElement | null;
+      const typing =
+        element?.isContentEditable || element?.closest?.("input, textarea, select") != null;
+      const option = event.altKey && !event.shiftKey && !command && !typing;
       if (command && event.shiftKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
         openSearch();
         return;
       }
-      // New task for the open bot: ⌘T in the desktop app, ⌥T in a browser (which keeps ⌘T).
+      // The desktop menu sends CmdOrCtrl+T. A browser keeps that key for its tabs.
+      const mac = (bridge.info.setup?.platform ?? "darwin") === "darwin";
+      const desktopCommand = mac
+        ? event.metaKey && !event.ctrlKey
+        : event.ctrlKey && !event.metaKey;
       if (
         event.code === "KeyT" &&
         !event.repeat &&
         !event.shiftKey &&
-        ((command && !event.altKey) || (event.altKey && !command)) &&
+        (bridge.info.kind === "desktop" ? desktopCommand && !event.altKey : option) &&
         interactive &&
         selection.bot &&
         startsChats(connection, selection.bot)
@@ -2388,11 +2395,10 @@ export const Rail = memo(function Rail({
       if (command && !event.shiftKey && !event.altKey && /^[1-9]$/.test(event.key)) {
         target = ordered[Number(event.key) - 1];
       } else {
-        const arrow = event.altKey && !event.shiftKey && !command && !typing;
         const step =
-          arrow && event.key === "ArrowDown"
+          option && event.key === "ArrowDown"
             ? 1
-            : arrow && event.key === "ArrowUp"
+            : option && event.key === "ArrowUp"
               ? -1
               : event.ctrlKey && event.key === "Tab"
                 ? event.shiftKey
@@ -2410,7 +2416,7 @@ export const Rail = memo(function Rail({
     };
     return listenForShortcuts(onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- newTask reads the latest render's state
-  }, [inert, openSearch, onOpen, selection, ordered, interactive, routinesOpen, appsOpen]);
+  }, [bridge, inert, openSearch, onOpen, selection, ordered, interactive, routinesOpen, appsOpen]);
 
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (composing(event)) return;
