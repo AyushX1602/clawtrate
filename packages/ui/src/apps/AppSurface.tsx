@@ -11,6 +11,7 @@ import "./surface.css";
 interface SurfaceProps {
   app: AppSummary;
   trial?: number | undefined;
+  resting?: boolean;
   height?: number;
   onHeight?: (height: number) => void;
   onUnsaved?: ((count: number) => void) | undefined;
@@ -26,7 +27,7 @@ export function AppSurface(props: SurfaceProps) {
   return <Surface key={`${props.app.id}:${props.trial ?? ""}`} {...props} />;
 }
 
-function Surface({ app, trial, height, onHeight, onUnsaved }: SurfaceProps) {
+function Surface({ app, trial, height, onHeight, onUnsaved, resting }: SurfaceProps) {
   const bridge = useBridge();
   const { connected, engine } = useClawtrateSelector(
     ({ connection }) => ({
@@ -67,7 +68,11 @@ function Surface({ app, trial, height, onHeight, onUnsaved }: SurfaceProps) {
     if (running && engine !== null) return drawApp(running, engine, app.id);
   }, [running, engine, app.id]);
   return (
-    <div className="app-surface" data-testid="app-surface" style={height ? {} : FILLS}>
+    <div
+      className="app-surface"
+      data-testid={resting && !onUnsaved ? "resting-app" : "app-surface"}
+      style={height ? {} : FILLS}
+    >
       {running && failed && (
         <div className="app-surface-bar">
           <p role="status">The new version didn’t load. You’re using the previous version.</p>
@@ -89,6 +94,7 @@ function Surface({ app, trial, height, onHeight, onUnsaved }: SurfaceProps) {
           collections={running.sources.get(shown.n)!.collections}
           session={running.session}
           atRisk={running.atRisk}
+          resting={resting}
           onUnsaved={onUnsaved}
           {...(trial === undefined &&
             !running.keepsValues && { result: pageResult("app", app.id) })}
@@ -128,6 +134,7 @@ function Running({
   collections,
   session,
   atRisk,
+  resting,
   result,
   height,
   onHeight,
@@ -138,6 +145,7 @@ function Running({
   collections: AppCollection[];
   session: AppSession;
   atRisk: () => number;
+  resting: boolean | undefined;
   result?: string;
   height?: number;
   onHeight?: (height: number) => void;
@@ -174,6 +182,7 @@ function Running({
           title={name}
           source={source}
           app={session}
+          resting={resting}
           fills={height === undefined}
           {...(result !== undefined && { result })}
           onClose={() => {}}
