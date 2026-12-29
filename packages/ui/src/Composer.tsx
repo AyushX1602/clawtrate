@@ -172,7 +172,7 @@ import {
   movePrivate,
   privateSent,
 } from "./private-files.ts";
-import { holdRecording } from "./unsent-here.ts";
+import { holdRecording, useWaitingRecording } from "./unsent-here.ts";
 import { attachedSize, DEFAULT_LIMITS, messageRefusal, refusalFor } from "./file-limits.ts";
 import { atStart } from "./format.ts";
 import {
@@ -191,6 +191,7 @@ import {
   DICTATION_WORDS,
   OFF,
   placeWords,
+  type Dictation,
   type KeptLine,
   type DictationView,
 } from "./dictation.ts";
@@ -343,7 +344,36 @@ type SaidFor = { answers: string | null; begun: string | null };
  * The recording that waits for a draft while its composer isn't drawn. One at most, as the host
  * holds one.
  */
-let keptRecording: ({ home: string; line: KeptLine } & SaidFor) | null = null;
+let keptRecording:
+  | ({ home: string; line: KeptLine; drop: (() => void) | undefined } & SaidFor)
+  | null = null;
+let shownDictation: { home: () => string; session: Dictation } | null = null;
+
+/** The question names the recording. Only a successful deletion gives it up, wherever it waits then. */
+export function recordingIn(engineId: string | null, taskKey: string): (() => void) | null {
+  if (!engineId) return null;
+  const home = draftHome(`engine:${engineId}|${taskKey}`);
+  const shown = () =>
+    shownDictation?.home() === home && shownDictation.session.hasRecording()
+      ? shownDictation.session
+      : null;
+  const waiting = () =>
+    keptRecording && draftHome(keptRecording.home) === home ? keptRecording : null;
+  if (!shown() && !waiting()) return null;
+  return () => {
+    const here = shown();
+    if (here) {
+      here.discard();
+      here.drop();
+    }
+    const parked = waiting();
+    if (parked) {
+      keptRecording = null;
+      parked.drop?.();
+      holdRecording(!!shownDictation && shownDictation.session.view().phase !== "off");
+    }
+  };
+}
 /** The composers drawn for each draft key, told when its words or tasks are written for them. */
 const draftReaders = new Map<string, Set<() => void>>();
 function onDraftWritten(key: string, read: () => void): () => void {
@@ -1948,6 +1978,7 @@ export function Composer({
     if (!dictation) return;
     const at = dictatedAt;
     const now = draftNow;
+    shownDictation = { home: () => draftHome(now.current), session: dictation };
     if (keptRecording && draftHome(keptRecording.home) === draftHome(now.current)) {
       dictation.restore(keptRecording.line);
       const { answers, begun } = keptRecording;
@@ -1955,6 +1986,7 @@ export function Composer({
       keptRecording = null;
     }
     return () => {
+      if (shownDictation?.session === dictation) shownDictation = null;
       const unsure = dictation.provisional();
       const words = dictation.leave();
       const left = dictation.view();
@@ -1963,6 +1995,7 @@ export function Composer({
         keptRecording = {
           home: listedAs.get(now.current) ?? now.current,
           line: left.kept,
+          drop: speech?.drop?.bind(speech),
           ...recordedFor.current,
         };
       if (!words) return;
@@ -1984,7 +2017,7 @@ export function Composer({
       draftWritten(home);
       if (unsure) sayWhy(home, checkDictated(replacedIn(home, draft, at.current)));
     };
-  }, [dictation]);
+  }, [dictation, speech]);
   const listening = dictating.phase !== "off";
   const dictationLine = dictating.phase === "off" ? dictating.line : null;
   // What Done says of words never settled holds for the draft as it left it: a change of the words,
@@ -1997,6 +2030,7 @@ export function Composer({
   const kept = (dictation && dictating.phase === "off" && dictating.kept) || null;
   const listensWith = useSpeechServices(bridge.speech?.services)?.dictation;
   const keptRef = useRef<HTMLDivElement>(null);
+  const waitingRecording = useWaitingRecording();
   const [keptElsewhere, setKeptElsewhere] = useState(false);
   // An update doesn't install by itself over one, nor over a dictation under way.
   useEffect(() => {
@@ -5082,9 +5116,9 @@ export function Composer({
             )}
           </div>
         )}
-        {dictation && keptElsewhere && !listening && !onCall && (
+        {dictation && keptElsewhere && waitingRecording && !listening && !onCall && (
           <DictationNote
-            line={{ kind: "failed", message: DICTATION_WORDS.elsewhere, started: false }}
+            line={{ kind: "failed", message: DICTATION_WORDS[waitingRecording], started: false }}
             openSettings={undefined}
             onDiscard={() => {
               keptRecording = null;
