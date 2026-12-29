@@ -2107,6 +2107,11 @@ export interface TurnRetry {
    */
   week?: Pick<WeekLimitRefused, "tokens" | "resetsAt">;
   retryTurnId?: string;
+  /**
+   * On a message sent again (`message.at-reset`), when it went, only where that was later than `at`:
+   * the computer was asleep, or the engine not running, at its time. An app from before ignores it.
+   */
+  triedAt?: number;
 }
 
 /**
@@ -3982,6 +3987,14 @@ export interface ShellTask extends Task {
    * (the turn's `retry` is `scheduled`). An app from before it shows the task as failed.
    */
   waitsForReset?: true;
+  /**
+   * While that message was to go again at the reset, `at`, and the engine gave that up: it wasn't
+   * running then, or its bot couldn't run or had moved. `turnId`: the failed run, whose `retry` says
+   * why. `moved`: its bot had moved, which the app said before the move, so it is no news to tell.
+   * Gone once anything is sent there; never there when a person ended the wait themselves. An app
+   * from before it ignores it.
+   */
+  notTriedAgain?: { turnId: string; at: number; moved?: true };
   /**
    * With `openRequests` in it: how its last run ended, which its `status` can't say while an earlier
    * run's request keeps it waiting. Absent for a stopped run. `asks`: a request of its own is open.

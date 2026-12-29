@@ -115,7 +115,8 @@ import { BriefReply } from "./brief/BriefReply.tsx";
 import { drawnBrief } from "./brief/words.ts";
 import { RunNow, type RunNowParts } from "./routines/RunNow.tsx";
 import { failedRunOffer } from "./routines/runnable.ts";
-import { awayWords } from "./background-engine.ts";
+import { notRunningWords } from "./background-engine.ts";
+import { clockTime } from "./format.ts";
 import { SentFiles } from "./SentFiles.tsx";
 import { arrivesWhole, seenWriting } from "./whole-reply.ts";
 import { isElses, takesChats } from "./whose.ts";
@@ -1056,14 +1057,25 @@ function RunEndingCard({
   if (resentAway) return null;
   // The clock alone on the day it failed, however much later it is read.
   const resetTime = run.atReset && untilWords(run.atReset.at, run.endedAt ?? now);
+  const computer = connection?.computer ?? "this computer";
   // Its message went again at the plan's reset: said here, as the same words stand below it.
-  if (run.atReset?.state === "sent")
+  if (run.atReset?.state === "sent") {
+    const { at, triedAt } = run.atReset;
     return (
       <div className="turn-note" data-testid="tried-at-reset" data-run={run.id}>
         <span aria-hidden="true" />
-        <p>{RUNS_ON_WORDS.triedAt(resetTime!)}</p>
+        <p>
+          {triedAt === undefined
+            ? RUNS_ON_WORDS.triedAt(resetTime!)
+            : RUNS_ON_WORDS.triedLate(
+                clockTime(triedAt),
+                clockTime(at),
+                notRunningWords(connection),
+              )}
+        </p>
       </div>
     );
+  }
   // The person's own message, the last thing in this chat, can go again at the reset the run gave.
   const waits = run.atReset?.state === "waiting" ? run.atReset.at : null;
   const resets = waits ?? run.error?.resetsAt ?? null;
@@ -1194,6 +1206,29 @@ function RunEndingCard({
       onOver={() => {}}
     />
   );
+  // The try promised for the reset that the engine gave up, and why: then the press is Try now.
+  const gaveUp = ["missed", "not-sent", "moved"].includes(run.atReset?.state ?? "");
+  // The record doesn't keep when: with that time still to come, it can't have been then.
+  const early = run.atReset?.state === "not-sent" && now < run.atReset.at;
+  const notTried =
+    !gaveUp || (stoppedAt && weekHolds)
+      ? null
+      : run.atReset?.state === "moved"
+        ? RUNS_ON_WORDS.tryCancelled(resetTime!, `${bot.name} moved`)
+        : early
+          ? RUNS_ON_WORDS.tryCancelled(resetTime!, `${bot.name} couldn't run`)
+          : RUNS_ON_WORDS.notTriedAt(
+              resetTime!,
+              run.atReset?.state === "missed"
+                ? notRunningWords(connection)
+                : withoutApp
+                  ? "the app was removed"
+                  : run.atReset?.week
+                    ? WEEK_LIMIT_WORDS.hadReached(bot.name)
+                    : `${bot.name} couldn't run`,
+            );
+  const againWord = withoutApp ? "Send without app" : gaveUp ? RUNS_ON_WORDS.tryNow : "Try again";
+  const pressAgain = () => tryAgain(false, withoutApp);
   // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
   // like, and how the gateway ended this run, with the same repairs.
   const askHelp = openHelp && (
@@ -1363,11 +1398,13 @@ function RunEndingCard({
         help={askHelp}
         runNow={runNow}
         atReset={atReset}
+        notTried={notTried}
         announce={announce}
         retry={
           resend
             ? {
-                send: () => tryAgain(),
+                word: againWord,
+                send: pressAgain,
                 busy: retrying,
                 error: retryError,
                 atLimit: refusedAtLimit,
@@ -1454,7 +1491,8 @@ function RunEndingCard({
       >
         {title}
         {/* Put away, its message still goes at the reset. */}
-        {waits !== null && ` · ${RUNS_ON_WORDS.tryingAt(untilWords(waits, Math.min(waits, now)))}`}
+        {waits !== null &&
+          ` · ${RUNS_ON_WORDS.tryingAtIfAwake(untilWords(waits, Math.min(waits, now)), computer)}`}
       </button>
     );
   }
@@ -1577,23 +1615,20 @@ function RunEndingCard({
           {RUNS_ON_WORDS.reportedReset(untilWords(limitResets, now))}
         </p>
       )}
-      {atReset && <WaitsForReset atReset={atReset} now={now} className="turn-error-reason" />}
+      {atReset && (
+        <WaitsForReset
+          atReset={atReset}
+          now={now}
+          computer={computer}
+          className="turn-error-reason"
+        />
+      )}
       {atReset?.waiting && (
         <WeekOutlasts botId={bot.id} atReset={atReset} now={now} announce={announce} />
       )}
-      {(run.atReset?.state === "missed" ||
-        (run.atReset?.state === "not-sent" && !(stoppedAt && weekHolds))) && (
+      {notTried && (
         <p className="turn-error-reason" data-testid="not-tried-at-reset">
-          {RUNS_ON_WORDS.notTriedAt(
-            resetTime!,
-            run.atReset.state === "missed"
-              ? `${connection.computer ?? "this computer"} ${awayWords(connection)}`
-              : withoutApp
-                ? "the app was removed"
-                : run.atReset.week
-                  ? WEEK_LIMIT_WORDS.hadReached(bot.name)
-                  : `${bot.name} couldn't run`,
-          )}
+          {notTried}
         </p>
       )}
       {repeated && !computerUseOff && (
@@ -1727,9 +1762,9 @@ function RunEndingCard({
                 behind ||
                 (Boolean(notRun) && (connection?.status !== "connected" || !connection.gatewayId))
               }
-              onClick={() => tryAgain(false, withoutApp)}
+              onClick={pressAgain}
             >
-              {withoutApp ? "Send without app" : "Try again"}
+              {againWord}
             </button>
           )}
           {retryIsFirst ? runNow?.button : runNow?.plain}
