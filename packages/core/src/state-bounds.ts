@@ -1743,6 +1743,7 @@ const connection = object<ConnectionState>()({
   pushOffUntil: FLAG,
   pushBotCode: FLAG,
   apps: FLAG,
+  appsStay: FLAG,
   engineStartId: ID,
   botTeams: FLAG,
   botTeamProposals: FLAG,
@@ -2943,6 +2944,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       ),
     }),
   ),
+  removedAppsWithoutBot: FLAG,
   apps: list(
     MAX_APPS,
     object<AppSummary>()({
