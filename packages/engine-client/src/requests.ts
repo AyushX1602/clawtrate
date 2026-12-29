@@ -143,6 +143,7 @@ type Support = Pick<
   | "briefRoutines"
   | "routineGuards"
   | "routineFiles"
+  | "routineSkip"
   | "proposalReceipts"
   | "botTeamProposals"
   | "botEdits"
@@ -171,6 +172,7 @@ export function canRepeat(
   if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
     return now.replyQuotes === true;
   if (kind === "bot.update" && payload.edit !== undefined) return now.botEdits === true;
+  if (kind === "checkin.skip") return now.routineSkip === true;
   if (
     (kind === "checkin.update" || kind === "checkin.remove") &&
     payload.ifChange !== undefined &&

@@ -1173,6 +1173,8 @@ export type BridgeCommand =
       original: RoutineFields;
       edit: RoutineFields;
       expected: RoutineRevision;
+      /** Only an edit whose preview warned about this specific skip may clear it. */
+      clearSkipAt?: number;
       stamp: GatewayStamp;
     }
   /**
@@ -1193,6 +1195,15 @@ export type BridgeCommand =
        * once that change is superseded; null, for one that changed nothing, sends nothing.
        */
       ifChange?: string | null;
+      listedOn: number;
+      stamp: GatewayStamp;
+    }
+  | {
+      type: "setRoutineSkip";
+      id: string;
+      slot: number;
+      skip: boolean;
+      ifChange: string | null;
       listedOn: number;
       stamp: GatewayStamp;
     }
@@ -2592,6 +2603,7 @@ export type BridgeResultByType = {
   readRoutine: RoutineDetail | null;
   updateRoutine: RoutineWrite;
   setRoutineEnabled: RoutineWrite;
+  setRoutineSkip: RoutineWrite;
   keepRoutine: RoutineKeep;
   confirmRoutineTeam: RoutineWrite;
   runRoutineNow: RoutineRunNow;
@@ -4845,6 +4857,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         id: id(command.id, "routine id"),
         original: routineFields(record(command.original, "routine")),
         edit: routineFields(record(command.edit, "routine")),
+        ...(command.clearSkipAt === undefined
+          ? {}
+          : { clearSkipAt: count(command.clearSkipAt, Number.MAX_SAFE_INTEGER, "skipped time") }),
         expected: {
           ...routineFields(expected),
           updatedAt,
@@ -4866,6 +4881,16 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : command.ifChange === undefined
             ? {}
             : { ifChange: id(command.ifChange, "routine change") }),
+        listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "setRoutineSkip":
+      return {
+        type: "setRoutineSkip",
+        id: id(command.id, "routine id"),
+        slot: count(command.slot, Number.MAX_SAFE_INTEGER, "run time"),
+        skip: flag(command.skip),
+        ifChange: command.ifChange === null ? null : id(command.ifChange, "routine change"),
         listedOn: count(command.listedOn, Number.MAX_SAFE_INTEGER, "routines list"),
         stamp: gatewayStampOf(command.stamp),
       };
