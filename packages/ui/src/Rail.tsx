@@ -1225,11 +1225,8 @@ export const Rail = memo(function Rail({
   onOpen: (options?: { composer?: boolean }) => void;
   /** One pane: show the list, for a search started from a conversation. */
   onShowList: () => void;
-  /**
-   * Clears the way to the one request that waits, or with null to the list of them. False, with
-   * nothing changed, where the person would lose something by it.
-   */
-  onShowWaiting: (only: NeedsYouRow | null) => boolean;
+  /** Show Needs you if the person can leave the current page. */
+  onShowWaiting: () => boolean;
   /** Fold the sidebar to its rail of pictures, or bring back its width, as ⌘B does. */
   onFold?: (() => void) | undefined;
   /** The fold's keys as this platform names them, for the button's tooltip. */
@@ -3367,19 +3364,31 @@ export const Rail = memo(function Rail({
   // the announcer that says it. It stays while the link is held, or the announcer would move out and
   // back, words and all, as a wait turns into an offer.
   const linkFloats = onePane && !!(linkLine || chatLink);
-  // The one thing that waits opens as a press on its row does. Of several, the list shows, and also
-  // where a device waits to be let in or a change to the computers waits: a link never goes past
-  // that question, nor opens it. With another machine's row pressed just before, that one opens and
-  // this doesn't.
+  // Each computer contributes its own rows as soon as it answers.
+  const { tasksRead } = discovery;
+  const waitsRead = botsShown !== null && !!tasksRead && sameShown(botsShown, tasksRead);
+  const { needs, pending } = useMemo(() => {
+    const needs: (NeedsYouRow & { home?: BotHome })[] = waitsRead
+      ? needsYouRows(bots, tasksByBot, botTeams)
+      : [];
+    let pending = !waitsRead;
+    for (const home of botHomes ?? []) {
+      if (home.current) continue;
+      if (!home.connected || !home.tasksRead || home.connecting || !home.gatewayId) {
+        pending = true;
+        continue;
+      }
+      for (const row of needsYouRows(listedBots(home), home.tasksByBot))
+        needs.push({ ...row, home, taskTitle: `${homeLabel(home)} · ${row.taskTitle}` });
+    }
+    return { needs: needs.sort((a, b) => a.asking.createdAt - b.asking.createdAt), pending };
+  }, [waitsRead, bots, tasksByBot, botTeams, botHomes]);
   const { requests: joins } = useJoinQuestion();
   const { ask: computerAsk } = useComputerQuestion();
-  const above = joins.length + (computerAsk === null ? 0 : 1);
+  const waiting = needs.length > 0 || joins.length > 0 || computerAsk !== null;
   const [needsAsked, setNeedsAsked] = useState(false);
   const openWaiting = useEffectEvent(() => {
-    const rows = needsYouRows(bots, tasksByBot, botTeams);
-    const only = rows.length === 1 && above === 0 ? rows[0]! : null;
-    if (rows.length + above === 0 || visit || !onShowWaiting(only)) return;
-    if (only) return openTask(only.botId, only.taskKey);
+    if (visit || !onShowWaiting()) return;
     setMenu(null);
     setQuery(null);
     if (allBots.open) allBots.close();
@@ -3389,15 +3398,12 @@ export const Rail = memo(function Rail({
   useEffect(() => {
     if (needsAsked) setNeedsAsked(false);
   }, [needsAsked]);
-  // Tasks read before a reconnect can name what no longer waits.
-  const { tasksRead } = discovery;
-  const waitsRead = botsShown !== null && !!tasksRead && sameShown(botsShown, tasksRead);
   useEffect(() => {
     const delivery = heldLink.link;
-    if (delivery?.status !== "waiting" || !waitsRead) return;
+    if (delivery?.status !== "waiting" || (!waiting && pending)) return;
     heldLink.done(delivery.id);
-    openWaiting();
-  }, [heldLink, waitsRead]);
+    if (waiting) openWaiting();
+  }, [heldLink, waiting, pending]);
 
   // The state and the command reply can arrive in either order. A superseded press,
   // a different engine on that machine or a replaced task must never receive the action.
@@ -3831,12 +3837,15 @@ export const Rail = memo(function Rail({
         >
           {query === null && !pictures && !allBots.open && (
             <NeedsYou
-              bots={bots}
-              tasksByBot={tasksByBot}
-              teams={botTeams}
+              open={needs}
               on={allowedOn(connection)}
               asked={needsAsked}
-              onOpen={openTask}
+              onOpen={(id, key, home) => {
+                if (!home) return openTask(id, key);
+                const bot = [...homes].find(([each, at]) => at === home && each.id === id)?.[0];
+                const task = home.tasksByBot[id]?.find((each) => each.key === key);
+                if (bot && task) request(bot, { task });
+              }}
               onLeft={() => focusBot(selection.bot?.id ?? "")}
             />
           )}

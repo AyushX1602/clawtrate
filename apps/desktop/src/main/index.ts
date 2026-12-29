@@ -2287,7 +2287,7 @@ async function startInterface(): Promise<void> {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:notifications:unreached", homeId);
     },
-    // Opened as the link from Slack or Discord opens it: the one thing left, else the list.
+    // A summary asks for the same list as a bare link.
     showWaiting() {
       links.receive(OPEN_LINK);
       openWindow();

@@ -91,7 +91,6 @@ import { useShowCommands } from "./preferences.ts";
 import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import { useChatCovered } from "./open-over-window.ts";
-import type { NeedsYouRow } from "./needs-you/words.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
 import { canFocus, focusChat, focusUnmoved } from "./chat-focus.ts";
@@ -1940,12 +1939,10 @@ export function Shell({
   });
   useEffect(() => notifyHost?.onOpen((target) => openNotice.current(target)), [notifyHost]);
 
-  // "Open Clawtrate" in Slack or Discord: Settings, Routines and an open drawer give way to what
-  // waits, unless the person would lose something by it. The sidebar opens the rest (`openWaiting`).
-  const showWaiting = (only: NeedsYouRow | null): boolean => {
+  // Show the list. Only choosing a row opens its chat.
+  const showWaiting = (): boolean => {
     if (inert || shellDialogOpen || leavingLoses(document)) return false;
-    // Of several, a folded sidebar unfolds for the list, and the main pane narrows with it.
-    const unfolds = !only && railWidth === RAIL_PICTURES;
+    const unfolds = railWidth === RAIL_PICTURES;
     const railNext = unfolds
       ? railWidthShown(
           railFoldToggled(railWidth, railKept, railBefore).kept ?? railDefault(shellWidth),
@@ -1957,13 +1954,9 @@ export function Shell({
       setPanel(false);
     } else setWorkWide(false);
     if (settingsShown) onCloseSettings?.();
-    if (only) {
-      arriveAtCard(only.taskKey, only.asking.requestId);
-      return true;
-    }
     setRoutines(null);
     if (onePane) showList();
-    else if (railWidth === RAIL_PICTURES) foldKeys.current.fold();
+    else if (unfolds) foldKeys.current.fold();
     return true;
   };
 
