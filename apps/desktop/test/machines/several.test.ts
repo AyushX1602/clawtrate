@@ -3555,6 +3555,16 @@ describe("#4227: a removal that stops halfway, or whose answer is lost", () => {
     expect(await remove(again)).toEqual(unreached);
   });
 
+  it("#7436: an ended session cannot remove a new installation at the old name", async () => {
+    const { fakes, runtime, boxId, mini } = await endedAway();
+    fakes.box.say.engineId = mini.engine.engineId;
+    expect(await press(runtime, { type: "machineRemove", homeId: boxId })).toEqual({
+      state: "installation-unverified",
+    });
+    expect(fakes.box.calls).not.toContain("uninstall");
+    expect(listed(runtime).box?.removal).toEqual({ state: "installation-unverified" });
+  });
+
   it("#4269: a Remove for a computer that is off, whose session had ended, says it couldn't be reached", async () => {
     const { fakes, runtime, boxId } = await endedAway();
     fakes.box.say.down = true;
