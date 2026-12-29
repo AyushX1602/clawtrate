@@ -4,6 +4,7 @@
 // person's own words, so they are in the Keychain as drafts are, one item for all of them.
 
 import {
+  countStoredAppWrites,
   createAppSession,
   gatewayStamp,
   hasQueuedAppWrites,
@@ -25,6 +26,7 @@ export type OpenApp = {
 };
 
 export type OpenApps = {
+  waitingEntries(): Promise<number | null>;
   /**
    * Opens the app, once its engine is there. With `trial`, a design's own collections, it is on a
    * copy of the records that goes with `release`; else every place that holds it has the same one.
@@ -89,7 +91,7 @@ export function createOpenApps(
       }
     }
   }
-  /** Read once, with the engine there to say which apps it still has. */
+  /** Forget can ask before the engine is there to say which apps it still has. */
   const read = () =>
     (reading ??= store.get(item).then(
       (stored) => {
@@ -282,6 +284,20 @@ export function createOpenApps(
       for (const session of [...sessions]) end(session);
       await saving;
       await store.delete(item);
+      reading = Promise.resolve({});
+    },
+    async waitingEntries() {
+      const kept = await read().catch(() => null);
+      if (!kept) return null;
+      let count = 0;
+      for (const { writes } of Object.values(kept)) {
+        if (writes === undefined) continue;
+        const entries = countStoredAppWrites(writes);
+        // Restoring skips damaged entries. Forget needs the whole count.
+        if (!entries || entries !== JSON.parse(writes).length) return null;
+        count += entries;
+      }
+      return count;
     },
   };
   client.store.subscribe(follow);
