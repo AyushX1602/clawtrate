@@ -145,7 +145,7 @@ import type { EngineRecord } from "./record.ts";
 import { NOT_IN_TASK } from "./tools/files.ts";
 import { answersReply } from "./tools/record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
-import type { Live } from "./turns/live.ts";
+import type { Live, LivePiece } from "./turns/live.ts";
 import type { LoadingTasks } from "./turns/loading.ts";
 import { mayBeSettled, MESSAGE_NOT_SETTLEABLE } from "./turns/settle.ts";
 import type { KeptWork } from "./keep-work.ts";
@@ -297,6 +297,11 @@ const CHANGES_ONE: ReadonlySet<string> = new Set([
  * (`connection.understands` with `parts`): each is a sign that the engine is still there.
  */
 export const PART_CHARS = 64 * 1024;
+/**
+ * A reply's pieces go to a window at most this often (#7204), each the whole text so far. The Mac's
+ * chat shows only that it is being written; the iPhone's draws the words, in these steps.
+ */
+export const LIVE_EVERY_MS = 100;
 /** A `task.live` piece for a socket with more than this waiting is dropped; the stored text follows. */
 export const MAX_LIVE_BUFFERED_BYTES = 64 * 1024;
 /** Until `hello` is accepted, `ws` closes the socket (1009) on a frame longer than this. */
@@ -448,6 +453,8 @@ export interface EngineServerOptions {
   calls?: boolean;
   /** Whether the people of a shared engine are managed here: `PEOPLE`, and only a test says otherwise. */
   people?: boolean;
+  /** How far apart a growing reply's pieces go: `LIVE_EVERY_MS`, and only a test says otherwise. */
+  liveEveryMs?: number;
   /** Said in the local owner's `welcome` alone, with or without an account. */
   google?: GoogleOffer;
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
@@ -976,6 +983,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   const { calls: callsOn = CALLS, people: peopleManaged = PEOPLE } = options;
+  const { liveEveryMs = LIVE_EVERY_MS } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
   /**
@@ -3959,29 +3967,98 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           isTheirCall(each.deviceId ?? null, scopes, deviceId)),
     );
 
-  // One live.follow subscription per followed task, stringifying each streaming piece once across
-  // all connections watching that task.
-  const liveChannels = new Map<string, { followers: Set<Connection>; unfollow: () => void }>();
+  /**
+   * What streams in one followed task, for every connection that follows it: one subscription, each
+   * piece made into a frame once. A message's first piece goes at once, and so does any that comes
+   * `liveEveryMs` after the last; the ones between wait for the timer, only the newest of each
+   * message. An event of the task never overtakes them (`beforeEvent`).
+   */
+  type LiveChannel = {
+    followers: Set<Connection>;
+    /**
+     * By message, until it is whole: its newest piece the record hasn't got, `held` while it is not
+     * sent yet. `aloud`: it is a reply on a call, read out as it is written, so nothing of it waits.
+     */
+    pieces: Map<string, { piece?: LivePiece; held: boolean; aloud: boolean }>;
+    /** Cancels the timer, while a piece went less than `liveEveryMs` ago. */
+    timer?: (() => void) | undefined;
+    unfollow: () => void;
+  };
+  const liveChannels = new Map<string, LiveChannel>();
+  const sendPiece = (piece: LivePiece, followers: Iterable<Connection>): void => {
+    let encoded: string | undefined;
+    for (const follower of [...followers]) {
+      // A slow socket never holds a turn up: the piece is dropped, the stored message follows.
+      if (
+        follower.pending.size > 0 ||
+        typeof follower.tasks.get(piece.taskId) !== "number" ||
+        bufferedAmount(follower.socket) > MAX_LIVE_BUFFERED_BYTES
+      )
+        continue;
+      encoded ??= JSON.stringify({ t: "task.live", ...piece } satisfies ServerFrame);
+      sendText(follower, encoded);
+    }
+  };
+  /** Sends every piece held, in the order their messages began. */
+  const sendHeld = (channel: LiveChannel): void => {
+    for (const each of channel.pieces.values()) {
+      if (!each.held) continue;
+      each.held = false;
+      sendPiece(each.piece!, channel.followers);
+    }
+  };
+  /** From a piece sent on: what comes within `liveEveryMs` waits, and goes when it is over. */
+  const pace = (channel: LiveChannel): void => {
+    if (liveEveryMs === 0) return;
+    channel.timer ??= clock.after(liveEveryMs, () => {
+      channel.timer = undefined;
+      if (![...channel.pieces.values()].some((each) => each.held)) return;
+      sendHeld(channel);
+      pace(channel);
+    });
+  };
+  const onPiece = (channel: LiveChannel, piece: LivePiece): void => {
+    const { messageId, turnId } = piece;
+    let known = channel.pieces.get(messageId);
+    const first = known === undefined;
+    if (known === undefined) {
+      const aloud = record.view((state) => state.turnCall(turnId)) !== undefined;
+      channel.pieces.set(messageId, (known = { held: false, aloud }));
+    }
+    known.piece = piece;
+    known.held = true;
+    if (!first && !known.aloud && channel.timer !== undefined) return;
+    sendHeld(channel);
+    pace(channel);
+  };
+  /**
+   * Before an event of the task is sent: what is held goes first, so nothing is told out of order. A
+   * reply as the record keeps it carries its newest words itself, so none of it is sent after them.
+   */
+  const beforeEvent = ({ taskId, kind, payload }: StoredEvent): void => {
+    const channel = taskId === null ? undefined : liveChannels.get(taskId);
+    if (channel === undefined) return;
+    const written = kind === "bot.message" ? String(payload.messageId) : undefined;
+    const reply = written === undefined ? undefined : channel.pieces.get(written);
+    if (reply !== undefined) {
+      delete reply.piece;
+      reply.held = false;
+      if (payload.status === "whole") channel.pieces.delete(written!);
+    }
+    sendHeld(channel);
+    if (kind === "turn.ended") channel.pieces.clear();
+    if (channel.pieces.size === 0) stopPace(channel);
+  };
+  const stopPace = (channel: LiveChannel): void => {
+    channel.timer?.();
+    channel.timer = undefined;
+  };
   const subscribeLive = (connection: Connection, taskId: string): (() => void) => {
     let channel = liveChannels.get(taskId);
     if (channel === undefined) {
-      const followers = new Set<Connection>();
-      const unfollow = live!.follow(taskId, (piece) => {
-        let encoded: string | undefined;
-        for (const follower of [...followers]) {
-          // A slow socket never holds a turn up: the piece is dropped, the stored message follows.
-          if (
-            follower.pending.size > 0 ||
-            typeof follower.tasks.get(taskId) !== "number" ||
-            bufferedAmount(follower.socket) > MAX_LIVE_BUFFERED_BYTES
-          )
-            continue;
-          encoded ??= JSON.stringify({ t: "task.live", ...piece } satisfies ServerFrame);
-          sendText(follower, encoded);
-        }
-      });
-      channel = { followers, unfollow };
-      liveChannels.set(taskId, channel);
+      const made: LiveChannel = { followers: new Set(), pieces: new Map(), unfollow: () => {} };
+      made.unfollow = live!.follow(taskId, (piece) => onPiece(made, piece));
+      liveChannels.set(taskId, (channel = made));
     }
     channel.followers.add(connection);
     return () => {
@@ -3991,8 +4068,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (current.followers.size === 0) {
         liveChannels.delete(taskId);
         current.unfollow();
+        stopPace(current);
       }
     };
+  };
+  /** To one that begins to follow a task midway: the words the record hasn't got yet, all of them. */
+  const catchUpLive = (connection: Connection, taskId: string): void => {
+    if (!connection.live.has(taskId)) return;
+    for (const { piece } of liveChannels.get(taskId)?.pieces.values() ?? [])
+      if (piece !== undefined) sendPiece(piece, [connection]);
   };
 
   const waitsForRoom = ({ pending, socket }: Connection) =>
@@ -5031,7 +5115,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       case "follow":
         if (!scopes.includes(FOLLOW_SCOPE) && role !== "unclaimed")
           return refuse(connection, "credential");
-        return follow(connection, frame);
+        follow(connection, frame);
+        if (frame.stream === "task") catchUpLive(connection, frame.taskId);
+        return;
       case "unfollow":
         if (frame.stream === "shell") {
           connection.shell = false;
@@ -5546,6 +5632,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     notify(event);
     screens?.event(event);
     if (event.taskId === null) return;
+    beforeEvent(event);
     const { taskId } = event;
     const settles = record.view((state) => state.team() && settlesAccounts(state, event));
     // One text for each view a connection has.
