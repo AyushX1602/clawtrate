@@ -1162,6 +1162,8 @@ export type BridgeCommand =
       routineId?: string;
       stamp: GatewayStamp;
     }
+  /** The files a person's message carried, as a new routine is given them. */
+  | { type: "readMessageFiles"; key: string; messageId: string; stamp: GatewayStamp }
   /** A file the host holds, sent up for a routine: the save that names it keeps it. */
   | { type: "addRoutineFile"; key: string; attachmentId: string; stamp: GatewayStamp }
   /** After an edit whose answer never came, as `updateRoutine` was sent it. */
@@ -2643,6 +2645,7 @@ export type BridgeResultByType = {
   updateBriefRoutine: RoutineWrite;
   checkRoutineCreate: RoutineSaveCheck;
   readRoutineFiles: RoutineFilesNamed;
+  readMessageFiles: RoutineFile[];
   addRoutineFile: RoutineFile;
   checkRoutineUpdate: RoutineSaveCheck;
   readRoutine: RoutineDetail | null;
@@ -4895,6 +4898,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.routineId === undefined
           ? {}
           : { routineId: id(command.routineId, "routine id") }),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "readMessageFiles":
+      return {
+        type: "readMessageFiles",
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message id"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "addRoutineFile":
