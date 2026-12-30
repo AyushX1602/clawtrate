@@ -2753,6 +2753,11 @@ export type ClawtrateState = {
   botsElsewhere?: true;
   /** With a team, this person makes no bot on this engine, also where it has none yet. */
   cantMakeBots?: true;
+  /**
+   * On an engine an update just started, which runs nothing until that update has seen it stay up:
+   * a message sent meanwhile waits there.
+   */
+  runsHeld?: true;
   /** The engine holds a bot to what the person saw (`ReviewedStart`); absent from one before that. */
   reviewsStarts?: true;
   /** On the engine, the import running there, while one runs. */

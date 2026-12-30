@@ -1232,6 +1232,7 @@ export function Composer({
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const workMachines = useClawtrateSelector((state) => state.workMachines);
+  const runsHeld = useClawtrateSelector((state) => state.runsHeld === true);
   const bridge = useBridge();
   const holdingId = useId();
   const missingId = useId();
@@ -3287,7 +3288,7 @@ export function Composer({
           open.onSent();
         }
         if (view.mode === "hold") onAnnounce(engine ? "Message accepted" : "Held until you answer");
-        else if (how === "queue" || view.stopping) onAnnounce("Sends when it's done");
+        else if (how === "queue" || view.stopping) onAnnounce(queuedWords(runsHeld));
       } catch (error) {
         // The engine took it, and its message is in the conversation or on its way there: it isn't
         // given back to be sent twice. A new task's says so here, since none of it shows in this one.
@@ -3401,6 +3402,7 @@ export function Composer({
       teamName,
       stop,
       runId,
+      runsHeld,
     ],
   );
 
@@ -4306,6 +4308,7 @@ export function Composer({
         message={message}
         by={namedAfter(message, shelf[index - 1])}
         machines={workMachines}
+        runsHeld={runsHeld}
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}
@@ -5624,6 +5627,10 @@ function isLive(run: Run): boolean {
   return run.state === "running" || run.state === "waiting" || run.state === "stopping";
 }
 
+/** What a queued message waits for: the run before it, or the update the engine just started on. */
+const queuedWords = (runsHeld: boolean) =>
+  runsHeld ? "Sends after the update" : "Sends when it's done";
+
 /** What a waiting message asks of the bot of `taskKey` as it is now (`askedWhere`). */
 function useAskedWhere(meantFor: MeantFor, taskKey: string) {
   const { bots, accounts, workMachines, connection } = useClawtrateState();
@@ -5697,6 +5704,7 @@ export function ShelfRow({
   message,
   by = null,
   machines,
+  runsHeld = false,
   taskKey,
   stopping,
   asking,
@@ -5714,6 +5722,8 @@ export function ShelfRow({
   /** With a team, someone else's name, over the first of their messages in a row. */
   by?: string | null;
   machines?: readonly WorkMachine[] | undefined;
+  /** The engine runs nothing until its update is over (`ClawtrateState.runsHeld`). */
+  runsHeld?: boolean;
   taskKey: string;
   stopping: boolean;
   asking: boolean;
@@ -5881,7 +5891,7 @@ export function ShelfRow({
       ? "Held until you answer"
       : meantFor
         ? null
-        : (wait?.label ?? "Sends when it's done");
+        : (wait?.label ?? queuedWords(runsHeld));
   const explained = meantFor !== undefined || wait?.removed === true;
   const edit = (
     <button

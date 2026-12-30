@@ -573,6 +573,8 @@ export interface EngineServer {
   close(): Promise<void>;
   /** Notifies the devices of one person that have no socket open, of a moment of their own. */
   notifyPerson(personId: string, taskId: string, kind: PushKind, brief?: string): void;
+  /** Whether this start runs nothing yet, for the shell to say (`runsHeld`). */
+  holdRuns(on: boolean): void;
   /** The devices paired with the engine and its sharing, for the tools that change them. */
   readonly pairedDevices: PairedDevices;
   /** What a bot's `check_bot` looks at besides the programs, as `help.check` does. */
@@ -1503,6 +1505,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           joins &&
           answersJoins(connection) && { joining: { letIn: letsIn(connection), ...joins } }),
         ...(updates?.waits() === true && { updateWaits: true as const }),
+        ...(runsHeld && { runsHeld: true as const }),
         ...(isOwnersDevice(connection) && { ownersDevice: true as const }),
         ...((viewer.owner || viewer.person !== null) &&
           viewer.scopes.includes("read") && {
@@ -2621,6 +2624,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   // One shell frame after a commit's events, however many there were.
   let shellQueued = false;
+  let runsHeld = false;
   const queueShell = (): void => {
     shellViews.clear();
     if (shellQueued) return;
@@ -5415,6 +5419,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   return {
     port: address.port,
     notifyPerson,
+    holdRuns(on) {
+      runsHeld = on;
+      queueShell();
+    },
     pairedDevices,
     help: {
       there: helpThere,
