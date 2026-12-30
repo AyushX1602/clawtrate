@@ -1913,8 +1913,15 @@ export type ImportBotPreview = {
   unfinished?: true;
 };
 
+/** Once per home, absent on older engines and when there is nothing to report. */
+export type ImportRoutineWarning = "unchecked" | { withoutBot: number };
+
 /** A home's bots, every page of its preview. */
-export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] };
+export type ImportPreview = {
+  product: ImportProduct;
+  bots: ImportBotPreview[];
+  routineWarning?: ImportRoutineWarning;
+};
 
 /**
  * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
@@ -1926,6 +1933,7 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
  * made it lose count of.
  */
 export type ImportResult = {
+  routineWarning?: ImportRoutineWarning;
   id: string;
   status: "running" | "done" | "failed" | "stopped";
   /** The engine never makes a bot again that `importStart` calls `existing`; an older one may. */
