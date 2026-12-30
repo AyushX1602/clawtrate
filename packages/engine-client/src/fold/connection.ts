@@ -140,6 +140,7 @@ export function welcomed(
     sendsAsRun: frame.sendsAsRun === true,
     copySource: frame.copySource === true,
     retryTargets: frame.retryTargets === true,
+    skillSamples: frame.skillSamples === true,
     waitsAsSent: frame.waitsAsSent === true,
     branchTask: operate && frame.branchTask === true,
     handTo: operate && frame.handTo !== undefined,

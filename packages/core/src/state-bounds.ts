@@ -1797,6 +1797,7 @@ const connection = object<ConnectionState>()({
   sendsAsRun: FLAG,
   copySource: FLAG,
   retryTargets: FLAG,
+  skillSamples: FLAG,
   waitsAsSent: FLAG,
   handTo: FLAG,
   branchTask: FLAG,
