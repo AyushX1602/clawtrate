@@ -28,6 +28,7 @@ import {
   toShellBot,
   withAsksWithout,
 } from "./bots/record.ts";
+import { keepLeadOnly } from "./bots/lead-only.ts";
 import { withTeamChats } from "./bots/team-chat.ts";
 import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
@@ -231,6 +232,7 @@ export class EngineRecord {
   constructor(db: DatabaseSync, options: RecordOptions) {
     this.#db = db;
     this.#accessExpiry = access.expireAccess(db);
+    transaction(db, () => keepLeadOnly(db));
     this.#botsRoot = options.botsRoot;
     const { botsRoot } = options;
     if (botsRoot !== undefined) {
