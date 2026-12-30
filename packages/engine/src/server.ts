@@ -4164,6 +4164,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       proposalReceipts: true,
       pageRevisions: true,
       botEdits: true,
+      importFileTarget: true,
       askFirst: { tools: [...ASK_FIRST_TOOLS], on: ASKS_HELD },
       queueSends: true,
       sendsAsRun: true,
