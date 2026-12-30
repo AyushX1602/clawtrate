@@ -4430,7 +4430,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       copySource: true,
       ...(seesMachines(connection) && { retryTargets: true as const }),
       waitsAsSent: true,
-      ...(given.includes("operate") && { handTo: {} }),
+      ...(given.includes("operate") && { handTo: {}, branchTask: true }),
       botTeams: { proposals: true, open: true },
       ...(APPS_OFF === undefined && {
         apps: true as const,
@@ -4444,7 +4444,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(machines && {
           moves: true as const,
           movesWeekLimit: true as const,
-          movesLimits: [...MOVED_LIMITS, "routineSkip"],
+          movesLimits: [...MOVED_LIMITS, "routineSkip", "readUnproven"],
           // Only what its disk holds is said.
           ...Object.fromEntries(Object.entries(options.diskNames?.() ?? {}).filter(([, is]) => is)),
         }),
