@@ -27,7 +27,7 @@ import { keepShown, landOn } from "./reading-line.ts";
 import { canOperate, runsComputer } from "./access.ts";
 import { SetUpSuggested } from "./bots/BotProposal.tsx";
 import type { OpenTask } from "./cards/context.tsx";
-import { HANDED_WORDS } from "./cards/HandedCard.tsx";
+import { HANDED_WORDS } from "./cards/handed-words.ts";
 import { OpenTaskContext } from "./cards/index.ts";
 import { findHistory, searchEarlier } from "./find-history.ts";
 import { taskInSync, transcriptInSync } from "./live-flags.ts";

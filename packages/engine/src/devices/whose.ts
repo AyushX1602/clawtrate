@@ -92,6 +92,7 @@ export const STARTS: ReadonlySet<string> = new Set([
   "task.main.new",
   "botTeam.chat",
   "checkin.create",
+  "checkin.team.create",
 ]);
 
 /** Someone, null for the original owner, as `viewer` is shown them. */

@@ -1112,6 +1112,26 @@ export type BridgeCommand =
     }
   // Changing routines (automation.md sections 9 and 10). The engine refuses each below admin.
   // `stamp` is where a draft was opened: a write waits for it to match.
+  | {
+      type: "readTeamRoutine";
+      taskId: string;
+      botId: string;
+      teamId: string;
+      teamRevision: number;
+      stamp: GatewayStamp;
+    }
+  | {
+      type: "createTeamRoutine";
+      taskId: string;
+      teamId: string;
+      teamRevision: number;
+      guard: string;
+      input: NewRoutine;
+      commandId: string;
+      stamp: GatewayStamp;
+      /** The same create once more: its first answer never came, and the engine settles its id. */
+      again?: true;
+    }
   // With reuseKey the editor gives each create its own command id and retries only that payload.
   | { type: "createRoutine"; input: NewRoutine; key: string; reuseKey?: true; stamp: GatewayStamp }
   /**
@@ -2648,6 +2668,8 @@ export type BridgeResultByType = {
   readRoutineHistory: RoutineHistory;
   readCalendarRuns: CalendarRuns;
   readRunConversation: RunConversation;
+  readTeamRoutine: { guard: string } | null;
+  createTeamRoutine: RoutineWrite;
   createRoutine: RoutineWrite;
   createBriefRoutine: RoutineWrite;
   readRoutineCreate: string | null;
@@ -4847,6 +4869,57 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
             ? null
             : id(command.sessionKey, "session key"),
       };
+    case "readTeamRoutine":
+    case "createTeamRoutine": {
+      const { type, taskId, teamId, teamRevision, stamp, ...rest } = command;
+      const place = {
+        taskId: id(taskId, "team chat"),
+        teamId: id(teamId, "team"),
+        teamRevision: count(teamRevision, Number.MAX_SAFE_INTEGER, "team revision"),
+        stamp: gatewayStampOf(stamp),
+      };
+      if (!place.stamp.gatewayId || !place.teamRevision) throw new Error("invalid team chat");
+      if (type === "readTeamRoutine") {
+        if (Object.keys(rest).length !== 1) throw new Error("invalid team review");
+        return { type, ...place, botId: botId(rest.botId) };
+      }
+      const { input: raw, guard, commandId, again, ...extra } = rest;
+      const input = record(raw, "team routine");
+      const fields = routineFields(input);
+      const schedule = fields.schedule;
+      if (
+        Object.keys(extra).length ||
+        (again !== undefined && again !== true) ||
+        Object.keys(input).some(
+          (key) => !["botId", "name", "text", "schedule", "target", "delivery"].includes(key),
+        ) ||
+        typeof guard !== "string" ||
+        !/^[0-9a-f]{64}$/u.test(guard) ||
+        typeof commandId !== "string" ||
+        commandId.length > 256 ||
+        !commandId.isWellFormed() ||
+        fields.target !== "other" ||
+        fields.delivery !== "none" ||
+        schedule.kind === "other" ||
+        (schedule.kind === "cron" && (!schedule.tz || !schedule.expr)) ||
+        // Sent again after a lost answer, it has to be the same: its first time can't be the engine's.
+        (schedule.kind === "every" && schedule.anchorMs === undefined) ||
+        schedule.staggerMs !== undefined ||
+        !fields.text.trim() ||
+        fields.text.includes("\0") ||
+        !fields.text.isWellFormed() ||
+        utf8Length(fields.text) > MAX_ENGINE_ROUTINE_TEXT_BYTES
+      )
+        throw new Error("invalid team routine");
+      return {
+        type,
+        ...place,
+        guard,
+        commandId: id(commandId, "create command"),
+        input: { ...fields, botId: botId(input.botId) },
+        ...(again === true && { again }),
+      };
+    }
     case "createRoutine": {
       const input = record(command.input, "routine");
       return {

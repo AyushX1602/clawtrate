@@ -1774,6 +1774,7 @@ const connection = object<ConnectionState>()({
   sendsAtReset: FLAG,
   routineGuards: FLAG,
   routineFiles: FLAG,
+  teamRoutines: FLAG,
   routineSkip: FLAG,
   checksBots: FLAG,
   macComputer: FLAG,
