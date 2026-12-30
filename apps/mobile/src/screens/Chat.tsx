@@ -234,6 +234,7 @@ import {
 } from "../presentation/messaged.ts";
 import {
   chatHere,
+  chatStop,
   composerView,
   elsewhere,
   refusalWords,
@@ -1843,8 +1844,15 @@ export function Chat({
   const decides = canOperate(state.connection) && wait === null;
   const sends = decides && may.writes;
   // Where the message box is away, its Stop stays: for whoever may stop what runs there.
-  const stoppable =
-    may.bar && decides && online ? composerView(transcript, bot.name, true).stoppable : null;
+  const stop =
+    may.bar && decides && online
+      ? chatStop(
+          task.key,
+          bot.name,
+          composerView(transcript, bot.name, true).stoppable?.id ?? null,
+          task.teamChat?.atWork ? (team?.name ?? title) : undefined,
+        )
+      : null;
   const thinkingHere =
     files?.drawnOn != null &&
     !elsewhere(files.drawnOn, opened) &&
@@ -3756,24 +3764,17 @@ export function Chat({
           <OthersChat
             bar={may.bar}
             stop={
-              task.teamChat?.atWork && online && decides
-                ? {
-                    name: redact(TEAM_CHAT_WORDS.stop(team?.name ?? title)),
-                    press: () =>
-                      void send({ type: "stopBotTeam", key: task.key }).catch((error) =>
-                        Alert.alert(
-                          redact(TEAM_CHAT_WORDS.notStopped(team?.name ?? title)),
-                          refusalWords(error, redact),
-                        ),
-                      ),
-                  }
-                : stoppable && {
-                    name: `Stop ${bot.name}`,
-                    press: () =>
-                      void send({ type: "stopRun", key: task.key, runId: stoppable.id }).catch(
-                        () => {},
-                      ),
-                  }
+              stop && {
+                name: redact(stop.name),
+                press: () =>
+                  void send(stop.command).catch((error) => {
+                    if (stop.command.type === "stopBotTeam")
+                      Alert.alert(
+                        redact(TEAM_CHAT_WORDS.notStopped(team?.name ?? title)),
+                        refusalWords(error, redact),
+                      );
+                  }),
+              }
             }
             onNewChat={onNewChat}
             onMark={onOwnMark}
