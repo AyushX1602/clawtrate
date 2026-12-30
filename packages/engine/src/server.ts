@@ -1398,6 +1398,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       apps,
       widgets,
       teamChats,
+      record.taskList,
     );
     return { shell, teamChats };
   };

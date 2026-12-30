@@ -65,6 +65,7 @@ import {
   afterValues,
   paging,
   shellTasks,
+  type ShellTaskList,
   withArchivedTasks,
   withOwnModels,
 } from "./tasks/state.ts";
@@ -239,6 +240,8 @@ export class EngineRecord {
   readonly #listeners = new Set<EventListener>();
   readonly #wakers = new Set<() => void>();
   readonly #outbox: StoredEvent[] = [];
+  /** The rows the server last read for its list. A write here without an event drops them. */
+  readonly taskList: ShellTaskList = {};
   #delivering = false;
   #worker: Worker | undefined;
   #engineId: string;
@@ -439,13 +442,14 @@ export class EngineRecord {
     apps = false,
     widgets = false,
     teamChats?: Map<string, string[]>,
+    taskList?: ShellTaskList,
   ): Shell {
     const state = this.#state(this.#db);
     return transaction(
       this.#db,
       () => ({
         sequence: this.sequence,
-        tasks: withTeamChats(this.#db, state, shellTasks(this.#db, computer)),
+        tasks: withTeamChats(this.#db, state, shellTasks(this.#db, computer, taskList)),
         bots: withLastUse(
           this.#db,
           withArchivedTasks(
@@ -1088,6 +1092,7 @@ export class EngineRecord {
    * their bots go on from.
    */
   keepWriters(): number {
+    delete this.taskList.previous;
     const failed = keepWriters(this.#db);
     markLines(this.#db);
     return failed;
@@ -1095,6 +1100,7 @@ export class EngineRecord {
 
   /** Has the chats of an older home that `import/anew.ts` names begin a new conversation. */
   beginAnew(): void {
+    delete this.taskList.previous;
     beginAnew(this.#db);
   }
 
