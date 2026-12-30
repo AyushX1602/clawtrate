@@ -1774,6 +1774,7 @@ const connection = object<ConnectionState>()({
   askFirst: json(2_048),
   queueSends: FLAG,
   sendsAsRun: FLAG,
+  copySource: FLAG,
   retryTargets: FLAG,
   waitsAsSent: FLAG,
   handTo: FLAG,

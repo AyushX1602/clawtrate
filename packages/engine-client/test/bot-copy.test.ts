@@ -144,6 +144,149 @@ function headOf(width: number, height: number): string {
 }
 
 describe("a bot copied, exported and imported on the engine", () => {
+  it("#7248: Duplicate and Export stop at a new bot with the same id and creation time", async () => {
+    const { me } = await setUp();
+    const botId = await bot(me);
+    const first = me.client.bot(botId)!;
+    const source = {
+      gatewayId: me.client.state.connection.gatewayId,
+      createdAt: first.createdAt,
+      botSequence: first.botSequence!,
+    };
+    const copy = await me.apply({ type: "readBotCopy", botId, source });
+    await me.apply({ type: "readBotExport", botId, source });
+    const other = await peer(me.sockets[0]!.requested);
+    await until(other.client, () => other.client.bot(botId)?.status === "ready");
+    await other.client.command("bot.remove", { botId });
+    await until(other.client, () => other.client.bot(botId)?.status === "removed");
+    await other.client.command("bot.purge", { botId });
+    await until(other.client, () => other.client.bot(botId) === undefined);
+    expect(await bot(other, "Ada", "Another job.", "full")).toBe(botId);
+    await other.client.call("bot.reference.add", { botId, ...TRIP });
+    const replacement = other.client.bot(botId)!;
+    expect(replacement.createdAt).toBe(first.createdAt);
+    expect(replacement.botSequence).not.toBe(first.botSequence);
+    await until(me.client, () => me.client.bot(botId)?.botSequence === replacement.botSequence);
+    const changed = "This bot was replaced. Close this window and choose the bot again.";
+    expect(
+      await me.apply({
+        type: "duplicateBot",
+        botId,
+        source,
+        stamp: copy.stamp,
+        name: "Ada copy",
+        copy: [],
+        job: "",
+      }),
+    ).toMatchObject({ kind: "not-sent", message: changed });
+    await expect(me.apply({ type: "readBotExport", botId, source })).rejects.toThrow(changed);
+    await expect(
+      me.apply({ type: "readBotReference", botId, source, name: TRIP.name }),
+    ).rejects.toThrow(changed);
+    // Even if the old sheet's request reached the engine before the new list reached the app.
+    const guard = { botId, copySource: source };
+    await expect(
+      me.client.command("bot.duplicate", { ...guard, name: "Ada copy" }),
+    ).rejects.toThrow("That bot was replaced");
+    for (const kind of ["bot.picture", "bot.references", "bot.reference", "bot.file"]) {
+      const name = kind === "bot.file" ? "SOUL.md" : TRIP.name;
+      await expect(me.client.read(kind, { ...guard, name })).rejects.toThrow(
+        "That bot was replaced",
+      );
+    }
+    expect(me.client.state.bots.map((each) => each.name)).toEqual(["Ada"]);
+    expect(me.client.state.bots[0]?.botSequence).toBe(replacement.botSequence);
+  });
+
+  it("#7248: a look after a lost Duplicate answer never opens a replacement of the copy", async () => {
+    const { me } = await setUp();
+    const copyOf = await bot(me);
+    const commandId = "lost-copy";
+    const {
+      made: [botId],
+    } = await me.client.commandOnce("bot.duplicate", { botId: copyOf, name: "Fern" }, commandId);
+    if (!botId) throw new Error("Copy missing");
+    await until(me.client, () => me.client.bot(botId)?.status === "ready");
+    const look = () =>
+      me.apply({ type: "readBotMade", commandId, copyOf, stamp: stamp(me.client) });
+    const seq = me.client.bot(botId)!.botSequence;
+    expect(await look()).toEqual({ kind: "made", botId, botSequence: seq });
+    await me.client.command("bot.remove", { botId });
+    await until(me.client, () => me.client.bot(botId)?.status === "removed");
+    await me.client.command("bot.purge", { botId });
+    await until(me.client, () => me.client.bot(botId) === undefined);
+    expect(await bot(me, "Fern")).toBe(botId);
+    expect(await look()).toEqual({ kind: "removed" });
+  });
+
+  it("#7248: a complete list without the copy ends a delayed lookup so it can be checked again", async () => {
+    const { me } = await setUp();
+    const copyOf = await bot(me);
+    const commandId = "look-for-fern";
+    const {
+      made: [botId],
+    } = await me.client.commandOnce("bot.duplicate", { botId: copyOf, name: "Fern" }, commandId);
+    if (!botId) throw new Error("Copy missing");
+    await until(me.client, () => me.client.bot(botId)?.status === "ready");
+    const sent = me.sockets[0]!.sent;
+    me.hold.when = (frame) =>
+      sent.some((each) => each.kind === "bot.created" && each.id === frame.id);
+    const look = () =>
+      me.apply({ type: "readBotMade", commandId, copyOf, stamp: stamp(me.client) });
+    const delayed = look();
+    await vi.waitFor(() => expect(me.hold.frames).toHaveLength(1));
+    me.hold.when = null;
+    await me.client.command("bot.remove", { botId });
+    await until(me.client, () => me.client.bot(botId)?.status === "removed");
+    await me.client.command("bot.purge", { botId });
+    await until(me.client, () => me.client.bot(botId) === undefined);
+    me.hold.frames[0]!.deliver();
+    expect(await delayed).toEqual({ kind: "unread" });
+    expect(await look()).toEqual({ kind: "removed" });
+  });
+
+  it("#7248: checking a reviewed export reads no instructions", async () => {
+    const { me, home } = await setUp();
+    const botId = await bot(me);
+    const original = me.client.bot(botId)!;
+    const source = {
+      gatewayId: me.client.state.connection.gatewayId,
+      createdAt: original.createdAt,
+      botSequence: original.botSequence!,
+    };
+    await me.apply({ type: "readBotExport", botId, source });
+    const sent = me.sockets[0]!.sent;
+    const before = sent.length;
+    writeFileSync(join(home, "bots", botId, "AGENTS.md"), "a".repeat(2 * 1024 * 1024));
+    await me.apply({ type: "checkBotReferences", botId, names: [], source });
+    expect(sent.slice(before).filter((frame) => frame.t === "read")).toMatchObject([
+      { kind: "bot.references.check", payload: { copySource: source, names: [] } },
+    ]);
+  });
+
+  it("#7248: an older engine cannot copy a bot without checking the source", async () => {
+    const { me } = await setUp({
+      reshape(frame) {
+        if (frame.t === "welcome") delete frame.copySource;
+      },
+    });
+    const botId = await bot(me);
+    const message = "Update Clawtrate on this computer before duplicating or exporting a bot.";
+    await expect(me.apply({ type: "readBotExport", botId })).rejects.toThrow(message);
+    await expect(me.apply({ type: "readBotCopy", botId })).rejects.toThrow(message);
+    expect(
+      await me.apply({
+        type: "duplicateBot",
+        botId,
+        stamp: read(me),
+        name: "Ada copy",
+        copy: [],
+        job: "",
+      }),
+    ).toMatchObject({ kind: "not-sent", message });
+    expect(me.sockets[0]!.sent.some((frame) => frame.kind === "bot.duplicate")).toBe(false);
+  });
+
   it("duplicates a bot with its instructions, job and settings", async () => {
     const { me } = await setUp();
     const source = await bot(me, "Ada", "Helps with the garden.");

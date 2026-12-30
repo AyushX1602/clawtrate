@@ -13,7 +13,7 @@ import {
 const NONE: BotCreated = { state: "none" };
 
 export const BOT_CREATED_READERS: Record<string, Reader> = {
-  "bot.created"(db, { commandId }) {
+  "bot.created"(db, { commandId, withSequence }, state) {
     if (
       typeof commandId !== "string" ||
       commandId === "" ||
@@ -61,6 +61,7 @@ export const BOT_CREATED_READERS: Record<string, Reader> = {
         refused: botNotMadeLine(bot.failure, true),
       });
     }
-    return answer({ state: "made", botId });
+    const botSequence = withSequence === true ? state.bot(botId)?.botSequence : undefined;
+    return answer({ state: "made", botId, ...(botSequence !== undefined && { botSequence }) });
   },
 };

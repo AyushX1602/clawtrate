@@ -240,6 +240,8 @@ export type ConnectionState = {
    * welcome's `sendsAsRun`). False on an engine from before, which runs it wherever the bot is now.
    */
   sendsAsRun?: boolean;
+  /** Duplicate and Export can name the original bot even after its id is reused. */
+  copySource?: boolean;
   /** The engine checks the destination named by a retry before accepting it and at turn start. */
   retryTargets?: boolean;
   /**
