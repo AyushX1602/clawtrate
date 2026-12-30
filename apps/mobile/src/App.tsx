@@ -2529,7 +2529,47 @@ export function App() {
   }, [base]);
   // Kept over every computer's screens: one paired after the file was opened still takes it.
   const [files, setFiles] = useState<PickedFile[]>([]);
-  const openedFile = files[0] ?? null;
+  const paired = machines.length > 0;
+  const wasPaired = useRef(paired);
+  useEffect(() => {
+    if (wasPaired.current && !paired) setFiles([]);
+    wasPaired.current = paired;
+  }, [paired]);
+  // A different computer may have saved a delivery just before iOS ended the app.
+  const restored = useSyncExternalStore(
+    (listener) => {
+      const stops = files.length
+        ? machines
+            .filter(({ drafts }) => !drafts.loaded())
+            .map(({ drafts }) => drafts.subscribe(listener))
+        : [];
+      return () => stops.forEach((stop) => stop());
+    },
+    () => !files.length || machines.every(({ drafts }) => drafts.loaded()),
+  );
+  // Drafts that can't be read must not hold the file back for good.
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    if (restored) return;
+    const timer = setTimeout(() => setWaited(true), 3_000);
+    return () => clearTimeout(timer);
+  }, [restored]);
+  const settled = restored || waited;
+  const held = useMemo(
+    () =>
+      settled
+        ? files.filter(
+            ({ opened }) => opened && machines.some(({ drafts }) => drafts.storedFile(opened)),
+          )
+        : [],
+    [settled, files, machines],
+  );
+  const openedFile = settled && !held.length ? (files[0] ?? null) : null;
+  useEffect(() => {
+    if (!held.length) return;
+    for (const file of held) base.pickers.remove(file.uri);
+    setFiles((before) => before.filter((each) => !held.includes(each)));
+  }, [held, base]);
   useEffect(
     () =>
       base.opened?.((file) =>
