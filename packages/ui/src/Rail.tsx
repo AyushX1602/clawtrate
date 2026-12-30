@@ -3516,7 +3516,7 @@ export const Rail = memo(function Rail({
   const waiting = needs.length > 0 || joins.length > 0 || computerAsk !== null;
   const [needsAsked, setNeedsAsked] = useState(false);
   const openWaiting = useEffectEvent(() => {
-    if (visit || !onShowWaiting()) return;
+    if (!onShowWaiting()) return;
     setMenu(null);
     setQuery(null);
     if (allBots.open) allBots.close();
@@ -3528,10 +3528,11 @@ export const Rail = memo(function Rail({
   }, [needsAsked]);
   useEffect(() => {
     const delivery = heldLink.link;
-    if (delivery?.status !== "waiting" || (!waiting && pending)) return;
+    // Keep a summary pressed during a switch until the chosen computer is in front.
+    if (delivery?.status !== "waiting" || visit || (!waiting && pending)) return;
     heldLink.done(delivery.id);
     if (waiting) openWaiting();
-  }, [heldLink, waiting, pending]);
+  }, [heldLink, waiting, pending, visit]);
 
   // Found in Search on another computer (#7325): opened as a press on its row is.
   const openFound = useEffectEvent(({ homeId, botId, key }: FoundAway) => {
