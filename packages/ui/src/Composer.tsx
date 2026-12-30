@@ -2697,7 +2697,7 @@ export function Composer({
       onAnnounce(TEAM_CHAT_WORDS.stoppingSaid(teamName));
       void bridge.send({ type: "stopBotTeam", key: taskKey }).catch((error: unknown) =>
         onNotice({
-          title: TEAM_CHAT_WORDS.notStopped(teamName),
+          title: TEAM_CHAT_WORDS.notStopped(teamName, error),
           reason: error instanceof Error ? error.message : String(error),
         }),
       );

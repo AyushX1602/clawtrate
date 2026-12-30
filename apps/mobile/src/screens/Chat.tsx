@@ -3887,7 +3887,7 @@ export function Chat({
                   void send(stop.command).catch((error) => {
                     if (stop.command.type === "stopBotTeam")
                       Alert.alert(
-                        redact(TEAM_CHAT_WORDS.notStopped(team?.name ?? title)),
+                        redact(TEAM_CHAT_WORDS.notStopped(team?.name ?? title, error)),
                         refusalWords(error, redact),
                       );
                   }),
