@@ -1515,6 +1515,7 @@ export const Rail = memo(function Rail({
   // One whose session ended isn't offline: no retry works, and its card or page connects it again.
   const offlineHomes = botHomes?.filter((home) => !home.connected && !home.ended) ?? [];
   const {
+    pointing,
     atList,
     holdHomes,
     offlineRows,
@@ -3999,9 +4000,14 @@ export const Rail = memo(function Rail({
               open={needs}
               on={allowedOn(connection)}
               asked={needsAsked}
+              pointing={pointing}
+              dragging={drag !== null}
               onOpen={(id, key, home) => {
                 if (!home) return openTask(id, key);
-                const bot = [...homes].find(([each, at]) => at === home && each.id === id)?.[0];
+                // By id: a row held in its place still has its computer as it was drawn (#7423).
+                const bot = [...homes].find(
+                  ([each, at]) => at.id === home.id && each.id === id,
+                )?.[0];
                 const task = home.tasksByBot[id]?.find((each) => each.key === key);
                 if (bot && task) request(bot, { task });
               }}
