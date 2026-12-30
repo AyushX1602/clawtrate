@@ -1908,6 +1908,8 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
 export type ImportResult = {
   id: string;
   status: "running" | "done" | "failed" | "stopped";
+  /** The engine never makes a bot again that `importStart` calls `existing`; an older one may. */
+  leavesRemoved?: true;
   bots: {
     source: string;
     botId: string | null;
