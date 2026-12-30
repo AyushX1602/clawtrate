@@ -1782,6 +1782,7 @@ const connection = object<ConnectionState>()({
   macTaskAccess: FLAG,
   virtualScreen: FLAG,
   googleAccounts: FLAG,
+  wordsRemoved: NUMBER,
   phoneCodes: FLAG,
   calls: FLAG,
   briefs: FLAG,
