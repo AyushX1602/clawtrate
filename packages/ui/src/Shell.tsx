@@ -3867,8 +3867,7 @@ export function Shell({
               agents={engineAgents}
               accounts={state.accounts.accounts}
               limits={firstRunOn ? state.usage?.limits : undefined}
-              firstAccounts={
-                firstRunOn &&
+              setupAccounts={
                 state.accounts.status === "ready" &&
                 state.accounts.modelsStatus === "ready" &&
                 accountRead &&
