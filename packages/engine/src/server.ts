@@ -1425,6 +1425,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       apps,
       removedAppsWithoutBot,
       widgets,
+      lastEndedImportId,
       ...shared
     } = shell;
     const managing = seesMachines(connection);
@@ -1540,6 +1541,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ),
           viewer,
         ),
+        ...(managing && doesOwners(viewer.standing) && lastEndedImportId && { lastEndedImportId }),
         ...(seesAccounts(connection) && accounts && { connections: accounts }),
         ...(connection.apps &&
           apps && {
