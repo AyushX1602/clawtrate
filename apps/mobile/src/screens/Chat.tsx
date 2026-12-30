@@ -261,6 +261,7 @@ import { changesHere, modelChanges } from "../presentation/task-model.ts";
 import type { Attachment } from "../task-files.ts";
 import { Exchange } from "./Exchange.tsx";
 import { TaskInfo } from "./TaskInfo.tsx";
+import { watchMachine } from "../engine.ts";
 import { useRuntime } from "../runtime.ts";
 import { accessibilitySize, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadHere } from "../presentation/bot-files.ts";
@@ -1030,7 +1031,7 @@ function BotRequests({
 }) {
   const { send, redact, client } = useRuntime();
   const { taskKey: key, botId } = part.ask;
-  const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+  const state = useSyncExternalStore(watchMachine(client.store), client.store.get);
   const { connection } = state;
   const bot = state.bots.find((bot) => bot.id === botId);
   const task = listedTask(state, botId, key);
