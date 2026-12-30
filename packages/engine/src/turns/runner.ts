@@ -117,7 +117,7 @@ import {
   type SeenSkill,
   type SkillMarks,
 } from "../bots/learned.ts";
-import { givenFilesRead } from "../bots/references.ts";
+import { givenFilesRead, type GivenReference } from "../bots/references.ts";
 import {
   AGENT_NAMES,
   CHOICE_NEEDED_LINE,
@@ -199,7 +199,6 @@ import {
   REMOTE_TURNS_OFF,
   RulesNotHeldThereError,
   SENT_TOO_MUCH,
-  NO_FILES_THERE,
   type MachineHub,
 } from "../remote.ts";
 
@@ -466,6 +465,8 @@ export interface BotSetup {
   readonly instructions: string;
   /** That text in its labelled parts, when the resolver gives them. */
   readonly parts?: readonly ContextPart[];
+  /** Checked where the session opens. A change here opens a new session there (`keyOf`). */
+  readonly remoteReferences?: readonly GivenReference[];
   /**
    * On Codex, the bot's `AGENTS.md` where its program loads it itself, not in that text: it does
    * so only as a conversation begins, so the engine reads it too, to tell one of a change.
@@ -2635,13 +2636,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    */
   const carry = async (turn: Running, held: Held, message: Message) => {
     if (files === undefined || message.files.length === 0) return [];
-    // Files between bots on two computers go nowhere yet (`tools/message-bot.ts`).
-    if (message.fromBot !== null && message.checkInId === null) throw new LineError(NO_FILES_THERE);
+    const fromBot = message.fromBot !== null && message.fromBot !== held.botId;
     const moved = (turn.carrying = new AbortController());
     try {
       const ids = message.files.map((file) => file.id);
       const ends = AbortSignal.any([turn.opening.signal, moved.signal]);
-      return await machines!.carry(held.session, files.stored(turn.taskId, ids), ends);
+      return await machines!.carry(held.session, files.stored(turn.taskId, ids), ends, fromBot);
     } catch (error) {
       if (turn.ended || turn.stopRequested) return undefined;
       if (closing) throw new EngineClosingError();
@@ -4135,6 +4135,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         botId: task.botId,
         agent: bot.agent,
         subscription: bound,
+        ...(bot.remoteReferences !== undefined && { references: bot.remoteReferences }),
       });
       if (adapter === undefined) return;
       // Its subscription's sign-in is that machine's: nothing of one here goes with it.
