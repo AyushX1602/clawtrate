@@ -243,9 +243,9 @@ vi.mock("../src/runtime.ts", async () => ({
         ? runtime
         : {
             client,
+            drafts,
             ...(client.store.get().connection.engine && {
               engine: true,
-              drafts,
               work,
               redactExcerpt: (s: string) => s,
               arrangements: { get: () => null },
@@ -2479,6 +2479,24 @@ describe("F-207: a tapped notification", () => {
     expect(shown(root, "DeleteBotSheet")).toBe(sheet);
     await act(async () => sheet.props.onClose());
     expect(shown(root, "Chat").props.name).toBe(first.key);
+  });
+
+  it("#8387: New bot on the stack reopens the paired computer's draft in a fresh runtime", async () => {
+    const storage = memoryStorage();
+    const launch = async () => {
+      const machines = createStore<readonly Runtime[]>([]);
+      const phone = pair(machines, 1);
+      phone.drafts = createDrafts(storage);
+      native.base = phone;
+      machines.set([phone]);
+      const tree = await draw();
+      await press(shown(tree.root, "Home"), "onNewBot");
+      return { tree, sheet: shown(tree.root, "NewBotSheet").props.draftState };
+    };
+    const { tree, sheet } = await launch();
+    await act(async () => sheet.patch({ name: "Ada" }));
+    await act(async () => tree.unmount());
+    expect((await launch()).sheet.draft.name).toBe("Ada");
   });
 
   it("closes New bot without losing its draft", async () => {

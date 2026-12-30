@@ -417,7 +417,7 @@ function Screens({
     setupAsks.reconcile();
     return client.store.subscribe(setupAsks.reconcile);
   }, [client, setupAsks]);
-  const botDraft = useNewBotDraft(state.connection.gatewayId);
+  const botDraft = useNewBotDraft(state.connection, runtime);
   const verticalBar = useVerticalBar();
   // On iPhone Duo, Settings covers the whole window and keeps the Duo's own layout.
   const settingsOnStack = shape?.hasHinge !== true;
