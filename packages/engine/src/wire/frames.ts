@@ -4009,6 +4009,13 @@ export interface ShellTask extends Task {
    */
   cutOff?: true;
   /**
+   * How its last run ended, where its `status` doesn't say: `time-limit`, the engine stopped it at
+   * the turn limit, while it is `stopped`, or its `lastRun` is `failed`; `handed-on`, it only
+   * started the task that does the work (`start_task`), while it is `done`, or its `lastRun` is
+   * `finished`. An app from before it ignores it.
+   */
+  endedAs?: "time-limit" | "handed-on";
+  /**
    * While it is `failed` on a plan's limit and that run's message waits to go again at the reset
    * (the turn's `retry` is `scheduled`). An app from before it shows the task as failed.
    */
@@ -4023,8 +4030,9 @@ export interface ShellTask extends Task {
   notTriedAgain?: { turnId: string; at: number; moved?: true };
   /**
    * With `openRequests` in it: how its last run ended, which its `status` can't say while an earlier
-   * run's request keeps it waiting. Absent for a stopped run. `asks`: a request of its own is open.
-   * An app from before it ignores it.
+   * run's request keeps it waiting. Absent for a run a person stopped; one the turn limit stopped is
+   * `failed`, with `endedAs`. `asks`: a request of its own is open. An app from before it ignores
+   * it.
    */
   lastRun?: { turnId: string; status: "finished" | "failed"; asks?: true };
   /**
@@ -4128,7 +4136,7 @@ export interface ShellRoutineRun {
   /** Its check-in's id. */
   id: string;
   endedAt: number;
-  /** It failed; absent when it finished. */
+  /** It failed, or the engine stopped it at the turn limit; absent when it finished. */
   failed?: true;
   /** The routine writes the person a brief. */
   brief?: true;
