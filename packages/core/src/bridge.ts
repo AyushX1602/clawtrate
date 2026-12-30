@@ -2265,12 +2265,20 @@ export type BridgeCommand =
    * Changes its records, all of `ops` or none. `writeId` is the command's own: sent again under the
    * same one, with the same `ops`, it lands once.
    */
-  | { type: "writeApp"; appId: string; writeId: string; ops: AppOp[]; stamp: GatewayStamp }
+  | {
+      type: "writeApp";
+      appId: string;
+      writeId: string;
+      pairingId?: string | null;
+      ops: AppOp[];
+      stamp: GatewayStamp;
+    }
   /** Sets the whole of `AppDetail.values`; the last one wins. `writeId` as for `writeApp`. */
   | {
       type: "setAppValues";
       appId: string;
       writeId: string;
+      pairingId?: string | null;
       values: PageValues;
       stamp: GatewayStamp;
     }
@@ -4536,6 +4544,10 @@ function deviceIdOf(value: unknown): string {
   if (typeof value !== "string" || value.length === 0 || value.length > MAX_ID_CHARS)
     throw new Error("Invalid device.");
   return value;
+}
+
+function appPairing(value: unknown) {
+  return value === undefined ? {} : { pairingId: value === null ? null : deviceIdOf(value) };
 }
 
 function copyOriginOf(value: unknown): { source?: CopyOrigin } {
@@ -7183,6 +7195,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         appId: id(command.appId, "app"),
         writeId: id(command.writeId, "write"),
+        ...appPairing(command.pairingId),
         ops,
         stamp: gatewayStampOf(command.stamp),
       };
@@ -7192,6 +7205,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         appId: id(command.appId, "app"),
         writeId: id(command.writeId, "write"),
+        ...appPairing(command.pairingId),
         values: givenValues(command.values),
         stamp: gatewayStampOf(command.stamp),
       };
