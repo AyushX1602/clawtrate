@@ -5874,3 +5874,10 @@ function name(value: unknown): string {
 function bad(message: string): never {
   throw new MalformedFrameError(message);
 }
+
+export {
+  parseSettingAddress,
+  settingAddress,
+  SETTING_LABELS,
+  type SettingLink,
+} from "./setting-link.ts";
