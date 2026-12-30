@@ -170,6 +170,7 @@ import {
   menuBarOf,
   quitAsker,
   restartQuestion,
+  type PageEdits,
   type QuitDialog,
   stoppedBotIds,
   worksWithoutWindow,
@@ -435,6 +436,7 @@ let committedPage: {
   /** What a restart would lose of it: no update installs by itself (`IdleFacts.unsent`). */
   unsent: boolean | number;
   entries?: number;
+  edits?: PageEdits;
   /** The words of it that a quit loses, by the keys the page holds them under (`lostWords`). */
   lost: string[];
 } | null = null;
@@ -475,6 +477,7 @@ function trackPage(contents: WebContents): void {
     if (committedPage?.contents === contents) {
       committedPage.lost = [];
       committedPage.entries = 0;
+      delete committedPage.edits;
     }
     gone();
   });
@@ -1358,6 +1361,7 @@ const pageHere = () =>
     : null;
 /** What a restart would lose of the window, as its page last said (`IdleFacts.unsent`). */
 const unsentHere = () => pageHere()?.unsent ?? false;
+const pageEdits = () => pageHere()?.edits ?? { pages: 0, files: 0 };
 
 /** Quits with nothing more asked: what would end was asked about, or found free, before. */
 function quitNow(): void {
@@ -1657,8 +1661,9 @@ async function startInterface(): Promise<void> {
         seen,
         restartQuestion(
           () => thisMac?.state ?? null,
-          () => confirmQuit(true),
+          (edits) => confirmQuit(true, edits),
           askQuit.losses,
+          pageEdits,
         ),
       ),
     ),
@@ -2316,13 +2321,26 @@ async function startInterface(): Promise<void> {
   ipcMain.on("clawtrate:app-setting:answer", (event, id: unknown, answer: unknown) => {
     if (fromAppPage(event)) pageSettingsHere.answered(id, answer);
   });
-  ipcMain.on("clawtrate:unsent", (event, unsent: unknown, lost: unknown, entries: unknown) => {
-    if (process.platform !== "darwin" || !fromAppPage(event) || !committedPage) return;
-    committedPage.entries =
-      typeof entries === "number" && Number.isSafeInteger(entries) && entries > 0 ? entries : 0;
-    committedPage.unsent = typeof unsent === "number" ? unsent : unsent === true;
-    committedPage.lost = Array.isArray(lost) ? lost.filter((key) => typeof key === "string") : [];
-  });
+  ipcMain.on(
+    "clawtrate:unsent",
+    (event, unsent: unknown, lost: unknown, entries: unknown, edits: unknown) => {
+      if (process.platform !== "darwin" || !fromAppPage(event) || !committedPage) return;
+      const count = (n: unknown) =>
+        typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : 0;
+      committedPage.entries = count(entries);
+      const report = edits && typeof edits === "object" ? edits : {};
+      committedPage.edits = {
+        pages: "pages" in report ? count(report.pages) : 0,
+        files: "files" in report ? count(report.files) : 0,
+        marks:
+          "marks" in report && Array.isArray(report.marks)
+            ? report.marks.filter((mark) => typeof mark === "string" && mark.length === 36)
+            : [],
+      };
+      committedPage.unsent = typeof unsent === "number" ? unsent : unsent === true;
+      committedPage.lost = Array.isArray(lost) ? lost.filter((key) => typeof key === "string") : [];
+    },
+  );
   // This only leaves a real key with the focused page. It cannot send input by itself.
   ipcMain.on("clawtrate:computer-keys", (event, focused: unknown) => {
     if (process.platform !== "win32" || !fromAppPage(event) || !committedPage) return;
@@ -2696,6 +2714,7 @@ const askQuit = quitAsker({
     background: inBackground(),
     lost: lostWords(pageHere()?.lost ?? [], engine?.client.state ?? null),
     entries: pageHere()?.entries ?? 0,
+    edits: pageEdits(),
   }),
   show: showQuit,
   caughtUp: () => {
@@ -2714,9 +2733,9 @@ const askQuit = quitAsker({
 });
 
 /** `update`: Restart to Update asks, which comes back by itself. */
-function confirmQuit(update = false): "keep" | "stop" | "cancel" | undefined {
+function confirmQuit(update = false, edits?: PageEdits): "keep" | "stop" | "cancel" | undefined {
   if (process.platform !== "darwin" || endingSession) return;
-  const choice = askQuit(update);
+  const choice = askQuit(update, edits);
   if (choice === "keep") window?.close();
   return choice;
 }

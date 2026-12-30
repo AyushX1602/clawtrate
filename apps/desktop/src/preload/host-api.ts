@@ -23,6 +23,7 @@ import type {
   SpeechSource,
   WorkFilePlace,
 } from "@clawtrate/core";
+import type { PageEdits } from "../page-edits.ts";
 import type { MenuShortcut } from "../main/application-menu.ts";
 import type { desktopCall } from "./call.ts";
 
@@ -46,7 +47,12 @@ export type DesktopHostApi = {
    * passages and recordings not yet sent, or since when words stand in a field that keeps them
    * nowhere. A Mac's only: absent on other systems.
    */
-  setUnsent?(unsent: boolean | number, lost: readonly string[], entries: number): void;
+  setUnsent?(
+    unsent: boolean | number,
+    lost: readonly string[],
+    entries: number,
+    edits: PageEdits,
+  ): void;
   /** The page changed what it keeps in its storage, such as a draft: it goes to the disk soon. */
   storageWritten(atOnce: boolean): void;
   /** The second copy of its unsent messages and themes (`draft-copy.ts` in packages/ui). */

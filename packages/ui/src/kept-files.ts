@@ -80,7 +80,11 @@ export const savingFile = (file: Attached, from: Pick<ClawtrateBridge, "info"> |
 /** Tells what a restart holds back for, and loses, of a draft's files (`holdFiles`). */
 export const holdFilesOf = (key: string, files: readonly Attached[]) => {
   const here = files.filter(isHere);
-  holdFiles(key, here.length, here.filter(isOnlyHere).length);
+  holdFiles(
+    key,
+    here.length,
+    here.filter(isOnlyHere).map((file) => file.key),
+  );
 };
 /** The ids of those the host holds for this window. */
 export const heldIds = (files: readonly Attached[]): string[] =>
