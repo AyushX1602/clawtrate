@@ -59,6 +59,8 @@ import {
   writeReadingWidth,
 } from "./panel-width.ts";
 import { ReadingContext } from "./work/reading.ts";
+import { macTarget } from "./work/mac-watch.ts";
+import { MacViewing } from "./work/MacViewing.tsx";
 import { EDGE_WIDTHS, PanelEdge, RailEdge } from "./RailEdge.tsx";
 import {
   RAIL_PICTURES,
@@ -1445,7 +1447,9 @@ export function Shell({
 
   // A selected chat may be behind Settings or a dialog. Reading, the Dock and notifications
   // all go by the conversation the person can actually see.
-  const chatCovered = useChatCovered() || dialogShown || drawerOpen || wideShown;
+  const modalCover = useChatCovered() || dialogShown;
+  const chatCovered = modalCover || drawerOpen || wideShown;
+  const paneSeen = windowShown && !settingsShown && !(onePane && view === "list");
   const paneVisible = windowShown && !inert && !settingsShown && !chatCovered;
   const showingBot = botOnScreen({
     botId: bot?.id ?? null,
@@ -3722,6 +3726,12 @@ export function Shell({
               </ReadingContext.Provider>
             </PanelBoundary>
           )}
+          {/* After what shows the small picture: its full view opens over the whole window. */}
+          <MacViewing
+            target={macTarget(state.connection, bot, task)}
+            chatSeen={paneSeen && !chatCovered}
+            tabSeen={paneSeen && !modalCover}
+          />
         </div>
         {shortcuts && (
           <ShortcutList
