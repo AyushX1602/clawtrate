@@ -106,6 +106,8 @@ export function SkillsSection({
   const bridge = useBridge();
   const [skills, setSkills] = useState<BotSkills | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [undoError, setUndoError] = useState<{ skill: RemovedSkill; text: string } | null>(null);
+  const retry = undoError?.skill === removed ? undoError : null;
   const [undoing, setUndoing] = useState(false);
   const [reads, setReads] = useState(0);
   useEffect(() => {
@@ -122,7 +124,7 @@ export function SkillsSection({
   const undo = async (skill: RemovedSkill) => {
     setUndoing(true);
     onUndo();
-    setError(null);
+    setUndoError(null);
     try {
       await bridge.invoke({
         type: "restoreBotSkill",
@@ -133,7 +135,7 @@ export function SkillsSection({
       announce(`${skill.name} is back`);
       onUndone();
     } catch (failure) {
-      setError(message(failure));
+      setUndoError({ skill, text: message(failure) });
     } finally {
       setUndoing(false);
     }
@@ -231,16 +233,22 @@ export function SkillsSection({
           </p>
         ))}
       {removed && (
-        <p className="b-hint b-skill-removed" role="status">
+        <p
+          className={retry ? "b-field-error" : "b-hint b-skill-removed"}
+          role={retry ? "alert" : "status"}
+        >
           {`Removed ${nameInWords(removed.name)}. It's in ${name}'s archive.`}{" "}
+          {retry && `${retry.text} `}
           <button
             type="button"
             className="button"
             data-size="sm"
-            disabled={!admin || undoing}
+            disabled={
+              !admin || undoing || removed.on !== connection.gatewayId || removed.botId !== botId
+            }
             onClick={() => void undo(removed)}
           >
-            Undo
+            {retry ? "Try again" : "Undo"}
           </button>
         </p>
       )}
