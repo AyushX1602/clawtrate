@@ -2168,6 +2168,7 @@ export type EngineLine =
   | {
       kind: "routine-changed";
       checkInId: string;
+      changeId?: string;
       messageId: string;
       name: string;
       change: "paused" | "resumed" | "schedule" | "message" | "removed";
