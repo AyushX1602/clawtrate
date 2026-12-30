@@ -1464,6 +1464,7 @@ function Screens({
         <Search
           besideChat
           state={state}
+          seen={seen}
           kept={keptBot}
           now={now}
           covered={false}
@@ -1661,6 +1662,7 @@ function Screens({
                   (focused) => (
                     <Search
                       state={state}
+                      seen={seen}
                       kept={keptBot}
                       now={now}
                       besideChat={split}
