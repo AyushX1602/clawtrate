@@ -29,6 +29,7 @@ import {
   NOT_SET_UP,
   ownSignedOut,
   PLAN_SERVICES,
+  planUsedUp,
   PROVIDER_ROW_WORDS as R,
   stateWord,
   uncheckedLine,
@@ -495,15 +496,13 @@ export const onOtherProvider = (model: string | null | undefined): boolean =>
 
 /**
  * Whether nothing known keeps a run from starting on `account`: not used up (out with no reset
- * time, or one still after `now`), not signed out and no moved folder. An added one is signed out
+ * time, or one still after `now`, or a limit of its plan last read as full), not signed out and no moved folder. An added one is signed out
  * when its own look confirms it, or found its program missing.
  */
 export function canStartOn(account: GatewayAccount, now: number): boolean {
-  const usedUp =
-    account.out !== undefined && (account.out.until === null || account.out.until > now);
   return (
     !account.namesNoPaidPlan &&
-    !usedUp &&
+    !planUsedUp(account, now) &&
     !signedOut(account) &&
     !ownSignedOut(account) &&
     !account.homeChanged
