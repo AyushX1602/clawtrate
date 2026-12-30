@@ -169,7 +169,14 @@ import {
 import { Markdown } from "../components/Markdown.tsx";
 import { sentThreadLinks } from "../markdown.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
-import { createFileLinks, FileLinksContext, ShowPageContext } from "../file-links.ts";
+import {
+  AppFieldContext,
+  type AppField,
+  type AppFieldReport,
+  createFileLinks,
+  FileLinksContext,
+  ShowPageContext,
+} from "../file-links.ts";
 import {
   HeldMessage,
   OutboxQuote,
@@ -2006,6 +2013,20 @@ export function Chat({
   // text size it is taller than the chat, so a reader inside it is always beside one of them.
   const lastRow = rows.findLast((row) => row.kind !== "run-line");
   const choicesCard = shownCard ?? (lastRow?.kind === "turn-error" ? rowKey(lastRow) : null);
+  const [appField, setAppField] = useState<AppField | null>(null);
+  const reportAppField = useCallback((report: AppFieldReport) => {
+    setAppField((field) => {
+      // A redraw can move the field, but only another tap can resume following after a drag.
+      if ("tapped" in report && report.tapped) return report;
+      if (report.page !== field?.page) return field;
+      if ("blur" in report) return null;
+      return "layout" in report ? { ...field } : report;
+    });
+  }, []);
+  const followedAtShow = useRef<number | null>(null);
+  const beforeApp = useRef<{ y: number; place: ReadingPlace | null; following: boolean } | null>(
+    null,
+  );
   // The reader's drags: one after the move to the card was queued cancels it.
   const drags = useRef(0);
   // While the reader's finger or its momentum moves the list.
@@ -2013,8 +2034,13 @@ export function Chat({
   useLayoutEffect(
     () => () => {
       if (!places || !drags.current) return;
-      if (following.current) places.delete(task.key);
-      else places.set(task.key, place.current ?? { key: TRANSCRIPT_START, into: 0, height: 0 });
+      const saved = beforeApp.current;
+      if (saved?.following ?? following.current) places.delete(task.key);
+      else
+        places.set(
+          task.key,
+          (saved ? saved.place : place.current) ?? { key: TRANSCRIPT_START, into: 0, height: 0 },
+        );
     },
     [places, task.key],
   );
@@ -2030,8 +2056,14 @@ export function Chat({
     anchor: string;
     first: string;
   } | null>(null);
+  const leaveAppField = () => {
+    followedAtShow.current = null;
+    beforeApp.current = null;
+    setAppField(null);
+  };
   const cancelJump = () => {
     setPendingQuote(null);
+    leaveAppField();
     rewrap.current.place = null;
     target.current = null;
     reached.current = null;
@@ -2348,6 +2380,7 @@ export function Chat({
       return;
     }
     setQuoteStatus(null);
+    leaveAppField();
     rewrap.current.place = null;
     const top = scrollY.current + readingTop;
     const row = laidOut().find((box) => box.y + box.height > top) ?? {
@@ -2373,6 +2406,7 @@ export function Chat({
   // message.
   const showPage = useRef((_page: string, _title: string) => {});
   showPage.current = (page, title) => {
+    leaveAppField();
     rewrap.current.place = null;
     target.current = { page, said: title };
     bringTarget();
@@ -2427,6 +2461,56 @@ export function Chat({
       scrollY.current = y;
     });
   };
+  // WebKit knows the field's place in its page, but only the list knows what the keyboard covers.
+  const jumpShown = hasMessages && !atEnd && !cardOnScreen && !transcriptFits && quoteBack === null;
+  const pillHeight = jumpShown || quoteBack ? jumpHeight + JUMP_BOTTOM : 0;
+  useLayoutEffect(() => {
+    const page = appField?.page.current;
+    const list = scroller.current?.getNativeScrollRef() as ComponentRef<typeof View> | undefined;
+    if (!appField || !page || !list || !keyboardInset || obscured) return;
+    let current = true;
+    const reveal = () =>
+      list.measureInWindow((_x, listY, _w, height) => {
+        page.measureInWindow((_px, pageY, _pw, pageHeight) => {
+          if (!current || moving.current || appField.bottom > pageHeight || height <= keyboardInset)
+            return;
+          const scroll = scrollY.current;
+          const view = height - keyboardInset - pillHeight;
+          const fieldHeight = appField.bottom - appField.top;
+          const y = revealOffset(
+            { y: scroll + pageY - listY + appField.top, height: fieldHeight },
+            {
+              scrollY: scroll,
+              view,
+              content: extent.current.content - pillHeight,
+              band: readingTop,
+              gap: Math.max(0, Math.min(S["space-2"], (view - readingTop - fieldHeight) / 2)),
+            },
+          );
+          beforeApp.current ??= {
+            y: scroll,
+            place: place.current,
+            following: followedAtShow.current === drags.current || following.current,
+          };
+          if (Math.abs(y - scroll) < 1) return;
+          void scroller.current?.scrollToOffset({ offset: y, animated: false });
+        });
+      });
+    if (Keyboard.isVisible()) reveal();
+    const shown = Keyboard.addListener("keyboardDidShow", reveal);
+    return () => {
+      current = false;
+      shown.remove();
+    };
+  }, [appField, keyboardInset, viewHeight, readingTop, pillHeight, obscured]);
+  const restoreApp = useEffectEvent(() => {
+    const saved = beforeApp.current;
+    leaveAppField();
+    if (!saved) return;
+    if (saved.following) void scroller.current?.scrollToEnd({ animated: false });
+    else if (!saved.place || !restore(saved.place))
+      void scroller.current?.scrollToOffset({ offset: saved.y, animated: false });
+  });
   // A card's own-answer field with the focus: once the keyboard takes room, it stays above it.
   const field = useRef<FieldRow | null>(null);
   const revealField = () => {
@@ -2500,12 +2584,15 @@ export function Chat({
     let followed: number | null = null;
     const rising = Keyboard.addListener("keyboardWillShow", () => {
       followed = following.current && !moving.current ? drags.current : null;
+      followedAtShow.current = followed;
     });
     const shown = Keyboard.addListener("keyboardDidShow", () => {
       revealNow.current(followed === drags.current);
       followed = null;
     });
+    const hidden = Keyboard.addListener("keyboardDidHide", restoreApp);
     return () => {
+      hidden.remove();
       rising.remove();
       shown.remove();
     };
@@ -3546,6 +3633,7 @@ export function Chat({
               extent.current.content = height;
               setTranscriptFits(height <= extent.current.view - keyboardInset);
               resize("content", width);
+              if (appField) reportAppField({ page: appField.page, layout: true });
               // A held event isn't followed, so content that comes in below it shows
               // Jump to latest, however near the end the hold left the reader.
               const held = openedEvent.current;
@@ -3609,7 +3697,7 @@ export function Chat({
           />
         </View>
         {/* Beside the card the run waits on, the pill only says so again, over its choices (#3222). */}
-        {hasMessages && !atEnd && !cardOnScreen && !transcriptFits && quoteBack === null && (
+        {jumpShown && (
           <JumpToLatest
             phrase={running?.kind === "running" ? running.text : null}
             onPress={toEnd}
@@ -3842,7 +3930,9 @@ export function Chat({
     <FileLinksContext.Provider value={fileLinks}>
       <ShowPageContext.Provider value={pageShower}>
         <OpenExchange.Provider value={canShowInfo ? setInfo : null}>
-          <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
+          <AppFieldContext.Provider value={reportAppField}>
+            <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
+          </AppFieldContext.Provider>
         </OpenExchange.Provider>
       </ShowPageContext.Provider>
     </FileLinksContext.Provider>
