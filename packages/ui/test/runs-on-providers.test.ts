@@ -136,7 +136,7 @@ const SHELL = {
           { id: "five_hour", usedPercent: 38, resetsAt: at(134 * MIN) },
           { id: "seven_day", usedPercent: 29, resetsAt: at(3 * 24 * 60 * MIN) },
         ],
-        seenAt: 1,
+        seenAt: NOW,
       },
       true,
     ),
@@ -144,7 +144,7 @@ const SHELL = {
     sub("work", "claude", "Work", {
       windows: [{ id: "five_hour", usedPercent: 6 }],
       plan: "team",
-      seenAt: 1,
+      seenAt: NOW,
     }),
     sub(
       "side",
@@ -153,7 +153,7 @@ const SHELL = {
       {
         windows: [{ id: "primary", usedPercent: 88, resetsAt: at(38 * MIN), windowMinutes: 300 }],
         plan: "plus",
-        seenAt: 1,
+        seenAt: NOW,
       },
       true,
     ),
