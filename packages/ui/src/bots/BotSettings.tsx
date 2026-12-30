@@ -1494,7 +1494,10 @@ function ComputerSwitch({
   const state = useClawtrateState();
   const openSettings = useContext(OpenSettings);
   const tasks = macTasks([bot], state.tasksByBot).length;
-  const asks = bot.canUseMac ? null : asksForMac(tasks, state.connection.macTaskAccess === true);
+  // On, it never asks, in any of its chats and routines: the switch's name alone doesn't say so.
+  const how = bot.canUseMac
+    ? computerUseWords.allowed
+    : asksForMac(tasks, state.connection.macTaskAccess === true);
   return (
     <>
       <FastSwitch
@@ -1503,7 +1506,7 @@ function ComputerSwitch({
         label={`Can use ${name}`}
         on={bot.canUseMac === true}
         disabled={busy}
-        line={line(bot.id) ?? level.line ?? asks}
+        line={line(bot.id) ?? level.line ?? how}
         onSwitch={(on) => {
           level.clear();
           const done = () => announce(on ? "Mac access on" : "Mac access off");
