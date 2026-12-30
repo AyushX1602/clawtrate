@@ -558,7 +558,7 @@ type TaskActions = {
   /** The tasks whose name is being made again ("Regenerate name"). */
   naming: ReadonlySet<string>;
   onRename: (task: Task) => void;
-  commitRename: (task: Task, label: string) => Promise<void>;
+  commitRename: (task: Task, label: string, seen: string) => Promise<void>;
   /** `back`: its row takes the keyboard. */
   endRename: (task: Task, back: boolean) => void;
   /** The tasks whose settle is on its way: each row fades as it leaves. */
@@ -988,7 +988,7 @@ function TaskRows({
       return (
         <RenameField
           task={task}
-          onCommit={(label) => local.commitRename(task, label)}
+          onCommit={(label, seen) => local.commitRename(task, label, seen)}
           onDone={(back) => local.endRename(task, back)}
         />
       );
@@ -2120,10 +2120,11 @@ export const Rail = memo(function Rail({
           setTip(null);
           setRenaming({ key: task.key, shown: listedOn() });
         },
-        commitRename: async (task, label) => {
+        commitRename: async (task, label, seen) => {
           await bridge.invoke({
             type: "renameTask",
             key: task.key,
+            seen,
             label,
             stamp: await screenStamp(bridge, renaming?.shown ?? listedOn()),
           });
@@ -2919,6 +2920,7 @@ export const Rail = memo(function Rail({
               onSelect: () => {
                 const trigger = menu?.trigger ?? null;
                 setMenu(null);
+                let seen = only.title;
                 setDialog({
                   botId: bot.id,
                   title: `Rename “${only.title}”`,
@@ -2926,9 +2928,19 @@ export const Rail = memo(function Rail({
                   confirm: { label: "Rename" },
                   field: { label: "Name", placeholder: only.title, maxLength: 512 },
                   onConfirm: async (label) => {
+                    const current = bridge
+                      .getState()
+                      .tasksByBot[bot.id]?.find((row) => row.key === only.key);
+                    if (current && current.title !== seen && label.trim() !== current.title) {
+                      seen = current.title;
+                      throw new Error(
+                        `The name changed to “${seen}”. Press Rename again to use your name.`,
+                      );
+                    }
                     await bridge.invoke({
                       type: "renameTask",
                       key: only.key,
+                      seen,
                       label,
                       stamp: await screenStamp(bridge, listedOn()),
                     });
