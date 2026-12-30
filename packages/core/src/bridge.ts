@@ -2393,6 +2393,7 @@ export type BridgeCommand =
    */
   | {
       type: "duplicateBot";
+      worksOn?: string;
       botId: string;
       source?: CopyOrigin;
       /** With the connection it was read on: a press after a reconnect sends nothing. */
@@ -7540,6 +7541,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const copy = command.copy.map((each) => oneOf(each, COPY_ITEMS, "copy"));
       return {
         type: "duplicateBot",
+        ...(command.worksOn === undefined ? {} : { worksOn: id(command.worksOn, "machine") }),
         botId: botId(command.botId),
         ...copyOriginOf(command.source),
         stamp: readStampOf(command.stamp),

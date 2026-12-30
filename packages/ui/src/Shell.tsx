@@ -3343,7 +3343,7 @@ export function Shell({
           onExportBot={(each) => setExporting(selectedForCopy(each, state.connection.gatewayId))}
           onImportBot={makesHere ? () => setImporting(true) : null}
           importReason={importUnavailable(copyOffer(state.connection), state.connection)}
-          duplicateReason={(each) => duplicateReason(each, state.connection)}
+          duplicateReason={(each) => duplicateReason(each, state.connection, state.workMachines)}
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
           routinesOpen={routinesOpen}

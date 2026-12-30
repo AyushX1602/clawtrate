@@ -3864,7 +3864,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const stuck = async (turn: Running, sent: SentFor): Promise<boolean> => {
     if (cantRunAsSent(turn, sent) === "unchecked") {
       if (sent.worksOn === null) await options.signIns?.lookAt(sent.subscription);
-      else await machines?.look?.(sent.worksOn, true);
+      else await machines?.look?.(sent.worksOn, "first");
       if (closing) throw new EngineClosingError();
     }
     return cantRunAsSent(turn, sent) !== false;
@@ -3976,7 +3976,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           );
         })
       ) {
-        await machines.look(machine, true);
+        await machines.look(machine, "first");
         deferIfPaused?.();
         return run(turn, deferIfPaused, true);
       }
