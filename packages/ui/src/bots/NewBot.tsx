@@ -542,7 +542,6 @@ export function NewBot({
     <Wait>{engineWaitLine(why, connection.computer, systemName(globalThis.navigator))}</Wait>
   );
   const cantMake = connection.status === "connected" && !admin ? "no-manage" : "reconnecting";
-  const [now] = useState(() => Date.now());
   const clock = useUsedUpClock(accounts.accounts);
   const keepFirstDraft = (
     typed: Pick<Draft, "id" | "name" | "job" | "jobs" | "picture" | "request" | "permissions"> &
@@ -834,7 +833,8 @@ export function NewBot({
   }, [asks, bridge, openedOn, first, announce]);
   // The engine said after this opened that a Create of an earlier start made no bot: its form is back,
   // whole, while nothing is typed in this one. Before paint, and never over words of the person's.
-  const takesForm = !held && !preparing && isBlank(draft);
+  const untouched = isBlank(first ? { ...draft, account: signedIn, starters: ticked } : draft);
+  const takesForm = !held && !preparing && untouched;
   useLayoutEffect(() => {
     const form = takesForm ? takeForm(openedOn) : null;
     if (form === null) return;
@@ -919,7 +919,7 @@ export function NewBot({
     first &&
     ready &&
     signedIn === null &&
-    !isBlank(draft) &&
+    !untouched &&
     suggestions.accounts.some((each) => each.id === startShown);
   const { candidates, starting, firstPick, firstChoice } = firstBotStart(
     first && ready ? (signedIn === null ? suggestions : accounts) : null,
@@ -940,7 +940,7 @@ export function NewBot({
   if (ready && !held && !preparing && called !== undefined && called !== draft.named)
     setDraftState((was) => ({ ...was, named: called }));
   // Kept beside the person's words also when it was first shown, or renamed, after they were typed.
-  const keepsStart = first && !held && !preparing && madeFirst === null && !isBlank(draft);
+  const keepsStart = first && !held && !preparing && madeFirst === null && !untouched;
   useEffect(() => {
     const kept = recall<FirstDraft>(firstDraft(openedOn));
     if (!keepsStart || ((kept?.start ?? null) === startShown && kept?.named === draft.named))
@@ -1977,8 +1977,8 @@ export function NewBot({
                 onChoose={chooseFirstAccount}
                 disabled={preparing || (held && !stuck)}
                 gatewayLine=""
-                now={now}
-                engine={{ computer, onSetUp, installs }}
+                now={clock}
+                engine={{ computer, onSetUp, installs, showUsedUp: true }}
               />
             </div>
             <div className="b-create-review">
@@ -2310,8 +2310,8 @@ export function NewBot({
           onChoose={choose}
           disabled={!admin || (holding && !stuck)}
           gatewayLine=""
-          now={now}
-          engine={{ computer, onSetUp, installs }}
+          now={clock}
+          engine={{ computer, onSetUp, installs, showUsedUp: true }}
         />
       </div>
     );
