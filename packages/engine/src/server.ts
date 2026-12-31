@@ -5330,6 +5330,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const from = fromOf(scopes, deviceId);
         const caller: Caller = {
           deviceId,
+          canManage: scopes.includes("manage"),
           ...(from && { from }),
           cantWrite: (taskId) => {
             const viewer = viewerOf(connection);
