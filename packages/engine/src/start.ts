@@ -1563,6 +1563,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         record,
         clock,
         recheckBot: (botId, signal) => recheckFolder(record, botsRoot, botId, signal),
+        bootedAt: scheduledFrom - uptime() * 1000,
         // A bot asks before a step on this Mac's screen: a later answer would find another screen.
         mayEnd: (turnId) => turns.onlyAsks(turnId) && tools?.usedMac(turnId) !== true,
         lostFiles,
