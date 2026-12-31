@@ -866,6 +866,10 @@ function TaskRows({
       : wholeRuns
         ? placed(under.runs)
         : shortRuns;
+    // A second run with the same title, even a hidden one, makes both show their times.
+    const counts = new Map<string, number>();
+    if (runs.some((run) => run.routine?.named))
+      for (const { title } of under.runs) counts.set(title, (counts.get(title) ?? 0) + 1);
     const later = under.runs.filter((run) => !shortRuns.includes(run));
     const more = later.length;
     return [
@@ -889,7 +893,7 @@ function TaskRows({
         key: run.key,
         under,
         cut: !wholeRuns,
-        row: () => taskRow(run, under),
+        row: () => taskRow(run, under, counts.get(run.title) === 1),
       })),
       ...(open && more > 0
         ? [
@@ -975,7 +979,7 @@ function TaskRows({
       {!whole && unread && <span className="unread-dot" />}
     </button>
   );
-  const taskRow = (task: Task, under?: RoutineGroup): ReactNode => {
+  const taskRow = (task: Task, under?: RoutineGroup, unique = false): ReactNode => {
     const current = task.key === currentKey;
     const unread = unreadHere(task);
     const state = taskState(task, seenHere, onScreenHere);
@@ -986,9 +990,7 @@ function TaskRows({
     const renames = !task.isMain && offered.includes("rename");
     // Under its routine's name, a run is told by when it ran, unless it has a name of its own:
     // runs from before the engine told whose name it is all have the routine's old one.
-    const own =
-      task.routine?.named &&
-      !under?.runs.some((run) => run.key !== task.key && run.title === task.title);
+    const own = task.routine?.named && unique;
     const run = under && !own ? stampTime(task.routine!.at, now) : null;
     const title = run ?? titleOf(task);
     const name = run === null ? title : `${under!.name}, ${run}`;
