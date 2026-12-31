@@ -95,6 +95,7 @@ import { templateDraft, type RoutineTemplate } from "./templates.ts";
 import { runRevision, runTask, runTime, useRunRefresh } from "./runHistory.ts";
 import { OldRuns } from "./OldRuns.tsx";
 import { useKeyedRead, type Read } from "./read.ts";
+import { useRoutineFiles } from "./useRoutineFiles.ts";
 import { useReadRun, type Reading } from "./readRun.ts";
 import { UnreadRunsLine, useUnreadRuns } from "./UnreadRuns.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
@@ -121,6 +122,7 @@ import {
   ofBot,
   PAUSED,
   ROUTINE_SAID,
+  fileLabel,
   ROUTINE_FILES,
   ROUTINES_EMPTY,
   RUN_CHATS,
@@ -147,7 +149,15 @@ function menuVersion(row: Routine) {
   return JSON.stringify([
     ...[row.id, row.change, row.updatedAt, row.botId, row.name, row.text, row.textCut],
     ...[row.schedule, row.enabled, row.pausedReason, row.payload, row.target, row.sharedSessionKey],
-    ...[row.files, row.delivery, row.deliveryChannel, row.purpose, row.reads, row.deliver],
+    ...[
+      row.fileIds,
+      row.lostFiles,
+      row.delivery,
+      row.deliveryChannel,
+      row.purpose,
+      row.reads,
+      row.deliver,
+    ],
     ...[row.cantReword, row.whose, row.lastRunAt],
   ]);
 }
@@ -464,8 +474,12 @@ function Page({
   const tz = routineZone(routine.schedule);
   const schedule = scheduleLine(routine, on);
   const viewer = viewerZone();
-  const { workMachines } = useClawtrateState();
-  const lost = routine.files?.some((file) => file.lost) === true;
+  const { workMachines, connection } = useClawtrateState();
+  const own = useRoutineFiles(routine, connection);
+  const lost =
+    own.status === "ready"
+      ? own.files.filter((file) => file.lost).length
+      : (routine.lostFiles ?? 0);
   const over = isOver(routine, now);
   const nextZone = routine.schedule.kind === "at" ? null : nextRunZoneWords(routine, now, on);
   const { skipAt } = routine;
@@ -475,10 +489,12 @@ function Page({
     <>
       {folderWait ?? held ?? (
         <p className="r-state" role="status" data-testid="routine-state">
-          {lost ? (
+          {lost > 0 ? (
             <>
               <span className="glyph" data-state="failed" aria-hidden="true" />
-              {ROUTINE_FILES.lost(routine.files!)}
+              {own.status === "ready"
+                ? ROUTINE_FILES.lost(own.files)
+                : ROUTINE_FILES.someLost(lost)}
               {onChooseFile && (
                 <button type="button" className="button" data-size="sm" onClick={onChooseFile}>
                   Choose again
@@ -573,11 +589,17 @@ function Page({
               </dd>
             </div>
           )}
-          {routine.files && !lost && (
+          {own.status !== "none" && (lost === 0 || own.status === "error") && (
             <div>
               <dt>Files</dt>
               <dd data-testid="routine-files">
-                {routine.files.map((file) => file.name).join(", ")}
+                {own.status === "ready" ? (
+                  own.files.map((file) => fileLabel(file, own.files)).join(", ")
+                ) : own.status === "loading" ? (
+                  ROUTINE_FILES.loading
+                ) : (
+                  <Retry text={ROUTINE_FILES.unread} error={own.error} onRetry={own.retry} />
+                )}
               </dd>
             </div>
           )}
@@ -1427,6 +1449,7 @@ export function RoutinesView({
       botId: routine.botId,
       source: { routine: routine.id },
       from: { ...opened, name: `${routine.name} copy`.slice(0, MAX_NAME_CHARS), from: null },
+      copyOf: routine,
     });
   };
   /** A new routine that runs once at the local time Calendar suggested. */
