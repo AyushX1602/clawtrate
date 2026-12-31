@@ -5775,7 +5775,12 @@ export function Composer({
               />
             ) : (
               <DictationNote
-                line={{ kind: "failed", message: recordingFor(kept.kept.service), started: true }}
+                line={{
+                  kind: "failed",
+                  message: recordingFor(kept.kept.service),
+                  started: true,
+                  resumeWith: kept.kept.service,
+                }}
                 openSettings={undefined}
                 onDiscard={() => dictation?.drop()}
               />
