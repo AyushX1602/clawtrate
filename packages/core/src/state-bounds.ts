@@ -2850,6 +2850,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       homebrewAhead: FLAG,
       updateTo: text(100),
       updateFrom: text(100),
+      sameCopy: FLAG,
       signingIn: FLAG,
       lastSignIn: ENUM,
       lastSignInId: ID,
