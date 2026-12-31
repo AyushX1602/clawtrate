@@ -50,6 +50,7 @@
 import {
   atMenuRows,
   isStopNow,
+  menuRowsOf,
   parseThreadLinkMarkdown,
   rowsReadOn,
   sameStamp,
@@ -679,7 +680,14 @@ export function Composer({
       ? menuAt(text.slice(0, caret), visibleChip !== null)
       : null;
   const at = typed && (typed.trigger === "@" || taskKey !== null) ? typed : null;
-  const menu = useMenuRead(taskKey, draftKey, at?.trigger ?? null, skill.hello, skill.writes);
+  const menu = useMenuRead(
+    taskKey,
+    draftKey,
+    at?.trigger ?? null,
+    skill.hello,
+    skill.writes,
+    at?.query ?? "",
+  );
   const slashRows = at?.trigger === "/" ? menu.rows : null;
   const rows =
     bot && menu.rows && at?.trigger === "@" && links && links.gatewayId === connection.gatewayId
@@ -1061,9 +1069,12 @@ export function Composer({
         // can't be read names no command, as on the desktop: the engine decides what one is.
         const known = links?.tasks.find((task) => task.botId === bot?.id) ?? links?.tasks[0];
         const rows = taskKey
-          ? await send({ type: "readComposerMenu", key: taskKey, trigger: "/" }).catch(() => null)
+          ? await send({ type: "readComposerMenu", key: taskKey, trigger: "/" }).then(
+              menuRowsOf,
+              () => null,
+            )
           : known
-            ? await client.readComposerMenu(known.key, "/").catch(() => null)
+            ? await client.readComposerMenu(known.key, "/").then(menuRowsOf, () => null)
             : null;
         refusal = tasksRefusal([], taskKeys.length, text, rows);
       }
@@ -1875,6 +1886,7 @@ export function Composer({
             query={at.query}
             rows={menuRows?.filter(skill.available) ?? null}
             error={menu.error}
+            search={menu.search}
             onChoose={choose}
             onRetry={menu.retry}
             taken={attachmentsShown ? attachmentsHeight : 0}
