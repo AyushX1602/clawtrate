@@ -1939,9 +1939,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     };
     let cancel = () => {};
     let lastLook = false;
+    let cancelCheck: (() => void) | undefined;
+    const stop = () => {
+      cancel();
+      cancelCheck?.();
+    };
     const arm = (ms: number) => {
       cancel();
       cancel = clock.after(ms, () => sent.end(unsure()));
+    };
+    // A connection lost before sleep may still be down on wake. Check the wall clock
+    // while waiting too, keeping the original timer for ten minutes spent awake.
+    const check = () => {
+      cancelCheck = undefined;
+      sent.lost();
     };
     const sent: Sent = {
       went,
@@ -1950,15 +1961,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       over,
       ended: false,
       end(why) {
-        cancel();
+        stop();
         sent.ended = true;
         reject(why);
       },
-      settled: () => cancel(),
+      settled: stop,
       lost() {
+        if (went.times === 0 || lastLook) return;
+        if (clock.now() - sent.at < SENDS_ITSELF_MS) {
+          cancelCheck ??= clock.after(5_000, check);
+          return;
+        }
         // Once, however often the connection ends from then on.
-        if (went.times === 0 || lastLook || clock.now() - sent.at < SENDS_ITSELF_MS) return;
         lastLook = true;
+        cancelCheck?.();
         arm(LAST_LOOK_MS);
       },
     };
