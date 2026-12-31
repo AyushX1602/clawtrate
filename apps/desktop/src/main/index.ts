@@ -1361,6 +1361,7 @@ async function startOnEngine(): Promise<boolean> {
     },
     dialog,
     () => quitting,
+    () => app.relaunch(),
     (url) => shell.openExternal(url),
   );
   if (started === null) {
