@@ -5672,6 +5672,11 @@ export type ServerFrame =
       shellChanges?: true;
       /** It marks each task for a client that says what it `holds`, and sends it only the others. */
       shellMarks?: true;
+      /**
+       * `task.history` takes `below`, a message's ordinal, in place of `before`: the page after it,
+       * with `later` and `through`. An engine without it refuses that read.
+       */
+      historyBelow?: true;
       /** It sends the list a part at a time to a client that asks (`follow` with `pages`). */
       shellPages?: true;
       /** This connection may ask for `skills.inventory`. */
@@ -5801,6 +5806,7 @@ export type ServerFrame =
    * `connectionId`: with `already-connected`, the id of the account row already kept. `botIds`: with
    * `own-skill`, the bots that have one. `oldest`: with `ANSWER_TOO_LARGE` for a page of
    * `task.history`, the id of its newest message, too large alone: the page before is read from it.
+   * For a page read with `below`, `through` is the ordinal to continue from.
    */
   | {
       t: "answer";
@@ -5811,6 +5817,7 @@ export type ServerFrame =
       connectionId?: string;
       botIds?: string[];
       oldest?: string;
+      through?: number;
     }
   /**
    * With `changed`, `tasks` holds only the tasks that changed since the shell before it. `marks`
