@@ -2404,6 +2404,8 @@ export type BridgeCommand =
       readsOn?: true;
       settled?: true;
       after?: SearchedTo;
+      /** Read only the next page of settled titles. */
+      settledAfter?: SearchedTo;
       stamp?: HelloStamp;
     }
   /** One page of `cron.list` matching the query. */
@@ -7651,6 +7653,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: phoneStampOf(command.stamp),
       };
     case "searchMessages":
+      if (
+        command.settledAfter !== undefined &&
+        (command.settled !== true || command.botId !== null || command.after !== undefined)
+      )
+        throw new Error("invalid search");
       return {
         type: "searchMessages",
         query: searchQuery(command.query),
@@ -7658,6 +7665,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.readsOn === true && { readsOn: true }),
         ...(command.settled === true && { settled: true }),
         ...(command.after === undefined ? {} : { after: searchedTo(command.after) }),
+        ...(command.settledAfter === undefined
+          ? {}
+          : { settledAfter: searchedTo(command.settledAfter) }),
         ...(command.stamp === undefined ? {} : { stamp: phoneStampOf(command.stamp) }),
       };
     case "searchRoutines":
