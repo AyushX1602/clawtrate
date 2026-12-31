@@ -3390,6 +3390,15 @@ export function refusedUndoBlocked(error: unknown): boolean {
   );
 }
 
+/** Undo of Ask again was refused because the bot's Always allow list is full. */
+export function refusedRulesFull(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { kind?: unknown }).kind === "undo-rules-full"
+  );
+}
+
 /**
  * An Undo of a bot's own setting or skill that failed in a way that may pass, or that may have gone
  * through (`refusedUndoUnknown`): pressing it again may work, so the line keeps its Undo. Said by
@@ -3474,6 +3483,7 @@ export type RefusedKind =
   | "active-run"
   | "new-messages"
   | "undo-blocked"
+  | "undo-rules-full"
   | "undo-unfinished"
   | "undo-unknown"
   | "own-skill"
@@ -3562,17 +3572,19 @@ export function refusalFields(error: unknown): {
       ? "new-messages"
       : refusedUndoBlocked(error)
         ? "undo-blocked"
-        : refusedUndoUnknown(error)
-          ? "undo-unknown"
-          : refusedUndoUnfinished(error)
-            ? "undo-unfinished"
-            : refusedOwnSkill(error)
-              ? "own-skill"
-              : unsureSend(error)
-                ? "send-unsure"
-                : takenBackSend(error)
-                  ? "send-taken-back"
-                  : null;
+        : refusedRulesFull(error)
+          ? "undo-rules-full"
+          : refusedUndoUnknown(error)
+            ? "undo-unknown"
+            : refusedUndoUnfinished(error)
+              ? "undo-unfinished"
+              : refusedOwnSkill(error)
+                ? "own-skill"
+                : unsureSend(error)
+                  ? "send-unsure"
+                  : takenBackSend(error)
+                    ? "send-taken-back"
+                    : null;
   const files = refusedFiles(error);
   const weekLimit = refusedWeekLimit(error);
   const others = {
