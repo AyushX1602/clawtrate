@@ -5147,6 +5147,8 @@ export interface ShellMove {
    * go once it is taken out.
    */
   cantGo?: string;
+  /** Where the unfinished copy is, for someone who can manage this move. */
+  unfinished?: { engineId: string; botId: string; createdAt: number };
 }
 
 /**
