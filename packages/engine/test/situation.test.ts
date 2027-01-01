@@ -1,4 +1,6 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import {
   CodexAdapter,
   ScriptedAgent,
@@ -7,7 +9,7 @@ import {
   type ScriptStep,
   type TurnInput,
 } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   ASKS_FIRST_TEXT,
@@ -19,6 +21,7 @@ import {
   NOTE_OPEN,
   OTHER_BOT_MAX_BYTES,
   OTHERS_SHOWN,
+  SESSION_IDLE_MS,
   SITUATION_MAX_BYTES,
   startEngine,
   VALUE_MAX_BYTES,
@@ -30,14 +33,17 @@ import {
   CODEX_DECLINED_TEXT,
   COPY_TEXT,
   FIGURES_TEXT,
+  GIVEN_FILES_TEXT,
   LEARN_TEXT,
   MOVED_ON_TEXT,
   NAMED_FILE_TEXT,
   OPEN_CHAT_TEXT,
   SKILL_TEXT,
   TEAM_MAX_BYTES,
+  TOOL_SERVER_TEXT,
   TRASH_TEXT,
 } from "../src/situation.ts";
+import { createBot, turnText } from "../src/bots/index.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 
@@ -83,20 +89,36 @@ describe("the text a bot's session starts with", () => {
     expect(text.endsWith(`${ENGINE_RULES}\nThe tools text.`)).toBe(true);
   });
 
-  it("tells a bot in ask that it may read without asking, and only a bot in ask", () => {
-    expect(ASKS_FIRST_TEXT).toBe(
-      "In asks-first mode you don't need to ask before reading anything, outside your folder " +
-        "too. Before you change anything or run a command that changes something, the person " +
-        "is asked first. In asks-first mode you can't change your own settings files.",
-    );
-    const asking = buildSituation({ ...FACTS, permissions: "ask" });
-    expect(count(asking, ASKS_FIRST_TEXT)).toBe(1);
-    // Ahead of the engine's rules, which follow it.
-    expect(asking.indexOf(ASKS_FIRST_TEXT)).toBeLessThan(asking.indexOf(ENGINE_RULES));
-    for (const permissions of ["full-access", "read-only", undefined] as const) {
-      const text = buildSituation({ ...FACTS, ...(permissions ? { permissions } : {}) });
-      expect(text).not.toContain("asks-first");
+  it("#7490: only a bot in ask is told to use its read tool and skip the shell for supplied notes", () => {
+    expect(ASKS_FIRST_TEXT).toContain("Skip shell commands");
+    expect(ASKS_FIRST_TEXT).toContain("use your read tool if available");
+    expect(ASKS_FIRST_TEXT).not.toContain("outside your folder too");
+    expect(ASKS_FIRST_TEXT).toContain("can't change your own settings files");
+    for (const agent of ["claude", "codex", "opencode"]) {
+      const asking = buildSituation({ ...FACTS, agent, permissions: "ask" });
+      expect(count(asking, "Skip shell commands"), agent).toBe(1);
+      expect(asking, agent).toContain("use your read tool if available");
+      expect(asking, agent).not.toContain("outside your folder too");
+      expect(asking.indexOf("Skip shell commands")).toBeLessThan(asking.indexOf(ENGINE_RULES));
+      for (const permissions of ["full-access", "read-only", undefined] as const) {
+        const text = buildSituation({ ...FACTS, agent, ...(permissions && { permissions }) });
+        expect(text).not.toContain("asks-first");
+        expect(text).not.toContain("Skip shell commands");
+      }
     }
+  });
+
+  it("#7001: only OpenCode is told to treat every command as requiring approval", () => {
+    const every = "Treat every command and change as requiring approval.";
+    const told = (agent?: string) =>
+      buildSituation({ ...FACTS, permissions: "ask", ...(agent !== undefined && { agent }) });
+    expect(count(told("opencode"), every)).toBe(1);
+    for (const agent of ["codex", "claude", "copilot", undefined]) {
+      expect(count(told(agent), ASKS_FIRST_TEXT), agent).toBe(1);
+      expect(told(agent), agent).not.toContain(every);
+    }
+    const full = buildSituation({ ...FACTS, permissions: "full-access", agent: "opencode" });
+    expect(full).not.toContain(every);
   });
 
   it("#4168: tells a Codex bot in ask, and no other, what a call declined without a word may mean", () => {
@@ -123,6 +145,43 @@ describe("the text a bot's session starts with", () => {
     const held = buildSituation({ ...FACTS, writesSkills: false });
     expect(held).toContain(LEARN_TEXT);
     expect(held).not.toContain("skills/<name>");
+  });
+
+  it("#9140: tells a bot once that its own files are in front of it, and what it is given bears that out", () => {
+    const text = buildSituation(FACTS);
+    expect(text).toContain(
+      "Yours to change: AGENTS.md, SOUL.md, MEMORY.md, USER.md, IDENTITY.md, memory/ and skills/. " +
+        "The first four are shown here: one you don't see is empty. " +
+        "Leave bot.json and CLAUDE.md to Clawtrate.",
+    );
+    expect(count(text, GIVEN_FILES_TEXT)).toBe(1);
+    const root = tempDir("given-files-");
+    const { id } = createBot(root, { name: "Sunny", agent: "claude", instructions: "Be kind." });
+    writeFileSync(join(root, id, "SOUL.md"), "Waters the garden.");
+    writeFileSync(join(root, id, "USER.md"), "Lives in Boston.");
+    writeFileSync(join(root, id, "MEMORY.md"), "- The boiler is from 2019.");
+    const given = turnText(root, id, { agentsMd: true });
+    for (const said of ["Be kind.", "Waters the garden.", "Lives in Boston.", "from 2019."])
+      expect(given).toContain(said);
+    // Claude Code reads the instructions itself, through this file.
+    expect(readFileSync(join(root, id, "CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
+  });
+
+  it("#9140: tells a bot to answer a change in a sentence or two, with nothing added", () => {
+    expect(TOOLS_RULES).toContain(
+      "After a change with any of these tools, read what it returns and say how it is now in one " +
+        "or two short sentences, with no list, tip, offer or question. Asked only what you can " +
+        "change, say it in two sentences with three examples and no list.",
+    );
+  });
+
+  it("#7435: tells a bot that may run commands when a tool server it adds works, by when its session really ends", () => {
+    expect(SESSION_IDLE_MS).toBe(10 * 60_000);
+    expect(TOOL_SERVER_TEXT).toBe(
+      "Tell the person new tool servers work in new chats at once and here after ten quiet minutes.",
+    );
+    expect(count(buildSituation(FACTS), TOOL_SERVER_TEXT)).toBe(1);
+    expect(buildSituation({ ...FACTS, runsCommands: false })).not.toContain(TOOL_SERVER_TEXT);
   });
 
   it("#4730: tells a bot once to say in a sentence when longer work has moved on or waits, after its own words", () => {
@@ -181,9 +240,19 @@ describe("the text a bot's session starts with", () => {
     expect(held).not.toContain("with a command");
     const before = { now: 0, timeZone: "UTC", current: FACTS, told: undefined };
     expect(lines(buildTurnNote(before))).toContain(FIGURES_TEXT);
-    const heldNote = buildTurnNote({ ...before, runsCommands: false });
+    const heldNote = buildTurnNote({
+      ...before,
+      current: { ...FACTS, runsCommands: false },
+    });
     expect(lines(heldNote)).toContain(COPY_TEXT);
     expect(heldNote).not.toContain("with a command");
+  });
+
+  it("#8795: a conversation that goes on is told how to work figures out when it may run commands now", () => {
+    const note = (told: typeof FACTS & { runsCommands?: boolean }) =>
+      buildTurnNote({ now: 0, timeZone: "UTC", current: { ...FACTS, runsCommands: true }, told });
+    expect(lines(note({ ...FACTS, runsCommands: false }))).toContain(FIGURES_TEXT);
+    expect(note({ ...FACTS, runsCommands: true })).not.toContain(FIGURES_TEXT);
   });
 
   it("#6994: tells a bot to work out small sums itself, on each agent told to use a command for long ones", () => {
@@ -675,10 +744,10 @@ function codexRefusing(refused: number) {
 async function engineWith(
   turns: number,
   setup: Pick<ReturnType<typeof refusing>, "agent" | "adapter" | "given"> = scripted(turns),
-  timeZone = TOKYO,
+  timeZone: string | null = TOKYO,
 ) {
   const { agent, adapter, given } = setup;
-  const clock = { ...manualClock(), timeZone };
+  const clock = { ...manualClock(), ...(timeZone !== null && { timeZone }) };
   // 23:30 on Monday 7 December 2026 in Tokyo.
   clock.advance(Date.UTC(2026, 11, 7, 14, 30));
   const home = join(tempDir("engine-situation-"), "home");
@@ -788,7 +857,7 @@ describe("a bot through the engine", () => {
     expect(shown).not.toContain("Today is");
   });
 
-  it("tells a bot in asks-first mode what it may read without asking, and a bot in full nothing", async () => {
+  it("#7490: both modes get the app guide, only an asking bot gets the reading advice", async () => {
     const e = await engineWith(3);
     const asking = await e.bot("Ada", "Keeps the books.", { permissions: "ask" });
     const full = await e.bot("Bo", "Keeps the calendar.", { permissions: "full" });
@@ -803,6 +872,8 @@ describe("a bot through the engine", () => {
     expect(count(first ?? "", ASKS_FIRST_TEXT)).toBe(1);
     // These bots run on Codex.
     expect(count(first ?? "", CODEX_DECLINED_TEXT)).toBe(1);
+    for (const text of [first, second]) expect(text).toContain("list_apps with making:true");
+    expect(second).not.toContain("Skip shell commands");
     expect(second).not.toContain("asks-first");
     expect(second).not.toContain(CODEX_DECLINED_TEXT);
   });
@@ -1016,6 +1087,44 @@ describe("a bot through the engine", () => {
       expect(told.map((text) => count(text, words))).toEqual([1, 1]);
   });
 
+  it("#8756: a very long chat is not read whole for a run, a new session or what its bot gets", async () => {
+    const readsIn = async (count: number) => {
+      const e = await engineWith(2);
+      const botId = await e.bot("Ada", "Keeps the books.");
+      // The engine locks its record for itself, so the messages are written through its own handle.
+      const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+      const { made } = await e.command("task.create", { botId, title: "Books" });
+      const db = prepare.mock.contexts[0] as DatabaseSync;
+      prepare.mockRestore();
+      const taskId = (made as string[])[0] as string;
+      db.prepare(
+        `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < :count)
+         INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, handed_at)
+         SELECT 'm-' || i, :taskId, iif(i % 2, 'person', 'bot'), 'Words', 'whole', i, i, i FROM n`,
+      ).run({ count, taskId });
+      await followTask(e, taskId);
+      const all = vi.spyOn(StatementSync.prototype, "all");
+      try {
+        await e.send(taskId, "Hi");
+        await e.send(taskId, "And now?");
+        e.peer.send({ t: "read", id: "gets", kind: "task.context", payload: { botId, taskId } });
+        expect(await e.until((frame) => frame.id === "gets")).toMatchObject({ ok: true });
+        expect(e.agent.opened[0]?.instructions).toContain("started by the person");
+        const read = all.mock.results.map(({ value }) => (value as unknown[]).length);
+        const late = all.mock.contexts.filter((statement) =>
+          (statement as StatementSync).sourceSQL.startsWith("SELECT late.*"),
+        );
+        return { rows: read.reduce((sum, rows) => sum + rows, 0), late: late.length };
+      } finally {
+        all.mockRestore();
+      }
+    };
+    const short = await readsIn(300);
+    // Each run goes through its chat once for the replies that came back late.
+    expect(short.late).toBe(2);
+    expect(await readsIn(4000)).toEqual(short);
+  });
+
   it("says a task a check-in started was started by it", async () => {
     const e = await engineWith(1);
     const botId = await e.bot("Ada", "Keeps the books.");
@@ -1036,5 +1145,22 @@ describe("a bot through the engine", () => {
       '"Morning", started by the check-in "Morning".',
     );
     expect(e.agent.started[0]?.text).toBe("Plan the day.");
+  });
+
+  it("#8842: a bot is told the time where the computer is now, once it moved to another time zone", async () => {
+    vi.stubEnv("TZ", TOKYO);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const e = await engineWith(2, undefined, null);
+    const botId = await e.bot("Ada", "Keeps the books.");
+    const { made } = await e.command("task.create", { botId, title: "Trip" });
+    const taskId = (made as string[])[0] as string;
+    await followTask(e, taskId);
+    await e.send(taskId, "Hi");
+    vi.stubEnv("TZ", "America/New_York");
+    await e.send(taskId, "Landed");
+    expect(e.given.map(({ context }) => inside(context)[0])).toEqual([
+      expect.stringContaining("The time is 23:30 in Asia/Tokyo"),
+      expect.stringContaining("The time is 09:30 in America/New_York"),
+    ]);
   });
 });

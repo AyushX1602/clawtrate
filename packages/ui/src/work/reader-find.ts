@@ -8,9 +8,20 @@ import { MAX_FIND_MATCHES } from "@clawtrate/core";
 import { useCallback, useSyncExternalStore } from "react";
 import { readPreference, writePreference } from "../preferences.ts";
 import { languageOf } from "./artifact.ts";
-import { hasViews, type ArtifactPhase } from "./ArtifactReader.tsx";
+import type { ArtifactPhase } from "./ArtifactReader.tsx";
+import { foldCase } from "./fold-case.ts";
 
 type Content = Extract<ArtifactPhase, { status: "content" }>;
+
+/** Bodies with a preview and, beside it, Source: the text as it came. */
+const VIEWED_BODIES = new Set<Content["body"]>(["markdown", "html", "table", "json", "svg"]);
+
+/** Whether the pane offers Preview and Source for this content. */
+export const hasViews = (content: Content): boolean =>
+  content.mimeType !== "application/vnd.clawtrate.page" &&
+  VIEWED_BODIES.has(content.body) &&
+  !content.sourceOnly &&
+  content.markdown !== null;
 
 /** What Find and Wrap lines act on in what the reader draws: null when neither does. */
 export type FindScope = {
@@ -107,22 +118,6 @@ export function isFindKey(
     !event.altKey &&
     event.key.toLowerCase() === "f"
   );
-}
-
-/**
- * `text` with letter case ignored, each character folded only when that keeps its length, so an
- * offset in the folded text is the same offset in the text. Σ lowers to ς at a word's end and to
- * σ elsewhere, so ς folds to σ, as Unicode's case folding has it: `Σ` finds the end of `ΟΣ`.
- */
-export function foldCase(text: string): string {
-  const lower = text.toLowerCase();
-  if (lower.length === text.length) return lower.replaceAll("ς", "σ");
-  let out = "";
-  for (const char of text) {
-    const folded = char.toLowerCase();
-    out += folded.length === char.length ? folded : char;
-  }
-  return out.replaceAll("ς", "σ");
 }
 
 /** What the person reads but never searches: line numbers, buttons and words for screen readers. */

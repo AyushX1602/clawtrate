@@ -4,23 +4,28 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MACOS_PACKAGE_PATHS, MACOS_PATHS } from "../.github/scripts/ci-plan.ts";
-import { reached, ROOT, tracked } from "./ci-gate.ts";
+import { globMatcher, MACOS_PACKAGE_PATHS, MACOS_PATHS } from "../.github/scripts/ci-plan.ts";
+import { reached, requiredFiles, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
   load(text: string): unknown;
 };
 
 type Step = { uses?: string; run?: string };
+type Concurrency = { group: string; queue?: string; "cancel-in-progress"?: unknown };
 type Job = {
   if?: string;
   needs?: string | string[];
   "runs-on"?: string;
   strategy?: { matrix: Record<string, unknown> };
-  concurrency?: { group: string; queue?: string; "cancel-in-progress"?: unknown };
+  concurrency?: Concurrency;
   steps: Step[];
 };
-type Workflow = { on: Record<string, { paths?: string[] } | null>; jobs: Record<string, Job> };
+type Workflow = {
+  on: Record<string, { types?: string[]; paths?: string[] } | null>;
+  concurrency?: Concurrency;
+  jobs: Record<string, Job>;
+};
 const read = (name: string) =>
   yaml.load(readFileSync(join(ROOT, ".github/workflows", name), "utf8")) as Workflow;
 const workflow = read("ci.yml");
@@ -90,14 +95,21 @@ const STEPS: { step: string; uses: string[] }[] = [
     uses: [
       "vitest.config.ts",
       "apps/mobile/config/briefs/Brief.swift",
+      "apps/mobile/config/widgets/ShownWidget.swift",
+      "apps/mobile/modules/clawtrate-fetch/ios/ClawtrateSetupSockets.swift",
       "apps/mobile/modules/clawtrate-layout/ios/VerticalBarInstallation.swift",
       "apps/mobile/modules/clawtrate-preview/ios/PictureBudget.swift",
       "apps/mobile/modules/clawtrate-preview/ios/ReadOnlyPDF.swift",
+      "apps/mobile/test/fixtures/brief-names.swift",
       "apps/mobile/test/fixtures/brief-open.swift",
       "apps/mobile/test/fixtures/brief-vector.json",
+      "apps/mobile/test/fixtures/engine-pin.swift",
       "apps/mobile/test/fixtures/pdf-form.swift",
       "apps/mobile/test/fixtures/picture-budget.swift",
       "apps/mobile/test/fixtures/vertical-bar.swift",
+      "apps/mobile/test/fixtures/widget-privacy.swift",
+      "apps/mobile/test/fixtures/widget-timeline.swift",
+      "apps/mobile/test/fixtures/widget-working.swift",
     ],
   },
   {
@@ -168,11 +180,7 @@ describe("the macos job's gate", () => {
       );
       if (!matching.length) continue;
       const tests = matching.flatMap((step) => (step.run ?? "").match(/\S+\.test\.ts/g) ?? []);
-      const files = entry.uses.flatMap((path) => {
-        const found = tracked(path);
-        expect(found.length, `${path}, which "${entry.step}" uses, exists`).toBeGreaterThan(0);
-        return found;
-      });
+      const files = requiredFiles(entry.uses, entry.step);
       for (const file of reached([...tests, ...files]))
         if (!covered.has(file)) missing.add(`${file} (${entry.step})`);
     }
@@ -180,14 +188,20 @@ describe("the macos job's gate", () => {
   });
 
   it("lists no path that matches nothing", () => {
-    for (const path of new Set(jobs.flatMap(([, paths]) => paths)))
-      expect(tracked(`:(glob)${path}`).length, `${path} matches a file`).toBeGreaterThan(0);
+    const paths = [...new Set(jobs.flatMap(([, paths]) => paths))];
+    requiredFiles(paths.map((path) => `:(glob)${path}`));
   });
 });
 
 /** A waiting line's name, as GitHub would write it for this run. Its `&&` and `||` are JavaScript's. */
-function group(job: Job, event: string, number?: number, matrix: Record<string, unknown> = {}) {
-  const github = { event_name: event, run_id: `run ${event}`, event: { number } };
+function group(
+  job: Pick<Job, "concurrency">,
+  event: string,
+  number?: number,
+  matrix: Record<string, unknown> = {},
+) {
+  const payload = { number, pull_request: { number } };
+  const github = { event_name: event, run_id: `run ${event}`, event: payload };
   const endsWith = (text: unknown, end: string) => String(text ?? "").endsWith(end);
   const format = (text: string, ...values: unknown[]) =>
     text.replace(/\{(\d)\}/g, (_, i: string) => String(values[Number(i)]));
@@ -302,5 +316,61 @@ describe("#5693: pull requests give way on the Macs", () => {
       }
     }
     expect(waiting.sort()).toEqual(WAITING.map((job) => job.join(" ")));
+  });
+});
+
+describe("#6637: Packaged first run waits until a pull request is ready", () => {
+  const firstRun = read("first-run.yml");
+  const job = firstRun.jobs["first-run"]!;
+  const WALKED = "packages/ui/src/Shell.tsx";
+
+  /** Whether the job's own condition lets it run. Its operators are JavaScript's. */
+  const allowed = (event: string, draft?: boolean): boolean =>
+    new Function("github", `return (${job.if ?? true});`)({
+      event_name: event,
+      event: { pull_request: { draft } },
+    });
+  /** Whether GitHub runs the job for this pull request event, with `file` changed. */
+  const runs = (action: string, draft: boolean, file = WALKED): boolean => {
+    // What GitHub listens to where a workflow names no types.
+    const { types = ["opened", "synchronize", "reopened"], paths = [] } = firstRun.on.pull_request!;
+    // The last matching pattern wins.
+    const rule = paths.findLast((path) => globMatcher(path.replace(/^!/, ""))(file));
+    const matches = rule !== undefined && !rule.startsWith("!");
+    return types.includes(action) && matches && allowed("pull_request", draft);
+  };
+
+  it("a matching draft skips it, and marking that draft ready runs it without another commit", () => {
+    expect(runs("opened", true)).toBe(false);
+    expect(runs("ready_for_review", false)).toBe(true);
+  });
+
+  it.each(["opened", "synchronize", "reopened"])("a ready pull request %s runs it", (action) => {
+    expect(runs(action, false)).toBe(true);
+  });
+
+  it.each(["synchronize", "reopened", "labeled"])("a draft %s does not run it", (action) => {
+    expect(runs(action, true)).toBe(false);
+  });
+
+  it.each(["docs/README.md", "packages/engine/test/lan-certificate.test.ts"])(
+    "a ready pull request that changes only %s does not run it",
+    (file) => {
+      for (const action of ["opened", "synchronize", "reopened", "ready_for_review"])
+        expect(runs(action, false, file), action).toBe(false);
+    },
+  );
+
+  it("the draft rule never stops main or a run by hand, and each has groups of its own", () => {
+    for (const level of [firstRun, job]) {
+      const own = ["push", "workflow_dispatch"].map((event) => {
+        expect(firstRun.on).toHaveProperty(event);
+        expect(allowed(event), event).toBe(true);
+        const line = group(level, event);
+        expect(line).toContain(`run ${event}`);
+        return line;
+      });
+      expect(new Set([...own, group(level, "pull_request", 6637)]).size).toBe(3);
+    }
   });
 });

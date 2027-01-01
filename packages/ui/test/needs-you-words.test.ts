@@ -72,6 +72,15 @@ describe("#3783: a row of what needs you", () => {
     });
   });
 
+  it("#5794: Needs you keeps the exact tool name with the readable one", () => {
+    const action = { kind: "tool", server: "notes__two", tool: "add_note" };
+    expect(needsYouWords(row(asking("a", "approval", "Save it?", { action })))).toMatchObject({
+      decision: "Save it? notes__two: add_note",
+      change: "Allowing lets Fern use notes__two: add note.",
+      whole: true,
+    });
+  });
+
   it("says what allowing an approval does, from what the engine says it would do, and nothing more", () => {
     const change = (action?: TaskAsking["action"]) =>
       needsYouWords(row(asking("a", "approval", "Go ahead?", action ? { action } : {}))).change;
@@ -87,7 +96,7 @@ describe("#3783: a row of what needs you", () => {
     // Many files: the engine carries none of their paths, and no number is made up.
     expect(change({ kind: "file_change" })).toBe("Allowing lets Fern change files.");
     expect(change({ kind: "tool", tool: "mcp__mail__send_draft" })).toBe(
-      "Allowing lets Fern use mail's send draft.",
+      "Allowing lets Fern use mail: send draft.",
     );
     // #4315: a built-in tool by what it does.
     expect(change({ kind: "tool", tool: "WebSearch" })).toBe("Allowing lets Fern search the web.");
@@ -317,6 +326,14 @@ describe("#3783: a row of what needs you", () => {
       );
     };
     const face = (html: string) => /<p class="request-asked"[^>]*>(.*?)<\/p>/u.exec(html)?.[1];
+
+    it("#5794: a connected tool has its full name under the heading and in Details", () => {
+      const tool = "mcp__notes__add_note";
+      const html = drawn("Keep it?", tool);
+      expect(html).toContain(">Fern wants to use notes: add note</h2>");
+      expect(face(html)).toBe("<code>" + tool + "</code>");
+      expect(html.split(tool)).toHaveLength(3);
+    });
 
     it("#4904: names the site, with the whole address under it, as text that opens nothing", () => {
       const html = drawn("WebFetch: https://example.com/beds?row=2", "WebFetch");
@@ -596,6 +613,11 @@ describe("#3783: a plan's limit, apart from the runs counted", () => {
     );
     expect(states.notThere.kind !== "shown" && states.notThere.line).toBe(
       "Claude Code isn't on this Mac, so its limits can't be read.",
+    );
+    // #5684: a launcher of it is there, and can't be started.
+    const refused = plan([window()], { status: "not-found", refused: true });
+    expect(refused.kind !== "shown" && refused.line).toBe(
+      "Clawtrate can't start Claude Code on this Mac, so its limits can't be read.",
     );
     expect(states.offline.kind !== "shown" && states.offline.line).toMatch(
       /^Can't reach this Mac, so no limits are shown now\. Last read \d+:\d\d\s[AP]M\.$/,

@@ -11,7 +11,7 @@ import { fromBase64, sha256Hex, toBase64 } from "./bytes.ts";
  * Raised with every change that one side alone would misread. An engine signs in with its own, also
  * at a newer service, which decides. At an older one it doesn't.
  */
-export const CHAT_PROTOCOL = 6;
+export const CHAT_PROTOCOL = 7;
 /** The close code for an engine whose version is too old. It stays the same in every version. */
 export const CHAT_OUTDATED = 4426;
 /** A frame is refused above this, and `text` above its own bound. */
@@ -156,8 +156,6 @@ export interface ChatFace {
   picture: string | null;
 }
 
-// --- Signing in ------------------------------------------------------------------------------
-
 /**
  * First, from the service. These four fields, `ChatSignIn` and `chatSignInText` stay as they are in
  * every later version, as an older engine has to be able to say that it is one.
@@ -257,8 +255,6 @@ export interface ChatRevoked {
 }
 /** `moved`: the same person linked that place from another engine. */
 export type ChatEnded = "app-removed" | "sign-in-ended" | "place-gone" | "moved";
-
-// --- Linking ---------------------------------------------------------------------------------
 
 /** `reply` answers the call with this `id`; every call gets one. */
 export type ChatCall =
@@ -416,8 +412,6 @@ export interface ChatPlaceSeen {
   later?: true;
 }
 
-// --- What happens at Slack or Discord ---------------------------------------------------------
-
 /**
  * Something the linked person did. Sent once for each `eventId`, the provider's own, however often
  * the provider repeats it. The engine answers `got` once it is in its record. A question it gave no
@@ -512,31 +506,34 @@ export interface ChatHere {
   t: "here";
 }
 
-// --- Files ----------------------------------------------------------------------------------------
-
 // A file travels over HTTPS beside the socket, streamed through and never kept. Each request is
 // signed with the engine's key: `x-clawtrate-key`, `x-clawtrate-at` and `x-clawtrate-signature`
-// over `chatFileText`. A GET of `chatFilePath(linkId, id)` reads one a delivery named. A POST to
-// `chatFilePath(linkId)` hands one over, with its name in `x-clawtrate-name`, percent-encoded, and
-// its size in `x-clawtrate-size`. For Slack it answers `ChatFileHandedOver`, whose id a `files`
-// send then posts. Discord takes a file only with its post, so there the request is the send:
-// `x-clawtrate-send` holds a `ChatFileSend` as JSON, and the answer is a `ChatSendOutcome`. Its
-// `eventId` counts as that of any other send, also for what was given up.
+// over `chatFileText`, with the engine's own version in `x-clawtrate-protocol`. A GET of
+// `chatFilePath(linkId, id)` reads one a delivery named. A POST to `chatFilePath(linkId)` hands one
+// over, with its name in `x-clawtrate-name`, percent-encoded, and its size in `x-clawtrate-size`.
+// For Slack it answers `ChatFileHandedOver`, whose id a `files` send then posts. Discord takes a
+// file only with its post, so there the request is the send: `x-clawtrate-send` holds a
+// `ChatFileSend` as JSON, and the answer is a `ChatSendOutcome`. Its `eventId` counts as that of
+// any other send, also for what was given up.
 
 export const chatFilePath = (linkId: string, fileId?: string): string =>
   fileId === undefined ? `/file/${linkId}` : `/file/${linkId}/${fileId}`;
-export const chatFileText = (given: {
-  origin: string;
-  method: "GET" | "POST";
-  path: string;
-  at: number;
-  /** The three headers of a POST as they are sent, empty where there is none. */
-  name?: string;
-  size?: string;
-  send?: string;
-}): string =>
+/** `protocol` is the engine's own version. */
+export const chatFileText = (
+  given: {
+    origin: string;
+    method: "GET" | "POST";
+    path: string;
+    at: number;
+    /** The three headers of a POST as they are sent, empty where there is none. */
+    name?: string;
+    size?: string;
+    send?: string;
+  },
+  protocol = CHAT_PROTOCOL,
+): string =>
   [
-    `clawtrate chat file ${CHAT_PROTOCOL}`,
+    `clawtrate chat file ${protocol}`,
     given.origin,
     `${given.method} ${given.path}`,
     given.at,
@@ -548,8 +545,6 @@ export interface ChatFileHandedOver {
   id: string;
 }
 export type ChatFileSend = Pick<ChatSend, "sendId" | "at" | "threadId" | "eventId" | "reply">;
-
-// --- What the engine wants posted --------------------------------------------------------------
 
 /**
  * One post at most, for ever: the service consumes `sendId` before it calls the provider, and gives
@@ -598,9 +593,9 @@ export interface ChatSend {
      */
     | { as: "offer"; card: string; text: string }
     /**
-     * Settled, here or in Clawtrate: a card goes. An offer keeps its line, `text`, and loses its
-     * button. `posted` is false after Don't post, or once the copy its person could see ran out.
-     * The service does nothing with `posted`, except for a line with "See it".
+     * Settled, here or in Clawtrate: a card goes, or `text` replaces it privately with the result
+     * of Post. An offer keeps its line, `text`, and loses its button. `posted` is false after
+     * Don't post or once the copy ran out. True means approved, not confirmed.
      */
     | { as: "card-gone"; card: string; text?: string; posted?: boolean }
     /** The working line and its Stop. */
@@ -645,6 +640,46 @@ export type ChatSendFailure =
   /** The person isn't there now, so a card would not be seen. */
   | "away"
   | "refused";
+
+const WHY: Record<ChatSendFailure, (name: string, place: string | null) => string> = {
+  "not-linked": () => "This chat isn't linked any more.",
+  "app-removed": (name) => `Clawtrate was removed in ${name}.`,
+  "sign-in-ended": (name) => `Clawtrate's sign-in to ${name} ended.`,
+  "permission-missing": (name) => `Clawtrate is missing a permission in ${name}.`,
+  "place-gone": (name, place) =>
+    `${place === "this channel" ? "This channel" : (place ?? "The place")} is gone in ${name}.`,
+  "too-long": (name) => `It's too long for ${name}.`,
+  "too-late": (name) => `${name} stopped waiting for it.`,
+  "slow-down": (name) => `${name} asked Clawtrate to slow down.`,
+  away: (name) => `${name} couldn't deliver it.`,
+  refused: (name) => `${name} refused it.`,
+};
+
+export function chatPostWords(
+  outcome: "posted" | "uncertain" | "failed" | "ended",
+  name: string,
+  place: string | null,
+  { part, why }: { part: boolean; why: ChatSendFailure | null } = { part: false, why: null },
+  again = false,
+): { title: string; line: string | null } {
+  if (outcome === "posted") return { title: `Posted in ${place ?? name}.`, line: null };
+  if (outcome === "uncertain")
+    return {
+      title: `${name} didn't confirm it`,
+      line: `Look ${place === null ? "there" : `in ${place}`} before you post it yourself.`,
+    };
+  const title = `Only part of this was posted in ${place ?? name}`;
+  const look = "Look there before you post the rest.";
+  if (outcome === "ended")
+    return part ? { title, line: look } : { title: "Not posted.", line: null };
+  const reason =
+    why !== null && Object.hasOwn(WHY, why) ? WHY[why](name, place) : `It didn't get to ${name}.`;
+  if (!part) return { title: "Not posted", line: reason };
+  return {
+    title,
+    line: `${reason} ${again ? "Try again sends only what isn't there yet." : look}`,
+  };
+}
 
 export type ChatAnswer =
   | {

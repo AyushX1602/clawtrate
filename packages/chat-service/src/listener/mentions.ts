@@ -160,8 +160,6 @@ export class Mentions {
     );
   }
 
-  // --- In --------------------------------------------------------------------------------------
-
   #knownAt({ channel, server }: Deleted): Thread | undefined {
     return server === null ? undefined : this.#kept.get<Thread>(threadKey(channel));
   }
@@ -195,7 +193,13 @@ export class Mentions {
   /** One line an hour for someone with no link here. In a server everyone can read it. */
   async #stranger({ user, channel, server }: Heard): Promise<void> {
     const content = server === null ? LINES.notLinked() : LINES.serverNotLinked(named(user));
-    await this.#call({ call: "post", channel, content, hourly: user });
+    await this.#call({
+      call: "post",
+      channel,
+      content,
+      hourly: user,
+      button: { press: "open", linkBot: true },
+    });
   }
 
   async #take(link: Link, message: Heard, known?: Thread): Promise<void> {
@@ -215,6 +219,14 @@ export class Mentions {
       const content = server === null ? LINES.busy(bot) : LINES.serverCouldnt();
       return void (await this.#call({ call: "post", channel, content, hourly: user }));
     }
+    // A file is a question too. A bare mention needs only a hint where it was written.
+    if (
+      server !== null &&
+      !message.text.trim() &&
+      !message.files.length &&
+      !message.quoted?.files.length
+    )
+      return void (await this.#call({ call: "post", channel, content: LINES.askQuestion() }));
     if (server !== null && !inThread) {
       // Everyone reads its name too, so it says nothing of the bot.
       const name = LINES.threadName();
@@ -377,8 +389,6 @@ export class Mentions {
     return { link, threadId: card.thread, what: { kind: "press", card: id, press }, heeded };
   }
 
-  // --- Lines -------------------------------------------------------------------------------------
-
   #text(link: Link, shows: Shows): string {
     if (link.audience === "private") return LINES[shows](link.face.name);
     if (shows === "waiting") return LINES.serverWaiting(named(link.senderId));
@@ -521,8 +531,6 @@ export class Mentions {
     this.#kept.delete(key);
     if (message !== null) await this.#lastly({ linkId, thread, message }, last);
   }
-
-  // --- Out -------------------------------------------------------------------------------------
 
   /** An engine posts nowhere but where its person was heard. */
   goesTo(link: Link, thread: string): boolean {
@@ -696,8 +704,6 @@ export class Mentions {
     }
     return { outcome: "posted" };
   }
-
-  // --- What goes in time -------------------------------------------------------------------------
 
   /** Says that there is no answer, unless one comes at once. */
   #later(linkId: string, thread: string, rest = REST_MS): void {

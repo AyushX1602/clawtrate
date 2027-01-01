@@ -17,14 +17,7 @@ import {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
-import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
+import { owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 let ids = 0;
 async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
@@ -149,9 +142,7 @@ describe.each(PROGRAMS)("another tool server under the engine's name, on %s", (a
     const shown = await run(peer, botId);
     expect(shadowed(shown)).toEqual([
       {
-        text:
-          `Ada can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
-          `Rename or remove that server in ${program}'s settings.`,
+        text: `Ada can't use Clawtrate's tools. Rename the other tool server called “clawtrate” in ${program}.`,
         line: { kind: "tools-shadowed", agent },
       },
     ]);

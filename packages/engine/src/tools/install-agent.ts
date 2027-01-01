@@ -1,11 +1,12 @@
 // The Clawtrate tool that installs an agent's program, as Install in the first run and in
 // Settings › Providers does, with the same call (`agent.install`). It starts at once when the
-// owner's own message began the run, else after a card. The call waits until the install has ended.
+// owner's own message began the run, else after a card; on Windows always after one. The call waits
+// until the install has ended.
 // A Stop, or the run's end, before the installer has begun means nothing is installed. Once it has
-// begun nothing ends it: a Stop then ends only the wait, and the line in the task says how the
-// install ended.
+// begun a Stop ends only the wait, and the line in the task says how the install ended.
 import { z } from "zod";
 import { INSTALL_CALL, INSTALL_WORDS, installKey } from "../agents/install-line.ts";
+import { settingRefusal } from "../setting-refusal.ts";
 import { settingNotTheOwner } from "../setting-changes.ts";
 import { ownersTurn } from "../turns/speaker.ts";
 import type { BotAgent } from "../wire/frames.ts";
@@ -14,6 +15,7 @@ import { AGENT_NAMES } from "../wire/subscription-name.ts";
 import { ask, heldToRun, runAsks } from "./change-setting.ts";
 import {
   agentRow,
+  brokenCopy,
   called,
   opensSignIn,
   signInPlace,
@@ -36,11 +38,14 @@ export const INSTALL_TOOL_WORDS = {
     "the task says how it ended.",
   lookFailed: (program: string) =>
     `Clawtrate couldn't look for ${program} on the bot's computer just now. Nothing was installed.`,
+  doesntStart: (agent: BotAgent) => `${brokenCopy(agent)}. Only the person can install it again.`,
 } as const;
 
 /** How `agent` stands signed in, and who signs it in when it isn't; nothing where it is or isn't known. */
 function signInNext(context: ToolContext, programs: ToolPrograms, agent: BotAgent): string {
-  if (agentRow(programs, agent)?.state !== "not-signed-in") return "";
+  const row = agentRow(programs, agent);
+  if (row?.doesntStart) return ` ${INSTALL_TOOL_WORDS.doesntStart(agent)}`;
+  if (row?.state !== "not-signed-in") return "";
   if (opensSignIn(context, programs, { agent, id: agent }))
     return ` Open its sign-in page now with sign_in_agent, agent ${agent}.`;
   const place = signInPlace(programs, agent);
@@ -54,8 +59,8 @@ export const installAgent = defineTool({
     "its maker's own installer, as Install in Settings › Providers (called Subscriptions in the " +
     "iPhone app and older apps) does. Use it only when the person asks for it. It takes a few " +
     "minutes, and the call waits until it has ended. Clawtrate can't uninstall it, and once it has " +
-    "begun nothing stops it, a Stop neither. In a run the person's own message didn't start it asks " +
-    "them first. The task shows a line once it is installed. Its answer says whether it is signed " +
+    "begun a Stop doesn't end it. In a run the person's own message didn't start, and always on " +
+    "Windows, it asks them first. The task shows a line once it is installed. Its answer says whether it is signed " +
     "in, and whether to open its sign-in page with sign_in_agent in the same turn, or why it wasn't " +
     "installed.",
   input: {
@@ -67,30 +72,38 @@ export const installAgent = defineTool({
     const { programs, record, turnId, botId, taskId } = context;
     const program = AGENT_NAMES[agent];
     const failed = INSTALL_WORDS.failed;
+    const setting = { place: "agent", id: agent } as const;
+    const stopped = (reason: string): never => refuse(settingRefusal(reason, setting));
     heldToRun(context);
     if (turnId === undefined || !record.view((state) => ownersTurn(state, turnId)))
-      return refuse(settingNotTheOwner("Settings › Providers"));
+      return stopped(settingNotTheOwner("Settings › Providers"));
     if (programs === undefined) return refuse(SUBSCRIPTION_REFUSALS.noPrograms);
     const already = () => ({
       text: INSTALL_TOOL_WORDS.already(program) + signInNext(context, programs, agent),
       existed: true as const,
+      ...(agentRow(programs, agent)?.state === "not-signed-in" && { setting }),
     });
     // Looked at first, so nobody is asked about one that is there or can't be installed.
     await called(programs, "agents.look", {}, context.signal);
     // Another's install is theirs to say: this call would only be given its end.
-    if (programs.isInstalling(agent)) return refuse(failed.busy(program));
+    if (programs.isInstalling(agent)) return stopped(failed.busy(program));
     const row = agentRow(programs, agent);
-    if (row === undefined) return refuse(failed["not-supported"](program));
+    if (row === undefined) return stopped(failed["not-supported"](program));
+    if (row.doesntStart) return stopped(INSTALL_TOOL_WORDS.doesntStart(agent));
     if (row.checkFailed !== undefined || row.state === "looking" || row.state === "unchecked")
-      return refuse(INSTALL_TOOL_WORDS.lookFailed(program));
+      return stopped(INSTALL_TOOL_WORDS.lookFailed(program));
     if (row.state !== "not-found") return already();
-    if (!row.canInstall) return refuse(failed["not-supported"](program));
-    if (row.installUnfinished) return refuse(failed.unfinished(program));
+    if (!row.canInstall) return stopped(failed["not-supported"](program));
+    if (row.installUnfinished) return stopped(failed.unfinished(program));
     heldToRun(context);
-    if (context.checks?.asks(context) || runAsks(context, callScope(INSTALL_CALL)))
+    if (
+      programs.asksToInstall ||
+      context.checks?.asks(context) ||
+      runAsks(context, callScope(INSTALL_CALL))
+    )
       await ask(context, installKey(agent), { card: INSTALL_WORDS.card(program) });
     // One may have begun while the card was up.
-    if (programs.isInstalling(agent)) return refuse(failed.busy(program));
+    if (programs.isInstalling(agent)) return stopped(failed.busy(program));
 
     /** The line that says how it ended; the text of it. */
     const say = (ended: { signIn: string | undefined } | { failed: string }): string => {
@@ -141,10 +154,11 @@ export const installAgent = defineTool({
       return refuse(INSTALL_TOOL_WORDS.leftGoing(program));
     }
     if (answer.result === "already") return already();
-    if (answer.result === "failed") return refuse(failed[answer.reason](program));
-    if (unchecked()) return refuse(failed.unchecked(program));
+    if (answer.result === "failed") return stopped(failed[answer.reason](program));
+    if (unchecked()) return stopped(failed.unchecked(program));
     const said = say({ signIn: signIn() });
     context.checks?.repaired(context, (bot) => bot.agent === agent);
-    return `${said} The task shows a line saying so.${signInNext(context, programs, agent)}`;
+    const text = `${said} The task shows a line saying so.${signInNext(context, programs, agent)}`;
+    return signIn() === "not-signed-in" ? { text, setting } : text;
   },
 });

@@ -37,9 +37,12 @@ import {
 } from "../src/index.ts";
 import {
   BUSY,
+  desktopHome,
+  markLeaving,
   JOIN_MEANS,
   JOINED_FILE,
   joinHome,
+  LINK_QUIET_MS,
   LOCK_FILE,
   leaveHome,
   MAX_SESSIONS,
@@ -65,6 +68,7 @@ import {
   owner,
   SECRET,
   serve,
+  until,
   type Frame,
   type Peer,
 } from "./socket.ts";
@@ -78,13 +82,6 @@ const FAKE_ENGINE = "00000000-0000-4000-8000-00000000000f";
 const ANOTHER_ENGINE = "00000000-0000-4000-8000-00000000000a";
 const SESSION = { id: "00000000-0000-4000-8000-000000000001", token: `${"A".repeat(42)}E` };
 let ids = 0;
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 async function ask(peer: Peer, t: "call" | "read", kind: string, payload: Frame = {}) {
   const id = `ask-${++ids}`;
@@ -1000,30 +997,80 @@ describe("either side ends it", () => {
     const work = await joined(first);
     const clock = manualClock();
     const waits: number[] = [];
-    void linked(work, {
-      after(ms, fn) {
-        if (ms <= RECONNECT_MAX_MS) waits.push(ms);
-        return clock.after(ms, fn);
+    let dials = 0;
+    let scheduled = Promise.withResolvers<number>();
+    const running = working(work, {
+      clock: {
+        after(ms, fn) {
+          if (ms === LINK_QUIET_MS) dials++;
+          if (ms <= RECONNECT_MAX_MS) {
+            waits.push(ms);
+            scheduled.resolve(ms);
+          }
+          return clock.after(ms, fn);
+        },
       },
     });
     await connected(first.me);
     await first.server.close();
+    await scheduled.promise;
     for (let changes = 1; changes <= 4; changes += 1) {
-      await vi.waitFor(() => expect(waits.length).toBeGreaterThanOrEqual(changes));
+      const before = dials;
+      scheduled = Promise.withResolvers<number>();
       writeFileSync(join(work, "note.txt"), String(changes));
+      await scheduled.promise;
+      expect(dials).toBeGreaterThan(before);
     }
-    await vi.waitFor(() => expect(waits.length).toBeGreaterThanOrEqual(5));
+    expect(waits.length).toBeGreaterThanOrEqual(5);
     expect(new Set(waits)).toEqual(new Set([RECONNECT_FIRST_MS]));
-    await vi.waitFor(() => {
-      if (waits.at(-1) === RECONNECT_FIRST_MS) clock.advance(RECONNECT_FIRST_MS);
-      expect(waits.at(-1)).toBe(2 * RECONNECT_FIRST_MS);
-    });
-  });
+    scheduled = Promise.withResolvers<number>();
+    clock.advance(RECONNECT_FIRST_MS);
+    expect(await scheduled.promise).toBe(2 * RECONNECT_FIRST_MS);
+    scheduled = Promise.withResolvers<number>();
+    running.refresh();
+    expect(await scheduled.promise).toBe(2 * RECONNECT_FIRST_MS);
+  }, 60_000);
 });
 
 describe("what the machine keeps for itself", () => {
   const botId = "pip";
   const asked = { botId, agent: "codex", instructions: "Helps." };
+
+  it("#8679: the app cannot list or leave a join made outside it", async () => {
+    const at = await home();
+    const work = await joined(at);
+    const current = readWork(work);
+    expect(desktopHome(current.home)).toBeNull();
+    const expected = desktopHome({ ...current.home!, desktop: true })!;
+    expect(() => markLeaving(work, expected)).toThrow();
+    expect(readWork(work)).toEqual(current);
+  });
+
+  it("#8679: Stop closes an active session and removes this Mac from the other computer", async () => {
+    const at = await home();
+    const work = join(tempDir("engine-work-"), "work");
+    await joinHome(
+      work,
+      homeAt(at),
+      await codeOf(at.me, "machine.code.create"),
+      NAME,
+      undefined,
+      true,
+    );
+    const agent = new ScriptedAgent({ turns: [] });
+    const running = working(work, { agents: new Map([["codex", agent]]) });
+    await connected(at.me);
+    const { session } = await running.open(asked);
+    const closed = closing(session);
+    const current = desktopHome(readWork(work).home)!;
+    markLeaving(work, current);
+    running.refresh();
+    await closed;
+    await running.done;
+    expect(readWork(work)).toEqual({ on: false, limit: null });
+    expect(await machines(at.me)).toEqual([]);
+    await expect(running.open(asked)).rejects.toThrow(NOT_JOINED);
+  });
 
   it("F-710 a session opens only once the machine has joined with its switch on, in its own bot folder with its own environment, and the switch ends it at once", async () => {
     const agent = new ScriptedAgent({ turns: [] });
@@ -1170,15 +1217,18 @@ describe("what the machine keeps for itself", () => {
       if (body?.kind === "agents") said.push(body.fullNotAllowed);
     });
     const work = keptJoined(at);
-    working(work, { agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]) });
+    const running = working(work, {
+      agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
+    });
     await vi.waitFor(() => expect(said).toContain(undefined));
     setWork(work, { limit: "auto-edit" });
-    await vi.waitFor(() => expect(said.at(-1)).toBe(true));
+    await vi.waitFor(() => expect(said.at(-1)).toBe(true), 5_000);
     const count = said.length;
     // Lower still says nothing new.
     setWork(work, { limit: "ask" });
+    running.refresh();
     setWork(work, { limit: "full-access" });
-    await vi.waitFor(() => expect(said.at(-1)).toBeUndefined());
+    await vi.waitFor(() => expect(said.at(-1)).toBeUndefined(), 5_000);
     expect(said).toHaveLength(count + 1);
   });
 
@@ -1533,8 +1583,7 @@ describe("after a machine is removed", () => {
     // Quince can't move to Codex, which is signed in here, but by a move: it stays on Claude Code.
     expect(await command(me, "bot.update", { botId: quince.botId, agent: "codex" })).toMatchObject({
       ok: false,
-      reason:
-        "Quince works on another machine, so what it runs on there changes only in its settings, under Where it works.",
+      reason: "Quince works on another machine. Only the person can change what it runs on there.",
     });
 
     expect(await ask(me, "call", "machine.remove", { machineId })).toEqual({ value: null });
@@ -1752,7 +1801,9 @@ describe("after a machine is removed", () => {
           createdAt: expect.any(Number),
           lastSeenAt: expect.any(Number),
           sendsFiles: true,
+          canDuplicate: true,
           connected: true,
+          moveLink: { id: expect.any(String) },
           ...(options.looks !== false && {
             agents: [
               { agent: "claude", state: "ready" },
@@ -1830,8 +1881,9 @@ describe("after a machine is removed", () => {
     expect(await ask(at.me, "call", "machine.remove", { machineId: at.machineId })).toEqual({
       value: null,
     });
-    await vi.waitFor(async () => expect(await at.bot()).toMatchObject({ needsSubscription: true }));
-    expect(await at.bot()).not.toHaveProperty("worksOn");
+    const returned = await at.bot();
+    expect(returned).toMatchObject({ needsSubscription: true });
+    expect(returned).not.toHaveProperty("worksOn");
     expect(await command(at.me, "message.send", { taskId: at.taskId, text: "Go" })).toMatchObject({
       ok: false,
       reason: "Pip needs a subscription chosen here before it can work.",
@@ -1853,7 +1905,7 @@ describe("after a machine is removed", () => {
     expect(await ask(at.me, "call", "machine.remove", { machineId: at.machineId })).toEqual({
       value: null,
     });
-    await vi.waitFor(async () => expect(await at.bot()).toMatchObject({ needsSubscription: true }));
+    expect(await at.bot()).toMatchObject({ needsSubscription: true });
     expect(await command(at.me, "message.send", { taskId: at.taskId, text: "Go" })).toMatchObject({
       ok: false,
       reason: "Pip needs a subscription chosen here before it can work.",
@@ -1870,8 +1922,7 @@ describe("after a machine is removed", () => {
       command(at.me, "bot.update", { botId: at.botId, ...payload });
     const refused = {
       ok: false,
-      reason:
-        "Pip works on another machine, so what it runs on there changes only in its settings, under Where it works.",
+      reason: "Pip works on another machine. Only the person can change what it runs on there.",
     };
     expect(await update({ agent: "codex", subscription: "codex" })).toMatchObject(refused);
     expect(await update({ agent: "codex" })).toMatchObject(refused);

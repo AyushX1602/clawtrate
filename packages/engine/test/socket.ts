@@ -10,6 +10,7 @@ import {
   type EngineServerOptions,
   type ServerClock,
 } from "../src/index.ts";
+import { TURN_LIMIT_CHECK_MS } from "../src/turns/runner.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { listenOn } from "./ports.ts";
 
@@ -28,9 +29,11 @@ export function keepFolderHelper(): void {
   if (process.platform !== "win32") return;
   let close: (() => Promise<void>) | undefined;
   beforeAll(async () => {
-    const { prepareFolderReads } = await import("../src/bots/hold-windows.ts");
-    close = await prepareFolderReads();
-  });
+    const { afterFolderRequests, prepareFolderReads } = await import("../src/bots/hold-windows.ts");
+    close = prepareFolderReads();
+    await afterFolderRequests(() => undefined);
+    // PowerShell may take 30 seconds to start, and a hook has 10 of its own.
+  }, 40_000);
   afterAll(() => close?.());
 }
 
@@ -140,6 +143,13 @@ export async function peerOf(socket: WebSocket) {
 
 export type Peer = Awaited<ReturnType<typeof peerOf>>;
 
+export async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (match(frame)) return frame;
+  }
+}
+
 /** A client that said hello with the owner's secret. */
 /**
  * The owner, connected and welcomed. It names the agent kinds it reads, every one this engine
@@ -207,7 +217,12 @@ export async function heldAfter<T extends { port: number }>(closed: () => Promis
 }
 
 /** A clock that moves only when the test says; `jump` moves it without running its timers. */
-export function manualClock(): ServerClock & { advance(ms: number): void; jump(ms: number): void } {
+export function manualClock(): ServerClock & {
+  advance(ms: number): void;
+  /** As a computer awake moves on: its checks run on the way, where `advance` leaps as after a sleep. */
+  work(ms: number): void;
+  jump(ms: number): void;
+} {
   let time = 0;
   const timers = new Set<{ at: number; fn: () => void }>();
   return {
@@ -227,6 +242,10 @@ export function manualClock(): ServerClock & { advance(ms: number): void; jump(m
         timers.delete(timer);
         timer.fn();
       }
+    },
+    work(ms) {
+      for (let left = ms; left > 0; left -= TURN_LIMIT_CHECK_MS)
+        this.advance(Math.min(left, TURN_LIMIT_CHECK_MS));
     },
   };
 }
@@ -279,17 +298,11 @@ export async function waitedHandoff(startEngine: Start, ScriptedAgent: Scripted,
   });
   try {
     const peer = await owner(engine.port);
-    const until = async (match: (frame: Frame) => boolean) => {
-      for (;;) {
-        const frame = await peer.next();
-        if (match(frame)) return frame;
-      }
-    };
     let ids = 0;
     const command = async (kind: string, payload: Frame) => {
       const id = `c-${++ids}`;
       peer.send({ t: "command", id, kind, payload });
-      const result = await until((frame) => frame.t === "result" && frame.id === id);
+      const result = await until(peer, (frame) => frame.t === "result" && frame.id === id);
       if (result.ok !== true) throw new Error(`${kind}: ${JSON.stringify(result.error)}`);
       return (result.made as string[] | undefined)?.[0];
     };
@@ -307,6 +320,7 @@ export async function waitedHandoff(startEngine: Start, ScriptedAgent: Scripted,
       permissions: "full",
     });
     await until(
+      peer,
       (frame) =>
         frame.t === "shell" &&
         [adaId, boId].every((id) =>
@@ -318,7 +332,10 @@ export async function waitedHandoff(startEngine: Start, ScriptedAgent: Scripted,
     // Done once Ada's call completed and her turn finished: the call returned Bo's finished reply.
     for (;;) {
       peer.send({ t: "follow", stream: "task", taskId });
-      const frame = await until((each) => each.t === "task.snapshot" && each.taskId === taskId);
+      const frame = await until(
+        peer,
+        (each) => each.t === "task.snapshot" && each.taskId === taskId,
+      );
       peer.send({ t: "unfollow", stream: "task", taskId });
       const call = (frame.items as Frame[]).find((item) => item.engineTool === "message_bot");
       const turns = frame.turns as Frame[];

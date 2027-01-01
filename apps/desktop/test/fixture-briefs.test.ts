@@ -13,7 +13,7 @@ import {
   type NewBriefRoutine,
   type Transcript,
 } from "@clawtrate/core";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { outsideList, routineCommands, type RoutineParams } from "../src/fixture/routines.ts";
 import {
   ASKED,
@@ -27,6 +27,13 @@ import {
 } from "../src/fixture/briefs.ts";
 
 const NOW = Date.parse("2026-12-18T10:00:00-05:00");
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }).setTimerTickMode("nextTimerAsync");
+  return () => {
+    vi.useRealTimers();
+  };
+});
 
 function open(key: string): Transcript {
   return {
@@ -259,6 +266,7 @@ describe("#3365: the fixture's briefs", () => {
     expect(await view.apply({ type: "createBriefRoutine", input, stamp })).toEqual({
       status: "refused",
       error: "That chat already has a brief routine.",
+      existingBrief: named.routine,
     });
     expect(
       await view.apply({

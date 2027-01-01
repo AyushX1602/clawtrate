@@ -59,7 +59,7 @@ async function mountShell(opts: {
     card: null;
   }) => void;
   const listeners = new Set<(state: ClawtrateState) => void>();
-  const reopenListeners = new Set<(key: string) => void>();
+  const reopenListeners = new Set<(key: string, error: string | null) => void>();
   const openSessions: Extract<BridgeCommand, { type: "openSession" }>[] = [];
   const markTasks: Extract<BridgeCommand, { type: "markTask" }>[] = [];
 
@@ -171,7 +171,7 @@ async function mountShell(opts: {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    onReopened: (listener: (key: string) => void) => {
+    onReopen: (listener: (key: string, error: string | null) => void) => {
       reopenListeners.add(listener);
       return () => reopenListeners.delete(listener);
     },
@@ -296,9 +296,9 @@ async function mountShell(opts: {
         if (!wayBack) throw new Error("Expected wayBack to be present");
         wayBack.go();
       }),
-    emitReopened: (key: string) =>
+    emitReopened: (key: string, error: string | null = null) =>
       act(async () => {
-        for (const listener of reopenListeners) listener(key);
+        for (const listener of reopenListeners) listener(key, error);
       }),
   };
 }
@@ -454,14 +454,7 @@ it("#6586: a reply that arrives while leaving the chat stays unread", async () =
   });
   await leaveToSecondChat();
 
-  const leaveMark = markTasks.find((m) => m.key === FIRST);
-  expect(leaveMark).toMatchObject({
-    type: "markTask",
-    key: FIRST,
-    unread: false,
-    opened: true,
-    readThrough: 10,
-  });
+  expect(markTasks.filter((m) => m.key === FIRST)).toEqual([]);
 });
 
 it("#6586: leaving a chat before it finishes opening does not mark it read", async () => {

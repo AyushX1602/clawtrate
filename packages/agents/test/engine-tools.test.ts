@@ -284,7 +284,7 @@ describe("a card for one of the engine's tools", () => {
       "Change how hard Pip thinks: High",
     );
     expect(engineToolPrompt("set_effort", { effort: "xhigh" }, { botName: "Pip" })).toBe(
-      "Change how hard Pip thinks: Xhigh",
+      "Change how hard Pip thinks: Extra high",
     );
     // The longest level a model's list may name is said whole, so no two read the same.
     const long = "x".repeat(100);
@@ -363,6 +363,8 @@ describe("a card for one of the engine's tools", () => {
 
   it("#49: says that a list of T3 Code's threads without a project checks whether it is on", () => {
     expect(engineToolPrompt("list_t3_threads", {})).toBe("Check whether T3 Code is on");
+    expect(engineToolPrompt("set_t3_code", { on: true })).toBe("Turn T3 Code on for your bots");
+    expect(engineToolPrompt("set_t3_code", { on: false })).toBe("Turn T3 Code off for your bots");
     expect(engineToolPrompt("list_t3_threads", { project: "/work/site" })).toBe(
       'List the T3 Code threads in "/work/site"',
     );
@@ -447,6 +449,9 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   message_task: { task_id: "task-2", message: "Carry on with the notes." },
   read_task: { task_id: "task-2" },
   list_tasks: {},
+  widget_guide: {},
+  make_widget: { design: { name: "Next up" }, values: {} },
+  update_widget: { widget: "widget-1", values: {} },
   list_apps: {},
   read_app: { app: "app-1" },
   read_app_records: { app: "app-1", collection: "sets" },
@@ -457,6 +462,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   publish_brief: { title: "Morning", needs_you: [], today: [], overnight: [] },
   propose_brief: { days: [1, 2, 3, 4, 5], time: "08:00", time_zone: "America/New_York" },
   list_bot_teams: {},
+  connect_google: {},
   propose_bot_team: { name: "Garden", lead: "Pip", bots: [{ bot: "Pip", role: "Plans" }] },
   remember: { scope: "personal", text: "Starts an internship in June." },
   forget: { scope: "bot", item: "Prefers tea." },
@@ -476,6 +482,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   remove_computer: { computer: "c0123456789ab" },
   list_t3_threads: { project: "/work/site" },
   read_t3_thread: { thread: "thread-a" },
+  set_t3_code: { on: true },
   set_job: { job: "Plans the garden." },
   set_instructions: { text: "Water the beds on Mondays." },
   set_asking: { on: true },

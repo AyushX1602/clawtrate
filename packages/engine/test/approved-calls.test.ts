@@ -16,7 +16,7 @@ import {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { tempDir } from "../../../test/temp-dir.ts";
+import { OWN_HOME, tempDir } from "../../../test/temp-dir.ts";
 import {
   botEffectHandlers,
   createBotResolver,
@@ -211,6 +211,7 @@ async function engine(
     ]),
     resolveBot: createBotResolver({ record, botsRoot: root, rules: TOOLS_RULES }),
     live: new Live(),
+    env: OWN_HOME,
     clock,
     tools,
   });
@@ -551,7 +552,7 @@ describe("#4168: a bot that asks waits for the person's yes before a call", () =
   });
 });
 
-it("#4325: files go with no message to a bot that works on another computer, and nobody is asked", async () => {
+it("#4325: a computer that has not said it takes bot files gets none, and nobody is asked", async () => {
   for (const permissions of ["ask", "full"] as const) {
     const e = await engine(permissions);
     writeFileSync(join(e.root, "ada", "tides.csv"), "6:12,low");
@@ -857,17 +858,16 @@ describe("#4168: a tool's own limits, before any card", () => {
       target: "one-task",
     });
     for (let n = 0; n < MAX_BOT_CHECKINS; n++) e.commit("checkin.schedule", schedule(`Run ${n}`));
-    const make = { botId: "ada", taskId: e.taskId, name: "Dee", job: "Keeps the plan." };
+    const make = { botId: "ada", taskId: e.taskId, name: "Dee", job: " " };
     expect(await e.call("message_bot", { bot: "Cy", message: "Hi" })).toEqual(
       refused("Cy is still being set up."),
     );
     const full = await e.call("schedule_check_in", { text: "One more", every_minutes: 60 });
-    // make_bot works only in its maker's main conversation, and this is another task.
-    const elsewhere = await e.call("make_bot", { name: make.name, job: make.job });
+    const jobless = await e.call("make_bot", { name: make.name, job: make.job });
     expect(full).toEqual(refused(e.commit("checkin.schedule", schedule("One more")).receipt.error));
-    expect(elsewhere).toEqual(refused(e.commit("bot.make", make).receipt.error));
+    expect(jobless).toEqual(refused(e.commit("bot.make", make).receipt.error));
     expect(full.text).not.toBe("");
-    expect(elsewhere.text).not.toBe("");
+    expect(jobless.text).not.toBe("");
     expect(e.cards()).toEqual([]);
   });
 
@@ -1061,7 +1061,7 @@ describe("#4320: a tool a bot asks about before each use", () => {
       const most = { taskId, name, type: "text/plain", size: MAX_TASK_FILE_BYTES / 2, hash: name };
       expect(e.commit("file.send", most).receipt.status).toBe("accepted");
     }
-    const full = refused("This task has no room for more files.");
+    const full = refused("This chat can't take more files. Send it in a new task.");
     expect(await e.call("send_file", { path: "tides.txt" })).toEqual(full);
     expect(e.cards()).toEqual([]);
   });

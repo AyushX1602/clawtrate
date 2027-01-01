@@ -1,0 +1,3 @@
+- region "Google access":
+  - paragraph: Otto needs access to Google for this.
+  - paragraph: Only the owner can change Google access for this bot.

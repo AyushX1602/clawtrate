@@ -8,6 +8,11 @@ const extraExclude = (process.env.CLAWTRATE_TEST_EXCLUDE ?? "")
 // Only the CI unit job supplies these globs. An empty selection runs the full suite.
 const unitFiles = process.env.GITHUB_ACTIONS === "true" && process.env.CLAWTRATE_UNIT_FILES;
 
+// Times follow the computer's region, and the tests expect them as the US writes them. Each test
+// process takes its region from here. Windows has no such setting.
+if (!new Intl.DateTimeFormat().resolvedOptions().locale.startsWith("en-US"))
+  process.env.LC_ALL = "en_US.UTF-8";
+
 export default defineConfig({
   // React checks this before reporting updates that escaped act() in a renderer test.
   define: { IS_REACT_ACT_ENVIRONMENT: true },
@@ -23,6 +28,8 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, ...extraExclude],
     // The run's own temporary folder, removed when it ends; tests that pass leave it empty.
     globalSetup: ["test/run-temp.ts"],
+    // No test finds an instruction file above that folder, where the person's own may be.
+    setupFiles: ["test/own-folders.ts"],
     // On a Mac, the records the tests open flush only to the drive's cache, as `openDatabase` says.
     env: { CLAWTRATE_TEST_NO_FULLFSYNC: "1" },
     // A test that drives a real server or a child process can pass the default five seconds on

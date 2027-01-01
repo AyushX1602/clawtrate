@@ -32,6 +32,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { composing } from "../held-keys.ts";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
@@ -433,7 +434,6 @@ export function useConnect({
     if (keyAgain > 0) keyRef.current?.focus();
   }, [keyAgain]);
 
-  // --- Choosing how -------------------------------------------------------------
   // Offered for a bot only: the gateway's activation switches that bot.
   const claudeCode = admin && forBot !== null ? claudeCodeOn(accounts.found, connection) : null;
   const tiles = providerTiles(
@@ -498,7 +498,6 @@ export function useConnect({
     };
   }
 
-  // --- A provider's methods -------------------------------------------------------
   if (where.view === "provider") {
     const tile = tiles.find((each) => each.key === where.tile);
     // A plan's tile: its listed ways first, every other behind "Show more", as on the first
@@ -849,7 +848,6 @@ export function useConnect({
     };
   }
 
-  // --- A key not confirmed --------------------------------------------------------
   if (where.view === "key-check") {
     const who = providerName(where.provider);
     const fresh = accounts.accounts
@@ -902,7 +900,6 @@ export function useConnect({
     return named ?? parsed?.model ?? ref;
   };
 
-  // --- Claude Code's sign-in on the gateway's computer --------------------------------
   if (where.view === "claude-code") {
     const ended = codeSwitch === "working" ? null : codeSwitch;
     const bot = bots.find((each) => each.id === forBot)?.name ?? "The bot";
@@ -1015,7 +1012,6 @@ export function useConnect({
     };
   }
 
-  // --- Naming the account -------------------------------------------------------
   if (where.view === "label" || where.view === "same") {
     if (where.view === "same") {
       const who = providerName(where.provider);
@@ -1189,6 +1185,7 @@ export function useConnect({
                 setLabelError(null);
               }}
               onKeyDown={(event) => {
+                if (composing(event)) return;
                 if (event.key === "Enter" && !(needed && !typed) && !problem) void done();
               }}
             />
@@ -1263,7 +1260,6 @@ export function useConnect({
     };
   }
 
-  // --- A sign-in ------------------------------------------------------------------
   const chosen = method(where.method);
   const current: SignInState | null = signIn && signIn.method === where.method ? signIn : null;
   const who = providerName(current?.provider ?? chosen?.provider ?? "");
@@ -1715,6 +1711,7 @@ export function useConnect({
               data-b-focus=""
               data-testid="paste"
               onKeyDown={(event) => {
+                if (composing(event)) return;
                 if (event.key === "Enter") void submit();
               }}
             />

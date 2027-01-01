@@ -5,12 +5,15 @@ import { asksAboutCommands, asksNotYetLine } from "@clawtrate/engine/ask-words";
 import { PLAN_SERVICES } from "@clawtrate/engine/subscription-name";
 import {
   accountWord,
+  CLOCK_HOURS,
   DEFAULT_MODEL,
   labelKey,
   normalizeLabel,
   providerName,
   retainedOrder,
   withModelsOf,
+  modelsThere,
+  type WorkMachine,
   type AccountsState,
   type Bot,
   type BotBinding,
@@ -19,7 +22,9 @@ import {
   type SignInFlow,
   type SignInResult,
   type SignInState,
+  type Task,
 } from "@clawtrate/core";
+import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 
 export { providerName };
 
@@ -33,34 +38,60 @@ export const ASK_FIRST_CHOICES = [
   { id: "full", name: "Let it work without asking" },
 ] as const;
 
-/** What a new bot starts on, until the person chooses. It is always sent, never left to the engine. */
+/**
+ * What a new bot, and one brought over, starts on until the person chooses. New bot always sends it,
+ * never leaving it to the engine.
+ */
 export const NEW_BOT_ASKS = "full";
 
 /**
  * Under "Let it work without asking", while it is chosen. `computer`: the one the bot runs on, as
  * inside a sentence. Where that isn't known by name, "this computer" could be read as the one in
- * front of the person, so none is named.
+ * front of the person, so none is named. `names`: the bots it is said of, beside others.
  */
-export const worksFreeLine = (computer: string | undefined): string =>
-  `It can change or delete files and run commands on ${
-    computer && computer !== "this computer" ? computer : "the computer this bot runs on"
+export const worksFreeLine = (
+  computer: string | undefined,
+  names: readonly string[] = [],
+): string =>
+  `${names.length > 1 ? "The new bots" : (names[0] ?? "It")} can change or delete files and run commands on ${
+    computer && computer !== "this computer"
+      ? computer
+      : `the computer ${names.length > 1 ? "these bots run" : "this bot runs"} on`
   } without checking with you.`;
+
+/** First setup keeps the chosen permission in sight over Create. */
+export const FIRST_PERMISSION = {
+  full: "This bot can change or delete files and run commands without asking.",
+  ask: "This bot asks before it changes files or runs commands.",
+} as const;
 
 /**
  * What a bot on `agent` asks about while Ask before changes is on. `isNew`: it isn't made yet. With
  * no agent given, only what every agent asks about.
  */
 export const askFirstLine = (name: string, agent?: string | null, isNew = false): string =>
-  `${name} asks you before it changes anything or ${asksAboutCommands(agent ?? "", isNew || !agent)}.`;
+  `${name} asks${isNew ? " you" : ""} before it changes anything or ${asksAboutCommands(agent ?? "", isNew || !agent)}.`;
 /** After it, where the bot's apps are and it changes their entries with no card. */
 export const APPS_UNASKED =
-  "It can change entries in its apps without asking. You can undo that under What changed.";
+  "It can change entries in its apps without asking. In a saved app, you can undo that under What changed.";
 /** The same line with the switch off. */
 export const neverAsksLine = (name: string): string =>
   `${name} can change or delete files and run commands without checking with you.`;
 /** And for a bot that has a rule to ask. */
 export const ruleAsksLine = (name: string): string =>
   `${neverAsksLine(name)} A rule can still make it ask.`;
+
+/** After what the switch does: a run goes on as it began. */
+export const ASK_FIRST_NEXT_RUN = "A change here applies from the next run.";
+/** And while the bot is `inARun`. */
+export const ASK_FIRST_STOP = "To end a run, open its chat and press Stop.";
+/** A run of one of `tasks` goes on, or waits for the person. */
+export const inARun = (tasks: readonly Task[]): boolean =>
+  tasks.some(
+    (task) =>
+      task.status === "running" ||
+      (task.status === "waiting" && (task.asking?.live || task.liveHiddenQuestion)),
+  );
 
 /** Under a skill in a bot's folder that the bot works without while it asks first. */
 export const unusedLine = (bot: string) => `Not used while ${bot} asks first.`;
@@ -179,7 +210,7 @@ export function stateWord(
   if (computer !== undefined && account.status === "unchecked")
     return { tone: "warn", word: uncheckedLine(account) };
   if (computer !== undefined && account.status === "not-found")
-    return { tone: "warn", word: `Not on ${computer}` };
+    return { tone: "warn", word: notThere(account, computer) };
   if (account.status === "missing" || account.status === "not-found")
     return { tone: "warn", word: "Needs sign-in" };
   if (account.type === "token" && account.status === "expired")
@@ -198,15 +229,26 @@ export function stateWord(
 
 /**
  * On the engine, an account whose agent's program couldn't be looked at: nothing is known of it,
- * so nothing is offered but to look again.
+ * so nothing is offered but to look again. One that is there and doesn't start says that.
  */
 export function uncheckedLine(account: GatewayAccount): string {
-  return `Couldn't check ${uncheckedAgent(account)}.`;
+  const agent = uncheckedAgent(account);
+  return account.doesntStart ? FIRST_RUN_WORDS.doesntStart(agent) : `Couldn't check ${agent}.`;
 }
 
 /** The agent an engine's account runs through, as a person reads it. */
 export const uncheckedAgent = (account: GatewayAccount): string =>
   ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider);
+
+/** On the engine, an account whose agent's program wasn't found on `computer`, or can't be started. */
+export const notThere = (account: GatewayAccount, computer: string): string =>
+  `${account.launcherRefused ? "Can't start" : "Not"} on ${computer}`;
+
+/** On the engine, whether `agent` is there and can't be started: kept through a look, as its row isn't. */
+export const cantStart = (accounts: readonly GatewayAccount[], agent: string): boolean =>
+  accounts.some(
+    (each) => each.provider === agent && each.status === "not-found" && each.launcherRefused,
+  );
 
 /** An agent with nothing but free models of its own, which nobody chose yet. */
 export const NOT_SET_UP = "Not set up";
@@ -218,14 +260,19 @@ export const NOT_SET_UP = "Not set up";
 const needsSignIn = ({ status, ownSignIn }: GatewayAccount): boolean =>
   status === "missing" && ownSignIn !== "ready";
 
+/** On the engine, no look at its agent's program has ended yet: nothing is known of it. */
+export const stillLooking = (account: GatewayAccount): boolean => account.status === null;
+
 /**
- * On the engine, why a new bot can't start on an account: its agent's program isn't on `computer`
+ * On the engine, why a new bot can't start on an account: it is still being looked at, or its
+ * agent's program isn't on `computer`
  * (the one its bots run on), is too old or not tried yet there, isn't signed in, couldn't be
  * checked, or has only free models that nobody chose yet. Null for one it can.
  */
 export function engineState(account: GatewayAccount, computer: string): string | null {
+  if (stillLooking(account)) return "Checking…";
   if (account.status === "unchecked") return uncheckedLine(account);
-  if (account.status === "not-found") return `Not on ${computer}`;
+  if (account.status === "not-found") return notThere(account, computer);
   if (account.programNeeds === "runs") return "Needs an update";
   if (account.programUntried !== undefined)
     return `Version ${account.programUntried} doesn't work yet`;
@@ -280,6 +327,17 @@ export const awaitsLook = (account: GatewayAccount | undefined, computer: string
 export const mayAnswer = (account: GatewayAccount, computer: string): boolean =>
   newBotState(account, computer) === null || awaitsLook(account, computer);
 
+/**
+ * The accounts a new bot is made from: ready once one of them can run it, while the first look at
+ * another agent still runs, which can take 20 seconds (#8492). That one says so, and can't be chosen.
+ */
+export const accountsForNewBot = (accounts: AccountsState, computer: string): AccountsState =>
+  accounts.status === "loading" &&
+  accounts.accounts.some(stillLooking) &&
+  accounts.accounts.some((each) => newBotState(each, computer) === null)
+    ? { ...accounts, status: "ready", modelsStatus: "ready" }
+    : accounts;
+
 /** The engine's agents, as a person reads them: the engine client's `AGENT_NAMES`. */
 export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
   codex: "Codex",
@@ -305,6 +363,8 @@ export function engineCreateLine(
   if (chosen === null)
     return anyReady ? "Choose what this bot runs on." : `No agent is ready on ${computer} yet.`;
   const agent = ENGINE_AGENT_NAMES[chosen.provider] ?? providerName(chosen.provider);
+  if (stillLooking(chosen))
+    return `${named ?? agent} is still being checked, so it can't run this bot yet.`;
   if (chosen.programNeeds === "runs")
     return `${agent} on ${computer} needs an update, so it can't run this bot.`;
   if (chosen.programUntried !== undefined && chosen.status !== "not-found")
@@ -313,8 +373,13 @@ export function engineCreateLine(
   if (needsSignIn(programOnly(chosen))) return signedOut;
   const own = ownProblem(chosen);
   if (chosen.status === "not-found" || own === "not-found")
-    return `${agent} isn't on ${computer}, so it can't run this bot.`;
-  if (chosen.status === "unchecked") return uncheckedLine(chosen);
+    return chosen.launcherRefused
+      ? `Clawtrate can't start ${agent} on ${computer}, so it can't run this bot.`
+      : `${agent} isn't on ${computer}, so it can't run this bot.`;
+  if (chosen.status === "unchecked")
+    return chosen.doesntStart
+      ? `${agent} doesn't start on ${computer}, so it can't run this bot.`
+      : uncheckedLine(chosen);
   if (chosen.freeModels === "offered")
     return `${agent} isn't set up on ${computer}, so it can't run this bot.`;
   if (own === "signed-out") return signedOut;
@@ -327,6 +392,9 @@ export function engineCreateLine(
 /** Under Create, once the subscription it showed went: no other takes its place unseen. */
 export const goneLine = (name: string): string =>
   `${name} isn't available right now. Choose a subscription.`;
+
+export const updateToAsk = (name: string, computer: string) =>
+  `Update ${name} on ${computer} to use ${ASK_FIRST_LABEL}.`;
 
 /**
  * On the engine, why the bot `name` can't ask before changes on `account`: its agent doesn't do that
@@ -341,7 +409,10 @@ export const cantAskLine = (
   account?.asksNotYet
     ? asksNotYetLine(ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider), name)
     : account?.programNeeds === "asks"
-      ? `Update ${ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider)} on ${computer} to use ${ASK_FIRST_LABEL}.`
+      ? updateToAsk(
+          ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider),
+          computer,
+        )
       : null;
 
 /** How old a lock's evidence is, against the connection it is shown on. */
@@ -471,11 +542,24 @@ export const ownSignedOut = (account: GatewayAccount): boolean =>
 export const canAnswer = (account: GatewayAccount, computer: string): boolean =>
   mayAnswer(account, computer) && !account.neverSignedIn && !account.homeChanged;
 
+/** A run hit its limit, or the plan itself last reported a full limit. */
+export const planUsedUp = ({ out, fullUntil }: GatewayAccount, now: number): boolean =>
+  (out !== undefined && (out.until === null || out.until > now)) ||
+  (fullUntil !== undefined && fullUntil > now);
+
+/**
+ * The accounts with a paid plan named, then those without one (`namesNoPaidPlan`). Those can still
+ * be chosen, as Claude Code doesn't always name a plan somebody pays for, and only a run tells.
+ */
+const planNamedFirst = (list: readonly GatewayAccount[]): GatewayAccount[] => [
+  ...list.filter((each) => !each.namesNoPaidPlan),
+  ...list.filter((each) => each.namesNoPaidPlan),
+];
+
 /**
  * The plan New bot starts on. The last bot's agent says which agent, else the first Claude or
  * ChatGPT plan that can answer does. On that agent it is the one Providers says new bots start on,
- * while it can answer and isn't used up, else that bot's own or that plan. Null when none can
- * answer, and the person chooses.
+ * while it can answer and isn't used up. Keep the old suggestion if every plan is full.
  */
 export function startingPlan(
   accounts: AccountsState,
@@ -483,19 +567,26 @@ export function startingPlan(
   now: number,
 ): string | null {
   const answers = (each: GatewayAccount) => canAnswer(each, computer);
-  const usedUp = ({ out }: GatewayAccount) =>
-    out !== undefined && (out.until === null || out.until > now);
   const last = accounts.accounts.find((each) => each.id === accounts.bindings.at(-1)?.account);
-  const plan = accounts.accounts.find((each) => readyPlan(each, computer) && answers(each));
+  // Another in its place would stay, once something is typed, after its look has ended.
+  if (last !== undefined && stillLooking(last)) return null;
+  const plans = planNamedFirst(accounts.accounts).filter(
+    (each) => readyPlan(each, computer) && answers(each),
+  );
+  const plan = plans.find((each) => !planUsedUp(each, now)) ?? plans[0];
+  let fallback: string | null = null;
   for (const from of [last, plan]) {
     if (from === undefined) continue;
     const marked = accounts.accounts.find(
       (each) => each.provider === from.provider && each.startsHere,
     );
-    if (marked && answers(marked) && !usedUp(marked)) return marked.id;
-    if (answers(from)) return from.id;
+    if (marked && answers(marked) && !planUsedUp(marked, now)) return marked.id;
+    if (answers(from)) {
+      if (!planUsedUp(from, now)) return from.id;
+      fallback ??= from.id;
+    }
   }
-  return null;
+  return fallback;
 }
 
 /** What the person does in a sign-in, from the method's kind (section 5). */
@@ -538,7 +629,11 @@ export function bindingWord(binding: BotBinding, age: EvidenceAge): string {
 
 /** A time as the evidence line gives it: "5:41 PM". */
 export function clock(at: number): string {
-  return new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return new Date(at).toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    ...CLOCK_HOURS,
+  });
 }
 
 /** The provider and model a bot set to "Let the gateway choose" or on the default model uses. */
@@ -560,9 +655,46 @@ export function defaultAccount(accounts: AccountsState): string | null {
   return at > 0 ? primary.slice(at + 1) : null;
 }
 
+/** The programs that run a bot with no model chosen (`CHOICE_REQUIRED` in the engine's frames). */
+export const PICKS_ITS_MODEL: ReadonlySet<string | null> = new Set(["claude", "codex"]);
+
 /** The models the gateway lists for a provider. */
 export function modelsOf(accounts: AccountsState, provider: string) {
   return accounts.models.filter((model) => model.provider === provider);
+}
+
+export type RunModels = {
+  accounts: AccountsState;
+  botId: string;
+  workMachines: readonly WorkMachine[] | undefined;
+};
+
+/**
+ * The refused model from the turn, even if the bot has since changed models. `there`: the other
+ * computer it ran on, never named from this one's list. `remoteAgent`: the program it ran there.
+ */
+export function refusedModelReason(
+  choice: string | undefined,
+  fallback: string | null,
+  context?: RunModels,
+  there?: string,
+  account?: string,
+  remoteAgent?: string,
+): string | null {
+  if (!choice) return fallback;
+  let name = choice;
+  if (context) {
+    const { accounts, botId, workMachines } = context;
+    const binding = accounts.bindings.find((each) => each.botId === botId);
+    const provider = remoteAgent ?? binding?.provider;
+    const list = withModelsOf(
+      accounts,
+      there === undefined ? (account ?? binding?.account) : undefined,
+      modelsThere(workMachines, there, provider),
+    );
+    name = modelsOf(list, provider ?? "").find((m) => m.id === choice)?.name ?? choice;
+  }
+  return `The agent wouldn't run ${name} for this turn.`;
 }
 
 /**
@@ -659,13 +791,57 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
       return { account, model: openCodeStart(account, rows, pick) };
     return starts ? { account, model: starts } : null;
   };
-  const preferred = withModel(eligible.find((account) => account.id === named));
+  const start = eligible.find((account) => account.id === named);
+  const preferred = signedIn || !start?.namesNoPaidPlan ? withModel(start) : null;
   if (preferred || signedIn) return preferred;
-  for (const account of eligible) {
+  for (const account of planNamedFirst(eligible)) {
     const choice = withModel(account);
     if (choice) return choice;
   }
   return null;
+}
+
+/**
+ * The first agent page previews the same choice as New bot. A subscription the person chose, or
+ * one shown while they typed, stays chosen even if it can no longer answer. Without one, start
+ * on a signed-in plan or the only usable account. With several others the person chooses.
+ */
+export function firstBotStart(
+  accounts: AccountsState | null,
+  computer: string,
+  clock: number,
+  {
+    engine = true,
+    signedIn = null,
+    kept = null,
+    gone = false,
+  }: {
+    engine?: boolean;
+    signedIn?: string | null;
+    kept?: string | null;
+    gone?: boolean;
+  } = {},
+) {
+  const candidates =
+    accounts?.accounts.filter((account) => firstBotModel(accounts, account.id)) ?? [];
+  const starting =
+    kept ??
+    (accounts && engine && signedIn === null && !gone
+      ? startingPlan(accounts, computer, clock)
+      : null);
+  const startsOn =
+    kept !== null ||
+    candidates.some((each) => each.id === starting) ||
+    awaitsLook(
+      accounts?.accounts.find((each) => each.id === starting),
+      computer,
+    );
+  const firstPick = signedIn ?? (startsOn ? starting : null);
+  const firstChoice =
+    accounts && !gone && (firstPick !== null || candidates.length <= 1)
+      ? firstBotModel(accounts, firstPick)
+      : null;
+  return { candidates, starting, firstPick, firstChoice };
 }
 
 /**
@@ -787,6 +963,7 @@ export const EFFORT_SAVED = "Saved how hard it thinks";
 /** A level as shown: "Low". */
 export function levelWord(level: string | null): string {
   if (!level) return "Not offered";
+  if (level === "xhigh") return "Extra high";
   return level.charAt(0).toUpperCase() + level.slice(1);
 }
 

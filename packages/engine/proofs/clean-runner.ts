@@ -266,7 +266,6 @@ const engineCommand = (...args: string[]): Promise<Ran> => run(process.execPath,
 const newFolder = (name: string): string =>
   mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), `${name}-`));
 
-// ---------------------------------------------------------------------------------------------
 // A device, made with the engine's own client.
 
 /** Pairs a device with `code` through `PAIR_HOST`, and waits for it to read the shell. */
@@ -305,7 +304,6 @@ function pairPrinted(ran: Ran): string {
   return code;
 }
 
-// ---------------------------------------------------------------------------------------------
 // 1. With no app.
 
 async function withNoApp(): Promise<void> {
@@ -356,7 +354,6 @@ async function withNoApp(): Promise<void> {
   proved("serve stops on SIGTERM with 0, and its control socket is gone");
 }
 
-// ---------------------------------------------------------------------------------------------
 // The engine as the desktop app's own launch starts it, reached as its owner.
 
 /** What Linux's scope comes with before the lock tool, and the one variable it needs. */
@@ -579,7 +576,6 @@ async function stop({ engine, owner: reached }: Running): Promise<void> {
   await engine.close();
 }
 
-// ---------------------------------------------------------------------------------------------
 // 2. Installing an agent's program.
 
 /** The paths under the person's home that are an installer's and its program's own, and the shared lock's. */
@@ -612,16 +608,17 @@ const profiles = (home: string): Map<string, string> =>
 
 /**
  * Whether a change at `path` is one the system's own programs may have made, whatever the job did:
- * anywhere in the person's Library but `LaunchAgents`, and never a path named for an agent or its
- * maker. On the runs, the system wrote across the Library during every install, its caches,
- * containers, preferences, keychains and stores, in more folders each run, some long after the
- * installer had ended: each such change is printed, and none is counted as the installer's.
+ * anywhere in the person's Library but `LaunchAgents`, or in the photo library macOS makes and opens
+ * by itself, and never a path named for an agent or its maker. On the runs, the system wrote across
+ * the Library during every install, its caches, containers, preferences, keychains and stores, in
+ * more folders each run, some long after the installer had ended: each such change is printed, and
+ * none is counted as the installer's.
  */
 const maybeSystem = (home: string, path: string): boolean => {
   const parts = relative(home, path).split(sep);
   return (
-    parts[0] === "Library" &&
-    parts[1] !== "LaunchAgents" &&
+    ((parts[0] === "Library" && parts[1] !== "LaunchAgents") ||
+      (parts[0] === "Pictures" && parts[1] === "Photos Library.photoslibrary")) &&
     !parts.some((part) => /claude|codex|anthropic|openai|opencode|kiro|copilot/i.test(part))
   );
 };
@@ -1295,7 +1292,7 @@ async function installing(home: string): Promise<void> {
     );
     if (meanwhile.length > 0) {
       said(
-        `${meanwhile.length} paths in ~/Library outside LaunchAgents, named for neither agent, changed meanwhile, not counted as the installer's: ${grouped(person, meanwhile)}`,
+        `${meanwhile.length} paths in ~/Library outside LaunchAgents or in the photo library, named for neither agent, changed meanwhile, not counted as the installer's: ${grouped(person, meanwhile)}`,
       );
     }
     let left = changed.filter((path) => !meanwhile.includes(path));
@@ -1378,7 +1375,6 @@ async function installing(home: string): Promise<void> {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // 3. A sign-in started and stopped.
 
 /** One that goes by a page and a code: both come in the answer, and neither is printed here. */
@@ -1492,7 +1488,6 @@ async function signingIn(home: string): Promise<void> {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // 4. The service.
 
 const uid = process.getuid?.() ?? -1;
@@ -1693,8 +1688,6 @@ async function service(): Promise<void> {
     `after the uninstall the record opens read-only, with ${counts}, and ${SERVICE_LOG} is still there`,
   );
 }
-
-// ---------------------------------------------------------------------------------------------
 
 /** Why this computer is not one the proof may run on; undefined on a GitHub-hosted runner. */
 function notARunner(): string | undefined {

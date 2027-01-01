@@ -4,7 +4,7 @@
 import type { ClawtrateState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { transcriptInSync } from "../../ui/src/live-flags.ts";
-import { createEngineClient, type EngineSocket } from "../src/index.ts";
+import { createEngineClient, createEngineSession, type EngineSocket } from "../src/index.ts";
 
 const task = {
   id: "t1",
@@ -97,6 +97,9 @@ function setUp(extra?: { cacheClosedTasks?: number }) {
       protocol: 1,
       scopes: ["owner", "operate", "manage"],
     });
+  /** The engine says that it sends large chats one at a time. */
+  const inTurn = () =>
+    give({ t: "answer", id: "kinds-read", ok: true, value: { settledPrompts: true } });
   const connect = async (url = "ws://engine.invalid/ws", engineId?: string) => {
     await client.connect({ url, token: "example", ...(engineId ? { engineId } : {}) });
     socket.onopen!();
@@ -118,6 +121,7 @@ function setUp(extra?: { cacheClosedTasks?: number }) {
     client,
     give,
     welcome,
+    inTurn,
     connect,
     inSync,
     openThenDrop,
@@ -272,25 +276,110 @@ describe("a followed task after the engine connection comes back", () => {
     expect(it.client.state.bots).toEqual([]);
   });
 
+  it.each(["hidden account", "owner on desktop", "owner on phone"])(
+    "#5913: reconnecting after an answer keeps history and the settled words (%s)",
+    async (view) => {
+      const redacted = view === "hidden account";
+      const it = setUp();
+      await it.connect();
+      it.welcome("engine-1");
+      it.give(shell);
+      it.client.follow("t1");
+      const waiting = {
+        id: "card",
+        turnId: "run",
+        taskId: "t1",
+        kind: "approval",
+        prompt: redacted ? "The owner is asked about an email." : "Rename the phone?",
+        options: [
+          ...(view === "owner on desktop" ? [{ id: "allow_once", label: "Allow" }] : []),
+          { id: "decline", label: "Don't send" },
+        ],
+        status: "open",
+        createdAt: 1,
+        byOwner: true,
+        ...(redacted && { settledPrompt: "The owner was asked about an email." }),
+        you: { answer: !redacted, decline: !redacted, team: true },
+      };
+      it.give({ ...snapshot, requests: [waiting] });
+      const payload = { turnId: "run", requestId: "card", answer: { optionId: "decline" } };
+      const event = { kind: "request.answered", taskId: "t1", sequence: 4, occurredAt: 4, payload };
+      it.give({ t: "task.events", taskId: "t1", events: [event] });
+      expect(it.client.record("t1")?.requests[0]).toMatchObject({
+        status: "answered",
+        prompt: redacted ? "The owner was asked about an email." : waiting.prompt,
+      });
+      it.client.suspend();
+      await it.connect();
+      it.welcome("engine-1");
+      expect(it.lastFollow()).toEqual({
+        t: "follow",
+        stream: "task",
+        taskId: "t1",
+        after: 4,
+      });
+    },
+  );
+
+  const message = {
+    id: "m0",
+    taskId: "t1",
+    role: "person",
+    text: "Hello",
+    status: "whole",
+    turnId: null,
+    createdAt: 4,
+    ordinal: 1,
+    commandId: null,
+    replyToId: null,
+    file: null,
+    line: null,
+    reactions: [],
+    files: [],
+    links: [],
+  };
+
+  it("#5913: a device that loses its mark asks again for owner-only cards", async () => {
+    const it = setUp();
+    await it.connect();
+    it.welcome("engine-1");
+    it.inTurn();
+    it.give({ ...shell, ownersDevice: true });
+    it.client.follow("t1");
+    const card = {
+      id: "computer",
+      turnId: "run",
+      taskId: "t1",
+      kind: "approval",
+      prompt: "Add Studio to your computers\nAddress: studio.example",
+      options: [],
+      status: "answered",
+      createdAt: 1,
+      ownerOnly: true,
+    };
+    it.give({ ...snapshot, requests: [card] });
+    expect(it.client.record("t1")?.requests[0]?.prompt).toBe(card.prompt);
+    it.give({ ...shell, sequence: 5 });
+    expect(it.client.record("t1")).toBeUndefined();
+    expect(it.lastFollow()).toEqual({ t: "follow", stream: "task", taskId: "t1" });
+  });
+
+  it("#5913: reopening a chat after the owner marks this device asks for newly visible steps", async () => {
+    const it = setUp({ cacheClosedTasks: 1 });
+    await it.connect();
+    it.welcome("engine-1");
+    it.inTurn();
+    it.give({ ...shell, ownersAlone: true });
+    it.client.follow("t1");
+    it.give({ ...snapshot, messages: [message] });
+    it.give({ ...shell, sequence: 5, ownersDevice: true });
+    it.client.unfollow("t1");
+    it.client.follow("t1");
+    expect(it.lastFollow()).toEqual({ t: "follow", stream: "task", taskId: "t1" });
+  });
+
   it("#5524: reuses a cached task record across unfollow and follow with an incremental after cursor", async () => {
     const it = setUp({ cacheClosedTasks: 4 });
-    const message = {
-      id: "m0",
-      taskId: "t1",
-      role: "person",
-      text: "Hello",
-      status: "whole",
-      turnId: null,
-      createdAt: 4,
-      ordinal: 1,
-      commandId: null,
-      replyToId: null,
-      file: null,
-      line: null,
-      reactions: [],
-      files: [],
-      links: [],
-    };
     await it.connect();
     it.welcome("engine-1");
     it.give(shell);
@@ -343,6 +432,136 @@ describe("a followed task after the engine connection comes back", () => {
     requests: [],
     earlier: false,
   };
+
+  it("#8369: rechecking an earlier link keeps the running reply and ignores a lost or refused answer", async () => {
+    const { client, connect, welcome, give, sent, lastFollow } = setUp();
+    await connect();
+    welcome("engine-1");
+    give(shell);
+    client.follow("t1");
+    give({
+      ...latest,
+      turns: [{ id: "run", taskId: "t1", messageId: "m2", status: "running", startedAt: 5 }],
+    });
+    const loading = client.loadEarlier("t1");
+    const links = [{ taskId: "old", name: "Notes", state: "archived" }];
+    give({
+      t: "answer",
+      id: sent.at(-1)!.id,
+      ok: true,
+      value: { ...previous, messages: [{ ...previous.messages[0], links }] },
+    });
+    await loading;
+    const piece = { t: "task.live", taskId: "t1", turnId: "run", messageId: "reply" };
+    give({ ...piece, text: "Still" });
+    const chat = () => client.state.transcripts.t1!;
+    const reconnect = () => {
+      client.pause();
+      const before = sent.length;
+      client.retry();
+      welcome("engine-1");
+      give(shell);
+      give({ t: "task.events", taskId: "t1", events: [] });
+      expect(lastFollow()).toMatchObject({ after: 3 });
+      expect(chat().live?.text).toBe("Still");
+      const reads = sent.slice(before).filter((frame) => frame.kind === "tasks.missing");
+      expect(reads.map((read) => read.payload)).toEqual([{ taskIds: ["old"] }]);
+      return reads[0]!.id;
+    };
+    const lost = reconnect();
+    const refused = reconnect();
+    expect(refused).not.toBe(lost);
+    const answer = { t: "answer", ok: true, value: { missing: ["old"] } };
+    give({ ...answer, id: lost });
+    give({ t: "answer", id: refused, ok: false, reason: "not allowed" });
+    await new Promise(setImmediate);
+    expect(chat().items[0]?.links).toEqual([{ key: "old", title: "Notes", state: "archived" }]);
+    give({ t: "answer", id: reconnect(), ok: false, reason: "unknown read" });
+    await new Promise(setImmediate);
+    expect(chat().items[0]?.links?.[0]?.state).toBe("archived");
+    const id = reconnect();
+    give({ ...piece, text: "Still writing" });
+    give({ ...answer, id });
+    await new Promise(setImmediate);
+    expect(chat().items[0]).toMatchObject({ id: "m1", links: [{ key: "old", state: "gone" }] });
+    expect(chat().live?.text).toBe("Still writing");
+  });
+
+  it.each(["found", "refused", "gap", "between pages"] as const)(
+    "#6995: an older routine reads its own conversation without moving the chat (%s)",
+    async (answer) => {
+      const { client, connect, welcome, give, sent } = setUp();
+      await connect();
+      welcome("engine-1");
+      give(shell);
+      client.follow("t1");
+      const prompt = { ...makeMessage("m1", null), text: "Check the beds", checkInId: "garden" };
+      const reply = {
+        ...makeMessage("m2", null),
+        ordinal: 2,
+        role: "bot",
+        text: "All clear",
+        turnId: "r",
+      };
+      const later = { ...prompt, id: "m3", ordinal: 3, createdAt: 8, text: "Another day" };
+      give({ ...latest, messages: [later] });
+      const held = client.record("t1")!;
+      if (answer === "between pages") {
+        // The start is visible but the two messages from this run are not.
+        Object.assign(held, {
+          earlier: false,
+          gap: { after: 0, before: 3 },
+          messages: [{ ...makeMessage("m0", null), ordinal: 0 }, ...held.messages],
+        });
+      }
+      const read = createEngineSession(client).apply({
+        type: "readRunConversation",
+        id: "garden",
+        runId: null,
+        runAt: 5,
+        sessionKey: "t1",
+      });
+      const next = async (before: string) => {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        const request = sent.filter((frame) => frame.kind === "task.history").at(-1);
+        expect(request?.payload).toMatchObject({ taskId: "t1", before });
+        return request!.id;
+      };
+      const id = await next("m3");
+      if (answer === "refused") {
+        give({ t: "answer", id, ok: false, reason: "Unknown read" });
+      } else if (answer === "gap") {
+        give({ t: "answer", id, ok: true, value: { ...previous, earlier: true, messages: [] } });
+      } else {
+        give({
+          t: "answer",
+          id,
+          ok: true,
+          value: { ...previous, earlier: true, messages: [reply] },
+        });
+        const turn = {
+          id: "r",
+          messageId: "m1",
+          status: "finished",
+          startedAt: 5,
+          endedAt: 7,
+          taskId: "t1",
+        };
+        give({
+          t: "answer",
+          id: await next("m2"),
+          ok: true,
+          value: { ...previous, messages: [prompt], turns: [turn] },
+        });
+      }
+      expect(await read).toMatchObject(
+        answer === "found" || answer === "between pages"
+          ? { status: "kept", message: prompt.text, items: [{ id: reply.id, role: "assistant" }] }
+          : { status: "none", reason: "too-long" },
+      );
+      expect(client.record("t1")).toBe(held);
+    },
+  );
 
   for (const change of ["reload", "cached reopen", "invalidation"]) {
     it(`#6505: a delayed page cannot join the same first message after ${change}`, async () => {

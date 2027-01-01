@@ -22,7 +22,7 @@ import { onceChosen, STARTS_ON_AGENT } from "../src/bots/record.ts";
 import { DECIDERS } from "../src/commands.ts";
 import { IMPORT_DECIDERS } from "../src/import/record.ts";
 import { startEngine, type ShellAgent } from "../src/index.ts";
-import { ASKS_FIRST_TEXT, NOTE_OPEN } from "../src/situation.ts";
+import { ASKS_EVERY_COMMAND_TEXT, NOTE_OPEN } from "../src/situation.ts";
 import {
   AGENTS,
   CHOICE_NEEDED_LINE,
@@ -33,7 +33,7 @@ import {
   offerUnreleased,
   type ShellSubscription,
 } from "../src/wire/frames.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 /** Its models, as its look lists them: bravo/large is its own default. */
 const MODELS = [
@@ -109,13 +109,6 @@ async function engineWith(
   return { engine, peer, setUp, fetched };
 }
 
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
-
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call", kind: string, payload: Frame) {
   const id = `oc-${++ids}`;
@@ -180,7 +173,7 @@ describe("OpenCode, offered", () => {
     });
     expect(OPENCODE_LINES).toEqual({
       posix: "curl -fsSL https://opencode.ai/install | bash -s -- --version 1.19.6",
-      windows: "npm install -g opencode-ai@1",
+      windows: "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1",
     });
     expect(fetched).toEqual([]);
     const asked = await send(peer, "call", "agent.install", { agent: "opencode" });
@@ -741,7 +734,7 @@ describe("OpenCode, offered", () => {
     // Its AGENTS.md, which OpenCode reads from no folder, is handed to it with the rest.
     expect(opened[0]!.instructions).toContain("Answer in short words.");
     // It asks first, and is told so.
-    expect(opened[0]!.instructions).toContain(ASKS_FIRST_TEXT);
+    expect(opened[0]!.instructions).toContain(ASKS_EVERY_COMMAND_TEXT);
 
     // Another model: the session opens anew on the same conversation.
     expect(
@@ -857,9 +850,7 @@ describe("OpenCode, offered", () => {
       failureChoice: "bravo/large",
       failureMessage: signInNeededLine("opencode"),
     });
-    expect(signInNeededLine("opencode")).toBe(
-      "OpenCode isn't signed in. Sign in to it in Settings, then try again.",
-    );
+    expect(signInNeededLine("opencode")).toBe("OpenCode isn't signed in.");
   });
 
   it.each([

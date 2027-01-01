@@ -109,10 +109,31 @@ import {
   type Reservation,
 } from "./install.ts";
 import { installLine, signedInBy, signInCommand } from "./installers.ts";
-import { copyOf, npmLaunch, UPDATES, type Copy, type CopyHost } from "./update.ts";
+import {
+  installOnWindows,
+  windowsInstallsNow,
+  windowsPlaces,
+  type WindowsInstalls,
+} from "./install-windows.ts";
+import {
+  copyOf,
+  copyOnWindows,
+  newestAt,
+  npmLaunch,
+  ownLaunch,
+  staysWithin,
+  UPDATES,
+  type Copy,
+  type CopyHost,
+} from "./update.ts";
 
 /** How long a look's checks have; a look cut short finds nothing and nothing acts on it. */
 export const LOOK_DEADLINE_MS = 20_000;
+/**
+ * How long after a program didn't start a look tries it once more: its own update or a virus
+ * scanner can hold its file for a moment.
+ */
+export const START_AGAIN_MS = 2_000;
 /** How long a sign-in's own look for its program has, and again the check right before its start. */
 export const SIGN_IN_FIND_MS = 10_000;
 /** How recent a look at an agent must be for a client that follows the shell to get it without another. */
@@ -125,7 +146,8 @@ export const LOOK_AGAIN_MS = 5_000;
 /**
  * How long the engine waits for an installer. Then it stops waiting and answers `timed-out`; the
  * installer, the lock and the start record are left as they are, as the desktop app's copy of this
- * install leaves them: neither ever ends an installer.
+ * install leaves them: neither ever ends an installer. On Windows the engine ends it then, and
+ * answers `too-long`.
  */
 export const INSTALL_LIMIT_MS = 15 * 60_000;
 /**
@@ -142,6 +164,8 @@ export const INSTALL_SETTLE_MS = 3_000;
 export const INSTALL_STEP_MS = 1_000;
 /** How long npm has to say what the person set (`CopyHost.ask`). */
 export const NPM_ASK_MS = 10_000;
+/** How long a look on Windows has to tell how a copy that is too old came. */
+export const WINDOWS_COPY_MS = 2_000;
 /** How long a try of an install's lock may take: then it is ended, and says nothing of the lock. */
 export const LOCK_TRY_MS = 10_000;
 /** How often a sign-in under way looks again, and for how long at most it is waited on. */
@@ -221,6 +245,10 @@ export interface AgentSetUp {
   readonly lang?: string;
   /** This computer's system; installs are offered on macOS and Linux. */
   readonly platform?: NodeJS.Platform;
+  /** On Windows, the agents it installs and how; tests give it, as none is on yet. */
+  readonly windowsInstalls?: WindowsInstalls;
+  /** Whether a folder is on a drive of this PC, by its path; tests on another system give it. */
+  readonly isPlain?: (path: string) => boolean;
   /** Fetches an installer; tests give a stand-in. */
   readonly fetch?: InstallerGet;
   /** Starts npm to ask it for its settings; tests give a stand-in. */
@@ -317,6 +345,7 @@ export const awayStarter =
       stdio: ["pipe", "pipe", "ignore"],
       detached: false,
       shell: false,
+      windowsHide: true,
       ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     const handle = handleOf(child);
@@ -404,9 +433,22 @@ export type InstallAnswer =
       /**
        * `busy`: an install of it runs, started elsewhere (another copy of the app or another
        * engine) or before this engine was; `unfinished`: one on record that did not finish;
-       * `cannot-start`: nothing ran. `startState` says how the two are told apart.
+       * `cannot-start`: nothing ran. `startState` says how the two are told apart. On Windows
+       * only: `not-genuine`, what was fetched isn't known to be its maker's, so it didn't run;
+       * `blocked-by-policy`, a setting of the PC doesn't let it run; `could-not-check`, whether it
+       * may run here can't be told, so it didn't; `as-administrator`, the engine has administrator
+       * rights, which it isn't given; `path-unreadable`, the person's stored `PATH` can't be read,
+       * so nothing was installed; `disk-full`, no room to get it ready; `too-long`, the engine
+       * ended it.
        */
       reason:
+        | "not-genuine"
+        | "blocked-by-policy"
+        | "could-not-check"
+        | "disk-full"
+        | "as-administrator"
+        | "path-unreadable"
+        | "too-long"
         | "timed-out"
         | "installer-failed"
         | "still-not-found"
@@ -489,7 +531,10 @@ const OUTCOME_OF: Readonly<Record<SignInEnd, SignInOutcome>> = {
 };
 
 /** A subscription's look: its program's state, its own models as kept, and its sign-in's. */
-export interface SubscriptionLook extends Pick<ShellAgent, "models" | "modelsListed" | "modelsAt"> {
+export interface SubscriptionLook extends Pick<
+  ShellAgent,
+  "models" | "modelsListed" | "modelsAt" | "launcherRefused" | "sameCopy"
+> {
   subscription: string;
   agent: BotAgent;
   state: Exclude<AgentState, "looking">;
@@ -553,11 +598,25 @@ export interface AgentWork {
   /** Looks at that one subscription, as no app asked for; settles once that look is over. */
   lookAt(id: string): Promise<void>;
   /**
-   * Whether the last finished look at the agent's own program found only its own free models;
+   * Looks again at one whose program last named no paid plan, after a run on it
+   * failed: whether that still holds. No other is looked at.
+   */
+  lookAtUnpaid(id: string): Promise<void>;
+  /**
+   * A run on the subscription `id` that began at `startedAt` ended, `refused` for its sign-in or
+   * answered. A program can go on calling a sign-in that was revoked signed in. Refused again after
+   * a look said so, it counts as signed out here, so it can be signed in: until it is, or a run on
+   * it is answered.
+   */
+  ran(id: string, run: { startedAt: number; refused: boolean }): void;
+  /**
+   * Whether the last finished look at the agent's own program found only its own models without a sign-in,
    * undefined while none has finished since the engine started. Read while a write decides, as
    * `foundSignedIn` is.
    */
   foundOnlyFree(agent: unknown): boolean | undefined;
+  /** Whether a bot's install asks the person first, whoever's words began its run: on Windows. */
+  readonly asksToInstall: boolean;
   /**
    * Whether an install of it is under way, from its call on, or one it follows; `installing` is
    * only of an installer.
@@ -566,7 +625,8 @@ export interface AgentWork {
   /**
    * `agent.install` for a bot's run. Until its installer starts, aborting `signal` keeps it from
    * starting, unless a person's own call has come to wait on the same install. `began` is called
-   * as the installer starts: from then on nothing ends it.
+   * as the installer starts: from then on nothing ends it, but on Windows its time limit and the
+   * engine's close.
    */
   installUnlessStopped(
     agent: BotAgent,
@@ -593,7 +653,8 @@ export interface AgentWork {
    * From its first moment every call is refused and starts nothing, and no timer of this module is
    * left armed. Looks and sign-ins under way end; a fetch in flight is stopped; an installer that
    * has started is left to finish, and nothing of this engine watches or ends it. On Linux, in a
-   * scope of its own, it outlives the engine's service too, and the next engine follows it.
+   * scope of its own, it outlives the engine's service too, and the next engine follows it. On
+   * Windows it is ended.
    */
   close(): Promise<void>;
   /**
@@ -633,8 +694,18 @@ interface Target {
 interface Looked {
   state: Exclude<AgentState, "looking">;
   plan?: string;
+  /** With `ready`: its program named no paid plan (`AgentLook.noPlanNamed`). */
+  noPlanNamed?: true;
   signedOutBecause?: "unreachable";
-  /** With `unknown`: not signed in, and all it can run are its own free models. */
+  /** With `not-found` (`ShellAgent.launcherRefused`). */
+  launcherRefused?: true;
+  /**
+   * The program is there and didn't start, twice: with `unchecked`, it doesn't start
+   * (`ShellAgent.doesntStart`); with `not-found`, Windows doesn't start its file. `copy` tells its
+   * file apart (`AgentLook.brokenCopy`), and `again` is what installs it again, where that is known.
+   */
+  broke?: { readonly copy: string; readonly again?: string };
+  /** With `unknown`: not signed in, and all it can run are its own models. Their prices are separate. */
   onlyFree?: true;
   /** The program's version, cleaned, when the look learned it. */
   version?: string;
@@ -642,6 +713,8 @@ interface Looked {
   needs?: "runs" | "asks";
   /** Then, its copy: whether this engine can update it, and how a person does. */
   copy?: Copy;
+  /** That copy, or one that doesn't start, is what the look before found (`ShellAgent.sameCopy`). */
+  sameCopy?: true;
   /** The first number of a version no bot runs on yet (`ShellAgent.programUntried`). */
   untried?: number;
   /** Why the look did not finish; never on a finished one. */
@@ -751,9 +824,13 @@ interface Leaving {
  */
 const stateOf = (look: Exclude<AgentLook, { couldNotLook: true }>): Looked =>
   !look.found
-    ? { state: "not-found" }
+    ? { state: "not-found", ...(look.launcherRefused && { launcherRefused: true }) }
     : look.signedIn === true
-      ? { state: "ready", ...(look.plan === undefined ? {} : { plan: look.plan }) }
+      ? {
+          state: "ready",
+          ...(look.plan === undefined ? {} : { plan: look.plan }),
+          ...(look.noPlanNamed && { noPlanNamed: true }),
+        }
       : look.signedIn === false
         ? {
             state: "not-signed-in",
@@ -762,6 +839,18 @@ const stateOf = (look: Exclude<AgentLook, { couldNotLook: true }>): Looked =>
               : { signedOutBecause: look.signedOutBecause }),
           }
         : { state: "unknown", ...(look.onlyFree === true ? { onlyFree: true } : {}) };
+
+/**
+ * Whether a finished look found OpenCode signed in, or a model of another provider in its list. Its
+ * used-up mark is only ever of its free models. One that couldn't tell says neither.
+ */
+const hasAnother = (
+  agent: BotAgent,
+  { state }: Looked,
+  models: readonly KeptModel[] | null | undefined,
+): boolean =>
+  agent === "opencode" &&
+  (state === "ready" || models?.some(({ id }) => !id.startsWith("opencode/")) === true);
 
 /**
  * Whether a finished look says another account may be signed in than at the look before (`was`, or
@@ -926,14 +1015,30 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     installLock !== undefined &&
     (platform === "darwin" || lockRunnable(installLock, setUp?.canRun));
   const windows = platform === "win32" ? (setUp?.windows ?? THIS_WINDOWS) : undefined;
+  /** The agents an engine on Windows installs, and what an install there runs with, if it can. */
+  const mine = windows === undefined ? {} : (setUp?.windowsInstalls ?? windowsInstallsNow());
+  const places =
+    setUp === undefined || Object.keys(mine).length === 0
+      ? undefined
+      : windowsPlaces(env, setUp.home, setUp.canRun ?? canRun, setUp.isPlain);
+  const onWindows = places === undefined ? {} : mine;
+  /** The installs under way there, which the engine's close ends and waits for. */
+  const installing = new Set<Promise<unknown>>();
+  /** Whether this engine installs `agent` here. */
+  const installsHere = (agent: BotAgent): boolean =>
+    windows === undefined
+      ? canInstallHere && INSTALLERS[agent] !== undefined
+      : onWindows[agent] !== undefined;
   /** A sign-in is started only where its command can be checked exactly. */
   const canSignInHere = setUp !== undefined;
   /** One for a person at another computer: not on Windows yet. */
   const canSignInAway = canSignInHere && windows === undefined;
-  /** On Windows, whether the last look found a program a sign-in may start, by agent. */
-  const startsHere = new Map<BotAgent, boolean>();
+  /** On Windows, the program a sign-in may start, as the last look found it, by agent. */
+  const startsHere = new Map<BotAgent, string | undefined>();
   const kinds = AGENTS.filter((agent) => agents.get(agent)?.look !== undefined);
   const defaults = new Map<BotAgent, Seen>();
+  /** By subscription, when a run on it was last refused for its sign-in, and whether `again` (`ran`). */
+  const refusals = new Map<string, { at: number; again: boolean }>();
   /** Named subscriptions' last looks, for `agents.look`. */
   const named = new Map<string, Looked & { lookedAt: number; identity: string | null }>();
   /** The folder a named subscription is on now, as the record says; undefined while it can't run. */
@@ -1028,6 +1133,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const unwatchFolders = record.subscribe((event) => {
     if (event.kind !== "subscription.home.changed" && event.kind !== "subscription.home.confirmed")
       return;
+    // What was refused was the sign-in in the folder before.
+    refusals.delete(String(event.payload.subscriptionId));
     const going = signIns.get(String(event.payload.subscriptionId));
     if (going !== undefined && !going.over && replaced(going.target)) {
       dropStale(going.target, going);
@@ -1212,8 +1319,17 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** The models a look last kept for a subscription, and when it read them. */
   const storedModels = (subscription: string, agent: BotAgent) => {
     const state = record.view((view) => view.subscriptionState(subscription));
-    return shownList(state?.models, state?.modelsAt, agent);
+    return shownList(state?.models, state?.modelsAt, agent, state?.modelsSeen);
   };
+
+  // A sign-in can finish without a paid plan. Check the record when showing the
+  // result, since a run or a report of limits can settle it after the look.
+  const shownState = (
+    id: string,
+    state: Looked["state"],
+    noPlanNamed?: true,
+  ): SubscriptionSignIn["state"] =>
+    noPlanNamed && !record.view((view) => view.everWorked(id)) ? "needs-plan" : state;
 
   const list = (away = false): ShellAgent[] => {
     const freeModels = record.view((view) => view.settings().freeModels) ? "chosen" : "offered";
@@ -1237,11 +1353,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           : undefined;
       return {
         agent,
-        state: looking ? "looking" : seen.state,
+        state: looking ? "looking" : shownState(agent, seen.state, seen.noPlanNamed),
         ...(looking || seen.plan === undefined ? {} : { plan: seen.plan }),
         ...(looking || seen.signedOutBecause === undefined
           ? {}
           : { signedOutBecause: seen.signedOutBecause }),
+        ...(seen?.launcherRefused && { launcherRefused: true }),
+        ...(!looking && seen.state === "unchecked" && seen.broke && { doesntStart: true }),
         ...(looking || seen.onlyFree === undefined ? {} : { freeModels }),
         ...(looking || seen.version === undefined ? {} : { version: seen.version }),
         ...(looking || seen.needs === undefined ? {} : { programNeeds: seen.needs }),
@@ -1251,6 +1369,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.copy?.line === undefined ? {} : { updateCommand: seen.copy.line }),
         ...(!looking && seen.copy?.homebrewAhead === true && { homebrewAhead: true }),
         ...(looking || seen.copy?.updateTo === undefined ? {} : { updateTo: seen.copy.updateTo }),
+        ...(looking || seen.copy?.updateFrom === undefined
+          ? {}
+          : { updateFrom: seen.copy.updateFrom }),
+        ...(!looking && seen.sameCopy && { sameCopy: true }),
         ...(waiting.has(agent) && { updateWaits: true }),
         ...(updates.has(agent) && { updating: true }),
         ...(broken.has(agent) && { updateBroke: true }),
@@ -1258,11 +1380,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         lookedAt: seen?.lookedAt ?? null,
         canAskFirst: canAskFirst(agents, agent),
         ...(asksNotYet(adapter?.capabilities?.()) && { asksNotYet: true }),
-        canInstall: canInstallHere && known && INSTALLERS[agent] !== undefined,
+        canInstall: installsHere(agent) && known,
         canSignIn:
           everyApp &&
           (away ? canSignInAway : canSignInHere) &&
-          (windows === undefined || startsHere.get(agent) === true) &&
+          (windows === undefined || startsHere.get(agent) !== undefined) &&
           canSignIn &&
           known,
         // The others' aren't started on Windows yet.
@@ -1274,9 +1396,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
                 : { signInAccounts: [...adapter.signInAccounts] }),
             }
           : {}),
-        installCommand: line,
+        installCommand: seen?.broke?.again ?? line,
         // For the person to copy, where they run it or an app can't start it.
-        signInCommand: canSignIn || !everyApp ? signInCommand(agent) : null,
+        signInCommand:
+          canSignIn || !everyApp ? signInCommand(agent, platform, startsHere.get(agent)) : null,
         installing: installersRunning.has(agent) || following.has(agent),
         ...progress.get(agent),
         installUnfinished: seen?.installUnfinished ?? false,
@@ -1303,12 +1426,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const key = subscription.isDefault ? subscription.agent : subscription.id;
     const seen = subscription.isDefault ? defaults.get(subscription.agent) : namedSeen(key);
     // A default look that did not finish keeps the last finished one's state; with none, unchecked.
-    const state = seen?.state ?? "unchecked";
+    const state = seen ? shownState(subscription.id, seen.state, seen.noPlanNamed) : "unchecked";
     const lastSignIn = lastOf(key);
     const going = activeOf(key);
     return {
       state,
       ...(seen?.plan === undefined ? {} : { plan: seen.plan }),
+      ...(state === "needs-plan" && !seen?.checkFailed && { namesNoPaidPlan: true }),
       ...(seen?.signedOutBecause === undefined ? {} : { signedOutBecause: seen.signedOutBecause }),
       signingIn: going?.child !== undefined,
       signingInId: going?.child === undefined ? null : going.id,
@@ -1327,6 +1451,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     JSON.stringify([
       list().map(({ lookedAt: _, ...rest }) => rest),
       kinds.map((agent) => knownToAskEveryTime(agents, agent) ?? null),
+      // When it was said last counts there: an app goes by it only where it is newer than a failed run.
+      [...defaults, ...named].flatMap(([id, seen]) =>
+        seen.noPlanNamed ? [[id, seen.lookedAt]] : [],
+      ),
       [...named.keys(), ...signIns.keys(), ...lastSignIns.keys()]
         .filter((id) => !(kinds as readonly string[]).includes(id))
         .sort()
@@ -1352,6 +1480,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     lastShown = now;
     for (const listener of [...listeners]) listener();
   };
+
+  /** Whether the subscription is marked as used up. */
+  const isMarkedOut = (subscription: string): boolean =>
+    record.view((view) => view.subscriptionState(subscription)?.outAt != null);
 
   /** What was kept of the last read of a subscription's models. */
   const keptRead = (subscription: string): KeptRead | undefined => {
@@ -1400,8 +1532,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         return { state: "unchecked", checkFailed, finished: false };
       return {
         state: kept.state,
+        ...(kept.noPlanNamed && { noPlanNamed: true }),
         ...(kept.plan === undefined ? {} : { plan: kept.plan }),
         ...(kept.signedOutBecause === undefined ? {} : { signedOutBecause: kept.signedOutBecause }),
+        ...(kept.launcherRefused && { launcherRefused: true }),
+        // One that could not be looked at another way may start by now.
+        ...(kept.broke && checkFailed !== "could-not-look" && { broke: kept.broke }),
         ...(kept.onlyFree === undefined ? {} : { onlyFree: kept.onlyFree }),
         ...(kept.version === undefined ? {} : { version: kept.version }),
         ...(kept.needs === undefined ? {} : { needs: kept.needs }),
@@ -1435,6 +1571,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       let seenThen: ReadFacts | undefined;
       const was = isDefault ? defaults.get(target.agent) : namedSeen(target.id);
       let forgot = false;
+      const stateNow = (answer: Parameters<typeof stateOf>[0]): Looked => {
+        const said = stateOf(answer);
+        // Said by the program itself: once it calls itself signed in again, that is another sign-in.
+        if (said.state === "not-signed-in" && said.signedOutBecause === undefined)
+          refusals.delete(target.id);
+        const refused = said.state === "ready" && refusals.get(target.id)?.again === true;
+        return refused ? { state: "not-signed-in" } : said;
+      };
       /** Another account's limits go as soon as the program says so: before it is asked for its own. */
       const forgetOther = (now: Looked): void => {
         if (forgot || adapter.readsLimits !== true || stale(target)) return;
@@ -1444,7 +1588,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       };
       const readModels = (given: Parameters<typeof seenOf>[0]): boolean => {
         seenThen = seenOf(given);
-        forgetOther(stateOf({ found: true, ...given }));
+        forgetOther(stateNow({ found: true, ...given }));
         const now = clock.now();
         read = whyReadModels(kept, seenThen, { now, askedAgain: again || forLimits }) !== undefined;
         return read;
@@ -1453,16 +1597,42 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       const readLimits = (): boolean => (ask.answered = limitReads.take(target.id)) !== undefined;
       try {
         const input = { env, cwd, signal: cut.signal, readModels, readLimits };
-        const seen = adapter
-          .look(isDefault ? input : { ...input, home: target.home! })
-          .catch(() => "failed" as const);
-        const answer = await Promise.race([seen, cutShort]);
+        const tried = () =>
+          Promise.race([
+            adapter.look!(isDefault ? input : { ...input, home: target.home! }).catch(
+              () => "failed" as const,
+            ),
+            cutShort,
+          ]);
+        let answer = await tried();
+        if (typeof answer === "object" && "brokenCopy" in answer) {
+          const { promise: over, resolve } = Promise.withResolvers<void>();
+          const cancelWait = clock.after(START_AGAIN_MS, resolve);
+          const waited = await Promise.race([over, cutShort]);
+          cancelWait();
+          answer = waited === "cut" ? waited : await tried();
+        }
         // Cut short, by its deadline or the close, failed, or the program could not be looked at:
         // it says nothing of the sign-in.
         if (answer === "failed") return unfinished("failed");
         if (answer === "cut" || cut.signal.aborted) return unfinished("timed-out");
-        if ("couldNotLook" in answer) return unfinished("could-not-look");
-        const looked = stateOf(answer);
+        const file = "brokenCopy" in answer ? answer.brokenCopy : undefined;
+        const again =
+          file === undefined || !isDefault
+            ? undefined
+            : await Promise.race([toInstallAgain(target.agent, cut.signal, cutShort), cutShort]);
+        if (again === "cut" || cut.signal.aborted) return unfinished("timed-out");
+        const broke = file !== undefined && {
+          broke: { copy: file, ...(again !== undefined && { again }) },
+          ...(file !== "" && file === was?.broke?.copy && { sameCopy: true as const }),
+        };
+        if ("couldNotLook" in answer) {
+          // An update that ran or runs has its own words, and needs what was known of the copy.
+          const updated = broken.has(target.agent) || updates.has(target.agent);
+          return broke && isDefault && !updated
+            ? { state: "unchecked", checkFailed: "could-not-look", ...broke, finished: false }
+            : unfinished("could-not-look");
+        }
         // On Windows, whether a sign-in may start the program a session would: found within the
         // same deadline, since a PATH folder on a share may never answer.
         if (windows !== undefined) {
@@ -1473,8 +1643,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
               ])
             : undefined;
           if (program === "cut" || cut.signal.aborted) return unfinished("timed-out");
-          startsHere.set(target.agent, program !== undefined);
+          startsHere.set(target.agent, program?.path);
         }
+        // After that wait: Check again may have come meanwhile, and joins this look.
+        const looked = stateNow(answer);
         let askLimits = false;
         if (answer.found && !stale(target)) {
           const before = forgot;
@@ -1503,16 +1675,26 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const {
           needs = undefined,
           tooOld = undefined,
+          program = undefined,
           untried = undefined,
         } = answer.found ? answer : {};
+        const isOld = needs === "runs" || needs === "asks";
+        const old = tooOld ?? (isOld ? (facts.version ?? undefined) : undefined);
         const copy =
-          isDefault && canInstallHere && tooOld !== undefined
-            ? await copyOf(target.agent, tooOld, copyHost())
-            : undefined;
+          !isDefault || old === undefined
+            ? undefined
+            : canInstallHere
+              ? await copyOf(target.agent, old, copyHost())
+              : windows !== undefined && setUp !== undefined
+                ? await windowsCopy(target.agent, old, windows, program, cutShort)
+                : undefined;
+        const sameCopy =
+          windows !== undefined && copy !== undefined && copy.mark === was?.copy?.mark;
         const version = {
           ...(facts.version === null ? {} : { version: facts.version }),
-          ...(needs !== undefined && needs !== "version" && { needs }),
+          ...(isOld && { needs }),
           ...(copy !== undefined && { copy }),
+          ...(sameCopy && { sameCopy: true as const }),
           ...(untried !== undefined && { untried }),
         };
         const cutOff =
@@ -1521,7 +1703,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           (await startState(target.agent)) === "unfinished";
         const noVersion = needs === "version";
         const said = { models, read, facts, chosen, askLimits, cutOff, noVersion };
-        return { ...looked, ...version, finished: true, ...said };
+        return { ...looked, ...version, ...broke, finished: true, ...said };
       } finally {
         // An ask with no answer above had none.
         ask.answered?.(undefined);
@@ -1558,7 +1740,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       // A look that did not finish keeps the last finished one's state, and changes nothing else.
       const before = defaults.get(target.agent);
       // It has more than its free models now: their limit is no longer all of it.
-      if (finished && before?.onlyFree === true && looked.onlyFree !== true)
+      if (finished && hasAnother(target.agent, looked, models) && isMarkedOut(target.id))
         limitReads.forget(target.id);
       const installUnfinished = finished ? cutOff === true : (before?.installUnfinished ?? false);
       defaults.set(target.agent, { ...looked, lookedAt, installUnfinished, finished });
@@ -1751,6 +1933,51 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return { env, home, lang, cwd, ask };
   };
 
+  /**
+   * The copy of `agent` that a session starts on Windows, which said `version`: the
+   * file its look gave, `program`, or the one a sign-in starts. A folder on a share may never answer: past
+   * `WINDOWS_COPY_MS`, or once `stopped`, there is none, and the look goes on with what it knows.
+   */
+  const windowsCopy = async (
+    agent: BotAgent,
+    version: string,
+    programs: WindowsPrograms,
+    program: string | undefined,
+    stopped: Promise<unknown>,
+  ): Promise<Copy | undefined> => {
+    const read = async () => {
+      const file =
+        program === undefined
+          ? startsHere.get(agent)
+          : ((await programs.fileOf?.(program).catch(() => undefined)) ?? program);
+      return copyOnWindows(agent, version, file, env, setUp!.home, programs);
+    };
+    let cancel = () => {};
+    const late = new Promise<undefined>((resolve) => {
+      cancel = clock.after(WINDOWS_COPY_MS, () => resolve(undefined));
+    });
+    try {
+      return await Promise.race([read(), late, stopped.then(() => undefined)]);
+    } finally {
+      cancel();
+    }
+  };
+
+  /**
+   * What a person runs to install the copy of `agent` that doesn't start again, the way it came: one
+   * put anywhere else would leave this one to be found first.
+   */
+  const toInstallAgain = async (
+    agent: BotAgent,
+    signal: AbortSignal,
+    stopped: Promise<unknown>,
+  ): Promise<string | undefined> => {
+    if (canInstallHere) return (await copyOf(agent, "", copyHost()))?.again;
+    if (windows === undefined || setUp === undefined) return undefined;
+    const program = await windowsSignInProgram(agent, env, windows, signal);
+    return (await windowsCopy(agent, "", windows, program?.path, stopped))?.again;
+  };
+
   /** An install, with its row saying what it does (`progress`) until it is over. */
   const withSteps = async (
     agent: BotAgent,
@@ -1834,6 +2061,20 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (!closed) return script;
     quietly(() => removeAttempt(script));
     return failed("cannot-start");
+  };
+
+  /** Why `agent`'s script can't be run to update it: it would put a version there no bot was tried on. */
+  const goesTooFar = async (agent: BotAgent): Promise<Failed | undefined> => {
+    const newest = newestAt(agent);
+    if (newest === undefined) return undefined;
+    const after = (ms: number, fn: () => void) => clock.after(ms, fn);
+    try {
+      const { fetch } = setUp!;
+      const answer = await fetchInstaller(newest, after, fetch, undefined, closing.signal);
+      return staysWithin(agent, answer) ? undefined : failed("not-supported");
+    } catch {
+      return failed("download-failed");
+    }
   };
 
   /** A fetched installer's start, checked: only the command built here goes through. */
@@ -1943,6 +2184,70 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   };
 
   /**
+   * The look after one that missed the program right after its installer's good end: it can be there
+   * only a moment later. Then it's missing.
+   */
+  const lookOnceMore = async (agent: BotAgent): Promise<LookResult> => {
+    let cancel = (): void => {};
+    const settled = new Promise<void>((resolve) => {
+      cancel = clock.after(INSTALL_SETTLE_MS, resolve);
+    });
+    await Promise.race([settled, shut]);
+    cancel();
+    return lookAfterInstaller(agent, false);
+  };
+
+  /** The install of `agent` on Windows (`installOnWindows`), and the look after it. */
+  const installThere = async (
+    agent: BotAgent,
+    stop: AbortSignal | undefined,
+    stopped: () => boolean,
+    began: () => void,
+  ): Promise<InstallAnswer> => {
+    const { home, start, startAway = spawnAwayProgram, fetch } = setUp!;
+    let ran = false;
+    const end = await installOnWindows({
+      ...{ agent, home, start, stop, stopped, startTalk: startAway, get: fetch },
+      ...{ install: onWindows[agent]!, windows: places!, limitMs: INSTALL_LIMIT_MS },
+      after: (ms, fn) => clock.after(ms, fn),
+      now: () => clock.now(),
+      closing: closing.signal,
+      step: (step, size) => atStep(agent, step, size),
+      isThere: async (over) => {
+        // Never the answer of a look already under way: the program can have come since it began.
+        await looks.get(lookKey(defaultTarget(agent)));
+        if (over.aborted) return undefined;
+        const seen = await look(defaultTarget(agent));
+        return seen.finished ? seen.state !== "not-found" : undefined;
+      },
+      began: () => {
+        ran = true;
+        installersRunning.add(agent);
+        began();
+        changed();
+      },
+      ended: () => {
+        installersRunning.delete(agent);
+        atStep(agent, "check");
+        changed();
+      },
+      endedLate: () => {
+        if (!closed) void lookAfterInstaller(agent, false).then(changed);
+      },
+    });
+    if (closed) return failed("cannot-start");
+    if (end === "already") return { result: "already" };
+    if (end !== "ran" && !(ran && ["installer-failed", "too-long", "timed-out"].includes(end)))
+      return failed(end);
+    let after = await Promise.race([lookAfterInstaller(agent, end === "ran"), shut]);
+    if (end !== "ran") return failed(end);
+    if (after !== "closed" && after.state === "not-found")
+      after = await Promise.race([lookOnceMore(agent), shut]);
+    if (closed || after === "closed") return failed("cannot-start");
+    return after.state === "not-found" ? failed("still-not-found") : { result: "installed" };
+  };
+
+  /**
    * The install of `agent`, as the desktop app's Set up does it: the lock usable; a look that
    * finds no program (one installed by hand since clears the start records and answers `already`);
    * no installer of this engine's own still running, whatever its record's age; on Linux, the lock
@@ -1986,22 +2291,15 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     let after = await runInstaller(start, clear, launch, clean, began, script);
     if ("result" in after) return after;
     if (after.state === "not-found") {
-      // A program can be there only a moment after its installer's end: once more, then it's missing.
-      let cancel = (): void => {};
-      const settled = new Promise<void>((resolve) => {
-        cancel = clock.after(INSTALL_SETTLE_MS, resolve);
-      });
-      await Promise.race([settled, shut]);
-      cancel();
+      after = await lookOnceMore(agent);
       if (closed) return failed("cannot-start");
-      after = await lookAfterInstaller(agent, false);
     }
     return after.state === "not-found" ? failed("still-not-found") : { result: "installed" };
   };
 
   /**
-   * The update of `agent`'s program, too old for a bot here, to the version an install puts there:
-   * in place, the way its copy came (`copyOf`), and never beside it. It has an install's lock,
+   * The update of `agent`'s program, too old for a bot here, to a version every bot runs on: in
+   * place, the way its copy came (`copyOf`), and never beside it. It has an install's lock,
    * start record and time limit. The look first says what the copy is and that it is too old. While
    * a bot is at work on the program here, the update waits, and then looks again. The copy is read
    * again right before the start: one changed meanwhile is left alone. A bot that starts from then
@@ -2037,6 +2335,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (record.agentAtWork(agent)) return "at-work";
     const clear = await clearToStart(start, true);
     if ("result" in clear) return clear;
+    const tooFar = by === "script" ? await goesTooFar(agent) : undefined;
+    if (tooFar !== undefined) return tooFar;
     const script = by === "script" ? await fetchScript(start) : undefined;
     if (typeof script === "object") return script;
     const clean = (): void => {
@@ -2058,7 +2358,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const launch = (scoped: boolean): ProgramLaunch =>
       by === "script"
         ? scriptLaunch(start, script!, scoped)
-        : npmLaunch(start.lock, start.lockFile, by, home, lang, scoped);
+        : "npm" in by
+          ? npmLaunch(start.lock, start.lockFile, by, home, lang, scoped)
+          : ownLaunch(start.lock, start.lockFile, by, home, lang, scoped);
     const { promise: over, resolve: end } = Promise.withResolvers<void>();
     try {
       const began = (): void => {
@@ -2119,11 +2421,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (closed) return CLOSING;
     if (setUp === undefined) return notAvailable;
     if (!isAgent(agent) || !kinds.includes(agent)) return { refused: agentRefusal(agent) };
-    if (!canInstallHere || (updating ? UPDATES : INSTALLERS)[agent] === undefined) {
+    // An update takes one of `INSTALL_LOCKS`, so none runs on Windows yet.
+    if (!(updating ? canInstallHere && UPDATES[agent] !== undefined : installsHere(agent))) {
       return { value: { result: "failed", reason: "not-supported" } };
     }
     // Before anything is fetched: the installer's PATH is made of this home.
-    const homeRefused = installHomeRefused(setUp.home);
+    const homeRefused = windows === undefined ? installHomeRefused(setUp.home) : undefined;
     if (homeRefused !== undefined) return { refused: homeRefused };
     const known = installs.get(agent);
     if (known !== undefined && bots === undefined) known.wanted = true;
@@ -2131,9 +2434,22 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (answering === undefined) {
       const wanted = bots === undefined;
       const stopped = () => bots?.signal.aborted === true && installs.get(agent)?.wanted !== true;
+      const began = () => bots?.began();
       answering = updating
         ? update(agent)
-        : withSteps(agent, () => install(agent, wanted, stopped, () => bots?.began()));
+        : withSteps(agent, () =>
+            windows === undefined
+              ? install(agent, wanted, stopped, began)
+              : installThere(agent, bots?.signal, stopped, began),
+          );
+      if (windows !== undefined) {
+        const over = answering.then(
+          () => {},
+          () => {},
+        );
+        installing.add(over);
+        void over.then(() => installing.delete(over));
+      }
       installs.set(agent, { answer: answering, wanted });
       void answering.finally(() => installs.delete(agent));
     }
@@ -2218,6 +2534,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       // Its folder replaced: retired, with no look of the one now there.
       if (stale(target)) return dropStale(target, signIn);
       const signedIn = (looked: LookResult) => looked.finished && looked.state === "ready";
+      if (how === "completed" || (how as Partial<SetUpEnd> | undefined)?.code === 0)
+        refusals.delete(target.id);
       // One under way began before that, so it may have missed what was saved: only its yes counts.
       const early = looks.has(lookKey(target));
       let ready = signedIn(await look(target));
@@ -2399,7 +2717,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return { result: "failed", reason: "could-not-start" };
     }
     // On Windows, where a session would start a program a sign-in may not, it is not offered.
-    if (windows !== undefined && startsHere.get(target.agent) !== true) {
+    if (windows !== undefined && startsHere.get(target.agent) === undefined) {
       release("not-supported");
       return { result: "failed", reason: "not-supported" };
     }
@@ -2570,13 +2888,16 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return { result: "started", id: going.id, way: "device", url, code, expiresAt };
   };
 
-  const subscriptionLook = (
-    target: Target,
-    { version: _v, needs: _n, copy: _c, untried: _u, onlyFree: _f, ...looked }: Looked,
-  ): SubscriptionLook => ({
+  /** By name, as every app that may read gets it: what else a look holds is the engine's alone. */
+  const subscriptionLook = (target: Target, looked: Looked): SubscriptionLook => ({
     subscription: target.id,
     agent: target.agent,
-    ...looked,
+    state: shownState(target.id, looked.state, looked.noPlanNamed),
+    ...(looked.plan !== undefined && { plan: looked.plan }),
+    ...(looked.signedOutBecause && { signedOutBecause: looked.signedOutBecause }),
+    ...(looked.launcherRefused && { launcherRefused: true }),
+    ...(looked.sameCopy && { sameCopy: true }),
+    ...(looked.checkFailed && { checkFailed: looked.checkFailed }),
     ...storedModels(target.id, target.agent),
     signingIn: activeOf(target.id)?.child !== undefined,
     lastSignIn: lastOf(target.id),
@@ -2599,6 +2920,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (seen === undefined) return undefined;
     return {
       state: seen.state,
+      ...(seen.noPlanNamed && { noPlanNamed: true }),
       ...(seen.plan === undefined ? {} : { plan: seen.plan }),
       ...(seen.signedOutBecause === undefined ? {} : { signedOutBecause: seen.signedOutBecause }),
     };
@@ -2658,9 +2980,15 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return Promise.race([mine.ended, answering.then(() => mine.ended)]);
   };
 
+  const lookAt = async (id: string): Promise<void> => {
+    const target = targetOf(id);
+    if (!closed && typeof target !== "string" && !updates.has(target.agent)) await look(target);
+  };
+
   return {
     list,
     signInOf,
+    asksToInstall: windows !== undefined,
     isInstalling: (agent) => installs.has(agent) || following.has(agent),
     installUnlessStopped: (agent, signal, began) => installNow(agent, { signal, began }),
     async updated(agent, signal) {
@@ -2689,11 +3017,29 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       const own =
         found?.home === null ||
         (found?.homeChanged === false && named.get(id)?.identity === found.homeIdentity);
-      return state === "ready" && own;
+      return (state === "ready" || state === "needs-plan") && own;
     },
-    async lookAt(id) {
-      const target = targetOf(id);
-      if (!closed && typeof target !== "string" && !updates.has(target.agent)) await look(target);
+    lookAt,
+    async lookAtUnpaid(id) {
+      const seen = named.get(id) ?? defaults.get(id as BotAgent);
+      if (seen?.noPlanNamed) await lookAt(id);
+    },
+    ran(id, { startedAt, refused }) {
+      const before = refusals.get(id);
+      if (!refused) {
+        refusals.delete(id);
+        if (before?.again) void lookAt(id);
+        return;
+      }
+      // One that didn't finish keeps the state of an earlier look, with its own time.
+      const byDefault = defaults.get(id as BotAgent);
+      const seen = named.get(id) ?? (byDefault?.finished ? byDefault : undefined);
+      const again =
+        before !== undefined &&
+        (before.again ||
+          (seen?.state === "ready" && seen.lookedAt > before.at && startedAt >= seen.lookedAt));
+      refusals.set(id, { at: clock.now(), again });
+      if (again) void lookAt(id);
     },
     foundOnlyFree: (agent) => {
       const seen = defaults.get(agent as BotAgent);
@@ -2739,6 +3085,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         // A person's press looks afresh; a look the app asks for by itself may be answered with
         // one from a moment ago.
         const held = (target: Target) => (payload.fresh === true ? undefined : recent(target));
+        // They may have signed in elsewhere since a run was refused, so its program is believed again.
+        if (payload.fresh === true) {
+          if (payload.subscription === undefined) refusals.clear();
+          else refusals.delete(String(payload.subscription));
+        }
         if (payload.subscription === undefined) {
           // A target looked at a moment ago is answered as it is, with nothing started.
           await Promise.all(
@@ -2769,18 +3120,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
             },
           };
         }
-        const {
-          finished: _,
-          models: _models,
-          read: _read,
-          facts: _facts,
-          chosen: _chosen,
-          askLimits: _askLimits,
-          cutOff: _cutOff,
-          noVersion: _noVersion,
-          ...state
-        } = looked;
-        return { value: subscriptionLook(target, state) };
+        return { value: subscriptionLook(target, looked) };
       },
       // It answers at once: what the programs say comes with the shell.
       async "limits.read"() {
@@ -2892,7 +3232,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       closed = true;
       closing.abort();
       unwatchFolders();
-      const ending = [...signIns.values()].map((going) => {
+      const ending: (Promise<unknown> | undefined)[] = [...signIns.values()].map((going) => {
         going.over = true;
         going.tell("stopped");
         going.stop();
@@ -2903,6 +3243,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       signIns.clear();
       // Only the tries of a lock and the waits for one: the installs themselves go on.
       for (const each of [...trying, ...following.values()]) ending.push(each.end());
+      // On Windows an install ends with the engine.
+      ending.push(...installing);
       await Promise.all(ending);
     },
   };

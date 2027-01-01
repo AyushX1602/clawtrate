@@ -3,18 +3,25 @@
 // committed as the person, the runner or the worker commits it.
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Effect, EngineRecord } from "../src/index.ts";
+import type { Viewer } from "../src/devices/people.ts";
+import type { Standing } from "../src/devices/roles.ts";
+import { notTheirs, notWritten, whoseMessages } from "../src/devices/whose.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import { weekOf } from "../src/turns/week-limit.ts";
-import type { Payload } from "../src/wire/frames.ts";
+import type { Message, Payload } from "../src/wire/frames.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
+import { manualClock, owner, serve } from "./socket.ts";
 
 const RESET = 50_000;
 const GRACE = 10 * 60_000;
+const LATE = 12 * 60 * 60_000;
 const ME: From = { allowed: "owner", owner: true };
 const NOOR: From = { allowed: "manage", owner: false, person: "noor" };
+/** A phone never marked as the owner's, nor as anyone's of a team. */
+const PHONE: From = { allowed: "manage", owner: false, device: "phone" };
 
 function engine() {
   const path = recordPath();
@@ -62,6 +69,7 @@ function engine() {
   return {
     ...{ db, commit, ok, stops, stopped, press, fire },
     record: () => record,
+    now: () => now,
     retry: ({ taskId, turnId }: Stopped) =>
       record.snapshot(taskId).turns.find((turn) => turn.id === turnId)?.retry,
     messages: ({ taskId }: Stopped) => record.snapshot(taskId).messages,
@@ -71,6 +79,9 @@ function engine() {
       const task = record.shell(2000).tasks.find(({ id }) => id === taskId);
       return task && [task.status, task.waitsForReset];
     },
+    /** What the list says of a try the engine gave up there. */
+    notTried: ({ taskId }: Stopped) =>
+      record.shell(2000).tasks.find(({ id }) => id === taskId)?.notTriedAgain,
     restart: () => {
       record.close();
       record = testRecord(path, { newId: randomUUID });
@@ -79,6 +90,29 @@ function engine() {
 }
 
 describe("#5276: a message sent again when the plan resets", () => {
+  it("#7352: the reset never sends the words alone if their app was removed during the wait", async () => {
+    const e = engine();
+    const taskId = e.ok("task.create", { botId: "ada" }, undefined, ME).events[0]!.taskId!;
+    const app = e.ok("app.make", {
+      taskId,
+      botId: "ada",
+      name: "Lifts",
+      icon: "dumbbell",
+      tint: "green",
+      collections: [],
+      kind: "html",
+      source: "<p>Lifts</p>",
+    }).receipt.made[0]!;
+    const message = e.ok("message.send", { taskId, text: "Add 42", app }, undefined, ME);
+    const chat = { taskId, turnId: e.stops(message.receipt.made[0]!) };
+    expect(e.press(chat).error).toBeNull();
+    e.ok("app.remove", { appId: app }, undefined, ME);
+    e.restart();
+    await e.fire(chat);
+    expect(e.retry(chat)).toMatchObject({ state: "cancelled", why: "not-runnable" });
+    expect(e.messages(chat)).toMatchObject([{ app, text: "Add 42" }]);
+  });
+
   it("#5276: goes once, as a new message of the person's with a turn of its own", async () => {
     const e = engine();
     const chat = e.stopped();
@@ -243,21 +277,118 @@ describe("#5276: a message sent again when the plan resets", () => {
     expect(e.messages(chat)).toHaveLength(2);
   });
 
-  it("#5276: is not sent later when the engine wasn't running at the reset", async () => {
+  it("#7502: the idle engine checks a reset after waking without waiting out the hours asleep", async () => {
     const e = engine();
-    const [late, missed] = [e.stopped(), e.stopped()];
-    e.press(late);
-    e.press(missed);
+    const hour = 60 * 60_000;
+    const reset = 3 * hour;
+    const chat = e.stopped({}, ME, reset);
+    expect(e.press(chat).error).toBeNull();
+    vi.useFakeTimers({ now: 2000 });
+    const worker = e.record().startWorker({
+      handlers: { ...retryEffectHandlers(e.record()), "turn.start": async () => undefined },
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(e.retry(chat)).toMatchObject({ state: "scheduled" });
+      // The lid was closed. Only the wall clock advanced. No other work wakes the worker.
+      vi.setSystemTime(reset + hour);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(e.retry(chat)).toMatchObject({ state: "queued" });
+      await vi.advanceTimersByTimeAsync(reset);
+      expect(e.messages(chat)).toHaveLength(2);
+    } finally {
+      await worker.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("#7387: is sent within twelve hours when the engine wasn't running at the reset, and says when; later it isn't", async () => {
+    const e = engine();
+    const [soon, late, last, missed] = [e.stopped(), e.stopped(), e.stopped(), e.stopped()];
+    for (const chat of [soon, late, last, missed]) e.press(chat);
     e.restart();
-    await e.fire(late, RESET + GRACE);
-    await e.fire(missed, RESET + GRACE + 1);
-    expect([e.messages(late).length, e.retry(late)?.state]).toEqual([2, "queued"]);
+    await e.fire(soon, RESET + GRACE);
+    await e.fire(late, RESET + GRACE + 1);
+    await e.fire(last, RESET + LATE);
+    await e.fire(missed, RESET + LATE + 1);
+    const sent = { at: RESET, subscriptionId: "codex", state: "queued" };
+    expect(e.retry(soon)).toEqual(sent);
+    expect(e.retry(late)).toEqual({ ...sent, triedAt: RESET + GRACE + 1 });
+    expect(e.retry(last)).toEqual({ ...sent, triedAt: RESET + LATE });
+    for (const chat of [soon, late, last]) expect(e.messages(chat)).toHaveLength(2);
     expect(e.messages(missed)).toHaveLength(1);
     expect(e.retry(missed)).toMatchObject({ state: "cancelled", why: "missed" });
     // Nothing waits there any more, and it never comes back.
     expect(e.record().view((state) => state.pendingRetries({ taskId: missed.taskId }))).toEqual([]);
     e.restart();
     expect(await e.fire(missed, RESET)).toBeUndefined();
+    expect(e.retry(late)).toEqual({ ...sent, triedAt: RESET + GRACE + 1 });
+  });
+
+  it("#7387: a late try goes once, also when the worker asks again after a restart", async () => {
+    const e = engine();
+    const chat = e.stopped();
+    e.press(chat);
+    await e.fire(chat, RESET + LATE / 2);
+    e.restart();
+    expect(await e.fire(chat, RESET + LATE / 2 + 1)).toBeUndefined();
+    const again = e.ok("message.at-reset.send", { turnId: chat.turnId }, RESET + LATE / 2 + 2);
+    expect(again.events).toEqual([]);
+    expect(e.messages(chat)).toHaveLength(2);
+    // Deleted with its chat, nothing of it is kept.
+    e.ok("task.delete", { taskId: chat.taskId });
+    const kept = "SELECT count(*) AS n FROM meta WHERE key LIKE 'tried-turn:%'";
+    expect(e.db.prepare(kept).get()).toEqual({ n: 0 });
+  });
+
+  it.each<[string, string, (e: ReturnType<typeof engine>, taskId: string) => unknown]>([
+    [
+      "its bot can't run",
+      "not-runnable",
+      (e) => e.db.prepare("UPDATE bots SET status = 'failed' WHERE id = 'ada'").run(),
+    ],
+    [
+      "somebody wrote there",
+      "message",
+      (e, taskId) => e.ok("message.send", { taskId, text: "Never mind" }, RESET + 1),
+    ],
+    [
+      "its bot moved to another plan",
+      "moved",
+      (e) => e.ok("bot.update", { botId: "ada", subscription: "claude", agent: "claude" }),
+    ],
+  ])("#7387: no late try once %s", async (_, why, change) => {
+    const e = engine();
+    const chat = e.stopped();
+    e.press(chat);
+    change(e, chat.taskId);
+    const before = e.messages(chat).length;
+    await e.fire(chat, RESET + LATE / 2);
+    expect(e.retry(chat)).toMatchObject({ state: "cancelled", why });
+    expect(e.retry(chat)).not.toHaveProperty("triedAt");
+    expect(e.messages(chat)).toHaveLength(before);
+  });
+
+  it("#7387: one the engine didn't send leaves its chat unread, and one a person cancelled or that went doesn't", async () => {
+    const TOO_LATE = RESET + 2 * 24 * 60 * 60_000;
+    for (const how of ["missed", "moved", "cancelled", "went"]) {
+      const e = engine();
+      await serve(e.record());
+      const chat = e.stopped();
+      const unread = () =>
+        e
+          .record()
+          .shell(2000)
+          .tasks.find(({ id }) => id === chat.taskId)?.unread;
+      expect(e.press(chat).error).toBeNull();
+      expect(unread()).toBe(false);
+      if (how === "cancelled") e.ok("turn.retry.cancel", { turnId: chat.turnId });
+      else if (how === "moved")
+        e.ok("bot.update", { botId: "ada", subscription: "claude", agent: "claude" });
+      else await e.fire(chat, how === "missed" ? TOO_LATE : RESET);
+      expect(e.retry(chat)?.state).toBe(how === "went" ? "queued" : "cancelled");
+      expect(unread(), how).toBe(how === "missed" || how === "moved");
+    }
   });
 
   it("#5276: is tried once: used up again, it waits for another press", async () => {
@@ -296,6 +427,124 @@ describe("#5276: a message sent again when the plan resets", () => {
     const theirs = e.stopped({}, NOOR);
     expect(e.press(theirs).error).toBe("Only your own message is tried again.");
     expect(e.press(theirs, NOOR).error).toBeNull();
+  });
+
+  describe("#8812: the engine marks a message for each app exactly where it refuses to send it again at the reset", () => {
+    const PEOPLE: readonly [string, Standing, From][] = [
+      ["the original owner", "original", ME],
+      ["a later Owner", "owner", NOOR],
+      ["a Manager", "manager", { ...NOOR, person: "max" }],
+      ["a Member", "member", { ...NOOR, allowed: "operate", person: "kit" }],
+      ["an unmarked phone", "unassigned", PHONE],
+    ];
+    type Engine = ReturnType<typeof engine>;
+    type Chat = ReturnType<Engine["stopped"]>;
+    const team = (e: Engine) => {
+      for (const [person, role] of [
+        ["noor", "owner"],
+        ["max", "manager"],
+        ["kit", "member"],
+      ] as const)
+        addPerson(e.db, person, role, e.now());
+    };
+    /** Who is there with no team, or once everyone else left it. */
+    const ALONE = PEOPLE.filter(([, , from]) => from.person === undefined);
+    /** For each person and chat: whether the engine refuses the press, once its mark said the same. */
+    const refusals = (e: Engine, chats: readonly Chat[], people = PEOPLE) =>
+      Object.fromEntries(
+        people.map(([name, standing, from]) => {
+          const { owner, person = null } = from;
+          const viewer = { standing, scopes: [], owner, person } as unknown as Viewer;
+          const each = chats.map((chat) => {
+            const { marked, gate } = e.record().view((state) => {
+              const { taskId, turnId } = chat;
+              const asks = ["message.at-reset", { taskId, turnId }] as const;
+              return {
+                marked: whoseMessages(state, [chat.messageId], viewer).get(chat.messageId)!
+                  .notAtReset,
+                gate:
+                  notWritten(state, viewer, ...asks, undefined) ??
+                  (standing === "member" ? notTheirs(state, person, ...asks) : undefined),
+              };
+            });
+            const refused = (gate ?? e.press(chat, from).error) !== null;
+            expect(marked, `${name}, ${chats.indexOf(chat)}`).toBe(refused || undefined);
+            return refused;
+          });
+          return [name, each];
+        }),
+      );
+
+    it("#8812: with no team nothing is marked", () => {
+      const e = engine();
+      const chats = [e.stopped(), e.stopped({}, PHONE)];
+      expect(Object.values(refusals(e, chats, ALONE)).flat()).not.toContain(true);
+    });
+
+    it("#8812: with a team, also once everyone else left it", () => {
+      const e = engine();
+      const before = [e.stopped(), e.stopped({}, PHONE)];
+      team(e);
+      const chats = [...before, ...PEOPLE.map(([, , from]) => e.stopped({}, from))];
+      // From before the team, the owner's own and a phone's; since, one of each of `PEOPLE`.
+      const refused = {
+        "the original owner": [false, true, false, true, true, true, true],
+        "a later Owner": [true, true, true, false, true, true, true],
+        "a Manager": [true, true, true, true, false, true, true],
+        "a Member": [true, true, true, true, true, false, true],
+        "an unmarked phone": [true, true, true, true, true, true, true],
+      };
+      expect(refusals(e, chats)).toEqual(refused);
+      e.db.exec("UPDATE people SET removed_at = 3000");
+      expect(refusals(e, chats, ALONE)).toEqual({
+        "the original owner": refused["the original owner"],
+        "an unmarked phone": refused["an unmarked phone"],
+      });
+    });
+
+    it("#8812: nothing marks what an unmarked phone sent for an owner who never wrote from their own app, as the engine takes their press", () => {
+      const e = engine();
+      const chat = e.stopped({}, PHONE);
+      team(e);
+      expect(e.record().view((state) => state.ownerPerson())).toBeNull();
+      expect(refusals(e, [chat])).toEqual({
+        "the original owner": [false],
+        "a later Owner": [true],
+        "a Manager": [true],
+        "a Member": [true],
+        "an unmarked phone": [true],
+      });
+    });
+
+    it("#8812: a chat that stays open gets the mark once the owner first writes from their own app elsewhere", async () => {
+      const e = engine();
+      const chat = e.stopped({}, PHONE);
+      const other = e.ok("task.create", { botId: "bo" }, undefined, PHONE).events[0]!.taskId;
+      team(e);
+      e.db.exec("UPDATE people SET removed_at = 3000");
+      const clock = manualClock();
+      clock.jump(e.now());
+      const { port } = await serve(e.record(), { clock });
+      const open = await owner(port);
+      /** The message as the open chat was last sent it, up to now. */
+      const shown = async () => {
+        open.send({ t: "ping" });
+        let message: Message | undefined;
+        for (;;) {
+          const frame = await open.next();
+          if (frame.t === "pong") return message;
+          if (frame.t === "task.snapshot") message = (frame.messages as Message[])[0];
+        }
+      };
+      open.send({ t: "follow", stream: "task", taskId: chat.taskId });
+      expect((await shown())!.notAtReset).toBeUndefined();
+      const elsewhere = await owner(port);
+      const said = { taskId: other, text: "Mine" };
+      elsewhere.send({ t: "command", id: "say", kind: "message.send", payload: said });
+      while ((await elsewhere.next()).t !== "result");
+      expect(await shown()).toHaveProperty("notAtReset", true);
+      expect(e.press(chat).error).toBe("Only your own message is tried again.");
+    });
   });
 });
 
@@ -343,11 +592,7 @@ describe("#5612: the list says that a chat's message waits for the reset", () =>
       (e) => e.ok("bot.update", { botId: "ada", subscription: "claude", agent: "claude" }),
       FAILED,
     ],
-    [
-      "the engine wasn't running at the reset",
-      (e, chat) => e.fire(chat, RESET + GRACE + 1),
-      FAILED,
-    ],
+    ["the engine wasn't running at the reset", (e, chat) => e.fire(chat, RESET + LATE + 1), FAILED],
     [
       "its bot can't run at the reset",
       (e, chat) => {
@@ -370,6 +615,71 @@ describe("#5612: the list says that a chat's message waits for the reset", () =>
     expect(e.row(chat)).toEqual(WAITS);
     await change(e, chat);
     expect(e.row(chat)).toEqual(row);
+  });
+});
+
+describe("#7387: the list says that the engine gave up a chat's promised try", () => {
+  type Engine = ReturnType<typeof engine>;
+  type Chat = ReturnType<Engine["stopped"]>;
+  const move = (e: Engine) =>
+    e.ok("bot.update", { botId: "ada", subscription: "claude", agent: "claude" });
+
+  it.each<[string, (e: Engine, chat: Chat) => unknown]>([
+    ["the engine wasn't running in time", (e, chat) => e.fire(chat, 2 * 86_400_000)],
+    [
+      "its bot couldn't run",
+      (e, chat) => {
+        e.db.prepare("UPDATE bots SET status = 'failed' WHERE id = 'ada'").run();
+        return e.fire(chat);
+      },
+    ],
+    ["#7448: its bot moved to another plan", move],
+  ])("#7387: once %s, also after a restart, until something is sent there", async (_, change) => {
+    const e = engine();
+    const [chat, other] = [e.stopped(), e.stopped()];
+    e.press(chat);
+    expect(e.notTried(chat)).toBeUndefined();
+    await change(e, chat);
+    // Only a move says so: the app told the person before it.
+    const said = { turnId: chat.turnId, at: RESET, ...(change === move && { moved: true }) };
+    expect(e.notTried(chat)).toEqual(said);
+    // A chat where nobody asked for a try has none to miss.
+    expect(e.notTried(other)).toBeUndefined();
+    e.restart();
+    expect(e.notTried(chat)).toEqual(said);
+    e.db.prepare("UPDATE bots SET status = 'ready' WHERE id = 'ada'").run();
+    e.ok("message.send", { taskId: chat.taskId, text: "Read the note" }, RESET + 1);
+    expect(e.notTried(chat)).toBeUndefined();
+  });
+
+  it.each<[string, (e: Engine, chat: Chat) => unknown]>([
+    ["cancelled it", (e, { turnId }) => e.ok("turn.retry.cancel", { turnId })],
+    ["stopped it", (e, { turnId }) => e.ok("turn.stop", { turnId })],
+    ["wrote there", (e, { taskId }) => e.ok("message.send", { taskId, text: "Never mind" })],
+  ])("#7387: never once the person %s", async (_, change) => {
+    const e = engine();
+    const chat = e.stopped();
+    e.press(chat);
+    change(e, chat);
+    expect(e.notTried(chat)).toBeUndefined();
+    await e.fire(chat);
+    expect(e.notTried(chat)).toBeUndefined();
+  });
+
+  it("#7387: no more once the person asks for another try, and not when it went", async () => {
+    const e = engine();
+    const [chat, went] = [e.stopped(), e.stopped()];
+    e.press(chat);
+    e.press(went);
+    await e.fire(went);
+    expect(e.notTried(went)).toBeUndefined();
+    const bot = e.db.prepare("UPDATE bots SET status = ? WHERE id = 'ada'");
+    bot.run("failed");
+    await e.fire(chat);
+    expect(e.notTried(chat)).toEqual({ turnId: chat.turnId, at: RESET });
+    bot.run("ready");
+    expect(e.press(chat).error).toBeNull();
+    expect(e.notTried(chat)).toBeUndefined();
   });
 });
 
@@ -468,7 +778,7 @@ describe("#6472: a retry its bot's weekly limit stops says so", () => {
     });
     const missed = heldBot();
     missed.e.press(missed.chat);
-    await missed.e.fire(missed.chat, RESET + GRACE + 1);
+    await missed.e.fire(missed.chat, RESET + LATE + 1);
     expect(missed.e.retry(missed.chat)).toEqual({
       ...{ at: RESET, subscriptionId: "codex", state: "cancelled", why: "missed" },
     });

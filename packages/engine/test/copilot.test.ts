@@ -41,7 +41,7 @@ import {
   type ShellSubscription,
 } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 /** Its models, as its look lists them from a session: gpt-5-mini is its own current one. */
 const MODELS = [
@@ -134,13 +134,6 @@ async function engineWith(adapter: AgentAdapter) {
   return { engine, peer, setUp, fetched, clock };
 }
 
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
-
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call", kind: string, payload: Frame) {
   const id = `copilot-${++ids}`;
@@ -213,7 +206,7 @@ describe("GitHub Copilot, offered", () => {
     });
     expect(COPILOT_LINES).toEqual({
       posix: "curl -fsSL https://gh.io/copilot-install | VERSION=v1.0.129 bash",
-      windows: "npm install -g @github/copilot@1",
+      windows: "npm.cmd install -g @github/copilot@1",
     });
     expect(fetched).toEqual([]);
     const asked = await send(peer, "call", "agent.install", { agent: "copilot" });
@@ -432,9 +425,7 @@ describe("GitHub Copilot, offered", () => {
   });
 
   it("a turn it refuses for want of a sign-in says to run its own sign-in", async () => {
-    expect(signInNeededLine("copilot")).toBe(
-      "GitHub Copilot isn't signed in. Sign in to it in Settings, then try again.",
-    );
+    expect(signInNeededLine("copilot")).toBe("GitHub Copilot isn't signed in.");
   });
 });
 

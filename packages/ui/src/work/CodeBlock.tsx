@@ -5,9 +5,18 @@
 // nothing of the network and evaluates nothing, and its pieces are drawn as React elements, never
 // as HTML.
 
-import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
-import { useConversationAnnounce } from "../Messages.tsx";
+import { ControlsContext } from "../announcer.ts";
 import { CommandText } from "../CommandText.tsx";
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
@@ -71,7 +80,7 @@ function Pieces({ line }: { line: Line }) {
  * status of the block's own (`status` is then drawn, and null otherwise).
  */
 function useSay(): [(text: string) => void, string | null] {
-  const announce = useConversationAnnounce();
+  const announce = useContext(ControlsContext)?.announce;
   const [said, setSaid] = useState("");
   return announce ? [announce, null] : [setSaid, said];
 }
@@ -146,14 +155,16 @@ export function CodeBlock({
             <ChevronIcon className="unfold-chevron" />
           </button>
         )}
-        <button
-          type="button"
-          className="link-button code-copy"
-          aria-label={`Copy the text of ${name}`}
-          onClick={() => void copy()}
-        >
-          <CopyFace copied={copied}>Copy</CopyFace>
-        </button>
+        {whole !== "" && (
+          <button
+            type="button"
+            className="link-button code-copy"
+            aria-label={`Copy the text of ${name}`}
+            onClick={() => void copy()}
+          >
+            <CopyFace copied={copied}>Copy</CopyFace>
+          </button>
+        )}
         {children}
         {said !== null && (
           <span className="code-card-said" role="status">
@@ -237,10 +248,13 @@ export function ReplyCodeBlock({
   language,
   preview,
   page,
+  tags = false,
 }: {
   text: string;
   language: string | null;
   page?: ReplyPage | undefined;
+  /** Tags the bot wrote outside a fence (`readReplyTags`). */
+  tags?: boolean;
   /** Markdown's Preview, drawn from the source; without it a Markdown block has no Preview. */
   preview?: (source: string) => React.ReactNode;
 }) {
@@ -309,6 +323,7 @@ export function ReplyCodeBlock({
     <div
       className="reply-code"
       data-testid="reply-code"
+      data-reply-tag={tags ? "" : undefined}
       data-page={page?.kind}
       data-plain={block.name === null || undefined}
       data-wraps={wraps || undefined}

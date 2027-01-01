@@ -258,7 +258,7 @@ describe("#3454: code's own colors in a file and on the device", () => {
       expect(raw()).toEqual({ ...kept, name: "Harbour night" });
       // Delete then Undo keeps it.
       const undo = store.deleteTheme(ID)!;
-      expect(storage.has("saved-themes")).toBe(false);
+      expect(storage.get("saved-themes")).toBe("[]");
       expect(store.restoreTheme(undo)).toBe(true);
       expect(raw()).toEqual({ ...kept, name: "Harbour night" });
     });
@@ -301,7 +301,6 @@ describe("#3454: code's own colors in the editor", () => {
       const plain = editorColors(iris.dark, side);
       expect(plain.describe(row(code)).line).toBe(`From ${name}`);
       expect(plain.describe(row(code)).reset).toBeUndefined();
-      // Changed here.
       const changed = plain.edit(code, "#c0d0e0");
       const here = editorColors(changed, side, iris.dark).describe(row(code));
       expect(here.line).toBe(`Set here · was from ${name}`);

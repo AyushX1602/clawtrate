@@ -12,8 +12,16 @@ import { isDeepStrictEqual } from "node:util";
 import { INSTALL_CALL, isInstallKey } from "./agents/install-line.ts";
 import { appSettingUndone, isAppSettingKey } from "./app-settings.ts";
 import { ACCESS_SETTINGS, NAMES_SHOWN } from "./bots/access-settings.ts";
+import { FAST_MODE } from "./bots/fast-mode.ts";
 import { MAC_ACCESS, macPermission } from "./bots/mac-access.ts";
-import { BOT_DECIDERS, BOT_DELETED, deletionUndone, type BotRow } from "./bots/record.ts";
+import {
+  BOT_DECIDERS,
+  BOT_DELETED,
+  BOT_PICTURE,
+  deletionUndone,
+  pictureUndone,
+  type BotRow,
+} from "./bots/record.ts";
 import {
   isOwnSkillKey,
   OWN_SKILL,
@@ -46,6 +54,7 @@ import type {
   Turn,
 } from "./types.ts";
 import { type BotAgent, SETTING_CARD, type SettingChange } from "./wire/frames.ts";
+import { settingRefusal } from "./setting-refusal.ts";
 import { AGENT_NAMES } from "./wire/subscription-name.ts";
 
 /** Why an Undo is refused, in the words the other lines' Undo uses. */
@@ -59,9 +68,24 @@ const NOT_ASKED = {
 };
 const RUN_OVER = { refused: "That run was stopped or ended, so it changes nothing." };
 /** As a subscription a bot adds (`ADD_REFUSALS.notTheOwner`): the original owner's alone to ask for. */
-export const settingNotTheOwner = (place: string) =>
-  "Only the owner can have this changed here: by asking for it in a message of their own, with " +
-  `nobody else's words in the run, or in ${place}.`;
+export const settingNotTheOwner = (_place: string) =>
+  "Only the owner can ask for this change in a run with nobody else's words.";
+
+/** The request itself must not reveal whether a subscription exists. */
+export function ownerChangeRefusal(setting: string) {
+  const refused = settingNotTheOwner(SETTINGS[setting]!.place);
+  if (
+    setting === "new-bots-start" ||
+    setting === "subscription-name" ||
+    setting === "subscription-removed"
+  )
+    return settingRefusal(refused, { place: "subscriptions" });
+  if (setting === "messages-from") return settingRefusal(refused, { part: "messages" });
+  if (setting === "asks-first") return settingRefusal(refused, { part: "rules" });
+  if (setting === "fast-mode") return settingRefusal(refused, { part: "fast-mode" });
+  if (setting === "uses-mac") return settingRefusal(refused, { part: "mac-level" });
+  return { refused };
+}
 
 /** What a change's sentences say, with each name as it is when they are read. */
 export interface SettingWords {
@@ -83,7 +107,7 @@ export interface SettingWords {
 export interface SettingEntry {
   /** The command a person's own button sends: its scope is the right a change and its Undo need. */
   readonly command: string;
-  /** Where a person changes it, as the refusal of anyone but the owner names it. */
+  /** Where a person changes it. */
   readonly place: string;
   /** What the setting `of` is now; undefined when there is no such one. */
   read(state: StateView, of: string): unknown;
@@ -91,8 +115,11 @@ export interface SettingEntry {
   write(of: string, value: unknown, from: unknown, state: StateView): Payload;
   /** It can't be undone: it always asks on a card, and its line has no Undo from the start. */
   final?: true;
-  /** How Undo puts `was` back, for a setting whose own command only ever takes away. */
-  putBack?(state: StateView, of: string, was: unknown, commandId: string): Decision;
+  /**
+   * How Undo puts `was` back, for a setting whose own command only ever takes away; undefined when
+   * the command itself does it.
+   */
+  putBack?(state: StateView, of: string, was: unknown, commandId: string): Decision | undefined;
   /** Whether `putBack` only starts work, whose own report marks the line undone once it is done. */
   readonly putBackLater?: true;
   /**
@@ -103,13 +130,27 @@ export interface SettingEntry {
   access?(from: unknown, to: unknown): "more" | "less";
   /**
    * Only a person's own message asks for it, each of whose words may change settings: refused with
-   * no card in any other run, a routine's too.
+   * no card in any other run, a routine's too. In theirs only more access asks on a card.
    */
   readonly personsOnly?: true;
+  /**
+   * Whether the change is, or may be, billed on top of the person's plan, which always asks on a
+   * card that says so.
+   */
+  billed?(state: StateView, of: string, to: unknown): boolean;
   /** What is left now of a value a line keeps, for one that names what a person may delete since. */
   left?(state: StateView, value: unknown): unknown;
-  /** The sentences of a change of `of` from `from` to `to`; undefined when `to` isn't one there is. */
-  words(state: StateView, of: string, from: unknown, to: unknown): SettingWords | undefined;
+  /**
+   * The sentences of a change of `of` from `from` to `to`; undefined when `to` isn't one there is.
+   * `signedOut`: for the card, the ids of the subscriptions last found signed out.
+   */
+  words(
+    state: StateView,
+    of: string,
+    from: unknown,
+    to: unknown,
+    signedOut?: ReadonlySet<string>,
+  ): SettingWords | undefined;
 }
 
 const minutes = (count: number) => `${count} ${count === 1 ? "minute" : "minutes"}`;
@@ -195,7 +236,7 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
       const moves = found !== undefined && state.bots().some((bot) => bot.subscription === of);
       return { subscriptionId: of, ...(moves && { moveBotsTo: botsGoTo(state, found) }) };
     },
-    words(state, of, _from, to) {
+    words(state, of, _from, to, signedOut) {
       const found = state.subscription(of);
       const next = found && state.subscription(botsGoTo(state, found));
       if (found === undefined || next === undefined || to !== "gone") return undefined;
@@ -205,6 +246,8 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
       const bots = on.length === 1 ? "1 bot" : `${on.length} bots`;
       const agent = AGENT_NAMES[found.agent];
       const startsHere = state.newBotSubscription(found.agent) === of;
+      // A deleted one has nothing that waits.
+      const wait = signedOut?.has(next.id) ? on.length - deleted.length : 0;
       return {
         said: (bot) =>
           `${bot} removed ${name}${on.length === 0 ? "" : `; ${bots} moved to ${there}`}.`,
@@ -215,6 +258,9 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
           (on.length === 0
             ? ""
             : ` ${moving(on, deleted.length)} ${on.length === 1 ? "moves" : "move"} to ${there}.`) +
+          (wait === 0
+            ? ""
+            : ` ${there} is signed out, so ${on.length === 1 ? "it waits" : "they wait"} until you sign in.`) +
           (startsHere ? ` New ${agent} bots start on ${agent} again.` : "") +
           " This can't be undone. Sign-in data may stay on the bot's computer.",
         // Each by name where the sentence only counts it.
@@ -242,7 +288,28 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
       };
     },
   },
+  /**
+   * Whether the bots on this computer may use T3 Code. A bot only ever turns it off this way: on is
+   * the owner's press, on the card of `set_t3_code` or this line's Undo (`tools/t3code.ts`).
+   */
+  "t3-code": {
+    command: "settings.set",
+    place: "Settings › Connections",
+    read: (state, of) => (of === "every-bot" ? state.settings().t3Code === true : undefined),
+    write: (_of, value) => ({ t3Code: value }),
+    access: (_from, to) => (to === true ? "more" : "less"),
+    words(_state, _of, from, to) {
+      if (from !== true || to !== false) return undefined;
+      return {
+        said: (bot) => `${bot} turned T3 Code off for your bots.`,
+        undone: "T3 Code is on again for your bots.",
+        card: "Turn T3 Code off for your bots?",
+      };
+    },
+  },
   ...ACCESS_SETTINGS,
+  /** Its fast mode, which a bot turns on here: `of` is the bot. */
+  "fast-mode": FAST_MODE,
   /** Whether it uses its engine's Mac without asking: `of` is the bot, the value every yes it has. */
   "uses-mac": MAC_ACCESS,
   /**
@@ -258,6 +325,16 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
     },
     write: (of) => ({ botId: of }),
     putBack: deletionUndone,
+    putBackLater: true,
+    words: () => undefined,
+  },
+  /** A bot's own picture (`set_bot_picture`), the same way: `pictureLines` says what became of it. */
+  [BOT_PICTURE]: {
+    command: "bot.picture",
+    place: "the bot's settings",
+    read: (state, of) => state.bot(of)?.picture,
+    write: (of) => ({ botId: of }),
+    putBack: pictureUndone,
     putBackLater: true,
     words: () => undefined,
   },
@@ -425,7 +502,7 @@ export const settingChangeBot =
         ? SETTINGS[setting]
         : undefined;
     if (entry === undefined || typeof of !== "string") return NO_SUCH_SETTING;
-    if (!ownersTurn(state, turn.id)) return { refused: settingNotTheOwner(entry.place) };
+    if (!ownersTurn(state, turn.id)) return ownerChangeRefusal(String(setting));
     const refused = unasked(state, entry, turn);
     if (refused !== undefined) return refused;
     const from = entry.read(state, of);
@@ -490,12 +567,15 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
       const { change, messageId, taskId } = found;
       if (change.replacedBy !== undefined) return { refused: SETTING_CHANGE_CHANGED_SINCE };
       if (change.undone || putBack !== true) return { refused: SETTING_CHANGE_NOTHING_TO_UNDO };
-      const payload = { changeId, messageId, undoneText: putElsewhere(change, state) };
       const skill = isOwnSkillKey(change.setting) ? skillMoved(change) : undefined;
+      const keptOther = skill?.back === true && command.payload.keptOther === true;
+      const payload = { changeId, messageId, undoneText: putElsewhere(change, state, keptOther) };
       return {
         events: [
           { kind: "setting.undone", taskId, payload },
-          ...(skill?.back ? [skillGone(change.botId, skill.name)] : []),
+          ...(skill?.back && !(keptOther && state.bot(change.botId)?.agent === "codex")
+            ? [skillGone(change.botId, skill.name)]
+            : []),
         ],
         effects: [],
       };

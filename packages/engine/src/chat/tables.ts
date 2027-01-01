@@ -50,6 +50,7 @@ export const ENGINE_INSIDE = [
   "check_bot",
   "check_for_update",
   "connect_computer_again",
+  "connect_google",
   "copy_bot",
   "delete_bot",
   "forget",
@@ -102,6 +103,7 @@ export const ENGINE_INSIDE = [
   "set_reads_about_you",
   "set_run_limit",
   "set_run_time_limit",
+  "set_t3_code",
   "set_week_limit",
   "sign_in_agent",
   "turn_sharing_off",
@@ -169,6 +171,9 @@ export function broughtByCalls(
 
 /** The prefix of the id of a card the engine puts up for a call of one of its own tools. */
 export const ENGINE_CARD = "tool-";
+
+/** The option id the agents take as declining a request. */
+export const DECLINE = "decline";
 
 type Asked = Pick<AgentRequest, "id" | "kind" | "action" | "stopAsking">;
 

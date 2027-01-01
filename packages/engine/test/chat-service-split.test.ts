@@ -6,6 +6,7 @@ import { splitAnswer } from "../src/chat/service-split.ts";
 const words = (n: number, of = "harbour") =>
   Array.from({ length: n }, (_, i) => `${of}${i}`).join(" ");
 const fits = (parts: string[], max: number) => {
+  expect(parts.length).toBeGreaterThan(1);
   for (const part of parts) expect(part.length).toBeLessThanOrEqual(max);
 };
 
@@ -21,7 +22,6 @@ it("#4187: a long answer is cut at its paragraphs, and nothing of it is lost", (
   for (const max of [CHAT_PART_MAX.discord, 700]) {
     const parts = splitAnswer(paragraphs.join("\n\n"), max);
     fits(parts, max);
-    expect(parts.length).toBeGreaterThan(1);
     expect(parts.join("\n\n")).toBe(paragraphs.join("\n\n"));
   }
 });
@@ -53,6 +53,33 @@ it("#4187: a cut code block is closed in one post and opened again in the next",
     .filter((line) => line.startsWith("  line("));
   expect(kept).toEqual(code);
   expect(parts.at(-1)).toContain("That is all.");
+});
+
+it("#8588: a long code block under a list item stays code in every post, and the words after it words", () => {
+  for (const indent of ["    ", "\t", "      "]) {
+    const code = Array.from({ length: 20 }, (_, i) => `${indent}line(${i});`);
+    const block = [`${indent}\`\`\`ts`, ...code, `${indent}\`\`\``].join("\n");
+    const parts = splitAnswer(`1. Run this:\n${block}\n2. That is all.`, 160);
+    fits(parts, 160);
+    for (const part of parts) expect((part.match(/```/g) ?? []).length % 2, part).toBe(0);
+    expect(parts.slice(1, -1).every((part) => part.startsWith("```ts\n"))).toBe(true);
+    expect(parts.at(-1)).toMatch(/That is all\.$/);
+  }
+});
+
+it("#8588: every post of a code block with more marks than three fits, also where nothing ends it", () => {
+  for (const marks of ["`".repeat(4), "`".repeat(40), "~".repeat(40)])
+    for (const indent of ["", marks.startsWith("`") ? "    " : "  "])
+      fits(splitAnswer(`Run this:\n${indent}${marks}\n${"x".repeat(6000)}`, 1900), 1900);
+});
+
+it("#8588: code between lines too long to say again is cut as words, and every post fits", () => {
+  for (const marks of ["`".repeat(100), "~".repeat(100)]) {
+    const code = Array.from({ length: 400 }, (_, i) => `    line(${i});`);
+    const parts = splitAnswer(`    ${marks}\n${code.join("\n")}\n    ${marks}`, 1900);
+    fits(parts, 1900);
+    for (const line of code) expect(parts.join("\n")).toContain(line.trim());
+  }
 });
 
 it("#4187: a code block that fits in a post of its own isn't cut", () => {
@@ -106,6 +133,7 @@ it("#4187: no cut falls inside a link, a short run of code or a character", () =
   const family = "👩‍👩‍👧‍👦";
   const parts = splitAnswer(family.repeat(40), 64);
   fits(parts, 64);
+  expect(parts.join("")).toBe(family.repeat(40));
   for (const part of parts) expect(part.replaceAll(family, "")).toBe("");
 });
 

@@ -31,6 +31,12 @@ textarea {
   color: inherit;
 }
 
+/* Each line typed is read the way its first letter is. */
+input,
+textarea {
+  unicode-bidi: plaintext;
+}
+
 /* Body text wraps pretty, so a short paragraph doesn't end on one word alone either (rule 26).
    Before the titles' rule: a title that is a paragraph stays balanced. */
 :where(p, li) {
@@ -148,8 +154,9 @@ textarea {
   place-items: center;
 }
 
+/* Not `visibility: hidden`: where these words are the button's only name, a screen reader keeps it. */
 .copy-face > .copy-face-was {
-  visibility: hidden;
+  opacity: 0;
 }
 
 .copy-face-check {
@@ -278,6 +285,18 @@ textarea {
   box-shadow: none;
   color: var(--button-disabled-label, var(--text-muted));
   cursor: default;
+}
+
+/* Keep a decision distinct from the card while its place is guarded (#7286). */
+.button[data-arriving][aria-disabled="true"],
+.button[data-arriving][aria-disabled="true"]:hover {
+  background: var(--button-fill);
+  box-shadow: inset 0 0 0 1px var(--button-line);
+}
+
+.card :is(.button, .icon-button, .option)[data-arriving][aria-disabled="true"] {
+  color: var(--button-disabled-label, var(--text-muted));
+  cursor: wait;
 }
 
 /* A field of a form has rounded corners, and a button is a pill: what is typed in never looks like
@@ -632,6 +651,7 @@ textarea {
 .task-title {
   flex: 1;
   min-width: 0;
+  text-align: left;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -1202,6 +1222,16 @@ textarea {
   margin-top: var(--chat-gap, var(--space-4));
 }
 
+/* What comes after the three things to try, in the same section or the next (#9154). */
+.first-suggestions + :is(.turn, .action, .thought, .run-line, .card, .messaged, .peer-line),
+.history-section:has(> .first-suggestions:last-child)
+  + :is(.turn, .action, .thought, .run-line, .card, .messaged, .peer-line),
+.history-section:has(> .first-suggestions:last-child)
+  + .history-section
+  > :is(.turn, .action, .thought, .run-line, .card, .messaged, .peer-line):first-child {
+  margin-top: var(--chat-gap, var(--space-4));
+}
+
 /* And what the bot does after the person's message, as far from it: every card of the family, a
    question's and an approval's among them (#4731). */
 .turn[data-role="user"] + :is(.action, .thought, .run-line, .card, .messaged, .peer-line),
@@ -1406,6 +1436,11 @@ textarea {
   margin: 0 0 0.6em;
 }
 
+/* A plain message written in lines (`drawLines`). Its text keeps its line breaks. */
+.md > .md-lines {
+  white-space: pre-line;
+}
+
 .md h1,
 .md h2,
 .md h3,
@@ -1417,25 +1452,25 @@ textarea {
 
 .md ul,
 .md ol {
-  padding-left: 1.3em;
+  padding-inline-start: 1.3em;
 }
 
 /* GFM task lists (remark-gfm): drop the bullet and hang the checkbox beside the first line. */
 .md ul.contains-task-list {
   list-style: none;
-  padding-left: 0;
+  padding-inline-start: 0;
 }
 
 .md li.task-list-item {
   position: relative;
-  padding-left: 1.5em;
+  padding-inline-start: 1.5em;
 }
 
 .md li.task-list-item > input[type="checkbox"],
 .md li.task-list-item > p:first-child > input[type="checkbox"] {
   position: absolute;
   top: calc((1lh - 0.95em) / 2);
-  left: 0;
+  inset-inline-start: 0;
   width: 0.95em;
   height: 0.95em;
   margin: 0;
@@ -1609,13 +1644,20 @@ button.thread-link:hover {
   background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
 }
 
+.md [data-each-line] {
+  unicode-bidi: plaintext;
+}
+
 .md blockquote {
-  padding-left: 12px;
-  border-left: 2px solid var(--border-strong);
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--border-strong);
   color: var(--text-muted);
 }
 
 .md code {
+  /* Code reads left to right in a sentence that doesn't: "--force" keeps its dashes in front. */
+  direction: ltr;
+  unicode-bidi: isolate;
   /* A span that wraps keeps its padding and corners on every line. */
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
@@ -1660,9 +1702,10 @@ button.thread-link:hover {
 
 .md th,
 .md td {
-  padding: 8px 12px 8px 0;
+  padding-block: 8px;
+  padding-inline: 0 12px;
   border-bottom: 1px solid var(--border);
-  text-align: left;
+  text-align: start;
 }
 
 .md tr:last-child td {
@@ -1758,6 +1801,12 @@ button.thread-link:hover {
   height: 100%;
   padding: var(--space-8);
   text-align: center;
+}
+
+/* A recovered draft in a dialog leaves its controls reachable on a short screen. */
+.b-dialog > .empty {
+  height: auto;
+  overflow-y: auto;
 }
 
 .empty > div {
@@ -1863,6 +1912,9 @@ button.thread-link:hover {
   background: var(--danger-soft);
   font-size: var(--text-sm);
   color: var(--text);
+}
+.load-note[data-tone="quiet"] {
+  background: var(--bg-bubble);
 }
 
 .list-note {
@@ -2104,7 +2156,16 @@ button.thread-link:hover {
 }
 
 .msg[data-role="user"] .md code {
-  background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
+  background: color-mix(in srgb, var(--bubble-user-text) 12%, transparent);
+}
+
+/* A block of code there is the pane's own colour, as in a reply, and so are its words. */
+:is(.msg, .thread-msg)[data-role="user"] .md .reply-code {
+  color: var(--text);
+}
+
+:is(.msg, .thread-msg)[data-role="user"] .md .reply-code code {
+  background: none;
 }
 
 .msg[data-role="user"] .md li::marker {
@@ -2446,6 +2507,27 @@ button.thread-link:hover {
 /* With no levels to choose, the effort is a card of its own under the model. */
 .work-details .task-model-pair + .facts {
   margin-top: 10px;
+}
+
+/* A model of this chat's alone, and the press that gives it to its bot. */
+.task-model-only {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.task-model-only .b-hint {
+  margin: 0;
+}
+
+.task-model-only .button {
+  height: auto;
+  min-height: 28px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* new: label and value rows in one soft block. */
@@ -3242,6 +3324,10 @@ button.thread-link:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.rail:not([data-width="pictures"]) .hidden-toggle .unread-dot {
+  margin-left: auto;
+}
+
 .hidden-list {
   margin: 6px 0 0;
   padding: 0;
@@ -3472,19 +3558,24 @@ button.thread-link:hover {
   animation: edge-fade linear both !important;
   animation-timeline: scroll(self inline) !important;
   -webkit-mask-image: linear-gradient(
-    to right,
+    var(--fade-toward, to right),
     transparent,
     #000 var(--fade-start),
     #000 calc(100% - var(--fade-end)),
     transparent
   );
   mask-image: linear-gradient(
-    to right,
+    var(--fade-toward, to right),
     transparent,
     #000 var(--fade-start),
     #000 calc(100% - var(--fade-end)),
     transparent
   );
+}
+
+/* It scrolls from its right side, so it fades from there too. */
+.table-wrap[dir="rtl"] {
+  --fade-toward: to left;
 }
 
 .md .table-wrap {
@@ -4487,6 +4578,11 @@ button.settings-card-open:hover {
   min-width: 0;
   font-size: var(--text-xs);
   color: var(--text-muted);
+}
+
+/* The app's words, never part of a selection of the code around them. */
+.reply-code > .unfold {
+  user-select: none;
 }
 
 .reply-code-copy {
@@ -5915,6 +6011,51 @@ button.settings-card-open:hover {
   grid-column: 1 / -1;
   color: var(--text-muted);
   overflow-wrap: anywhere;
+}
+
+.help-report-text {
+  display: block;
+  height: clamp(9em, 37dvh, 19em);
+  padding: var(--space-3);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+/* Keep each destination with its own explanation, including when the buttons stack. */
+.help-report-actions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  max-height: 50dvh;
+  overflow-y: auto;
+}
+
+.help-report-actions > .button {
+  grid-column: 1 / -1;
+}
+
+.help-report-destination {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.help-report-destination .button {
+  height: auto;
+  min-height: 40px;
+  white-space: normal;
+  text-align: center;
+}
+
+.help-report-notice {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  text-wrap: pretty;
+}
+
+@media (max-width: 687px) {
+  .help-report-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* The AI prompt (GetHelp.tsx, F-677): the exact text Copy prompt copies, scrolling in place. */

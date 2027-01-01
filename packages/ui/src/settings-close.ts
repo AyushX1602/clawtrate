@@ -2,16 +2,27 @@
 // there; null outside Settings. And the window's way into Settings on a section, for what a chat
 // offers that leads there; null where there is none. The bot whose chat Settings covers. And where
 // focus goes as Settings closes.
-import { createContext } from "react";
+import type { BotHome, EngineMove } from "@clawtrate/core";
+import { createContext, type RefObject } from "react";
 import type { SettingsSection } from "./Settings.tsx";
+
+/** The sidebar opens the copy on the computer the move named, as for a press on its row. */
+export type OpenCopy = (home: BotHome, copy: NonNullable<EngineMove["unfinished"]>) => void;
+export const OpenUnfinished = createContext<RefObject<OpenCopy | null> | null>(null);
 
 export const CloseSettings = createContext<(() => void) | null>(null);
 
 /** The bot whose chat is open under Settings, or was open last; null where there is none. */
 export const CoveredBot = createContext<string | null>(null);
 
+/** Opens New bot over Settings; null where this person can make no bot here. */
+export const OpenNewBot = createContext<(() => void) | null>(null);
+
 /** Whether Settings covers the chat now. What the chat was still opening then opens nothing. */
 export const ChatCovered = createContext(false);
+
+/** The open app's Updates page currently offers an action for the app itself. */
+export const AppUpdateOffered = createContext(false);
 
 export const OpenSettings = createContext<
   ((section?: SettingsSection, openClaw?: boolean, row?: string | null) => void) | null
@@ -82,3 +93,7 @@ export function returnFocus(to: HTMLElement): void {
   if (to.matches(".task, .bot, .pin") && to.closest(".rail-roster"))
     to.scrollIntoView({ block: "nearest" });
 }
+
+/** A link to one generation of a bot, even if a later bot gets its name or id. */
+export const googleBotRow = (id: string, sequence: number) =>
+  `google-bot-${sequence}-${encodeURIComponent(id)}`;

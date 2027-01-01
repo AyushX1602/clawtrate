@@ -1,17 +1,19 @@
 // Settings › Providers on the engine, its list. Subscriptions: each with its agent's logo, its name,
 // its plan or what it needs (in words, amber), Default where its agent's new bots start, and the
-// faces of the bots on it; its page is behind its chevron. Bots: each with its label and the
-// subscription it runs on, which its row changes in the sheet the bot's own settings open. Last, a
-// way to Usage.
+// faces of the bots on it; its page is behind its chevron. Last there, Claude Code or Codex where
+// its program isn't on the computer, with Set up. Bots: each with its label and the subscription it
+// runs on, which its row changes in the sheet the bot's own settings open. Last, a way to Usage.
 
 import type { AccountsState, Bot, ConnectionState, GatewayAccount } from "@clawtrate/core";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { featureUpdate } from "../feature-update.tsx";
 import { runsComputer } from "../access.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { ChevronIcon, TrendIcon } from "../icons.tsx";
 import { LookAgain } from "../bots/AccountChoices.tsx";
+import { GetHelpButton } from "../help-context.tsx";
 import { StateDot } from "../bots/parts.tsx";
 import { RunsOnSheet } from "../bots/RunsOnSubscription.tsx";
 import {
@@ -76,7 +78,7 @@ export function FreeModelChoice({ announce }: { announce: (text: string) => void
       setSaving(false);
     }
   };
-  const update = freeModelChoice === "legacy";
+  const update = freeModelChoice === "legacy" ? featureUpdate("provider", computer) : null;
   return (
     <SettingsGroup
       foot={failed && <span role="alert">Couldn't change this choice. Try again.</span>}
@@ -86,13 +88,12 @@ export function FreeModelChoice({ announce }: { announce: (text: string) => void
           agent="opencode"
           title="OpenCode's free models"
           line={
-            update
-              ? `Update Clawtrate on ${computer} to change this choice.`
-              : `New bots on ${computer} can use these models. Existing bots keep their settings.`
+            update?.line ??
+            `New bots on ${computer} can use these models. Existing bots keep their settings.`
           }
           testId="free-models-choice"
           beside={
-            !update && (
+            update?.button ?? (
               <button
                 type="button"
                 className="button"
@@ -126,6 +127,7 @@ export function ProvidersList({
   onOpen,
   beside,
   onUsage,
+  missing,
 }: {
   rows: readonly GatewayAccount[];
   accounts: AccountsState;
@@ -137,6 +139,8 @@ export function ProvidersList({
   beside: (account: GatewayAccount) => ReactNode;
   /** Opens Usage; absent where there is none. */
   onUsage?: (() => void) | undefined;
+  /** The row of each agent that isn't on the computer, with its Set up; false where none may. */
+  missing: readonly ReactElement[] | false;
 }) {
   const computer = connection.computer ?? "this computer";
   const defaults = rows.some((each) => startsHereSaid(each, accounts.accounts));
@@ -162,6 +166,7 @@ export function ProvidersList({
               beside={beside(each)}
             />
           ))}
+          {missing && missing.map((row) => <li key={row.key}>{row}</li>)}
         </ul>
       </SettingsGroup>
       <FreeModelChoice key={connection.target} announce={announce} />
@@ -237,6 +242,7 @@ export function ProviderRow({
       <button
         type="button"
         className="b-choice providers-row"
+        data-signed-in={signedInDot(signIn) || undefined}
         ref={self}
         data-account={account.id}
         data-sign-in={signIn}
@@ -258,7 +264,7 @@ export function ProviderRow({
             {isDefault && <span className="providers-tag">{PROVIDERS_WORDS.default}</span>}
           </span>
           {shown && (
-            <span className="b-choice-sub">
+            <span className={unchecked ? "b-choice-sub b-wrap" : "b-choice-sub"}>
               {warn ? <span data-tone="warn">{shown}</span> : shown}
             </span>
           )}
@@ -282,7 +288,13 @@ export function ProviderRow({
         </span>
         <ChevronIcon />
       </button>
-      {unchecked && <LookAgain account={account} row={() => self.current} />}
+      {unchecked && (
+        <>
+          <LookAgain account={account} row={() => self.current} />
+          {/* One that doesn't start has it on the page its Set up, `beside`, opens. */}
+          {!(account.doesntStart && beside) && <GetHelpButton size={null} quiet={false} />}
+        </>
+      )}
       {beside}
     </li>
   );
@@ -290,7 +302,7 @@ export function ProviderRow({
 
 /**
  * Each bot with its label and what it runs on. Pressing one opens the sheet its own settings open,
- * which moves it from its next task; one that works on another computer says so, and is changed
+ * which moves it from the next message on; one that works on another computer says so, and is changed
  * there, from its own settings.
  */
 function BotRows({

@@ -1,7 +1,7 @@
 // Several computers at once: machines reached over SSH, each over a made-up transport in front of
 // a real engine in this process, and computers paired by setup code, each a real engine here. Each
 // is its own entry: adding one never replaces another, and what one does leaves the others alone.
-import type { ClawtrateState } from "@clawtrate/core";
+import { initialState, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { startEngine } from "@clawtrate/engine";
 import {
@@ -10,6 +10,7 @@ import {
   engineLink,
   type EngineSocket,
   type PairedDevice,
+  RESUME_MS,
 } from "@clawtrate/engine-client";
 import type { Answer, Transport } from "@clawtrate/machines";
 import { once } from "node:events";
@@ -20,6 +21,7 @@ import { join } from "node:path";
 import { setTimeout as later } from "node:timers/promises";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
+import { manualClock } from "../../../../packages/engine-client/test/engine.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   sealedMachineStore,
@@ -140,6 +142,32 @@ function routed(boxes: Record<string, ReturnType<typeof boxTransport>>): Transpo
     settingsText: (options) => any.settingsText(options),
     peersText: (options) => any.peersText(options),
   };
+}
+
+function unusedSSH(): Transport {
+  const unexpected = vi.fn(async (): Promise<never> => {
+    throw new Error("Unexpected SSH call");
+  });
+  onTestFinished(() => {
+    expect(unexpected).not.toHaveBeenCalled();
+  });
+  return {
+    run: unexpected,
+    resolve: unexpected,
+    known: unexpected,
+    newKey: unexpected,
+    keepKey: unexpected,
+    forward: unexpected,
+    settingsText: unexpected,
+    peersText: unexpected,
+  };
+}
+
+async function oneBox(say?: Say) {
+  const box = await engineBox();
+  await seedBox(box.owner, "Ada");
+  const fakes = { box: boxTransport(box, say) };
+  return { box, fakes, transport: routed(fakes) };
 }
 
 /** Two made-up boxes, `box` with Ada and `mini` with Bea, and the transport in front of both. */
@@ -283,6 +311,46 @@ async function four() {
 }
 
 describe("several computers", () => {
+  it.each(["the one in use", "the one in the background"])(
+    "#6092: as this computer wakes each connection over SSH is asked, and only a dead one is replaced: %s",
+    async (dead) => {
+      const clock = manualClock();
+      const { transport, fakes } = await twoBoxes();
+      const runtime = await app(
+        await thisMac(),
+        transport,
+        keptFiles(),
+        undefined,
+        undefined,
+        [],
+        {},
+        { clock },
+      );
+      await addMachine(runtime, "box");
+      await addMachine(runtime, "mini");
+      await switchTo(runtime, "mini", "Bea");
+      const clients = await connectedEach(runtime);
+      const gone = dead === "the one in use" ? "mini" : "box";
+      const fine = gone === "mini" ? "box" : "mini";
+      fakes[gone].forwards.at(-1)!.front.freeze();
+      // What had come through by then is read during this: after the wake it would count as an answer.
+      await clients[fine]!.read("devices.list", {});
+
+      runtime.afterWake();
+      // The engine answers in order: with this one here, the answer to the wake's question is too.
+      await clients[fine]!.read("devices.list", {});
+      const statuses = new Set<string>();
+      clients[fine]!.store.subscribe(() => statuses.add(clients[fine]!.state.connection.status));
+      const away = until(clients[gone]!.store, (state) => state.connection.status !== "connected");
+      clock.advance(RESUME_MS);
+      await away;
+      await connectedEach(runtime);
+      expect(fakes[gone].forwards).toHaveLength(2);
+      expect(fakes[fine].forwards).toHaveLength(1);
+      expect([...statuses].filter((status) => status !== "connected")).toEqual([]);
+    },
+  );
+
   it("keeps two machines over SSH and two computers by setup code, each reachable on its own", async () => {
     const { box, mini, studio, office, files, runtime } = await four();
 
@@ -340,6 +408,19 @@ describe("several computers", () => {
     const away = { ...state, connection: { ...state.connection, status: "reconnecting" as const } };
     expect(botHome("box", "box", "ssh", false, state).engineVersion).toBe(said.box);
     expect(botHome("box", "box", "ssh", false, away).engineVersion).toBeUndefined();
+  });
+
+  it("#6441: a computer's entry says that it restarts only while a try still waits for it", () => {
+    const at = (status: "reconnecting" | "error"): ClawtrateState => ({
+      ...initialState,
+      connection: { ...initialState.connection, status },
+      engineUpdate: { phase: "restarting" },
+    });
+    const said = (status: "reconnecting" | "error", gaveUp: boolean) =>
+      botHome("box", "box", "ssh", false, at(status), gaveUp).engineUpdate?.phase;
+    expect(said("reconnecting", false)).toBe("restarting");
+    expect(said("reconnecting", true)).toBeUndefined();
+    expect(said("error", false)).toBeUndefined();
   });
 
   it("#4658: a computer's entry says where its own engine's update stands, and follows it", async () => {
@@ -775,8 +856,8 @@ describe("#3973: one rule per class, on the buttons' paths", () => {
   it("rule 1: a setup code pressed while an SSH setup runs is refused, and nothing is made", async () => {
     const local = await thisMac();
     const { promise: answered, resolve: approve } = Promise.withResolvers<"approved" | "expired">();
-    const { transport } = await twoBoxes({
-      box: { check: { at: "true", link: "https://login.tailscale.com/a/made-up-box", answered } },
+    const { transport } = await oneBox({
+      check: { at: "true", link: "https://login.tailscale.com/a/made-up-box", answered },
     });
     const studio = await codeComputer("studio", "Cy");
     const runtime = await app(local, transport, keptFiles());
@@ -841,7 +922,7 @@ describe("#3973: one rule per class, on the buttons' paths", () => {
   });
 
   it("#3973: a Switch pressed while a code add is saving: what the add says matches the computer in use", async () => {
-    const { transport } = await twoBoxes();
+    const { transport } = await oneBox();
     const studio = await codeComputer("studio", "Cy");
     const files = keptFiles();
     const code = held(sealedComputerStore(files.computers, fakeBox()));
@@ -917,7 +998,7 @@ describe("#3973: one rule per class, on the buttons' paths", () => {
 
   it("rule 5: a computer by setup code whose session ended is never said to be connected again", async () => {
     const local = await thisMac();
-    const { transport } = await twoBoxes();
+    const transport = unusedSSH();
     const studio = await codeComputer("studio", "Cy");
     const runtime = await app(local, transport, keptFiles());
     await pressCode(runtime, { type: "otherComputerConnect", text: await studio.link() });
@@ -990,7 +1071,7 @@ describe("#3973: one rule per class, on the buttons' paths", () => {
 
   it("a fresh code for the same computer replaces its entry, and only that", async () => {
     const local = await thisMac();
-    const { transport } = await twoBoxes();
+    const transport = unusedSSH();
     const studio = await codeComputer("studio", "Cy");
     const runtime = await app(local, transport, keptFiles());
     await pressCode(runtime, { type: "otherComputerConnect", text: await studio.link() });
@@ -1009,7 +1090,7 @@ describe("#3973: one rule per class, on the buttons' paths", () => {
 
   it("rule 9: the task a relaunch restored stays selected before the engine says anything", async () => {
     const local = await thisMac();
-    const { transport } = await twoBoxes();
+    const transport = unusedSSH();
     const studio = await codeComputer("studio", "Cy");
     const files = keptFiles();
     const first = await app(local, transport, files);
@@ -1117,7 +1198,7 @@ function held<K, R>(disk: { load(): Promise<K | null>; save(kept: K | null): Pro
 
 describe("#3973: one setup at a time, each write its own change, and a quit that waits for them", () => {
   it("#3973: keeps Connect again out while a code add is saving", async () => {
-    const { box, fakes, transport } = await twoBoxes();
+    const { box, fakes, transport } = await oneBox();
     const studio = await codeComputer("studio", "Cy");
     const files = keptFiles();
     const code = held(sealedComputerStore(files.computers, fakeBox()));
@@ -1212,7 +1293,7 @@ describe("#3973: one setup at a time, each write its own change, and a quit that
   });
 
   it("#3973: with a machine over SSH in use, a code add whose write fails leaves it in use and its file untouched", async () => {
-    const { transport } = await twoBoxes();
+    const { transport } = await oneBox();
     const studio = await codeComputer("studio", "Cy");
     const files = keptFiles();
     const ssh = held(sealedMachineStore(files.machines, fakeBox()));
@@ -1246,7 +1327,7 @@ describe("#3973: one setup at a time, each write its own change, and a quit that
   });
 
   it("#3973: while a code add from one window runs, an add from another window starts nothing", async () => {
-    const { fakes, transport } = await twoBoxes();
+    const { fakes, transport } = await oneBox();
     const studio = await codeComputer("studio", "Cy");
     const office = await codeComputer("office", "Dee");
     const files = keptFiles();
@@ -1279,7 +1360,7 @@ describe("#3973: one setup at a time, each write its own change, and a quit that
   });
 
   it("#3973: an add over SSH from one window and a code add from another both stay kept", async () => {
-    const { transport } = await twoBoxes();
+    const { transport } = await oneBox();
     const studio = await codeComputer("studio", "Cy");
     const files = keptFiles();
     const runtime = await app(await thisMac(), transport, files);
@@ -1302,7 +1383,7 @@ describe("#3973: one setup at a time, each write its own change, and a quit that
   });
 
   it("#4082: a session that ends while a code add is writing changes only its own entry, and the add keeps its own", async () => {
-    const { transport } = await twoBoxes();
+    const transport = unusedSSH();
     const studio = await codeComputer("studio", "Cy");
     const office = await codeComputer("office", "Dee");
     const files = keptFiles();
@@ -1371,11 +1452,11 @@ describe("#3973: one setup at a time, each write its own change, and a quit that
   it.each(["ssh", "code"])(
     "#3973: keeps a damaged null record through removing the last good %s entry",
     async (kind) => {
-      const { transport } = await twoBoxes();
-      const studio = await codeComputer("studio", "Cy");
+      const transport = kind === "ssh" ? (await twoBoxes()).transport : unusedSSH();
+      const studio = kind === "code" ? await codeComputer("studio", "Cy") : undefined;
       const files = keptFiles();
       const first = await app(await thisMac(), transport, files);
-      if (kind === "ssh") await addMachine(first, "box");
+      if (studio === undefined) await addMachine(first, "box");
       else {
         expect((await first.connect(await studio.link())).kind).toBe("connected");
         await until(first.client.store, () =>
@@ -1453,7 +1534,7 @@ describe("#3973: one setup at a time, each write its own change, and a quit that
   });
 
   it("#3973: a failed setup-code store write really revokes the just-made pairing", async () => {
-    const { transport } = await twoBoxes();
+    const transport = unusedSSH();
     const files = keptFiles();
     const studio = await codeComputer("studio", "Cy");
     const runtime = await app(await thisMac(), transport, files);
@@ -1578,7 +1659,7 @@ describe("#4082: remove any computer in the list", () => {
   });
 
   it("#4082: does not resurrect a concurrently forgotten code entry on relaunch", async () => {
-    const { transport } = await twoBoxes();
+    const transport = unusedSSH();
     const studio = await codeComputer("studio", "Cy");
     const office = await codeComputer("office", "Dee");
     const files = keptFiles();
@@ -1660,7 +1741,7 @@ describe("#4082: remove any computer in the list", () => {
   });
 
   it("#4082: a setup-code removal whose write fails: listed, connected, and in use as before", async () => {
-    const { transport } = await twoBoxes();
+    const transport = unusedSSH();
     const studio = await codeComputer("studio", "Cy");
     const files = keptFiles();
     // Secure storage goes away: the write isn't kept. (Taking out the last entry removes the file
@@ -1825,7 +1906,7 @@ describe("#4082: remove any computer in the list", () => {
   });
 
   it("#4082: a quit while a removal is writing: once the write lands, the computer is out of the file and this Mac is let go there", async () => {
-    const { transport } = await twoBoxes();
+    const transport = unusedSSH();
     const studio = await codeComputer("studio", "Cy");
     const office = await codeComputer("office", "Dee");
     const files = keptFiles();
@@ -1854,7 +1935,7 @@ describe("#4082: remove any computer in the list", () => {
   });
 
   it("#4082: a quit while a removal is writing: when the write isn't kept, the computer stays in the file and this Mac stays let in there", async () => {
-    const { transport } = await twoBoxes();
+    const transport = unusedSSH();
     const studio = await codeComputer("studio", "Cy");
     const files = keptFiles();
     const sealer = awayBox();
@@ -1883,8 +1964,39 @@ describe("#4082: remove any computer in the list", () => {
     expect(await studio.devices()).toHaveLength(1);
   });
 
+  it("#7437: a temporary pairing can be saved without another code or another device", async () => {
+    const transport = unusedSSH();
+    const files = keptFiles();
+    const sealer = awayBox();
+    sealer.state.up = false;
+    const runtime = await app(
+      await thisMac(),
+      transport,
+      files,
+      sealedComputerStore(files.computers, sealer.box),
+    );
+    const studio = await codeComputer("studio", "Cy");
+    await runtime.connect(await studio.link());
+    const homeId = idOf(runtime, "studio");
+    const devices = (await studio.devices()).map((device) => device.id);
+    expect(devices).toHaveLength(1);
+    const save = () => pressCode(runtime, { type: "otherComputerSave", homeId });
+    expect(homeOf(runtime, homeId)?.unsavedPairing).toBe(true);
+    expect(await save()).toBe(false);
+    expect(homeOf(runtime, homeId)?.unsavedPairing).toBe(true);
+    expect(existsSync(files.computers)).toBe(false);
+    sealer.state.up = true;
+    expect(await save()).toBe(true);
+    expect(homeOf(runtime, homeId)?.unsavedPairing).toBeUndefined();
+    await runtime.close();
+    const again = await app(await thisMac(), transport, files);
+    await until(again.client.store, () => homeOf(again, homeId)?.connected);
+    expect(homeOf(again, homeId)?.unsavedPairing).toBeUndefined();
+    expect((await studio.devices()).map((device) => device.id)).toEqual(devices);
+  });
+
   it("#4082: a computer by setup code added while secure storage is away is removed at once, and lets this Mac go", async () => {
-    const { transport } = await twoBoxes();
+    const transport = unusedSSH();
     const studio = await codeComputer("studio", "Cy");
     const files = keptFiles();
     const sealer = awayBox();
@@ -1897,11 +2009,14 @@ describe("#4082: remove any computer in the list", () => {
     );
     expect(await studio.devices()).toHaveLength(1);
 
-    expect(
-      await pressCode(runtime, { type: "otherComputerForget", homeId: idOf(runtime, "studio") }),
-    ).toEqual({ state: "removed" });
+    const homeId = idOf(runtime, "studio");
+    expect(await pressCode(runtime, { type: "otherComputerForget", homeId })).toEqual({
+      state: "removed",
+    });
     expect(entries(runtime)).toEqual([]);
     expect(await studio.devices()).toEqual([]);
+    sealer.state.up = true;
+    expect(await pressCode(runtime, { type: "otherComputerSave", homeId })).toBe(false);
     expect(existsSync(files.computers)).toBe(false);
   });
 
@@ -2685,7 +2800,7 @@ describe("#4082: connect any computer over SSH again from its own page", () => {
   });
 
   it("#5680: a saved name for ssh at its longest is read whole, and a saved list with a longer one isn't read", async () => {
-    const { fakes } = await twoBoxes();
+    const { fakes } = await oneBox();
     const longest = `${"u".repeat(32)}@${"h".repeat(253)}`;
     const files = keptFiles();
     const transport = routed({ [longest]: fakes.box });
@@ -2840,7 +2955,7 @@ describe("#4082: connect any computer over SSH again from its own page", () => {
  * Mac's session, so it reads Not connected. Every write so far has landed.
  */
 async function endedCode() {
-  const { transport } = await twoBoxes();
+  const transport = unusedSSH();
   const home = join(tempDir("code-"), "home");
   const studio = await codeComputer("studio", "Cy", home);
   const office = await codeComputer("office", "Dee");
@@ -2957,7 +3072,7 @@ describe("#4082: a computer added with a setup code stays when its session ends,
   });
 
   it("#4082: an entry that never stored its engine takes a code from the same address, and no other", async () => {
-    const { transport } = await twoBoxes();
+    const transport = unusedSSH();
     const studio = await codeComputer("studio", "Cy");
     const office = await codeComputer("office", "Dee");
     const files = keptFiles();
@@ -3155,7 +3270,7 @@ describe("#4082: a computer added with a setup code stays when its session ends,
   });
 
   it("#4082: a session that ends while a removal is writing, its own or another's, brings nothing back and loses nothing", async () => {
-    const { transport } = await twoBoxes();
+    const transport = unusedSSH();
     const studio = await codeComputer("studio", "Cy");
     const office = await codeComputer("office", "Dee");
     const files = keptFiles();
@@ -3496,7 +3611,7 @@ describe("#4227: a removal that stops halfway, or whose answer is lost", () => {
   });
 
   it("#3873: once a Remove got no answer, one that can't reach the computer doesn't say Clawtrate is there, after a relaunch too, until one shows it is", async () => {
-    const { fakes, transport } = await twoBoxes();
+    const { fakes, transport } = await oneBox();
     const files = keptFiles();
     const runtime = await app(await thisMac(), transport, files);
     await addMachine(runtime, "box");
@@ -3521,6 +3636,16 @@ describe("#4227: a removal that stops halfway, or whose answer is lost", () => {
     expect(await remove(again)).toEqual(unreached);
   });
 
+  it("#7436: an ended session cannot remove a new installation at the old name", async () => {
+    const { fakes, runtime, boxId, mini } = await endedAway();
+    fakes.box.say.engineId = mini.engine.engineId;
+    expect(await press(runtime, { type: "machineRemove", homeId: boxId })).toEqual({
+      state: "installation-unverified",
+    });
+    expect(fakes.box.calls).not.toContain("uninstall");
+    expect(listed(runtime).box?.removal).toEqual({ state: "installation-unverified" });
+  });
+
   it("#4269: a Remove for a computer that is off, whose session had ended, says it couldn't be reached", async () => {
     const { fakes, runtime, boxId } = await endedAway();
     fakes.box.say.down = true;
@@ -3530,7 +3655,7 @@ describe("#4227: a removal that stops halfway, or whose answer is lost", () => {
   });
 
   it("#4227: a removal that failed there leaves nothing unfinished after a relaunch", async () => {
-    const { fakes, transport } = await twoBoxes();
+    const { fakes, transport } = await oneBox();
     const files = keptFiles();
     const runtime = await app(await thisMac(), transport, files);
     await addMachine(runtime, "box");
@@ -3570,7 +3695,7 @@ describe("#4178: a name of the person's own for a computer", () => {
 
   /** `box` over SSH and `studio` by setup code, `studio` in use, every write landed. */
   async function two() {
-    const { box, fakes, transport } = await twoBoxes();
+    const { box, fakes, transport } = await oneBox();
     const studio = await codeComputer("studio", "Cy");
     const files = keptFiles();
     const ssh = held(sealedMachineStore(files.machines, fakeBox()));
@@ -3654,7 +3779,7 @@ describe("#4178: a name of the person's own for a computer", () => {
   });
 
   it("#4178: a computer over SSH is still reached by its SSH name, by a reconnect, Connect again, a second Add and Remove", async () => {
-    // The transport here answers for `box` and `mini` only: a call by another name throws.
+    // The transport here answers for `box` only: a call by another name throws.
     const { box, fakes, runtime, files, boxId } = await two();
     await rename(runtime, boxId, "Attic");
     const dialled = vi.spyOn(fakes.box.transport, "forward");
@@ -3949,7 +4074,7 @@ describe("#4269: a setup code whose new connection takes longer than the join's 
   /** `computer`'s code pasted on studio's page, its new connection held past the join's wait. */
   async function slowJoin(which: "studio" | "attic", giveUpMs?: number) {
     const wait = heldWait(JOIN_WAIT);
-    const { transport } = await twoBoxes();
+    const transport = unusedSSH();
     const studio = await codeComputer("studio", "Cy");
     const files = keptFiles();
     const code = held(sealedComputerStore(files.computers, fakeBox()));
@@ -4011,7 +4136,7 @@ describe("#4269: a setup code whose new connection takes longer than the join's 
 
 describe("#4269: another engine answers where a computer was", () => {
   it("#4269: over SSH its entry says so, also after a relaunch, until it is connected again", async () => {
-    const { fakes, transport } = await twoBoxes();
+    const { fakes, transport } = await oneBox();
     const files = keptFiles();
     const runtime = await app(await thisMac(), transport, files);
     await addMachine(runtime, "box");
@@ -4046,8 +4171,9 @@ describe("#4269: another engine answers where a computer was", () => {
 describe("#4509: a computer's own name, shown without .local", () => {
   /** `mini.local` over SSH, and the computer by setup code `host`, in use. */
   async function named(host: string) {
-    const { fakes } = await twoBoxes();
-    const transport = routed({ "mini.local": fakes.mini });
+    const mini = await engineBox();
+    await seedBox(mini.owner, "Bea");
+    const transport = routed({ "mini.local": boxTransport(mini) });
     const code = await codeComputer(host, "Cy");
     const files = keptFiles();
     const runtime = await app(await thisMac(), transport, files);
@@ -4200,7 +4326,7 @@ describe("#4568: two computers of the same name, where their own clients write i
       Object.assign(found.get("codex")!, { look });
       return found;
     };
-    const { transport } = await twoBoxes();
+    const transport = unusedSSH();
     const first = await codeComputer("studio.local", "Cy", undefined, ready());
     const second = await codeComputer("studio", "Eve", undefined, ready());
     const runtime = await app(await thisMac(), transport, keptFiles());

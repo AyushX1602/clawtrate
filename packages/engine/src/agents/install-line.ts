@@ -3,7 +3,12 @@
 // (`Message.change`) with no Undo, as nothing here uninstalls a program: it names itself as what
 // replaced it, so every app that knows such a line offers none.
 import type { Command, Decider } from "../types.ts";
-import type { BotAgent, SettingChange } from "../wire/frames.ts";
+import {
+  fullDiskLine,
+  ROOM_THEN_AGAIN,
+  type BotAgent,
+  type SettingChange,
+} from "../wire/frames.ts";
 import { AGENT_NAMES } from "../wire/subscription-name.ts";
 import type { InstallAnswer } from "./setup.ts";
 
@@ -18,11 +23,6 @@ export const isInstallKey = (key: string): boolean => key.startsWith(SETTING);
 /** `unchecked`: the installer finished, and the look after it didn't, so it isn't known to be there. */
 type Failure = Extract<InstallAnswer, { result: "failed" }>["reason"] | "unchecked";
 
-/** Where a person installs an agent's program themselves: Providers lists only the ones there. */
-const COMPUTERS = "Settings › Computers";
-const ROW = "under What your bots run on";
-const PLACE = `${COMPUTERS}, ${ROW}`;
-
 export const INSTALL_WORDS = {
   card: (program: string) =>
     `Install ${program} on the bot's computer? Clawtrate can't uninstall it.`,
@@ -36,13 +36,10 @@ export const INSTALL_WORDS = {
         : ""),
   /** Said to the bot, and in the task when the run was over before the install was. */
   failed: {
-    "not-supported": (program) =>
-      `Clawtrate can't install ${program} on the bot's computer. ${COMPUTERS} shows how to do ` +
-      `it, ${ROW}.`,
+    "not-supported": (program) => `Clawtrate can't install ${program} on the bot's computer.`,
     unfinished: (program) =>
-      `The last install of ${program} didn't finish. Start it again in ${PLACE}.`,
-    busy: (program) =>
-      `${program} is being installed already. Look again in a few minutes, in ${PLACE}.`,
+      `The last install of ${program} didn't finish. Only the person can restart it.`,
+    busy: (program) => `${program} is already being installed.`,
     "cannot-start": (program) => `${program}'s installer couldn't be started.`,
     "download-failed": (program) =>
       `${program} didn't finish installing. The download didn't finish.`,
@@ -51,8 +48,23 @@ export const INSTALL_WORDS = {
     "still-not-found": (program) =>
       `The installer finished, but ${program} still isn't on the bot's computer.`,
     unchecked: (program) =>
-      `The installer finished. Clawtrate couldn't check whether ${program} is there. Look in ` +
-      `${PLACE}.`,
+      `The installer finished, but Clawtrate couldn't tell whether ${program} was installed.`,
+    "not-genuine": (program) =>
+      `Clawtrate couldn't confirm that the download is really ${program}, so it didn't run it.`,
+    "blocked-by-policy": () =>
+      "A security setting on this PC doesn't allow the installer. Whoever manages this PC can " +
+      "change that.",
+    "could-not-check": () =>
+      "Clawtrate couldn't check whether this PC allows the installer, so it didn't run it. " +
+      "Whoever manages this PC can help.",
+    "as-administrator": () =>
+      "Clawtrate doesn't run an installer as administrator. Quit Clawtrate and open it normally.",
+    "path-unreadable": (program) =>
+      "Clawtrate couldn't read a Windows setting it needs (PATH) on this PC, so it didn't " +
+      `install ${program}.`,
+    "disk-full": () => `${fullDiskLine(false)} ${ROOM_THEN_AGAIN}`,
+    "too-long": (program) =>
+      `${program} didn't finish installing. It took too long, so Clawtrate stopped it.`,
     "timed-out": (program) =>
       `Installing ${program} is taking longer than usual. It may still finish by itself.`,
   } satisfies Record<Failure, (program: string) => string>,

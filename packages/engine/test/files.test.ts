@@ -38,11 +38,12 @@ import {
   startEngine,
   type TaskFile,
   UPLOAD_IDLE_SECONDS,
-  UPLOAD_OPEN_MINUTES,
+  UPLOAD_LEAST_BYTES,
+  UPLOAD_LEAST_MINUTES,
 } from "../src/index.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // A second credential that may read and not operate.
 const READER = "reader-secret-2b8e-4c1d-9f60-3a7e";
@@ -133,14 +134,6 @@ async function engine(
     for (const resolve of held.splice(0)) resolve();
   };
   return { home, clock, engine: started, given, steered, opened, release };
-}
-
-/** The next frame `match` takes; the others are skipped. */
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 let ids = 0;
@@ -391,6 +384,35 @@ describe("putting a file", () => {
     expect(listed(join(home, "uploads"))).toEqual([]);
   });
 
+  it("#8486: an upload that keeps moving arrives however long it takes; one that brings next to nothing is removed", async () => {
+    const { home, port, clock } = await started();
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    const uploads = join(home, "uploads");
+    /** Pieces of `bytes`, 50 seconds apart, for as long as they are taken: the minutes that took. */
+    const slowly = async (size: number, bytes: number) => {
+      const begun = await call(peer, "file.put.begin", { taskId, name: "film.mov", size });
+      const { uploadId } = begun.value as { uploadId: string };
+      const piece = Buffer.alloc(bytes, "x");
+      let taken = 0;
+      for (; taken < size; taken += bytes) {
+        clock.advance(50_000);
+        await new Promise((resolve) => setImmediate(resolve));
+        const payload = { uploadId, offset: taken, bytes: piece.toString("base64") };
+        if (!(await call(peer, "file.put.piece", payload)).ok) break;
+      }
+      return { uploadId, taken, minutes: ((taken / bytes) * 50) / 60 };
+    };
+    const steady = await slowly(40 * 30_000, 30_000);
+    expect(steady.minutes).toBeGreaterThan(3 * UPLOAD_LEAST_MINUTES);
+    expect(await call(peer, "file.put.end", { uploadId: steady.uploadId })).toMatchObject({
+      ok: true,
+    });
+    const trickle = await slowly(UPLOAD_LEAST_BYTES, 4);
+    expect(trickle.minutes).toBeLessThanOrEqual(UPLOAD_LEAST_MINUTES);
+    expect(listed(uploads)).toEqual([]);
+  });
+
   it("keeps a place for the owner when devices hold the others", async () => {
     const { port } = await started();
     const peer = await owner(port);
@@ -495,7 +517,7 @@ describe("putting a file", () => {
     await vi.waitFor(() => expect(listed(uploads)).toEqual([]));
 
     const uploadId = await half(peer);
-    clock.advance(UPLOAD_OPEN_MINUTES * MINUTE);
+    clock.advance(UPLOAD_LEAST_MINUTES * MINUTE);
     expect(listed(uploads)).toEqual([]);
     expect(await call(peer, "file.put.end", { uploadId })).toMatchObject({ ok: false });
 
@@ -1366,12 +1388,17 @@ describe("a file the task holds, sent again by its id", () => {
         hash: "c".repeat(64),
       }).receipt.error ?? "accepted";
     // A task at its room takes neither.
-    const full = Array.from({ length: MAX_TASK_FILE_BYTES / MAX_SENT_FILE_BYTES }, (_, n) =>
-      put(`${n}.bin`, MAX_SENT_FILE_BYTES),
+    const full: string[] = [];
+    while (full.length < MAX_TASK_FILE_BYTES / MAX_SENT_FILE_BYTES) {
+      full.push(put(`${full.length}.bin`, MAX_SENT_FILE_BYTES));
+      sent(full.slice(-1));
+    }
+    expect(putOf(taskId, MAX_SENT_FILE_BYTES)).toBe(
+      "This chat can't take more files. Send it in a new task.",
     );
-    sent(full);
-    expect(putOf(taskId, MAX_SENT_FILE_BYTES)).toBe("This task has no room for more files.");
-    expect(reason(send([full[0]!]))).toBe("This task has no room for more files.");
+    expect(reason(send([full[0]!]))).toBe(
+      "This chat can't take more files. Send it in a new task.",
+    );
 
     // The files waiting one file short of their limit take it, and one byte more takes neither.
     const big = put("big.bin", MAX_SENT_FILE_BYTES, other);

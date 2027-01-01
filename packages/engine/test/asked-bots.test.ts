@@ -389,8 +389,7 @@ describe("#3873: a bot copies a bot when the person asks", () => {
 
 const DELETED =
   "Deleted Writer. Its folder stays on this computer. The task shows a line saying so, and the " +
-  "person can undo this from this chat on their computer. To delete its folder too, the person undoes " +
-  "this first and then deletes it in its settings.";
+  "person can undo this from this chat on their computer. Only the person can delete its folder, after Undo.";
 
 describe("#3873: a bot deletes a bot when the person asks, once they allow it", () => {
   /** The change its line keeps, in Ana's chat. */
@@ -428,11 +427,9 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
         "- Any access to your accounts and any Slack or Discord link; Undo doesn't bring these back",
         "",
         "What stays",
-        "- Its tasks and routines stay on this computer's disk",
+        "- Its tasks, with the files sent in them, and its routines",
         "- Its folder, with its job, instructions, memory, skills and files",
         "- What Writer said in other bots' tasks",
-        "",
-        "To delete the folder too, use Delete in Writer's settings instead.",
       ].join("\n"),
     });
     // Only who may delete a bot in Settings may allow it.
@@ -458,7 +455,7 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     ]);
   });
 
-  it("#7014: the card counts the apps saved from the bot and names none, and a yes covers only as many as it said", async () => {
+  it("#7785: the card says how many saved apps stay and names none, and a yes covers only as many as it said", async () => {
     const e = await bots();
     const save = (name: string) => {
       const made = e.ok("app.make", {
@@ -491,18 +488,14 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     e.meanwhile.push(keepBudget);
     e.answers.push(ALLOW, DECLINE);
     expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: CHANGED });
-    expect(goes()).toEqual([
-      without[0],
-      "- The app it made, with everything kept in it",
-      without[1],
-    ]);
+    expect(goes()).toEqual(without);
+    expect(e.cards.at(-1)?.prompt).toContain("Your saved app stays in Apps.");
+    expect(e.cards.at(-1)?.text).toContain("- Your saved app stays in Apps.");
     expect(e.bot("writer")?.status).toBe("ready");
     await e.call(deleteBot, { bot: "Writer" });
-    expect(goes()).toEqual([
-      without[0],
-      "- The 2 apps it made, with everything kept in them",
-      without[1],
-    ]);
+    expect(goes()).toEqual(without);
+    expect(e.cards.at(-1)?.prompt).toContain("Your 2 saved apps stay in Apps.");
+    expect(e.cards.at(-1)?.text).toContain("- Your 2 saved apps stay in Apps.");
     expect(e.cards.map((card) => `${card.prompt} ${card.text}`).join()).not.toMatch(/Lifts|Budget/);
   });
 
@@ -665,20 +658,16 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     expect(e.bot("writer")?.status).toBe("removed");
   });
 
-  it("#3873: a bot never deletes itself, one at work, one whose folder is missing or one of another computer, and asks nothing", async () => {
+  it("#3873: a bot never deletes one at work, one whose folder is missing or one of another computer, and asks nothing", async () => {
     const e = await bots();
     e.asked();
-    expect(await e.call(deleteBot, { bot: "Ana" })).toEqual({
-      refused:
-        "You can't delete yourself: this chat would go with you. The person can do it in your settings.",
-    });
     e.asked("writer");
     expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({
       refused: "That bot is working on a task. Stop it first.",
     });
     e.sql("UPDATE bots SET status = 'failed', failure = 'missing' WHERE id = 'kit'");
     expect(await e.call(deleteBot, { bot: "Kit" })).toEqual({
-      refused: "Kit's folder is missing. The person can delete it in its settings.",
+      refused: "Kit's folder is missing. Only the person can delete it.",
     });
     e.sql("UPDATE bots SET status = 'ready', works_on = 'elsewhere' WHERE id = 'kit'");
     expect(await e.call(deleteBot, { bot: "Kit" })).toEqual({
@@ -690,6 +679,54 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     });
     expect(e.cards).toEqual([]);
     expect(e.ids().map((id) => e.bot(id)?.status)).toEqual(["ready", "ready", "ready"]);
+  });
+
+  it("#9117: asked by the person, a bot deletes itself after one card that says what goes, its run stops, and it comes back", async () => {
+    const e = await bots();
+    const turnId = e.asked();
+    e.answers.push(DECLINE, ALLOW);
+    expect(await e.call(deleteBot, { bot: "Ana" })).toEqual({ refused: DECLINED });
+    expect(e.cards[0]!.prompt).toBe(
+      "Delete Ana? It leaves your sidebar with this chat, its other tasks and its routines. Its " +
+        "folder stays on this computer. You can undo this only right after, on your computer " +
+        "with this chat open.",
+    );
+    expect(e.bot("ana")?.status).toBe("ready");
+    expect(await e.call(deleteBot, { bot: "Ana" })).toBe(
+      "You are being deleted, and this run ends now. Say nothing more.",
+    );
+    expect(e.record.view((state) => state.turn(turnId))?.stopRequested).toBe(true);
+    await e.worker.drain();
+    expect(e.cards).toHaveLength(2);
+    expect(e.bot("ana")?.status).toBe("removed");
+    expect(readdirSync(join(e.root, ".removed"))).toHaveLength(1);
+    e.ok("bot.restore", { botId: "ana" });
+    await e.worker.drain();
+    expect(e.bot("ana")?.status).toBe("ready");
+    expect(existsSync(join(e.root, "ana"))).toBe(true);
+    expect(e.said().at(-1)).toMatchObject({ text: "Ana was deleted.", change: { undone: true } });
+  });
+
+  it("#9117: no routine or other bot can bring up the card that deletes a bot itself, nor can a run while it has more work", async () => {
+    const e = await bots();
+    e.routine();
+    expect(await e.call(deleteBot, { bot: "Ana" })).toEqual({
+      refused: expect.stringContaining("only when the person asks for it"),
+    });
+    const f = await bots();
+    await f.messaged();
+    expect(await f.call(deleteBot, { bot: "Ana" })).toEqual({ refused: expect.any(String) });
+    const g = await bots();
+    g.asked();
+    const other = String(g.ok("task.create", { botId: "ana" }).events[0]?.taskId);
+    g.ok("message.send", { taskId: other, text: "Count the birds." });
+    expect(await g.call(deleteBot, { bot: "Ana" })).toEqual({
+      refused: expect.stringContaining("You have more work going or waiting."),
+    });
+    for (const each of [e, f, g]) {
+      expect(each.cards).toEqual([]);
+      expect(each.bot("ana")?.status).toBe("ready");
+    }
   });
 
   it("#3873: a run another bot began deletes nothing, with no card, and a bot renamed or at work by the yes stays", async () => {
@@ -714,6 +751,36 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     expect(e.bot("writer")?.status).toBe("ready");
     expect(e.said()).toEqual([]);
   });
+
+  it.each(["a chat it had", "a new chat"])(
+    "#7003: a yes to delete_bot's card takes no messages that came to %s after it, and a new card does",
+    async (where) => {
+      const e = await bots();
+      const main = e.mainOf("writer");
+      e.ok("message.send", { taskId: main, text: "Seen before the card" });
+      const over = (taskId: string) => {
+        const turnId = e.record.snapshot(taskId).turns.at(-1)!.id;
+        e.ok("turn.begin", { turnId });
+        e.ok("turn.end", { turnId, status: "finished" });
+      };
+      over(main);
+      e.asked();
+      e.meanwhile.push(() => {
+        const taskId =
+          where === "a new chat"
+            ? String(e.ok("task.create", { botId: "writer" }).events[0]?.taskId)
+            : main;
+        e.ok("message.send", { taskId, text: "Written while the card waited" });
+        over(taskId);
+      });
+      e.answers.push(ALLOW);
+      expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: CHANGED });
+      expect(e.bot("writer")?.status).toBe("ready");
+      expect(e.said()).toEqual([]);
+      e.answers.push(ALLOW);
+      expect(await e.call(deleteBot, { bot: "Writer" })).toBe(DELETED);
+    },
+  );
 
   it("#3873: a yes to an old card deletes no new bot of the same name and id", async () => {
     const e = await bots();

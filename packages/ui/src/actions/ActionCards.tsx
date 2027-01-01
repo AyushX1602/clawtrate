@@ -12,16 +12,18 @@ import {
   FORGOTTEN_PUT_BACK,
   forgottenItem,
   gatewayStamp,
+  HostReplyLost,
   isOpenOutcome,
   lineOf,
-  makeBotMainChat,
-  openChatWith,
+  newSendId,
   outcomeCounts,
   insideWords,
   outcomeOf,
   readableOf,
   screenControlRefusal,
   tookOf,
+  unansweredSend,
+  unsureSend,
   type ActionCall,
   type ActionLine,
   type FoldLine,
@@ -52,7 +54,7 @@ import {
   useRawDisclosure,
 } from "../cards/parts.tsx";
 import { copyWhat, RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
-import { CardEnvContext, OpenTaskContext, useStepHandover } from "../cards/context.tsx";
+import { CardEnvContext, useStepHandover } from "../cards/context.tsx";
 import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../help-context.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
@@ -73,6 +75,7 @@ const { tookWords, elapsedWords, thoughtFor, durationWords } = actionWords;
 export type ActionEnv = {
   taskKey: string;
   sessionKey: string;
+  retryApp?: { runId: string; callId: string } | undefined;
   ctx: ReadingContext;
   /** The engine's step a call was read from, and its run's id (`CallSteps.of`). */
   stepOf: RawEnv["stepOf"];
@@ -191,7 +194,11 @@ function rowLine(given: ActionCall, env: ActionEnv): RowLine {
       label = `Stopped ${running[0]!.toLowerCase()}${running.slice(1)}`;
       break;
     case "failed":
-      label = row?.failed ?? `Couldn't ${action}`;
+      // A click may have been sent even when the Mac couldn't say where it landed.
+      label =
+        call.engineTool === "computer"
+          ? "Tried to use the computer"
+          : (row?.failed ?? `Couldn't ${action}`);
       break;
     default:
       // A call with no known result must never claim to have finished. Its own words, named the
@@ -426,24 +433,49 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   );
 }
 
-/** A `make_bot` call that failed outside its bot's main chat: the one way there, under the line. */
-function MainChatButton({ call, env }: { call: ActionCall; env: ActionEnv }) {
-  const openTask = useContext(OpenTaskContext);
-  const state = useBridgeIfAny()?.getState?.();
-  const mainChat = state ? makeBotMainChat(env.stepOf(call)?.step, env.taskKey, state) : null;
-  if (!mainChat || !openTask) return null;
+/** A fresh request in this chat. Replaying the whole turn could repeat unrelated changes. */
+function TryAppAgain({ env }: { env: ActionEnv }) {
+  const chat = useContext(CardEnvContext);
+  const [sent, setSent] = useState(false);
+  const sendId = useRef<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  if (!chat || env.readOnly || chat.othersChat) return null;
+  const ask = async () => {
+    if (sent || env.lost || !chat.connected) return;
+    setSent(true);
+    setFailure(null);
+    try {
+      await chat.invoke({
+        type: "sendMessage",
+        key: env.taskKey,
+        text: "Try publishing the app again",
+        mode: "queue",
+        sendId: (sendId.current ??= newSendId()),
+        attachmentIds: [],
+      });
+    } catch (error) {
+      // An unanswered message already has an outbox row. If only the reply was lost,
+      // another press must use the same id so the engine can recognize it.
+      if (unansweredSend(error)) return;
+      if (!unsureSend(error) && !(error instanceof HostReplyLost)) sendId.current = null;
+      setFailure(error instanceof Error ? error.message : String(error));
+      setSent(false);
+    }
+  };
   return (
-    <p className="action-help">
+    <div className="action-help">
       <button
         type="button"
         className="button"
         data-size="sm"
-        data-testid="open-main-chat"
-        onClick={() => openTask(mainChat.bot.id, mainChat.key)}
+        data-variant="primary"
+        disabled={sent || env.lost || !chat.connected}
+        onClick={() => void ask()}
       >
-        {openChatWith(mainChat.bot.name)}
+        Try again
       </button>
-    </p>
+      {failure && <p role="alert">{failure}</p>}
+    </div>
   );
 }
 
@@ -454,7 +486,14 @@ function ForgotUndo({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const held = env.stepOf(call);
   const item =
     state && !env.readOnly ? forgottenItem(held?.step, held?.runId, env.taskKey, state) : null;
-  const [said, setSaid] = useState<string | null>(null);
+  // Closing the row unmounts it. Only a confirmed restore outlives that view.
+  const [restored, setRestored] = useView<boolean>(
+    env.taskKey,
+    viewKeys.restored(state?.connection.gatewayId ?? null, actionKey(call)),
+    false,
+  );
+  const [failure, setFailure] = useState<string | null>(null);
+  const said = restored ? FORGOTTEN_PUT_BACK : failure;
   const [busy, setBusy] = useState(false);
   if (!bridge || !state || !item) return null;
   const undo = () => {
@@ -462,8 +501,8 @@ function ForgotUndo({ call, env }: { call: ActionCall; env: ActionEnv }) {
     bridge
       .invoke({ type: "undoForgottenMemory", ...item, stamp: gatewayStamp(state.connection) })
       .then(
-        () => setSaid(FORGOTTEN_PUT_BACK),
-        (error: unknown) => setSaid(error instanceof Error ? error.message : String(error)),
+        () => setRestored(true),
+        (error: unknown) => setFailure(error instanceof Error ? error.message : String(error)),
       )
       .finally(() => {
         setBusy(false);
@@ -501,6 +540,8 @@ function changedAlone(step: Step): boolean {
       return !!step.engineTitle;
     case "schedule_check_in":
     case "change_app_records":
+    case "make_widget":
+    case "update_widget":
     case "revise_app":
       return step.existed !== true;
     case "set_bot_picture":
@@ -599,7 +640,6 @@ function ActionDetail({ call }: { call: ActionCall }) {
   if (env.ctx.quiet)
     return (
       <div className="step-body" data-view="readable">
-        <MainChatButton call={call} env={env} />
         <ForgotUndo call={call} env={env} />
         <RememberedRow call={call} env={env} />
         <StepFileLinks call={call} />
@@ -622,7 +662,6 @@ function ActionDetail({ call }: { call: ActionCall }) {
   );
   return (
     <div className="step-body">
-      <MainChatButton call={call} env={env} />
       <ForgotUndo call={call} env={env} />
       <RememberedRow call={call} env={env} />
       <div className="step-tools">
@@ -901,7 +940,7 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
   };
   if (line) {
     const member = members[0]!;
-    return (
+    const card = (
       <details
         {...common}
         data-kind={line.kind}
@@ -932,6 +971,20 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
         {open && <ActionBody call={calls[0]!} thought={member.thought} revision={revision} />}
       </details>
     );
+    const retry = env.retryApp;
+    if (
+      retry &&
+      retry.runId === member.call.runId &&
+      retry.callId === member.call.id &&
+      line.outcome === "failed"
+    )
+      return (
+        <div className="app-retry">
+          {card}
+          <TryAppAgain env={env} />
+        </div>
+      );
+    return card;
   }
   const f = fold!;
   const label = `${f.verb} ${f.object}`.trim();

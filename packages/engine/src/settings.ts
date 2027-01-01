@@ -72,6 +72,16 @@ export const SETTINGS_DECIDERS: Record<string, Decider> = {
     if (t3Code !== undefined && command.from !== undefined && !command.from.owner)
       return { refused: T3_CODE_OWNER_ONLY };
     const now = state.settings();
+    const seen = command.payload.seenTurnLimitMinutes;
+    if (turnLimitMinutes !== undefined && seen !== undefined) {
+      if (!isTurnLimit(seen)) return { refused: TURN_LIMIT_REFUSED };
+      if (seen !== now.turnLimitMinutes && turnLimitMinutes !== now.turnLimitMinutes) {
+        const minutes = now.turnLimitMinutes;
+        return {
+          refused: `The reply limit changed to ${minutes} ${minutes === 1 ? "minute" : "minutes"}. Check the current limit and try again.`,
+        };
+      }
+    }
     const changed = {
       ...(turnLimitMinutes !== undefined &&
         now.turnLimitMinutes !== turnLimitMinutes && { turnLimitMinutes }),
@@ -80,11 +90,11 @@ export const SETTINGS_DECIDERS: Record<string, Decider> = {
       ...(resetFreeModels === true && now.freeModels === true && { resetFreeModels }),
     };
     if (Object.keys(changed).length === 0) return { events: [], effects: [] };
-    // A bot's line of an earlier change of the limit loses its Undo.
-    const replaced =
-      changed.turnLimitMinutes === undefined
-        ? []
-        : settingWritten(state, settingKey("turn-limit", "every-bot"), command.id);
+    // A bot's line of an earlier change of the same setting loses its Undo.
+    const replaced = [
+      ...(changed.turnLimitMinutes === undefined ? [] : ["turn-limit"]),
+      ...(changed.t3Code === undefined ? [] : ["t3-code"]),
+    ].flatMap((setting) => settingWritten(state, settingKey(setting, "every-bot"), command.id));
     // Off, nothing sent there is asked about any more, also once it is on again.
     const watched = changed.t3Code === false ? state.t3Watched() : [];
     return {

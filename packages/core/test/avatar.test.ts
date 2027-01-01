@@ -228,6 +228,15 @@ describe("every family, part and state", () => {
     expect(count("lantern")).toBe(4 * 4 * 2 * 14);
   });
 
+  it("#7506: gives no shape both an origin and a transform, which a browser would apply about it", () => {
+    const both = choices.flatMap((choice) =>
+      AVATAR_STATES.flatMap((state) =>
+        shapes(choice, state).filter((shape) => shape.origin && shape.transform),
+      ),
+    );
+    expect(both).toEqual([]);
+  });
+
   it("resolves to a drawable scene, on the grid, whose motions all exist", () => {
     // Problems are collected and compared once: thousands of separate assertions are slow.
     const problems: string[] = [];
@@ -238,7 +247,7 @@ describe("every family, part and state", () => {
         const drawn = bodyOf(scene).children[0];
         if (drawn?.kind !== "group" || drawn.children.length <= 3)
           problems.push(`${where}: no creature`);
-        for (const each of shapes(choice, state)) {
+        walk(scene.root, (each) => {
           if (each.motion && !AVATAR_MOTIONS[each.motion])
             problems.push(`${where}: motion ${each.motion}`);
           if (each.kind === "path" && !/^M[-\d.]+ [-\d.]+[MLQCSHVZA\d .-]*$/.test(each.d))
@@ -248,7 +257,7 @@ describe("every family, part and state", () => {
           for (const value of Object.values(each))
             if (typeof value === "number" && !Number.isFinite(value))
               problems.push(`${where}: ${value}`);
-        }
+        });
       }
     expect(problems).toEqual([]);
   });

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EVENTS_A_DAY, EVENTS_A_MINUTE } from "../src/installation-room.ts";
 import { createDiscord, DISCORD_TIMEOUT_MS } from "../src/discord.ts";
 import { createSlack, SLACK_TIMEOUT_MS, toSlackText, type SlackMethod } from "../src/slack.ts";
-import { DAY, MINUTE } from "../src/room.ts";
+import { DAY, KEEP_MS, MINUTE } from "../src/room.ts";
 import { FAILED, LINES } from "../src/words.ts";
 import { HIDING } from "./links.ts";
 import { BOT, engineKey, type StandInEngine } from "./stand-ins.ts";
@@ -217,6 +217,7 @@ describe("a message from Slack", () => {
     expect(world.slack.of("chat.postEphemeral")[0]!.body).toMatchObject({
       user: "U0OTHER",
       text: LINES.notLinked(),
+      attachments: [{ blocks: [{ elements: [{ url: `${ORIGIN}/open/slack` }] }] }],
     });
     world.pass(61 * 60_000);
     await world.post(world.event(world.mention("let me in", {}, "U0OTHER")));
@@ -238,7 +239,7 @@ describe("a message from Slack", () => {
     for (const body of lines) {
       expect(body).toMatchObject({
         user: ANA,
-        text: "No bot of yours is linked in this channel. Link one in Clawtrate › Settings › Connections › Slack.",
+        text: "No bot of yours is linked in this channel.",
       });
       const [button, ...more] = (body.attachments as { blocks: { elements: object[] }[] }[])[0]!
         .blocks[0]!.elements;
@@ -435,6 +436,7 @@ describe("a message from Slack", () => {
     expect(world.slack.of("respond").at(-1)!.body).toMatchObject({
       response_type: "ephemeral",
       text: "No bot of yours is linked in this channel. Ask in one you linked.",
+      attachments: [{ blocks: [{ elements: [{ url: `${ORIGIN}/open/slack` }] }] }],
     });
     await ask("C0ELSE", "U0OTHER");
     expect(texts("respond").at(-1)).toBe(LINES.askNotLinked());
@@ -473,7 +475,12 @@ describe("a message from Slack", () => {
     expect(await ask(3)).toBe(3);
     expect(world.slack.calls.at(-1)).toMatchObject({
       method: "respond",
-      body: { text: LINES.askNotLinked(), response_type: "ephemeral", replace_original: false },
+      body: {
+        text: LINES.askNotLinked(),
+        response_type: "ephemeral",
+        replace_original: false,
+        attachments: [{ blocks: [{ elements: [{ url: `${ORIGIN}/open/slack` }] }] }],
+      },
     });
     expect(await ask(10)).toBe(5);
     expect(await ask(1, "U0BEN")).toBe(6);
@@ -710,6 +717,105 @@ describe("a message from Slack", () => {
     expect(world.host.everything()).not.toMatch(/sign-in|sealed/);
     expect(world.slack.of("auth.revoke")).toEqual([]);
   });
+
+  /** What an installation still has to tell an engine's room of a link that is over. */
+  const untold = () =>
+    world.host
+      .inRooms()
+      .split("\n")
+      .filter((row) => row.includes('"gone:'));
+  const removes = async () => {
+    await world.post(world.event({ type: "app_uninstalled" }));
+    await world.host.settled();
+  };
+
+  it("#6381: an engine hears that its link ended, also when the first word of that was lost and there is another link since", async () => {
+    const own = engineKey();
+    const linkId = await world.link(await world.engine({}, own));
+    world.host.lost.add("ended");
+    await removes();
+    expect(untold()).toHaveLength(1);
+    expect(untold().join()).not.toMatch(new RegExp(`${ANA}|D0ANA|Otto`));
+    await world.restart();
+    const engine = await world.engine({}, own);
+    await world.link(engine, { linkId: "link-2" });
+    world.pass(MINUTE);
+    await world.host.tick();
+    await world.host.settled();
+    expect(untold()).toEqual([]);
+    await engine.closed;
+    const { ready } = await world.engine({}, own);
+    expect(ready).toMatchObject({ links: ["link-2"], ended: [{ linkId, why: "app-removed" }] });
+  });
+
+  it("#6381: Slack's late word that the app was removed ends what was linked before that, and nothing since", async () => {
+    const own = engineKey();
+    const engine = await world.engine({}, own);
+    const linkId = await world.link(engine);
+    const { request, finished } = await world.signIn(engine);
+    engine.socket.close();
+    await engine.closed;
+    await world.post(world.event(world.direct("Is the light on?")));
+    await world.host.settled();
+    expect(world.waiting()).toHaveLength(1);
+    world.pass(2_000);
+    const event_time = Math.floor(world.now() / 1000);
+    world.pass(2_000);
+    const other = await world.engine();
+    await world.link(other, { user: "U0BEN", linkId: "link-2" });
+    await world.post(world.event({ type: "app_uninstalled" }, { event_time }));
+    await world.host.settled();
+    const again = await world.engine({}, own);
+    expect(again.ready).toMatchObject({ links: [], ended: [{ linkId, why: "app-removed" }] });
+    expect(again.deliveries).toEqual([]);
+    // What Ana signed in for before that is over too.
+    const { placeId } = finished.places[0]!.place;
+    const late = { kind: "link", linkId: "link-3", request, placeId, face: FACE };
+    expect(await again.call(late)).toMatchObject({ ok: false });
+    await world.post(world.event(world.direct("And mine?", {}, "U0BEN")));
+    expect(await other.seen("event")).toMatchObject({ linkId: "link-2", text: "And mine?" });
+    expect(world.slack.of("auth.revoke")).toEqual([]);
+  });
+
+  it("#6381: an engine that heard it hears it once, though the answer to that was lost", async () => {
+    const engine = await world.engine();
+    await world.link(engine);
+    world.host.unanswered.add("ended");
+    await removes();
+    expect(await engine.seen("event")).toMatchObject({ kind: "removed", why: "app-removed" });
+    expect(untold()).toHaveLength(1);
+    world.host.unanswered.clear();
+    world.pass(MINUTE);
+    await world.host.tick();
+    await world.host.settled();
+    expect(untold()).toEqual([]);
+    // Its connection stays.
+    expect(await engine.call({ kind: "start", service: "slack" })).toMatchObject({ ok: true });
+    expect(engine.deliveries).toHaveLength(1);
+  });
+
+  it("#6381: an engine's room that is never there is told for a day, ever more rarely", async () => {
+    await world.link(await world.engine());
+    world.host.lost.add("ended");
+    await removes();
+    const tries = () => (JSON.parse(JSON.parse(untold()[0]!).value) as { tries: number }).tries;
+    for (const [minutes, times] of [
+      [1, 2],
+      [1, 2],
+      [1, 3],
+      [2, 3],
+      [1, 4],
+    ] as const) {
+      world.pass(minutes * MINUTE);
+      await world.host.tick();
+      await world.host.settled();
+      expect(tries()).toBe(times);
+    }
+    world.pass(KEEP_MS);
+    await world.host.tick();
+    await world.host.settled();
+    expect(untold()).toEqual([]);
+  });
 });
 
 describe("a visible sign", () => {
@@ -902,6 +1008,33 @@ describe("a visible sign", () => {
     expect(world.host.inRooms()).not.toContain("waiting:");
   });
 
+  it("#8589: where Slack doesn't take the working line, a second question keeps its own once the first is answered", async () => {
+    const engine = await world.engine();
+    const linkId = await world.link(engine);
+    world.slack.next("agents.sessions.setStatus", ...Array.from({ length: 5 }, () => disabled));
+    const first = world.direct("first");
+    for (const message of [first, world.direct("second", { thread_ts: first.ts })]) {
+      await world.post(world.event(message));
+      await world.host.settled();
+    }
+    const says = (status: "done" | "working", eventId?: string) =>
+      engine.call({
+        kind: "send",
+        sendId: world.sendId(),
+        linkId,
+        threadId: first.ts,
+        ...(eventId !== undefined && { eventId }),
+        at: world.now(),
+        what: { as: "status", status },
+      });
+    const [one, two] = engine.deliveries.map(({ eventId }) => eventId);
+    await says("done", one);
+    await says("working");
+    expect(deleted()).toHaveLength(1);
+    await says("done", two);
+    expect(deleted()).toHaveLength(2);
+  });
+
   it("#5895: deleting a held question before ten seconds clears only its own working line", async () => {
     const engine = await world.engine();
     await world.link(engine);
@@ -1054,7 +1187,6 @@ describe("a visible sign", () => {
     ["waiting", LINES.waiting("Otto")],
     ["refused", "Otto can't answer right now. You can see why in Clawtrate."],
     ["full", LINES.busy("Otto")],
-    ["gone", LINES.gone("Otto")],
   ] as const)("#4187: what the engine says is said there: %s", async (result, line) => {
     const engine = await world.engine({ got: () => result });
     await world.link(engine);
@@ -1063,6 +1195,16 @@ describe("a visible sign", () => {
     expect(texts("chat.postMessage")).toEqual([line]);
     const { attachments } = world.slack.of("chat.postMessage")[0]!.body;
     expect(attachments).toEqual(result === "waiting" ? OPENS : undefined);
+  });
+
+  it("#9256: where only the link is gone, the line says so and nothing of the bot", async () => {
+    const engine = await world.engine({ got: () => "gone" });
+    await world.link(engine);
+    await world.post(world.event(world.direct("go")));
+    await world.host.settled();
+    expect(texts("chat.postMessage")).toEqual([
+      "No bot is linked here anymore. Link one in Clawtrate.",
+    ]);
   });
 
   it("#4187: an answer too long for its card says that, and where to read it", async () => {
@@ -1591,6 +1733,32 @@ describe("what leaves for Slack", () => {
     expect(toSlackText("2 * 3 * 4 and snake_case_name")).toBe("2 * 3 * 4 and snake_case_name");
   });
 
+  it("#8588: bold and struck words show as such right beside other letters, as in Japanese", () => {
+    const cases = {
+      "これは**重要**です": "これは\u200b*重要*\u200bです",
+      "「**重要**」。": "「\u200b*重要*\u200b」。",
+      "**重要**：~~古い~~値段": "*重要*\u200b：\u200b~古い~\u200b値段",
+      "un**believ**able": "un\u200b*believ*\u200bable",
+      "a **b**, (**c**) and\n**d**": "a *b*, (*c*) and\n*d*",
+      "[a](https://b.example)**c**": "<https://b.example|a>*c*",
+    };
+    for (const [markdown, text] of Object.entries(cases))
+      expect(toSlackText(markdown), markdown).toBe(text);
+  });
+
+  it("#8588: code in a line leaves the words around it as they were written", () => {
+    const cases = {
+      "`-v` - says more": "`-v` - says more",
+      "`a` + `b` or `a` * `b`": "`a` + `b` or `a` * `b`",
+      "`a` > `b` # not a heading": "`a` &gt; `b` # not a heading",
+      "**Run `pnpm i` first**, then **`pnpm test`**": "*Run `pnpm i` first*, then *`pnpm test`*",
+      "- `a` is ~~`b`~~ *`c`*": "• `a` is ~`b`~ _`c`_",
+      "## Use `a` now\n# `b`": "*Use `a` now*\n*`b`*",
+    };
+    for (const [markdown, text] of Object.entries(cases))
+      expect.soft(toSlackText(markdown), markdown).toBe(text);
+  });
+
   it("#4187: code between lines of ~~~ stays as it is too, and is shown as code", () => {
     const code = "**a** < [b](https://b.example)\n# not a heading\n~~";
     const shown = "**a** &lt; [b](https://b.example)\n# not a heading\n~~";
@@ -1610,7 +1778,7 @@ describe("what leaves for Slack", () => {
   it("#4187: a text is never sent longer than it was measured, whatever is in it", () => {
     const pieces = [
       ..."&<>*_~`#-[]()!|. \n\u0000a1",
-      ...["**", "~~", "~~~", "```", "~~~ts\n", "\n# ", "\n- ", "\n> ", "&amp;", "https://"],
+      ...["重", "**", "~~", "~~~", "```", "~~~ts\n", "\n# ", "\n- ", "\n> ", "&amp;", "https://"],
       ...[
         "https://a.example/b",
         "[a](https://b.example)",

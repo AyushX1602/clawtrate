@@ -39,7 +39,15 @@ import { messageBot } from "../src/tools/message-bot.ts";
 import { readOutgoing } from "../src/tools/outgoing.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import { FILES_NOT_READY } from "../src/turns/files.ts";
-import { keepFolderHelper, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import {
+  keepFolderHelper,
+  manualClock,
+  owner,
+  SECRET,
+  until,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 keepFolderHelper();
 
@@ -70,13 +78,6 @@ afterEach(() => {
   onReceived.copy = undefined;
   onReceived.link = undefined;
 });
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
@@ -540,7 +541,8 @@ describe("#4325: when one file can't go, neither do the others nor the message",
     const [id = ""] = relative(taskFiles, path).split(sep);
     const state = {
       storedFile: () => ({ id, taskId: e.taskId, messageId: "m", name: "budget.xlsx" }),
-      message: () => ({ role: "person", fromBot: null }),
+      message: () => ({ id: "m", role: "person", fromBot: null }),
+      leadOnlyInChat: () => false,
       fileHash: () => createHash("sha256").update("sheet").digest("hex"),
     };
     const context = {
