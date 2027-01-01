@@ -207,6 +207,7 @@ const say = (words: string) =>
  * for. The words of a draft stay (`drafts.ts`).
  */
 export function useMessageActions({
+  tightQuote,
   taskKey,
   transcript,
   botName,
@@ -219,6 +220,7 @@ export function useMessageActions({
   branched,
   makeRoutine,
 }: {
+  tightQuote: boolean;
   taskKey: string;
   transcript: Transcript | undefined;
   botName: string;
@@ -759,6 +761,7 @@ export function useMessageActions({
     inlineQuote: openQuote && inlineOps && (
       <InlineQuoteBar
         key={`${openQuote.messageId}:${openQuote.passage.at}:${openQuote.passage.text.length}`}
+        short={tightQuote}
         bot={inlineOps.bot}
         passage={openQuote.passage}
         sends={openQuote.sends}
